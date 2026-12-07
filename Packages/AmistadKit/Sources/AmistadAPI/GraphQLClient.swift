@@ -183,13 +183,22 @@ public final class GraphQLClient: @unchecked Sendable {
         // bajo su raíz (la carpeta de `graphql`).
         let segments = path.split(separator: "/", omittingEmptySubsequences: false)
         guard segments.first == "files", segments.allSatisfy({ Self.isSafeSegment(String($0)) }),
-              let url = URL(string: path, relativeTo: configuration.endpoint)?.absoluteURL else {
+              let url = URL(string: path, relativeTo: Self.directoryBase(configuration.endpoint))?.absoluteURL else {
             throw APIError.invalidPath(path)
         }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         setAppHeaders(on: &request, token: token)
         return request
+    }
+
+    /// La dirección de GraphQL sin «/» al final: así la carpeta de la API es la misma con y sin ella.
+    static func directoryBase(_ endpoint: URL) -> URL {
+        guard var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: true), parts.path.hasSuffix("/") else {
+            return endpoint
+        }
+        parts.path.removeLast()
+        return parts.url ?? endpoint
     }
 
     /// Un texto como un solo tramo de la ruta de un archivo (p. ej. el id de un boleto): todo lo que no es letra

@@ -32,6 +32,9 @@ public struct SharedTicketScreen: View {
                         if model.isSaved || model.standing == .mine {
                             Button("Ver mis boletos", action: openTickets)
                                 .buttonStyle(.amistad(.primary, fullWidth: true))
+                        } else if model.canSignIn {
+                            Button("Iniciar sesión") { model.signIn() }
+                                .buttonStyle(.amistad(.primary, fullWidth: true))
                         }
                     } else if content.isActive {
                         Button {

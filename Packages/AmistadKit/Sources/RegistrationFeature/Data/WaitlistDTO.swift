@@ -105,14 +105,23 @@ struct WaitlistEventResponse: Decodable, Sendable {
         let endsOn: DayDTO
         let status: String
         let title: LocalizedTextDTO
+        let sessions: [SessionDTO]
 
-        func toDomain() -> RegisteredEvent {
-            RegisteredEvent(
-                id: id,
-                title: title.toDomain(),
-                startsOn: startsOn.value,
-                endsOn: endsOn.value,
-                cancelled: status == "cancelled"
+        struct SessionDTO: Decodable, Sendable {
+            let id: String
+            let startsAt: Date
+        }
+
+        func toDomain() -> WaitlistEvent {
+            WaitlistEvent(
+                event: RegisteredEvent(
+                    id: id,
+                    title: title.toDomain(),
+                    startsOn: startsOn.value,
+                    endsOn: endsOn.value,
+                    cancelled: status == "cancelled"
+                ),
+                sessionStarts: Dictionary(sessions.map { ($0.id, $0.startsAt) }, uniquingKeysWith: { first, _ in first })
             )
         }
     }

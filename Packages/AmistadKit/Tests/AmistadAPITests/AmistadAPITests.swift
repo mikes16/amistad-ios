@@ -110,6 +110,14 @@ final class RequestTests: XCTestCase {
         XCTAssertEqual(inFolder.value(forHTTPHeaderField: "X-App"), "servidores")
         XCTAssertNil(inFolder.value(forHTTPHeaderField: "Authorization"))
 
+        // Con «/» al final de la dirección, lo mismo.
+        let slash = GraphQLClient(configuration: APIConfiguration(
+            endpoint: URL(string: "https://api.example.org/v1/graphql/")!,
+            app: .amistad,
+            appVersion: "2.0"
+        ))
+        XCTAssertEqual(try slash.makeFileRequest(path: "files/x.pkpass", token: .signedOut).url?.absoluteString, "https://api.example.org/v1/files/x.pkpass")
+
         // Y sin carpeta, en la raíz del mismo servidor.
         let bare = GraphQLClient(configuration: APIConfiguration(
             endpoint: URL(string: "https://api.example.org")!,

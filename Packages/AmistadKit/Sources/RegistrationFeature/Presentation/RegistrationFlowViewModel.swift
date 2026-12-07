@@ -122,6 +122,9 @@ public final class RegistrationFlowViewModel {
     private var rejected: QuoteRequest?
     /// El lugar ofrecido de la lista de espera que se acepta, si es eso.
     private let offer: WaitlistOffer?
+    /// Las funciones (o el evento, `nil`) en cuya lista ya estoy: ahí no se ofrece anotarse. `nil` si no se sabe:
+    /// tampoco se ofrece (la barra no podría abrir la hoja).
+    private let waitlisted: Set<String?>?
 
     private struct Place: Hashable {
         let sessionId: String?
@@ -132,6 +135,8 @@ public final class RegistrationFlowViewModel {
     ///   - registrations: mis registros próximos, para saber quién de mi familia ya tiene lugar.
     ///   - checkout: el cobro con tarjeta; `nil` si la app no lo tiene.
     ///   - offer: el lugar ofrecido de la lista de espera, si se registra para aceptarlo.
+    ///   - waitlisted: las funciones (o el evento, `nil`) en cuya lista ya tengo una entrada vigente; `nil` si no
+    ///     se sabe.
     ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
     ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
@@ -142,11 +147,13 @@ public final class RegistrationFlowViewModel {
         changes: any RegistrationChanges,
         checkout: CardCheckout? = nil,
         offer: WaitlistOffer? = nil,
+        waitlisted: Set<String?>? = [],
         makeKey: @escaping () -> UUID = { UUID() },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.event = event
         self.offer = offer
+        self.waitlisted = waitlisted
         self.repository = repository
         self.registrations = registrations
         self.session = session
@@ -170,14 +177,18 @@ public final class RegistrationFlowViewModel {
         }
     }
 
-    /// «Tienes 3 lugares apartados de la lista de espera hasta el …», si se acepta un lugar ofrecido. Con tarjeta,
-    /// también que el lugar depende de terminar el pago a tiempo (la API da por aceptado el lugar al apartar).
+    /// «Tienes 3 lugares apartados de la lista de espera hasta el …», si se acepta un lugar ofrecido.
     public var offerNote: String? {
         guard let offer else { return nil }
         let places = offer.partySize == 1 ? "1 lugar apartado" : "\(offer.partySize) lugares apartados"
-        let note = Fmt.sentence("Tienes \(places) de la lista de espera hasta el \(Fmt.dayAndTimeInSentence(offer.expiresAt))")
-        guard payment == .card else { return note }
-        return note + " Termina el pago antes de que venza el apartado: si vence, el lugar pasa a la siguiente familia."
+        return Fmt.sentence("Tienes \(places) de la lista de espera hasta el \(Fmt.dayAndTimeInSentence(offer.expiresAt))")
+    }
+
+    /// En el resumen, con un lugar ofrecido y un pago con tarjeta (todo o el anticipo): el lugar depende de
+    /// terminar el pago a tiempo (la API da por aceptado el lugar al apartar).
+    public var offerPaymentNote: String? {
+        guard offer != nil, payment?.needsCard == true else { return nil }
+        return "Termina el pago antes de que venza el apartado: si vence, el lugar pasa a la siguiente familia."
     }
 
     /// «Empezar de nuevo» después de que venció el apartado. Con un lugar de la lista de espera no: la API ya lo
@@ -599,22 +610,26 @@ public final class RegistrationFlowViewModel {
             await loadQuote()
             let quote = current?.quote
             let needed = quote?.lines.filter(\.countsTowardCapacity).count ?? selected.count
-            // Con lista de espera (y sin un lugar ofrecido ya), se ofrece anotarse para todo el grupo.
-            let join: [Problem.Action] = waitlistAvailable && offer == nil
+            // Con lista de espera (y sin un lugar ofrecido ya), se ofrece anotarse para todo el grupo, salvo que ya
+            // esté en la lista de esta función (la API acepta una entrada vigente por función): entonces se dice.
+            let alreadyWaiting = waitlistAvailable && offer == nil && waitlisted?.contains(sessionId) == true
+            let join: [Problem.Action] = waitlistAvailable && offer == nil && waitlisted?.contains(sessionId) == false
                 ? [.joinWaitlist(sessionId: sessionId, partySize: needed)]
                 : []
+            let waiting = alreadyWaiting ? " Ya estás en la lista de espera de esta función." : ""
             if let left = quote?.placesLeft, left > 0, left < needed {
                 problem = Problem(
                     message: "Solo \(Fmt.placesLeft(left).lowercasedFirst) para \(Fmt.people(needed)). "
-                        + (join.isEmpty ? "Elige a menos personas." : "Elige a menos personas o anótense en la lista de espera."),
+                        + (join.isEmpty ? "Elige a menos personas." : "Elige a menos personas o anótate en la lista de espera.")
+                        + waiting,
                     actions: [.changePeople] + join
                 )
             } else {
                 isBlocked = true
                 problem = Problem(
-                    message: waitlistAvailable
+                    message: (!join.isEmpty
                         ? "Ya no quedan lugares. Puedes anotarte en la lista de espera: si se libera un lugar, te avisamos."
-                        : "Ya no quedan lugares para este evento.",
+                        : "Ya no quedan lugares para este evento.") + waiting,
                     actions: join
                 )
             }

@@ -101,8 +101,9 @@ struct TicketsMappingTests {
         _ = try response("LeaveWaitlist.full", as: LeaveWaitlistResponse.self).leaveWaitlist.toDomain()
         _ = try response("LeaveWaitlist.minimal", as: LeaveWaitlistResponse.self).leaveWaitlist.toDomain()
         let event = try response("WaitlistEvent.full", as: WaitlistEventResponse.self).event.toDomain()
-        #expect(event.cancelled, "Un evento cancelado se lee de su estado")
-        #expect(event.title.en == "LocalizedText.en")
+        #expect(event.event.cancelled, "Un evento cancelado se lee de su estado")
+        #expect(event.event.title.en == "LocalizedText.en")
+        #expect(event.sessionStarts == ["eventsession_1": Sample.date("2026-12-13T17:00:00Z")])
         _ = try response("WaitlistEvent.minimal", as: WaitlistEventResponse.self).event.toDomain()
 
         #expect(WaitlistEntry.Status(apiValue: "nuevo") == .unknown)

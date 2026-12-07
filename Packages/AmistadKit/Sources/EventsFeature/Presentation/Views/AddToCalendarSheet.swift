@@ -21,8 +21,8 @@ struct AddToCalendarSheet: UIViewControllerRepresentable {
         let event = EKEvent(eventStore: store)
         event.title = entry.title
         event.location = entry.location
-        // Las fechas las arma `CalendarEntry` (probado): días completos con el calendario del teléfono.
-        let dates = entry.eventDates(in: .current)
+        // Las fechas las arma `CalendarEntry` (probado): días completos, gregorianos en la zona del teléfono.
+        let dates = entry.eventDates()
         event.startDate = dates.start
         event.endDate = dates.end
         event.isAllDay = entry.isAllDay

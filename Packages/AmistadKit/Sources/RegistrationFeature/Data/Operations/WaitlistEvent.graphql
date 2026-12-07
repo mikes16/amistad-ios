@@ -8,5 +8,9 @@ query WaitlistEvent($id: ID!) {
       es
       en
     }
+    sessions {
+      id
+      startsAt
+    }
   }
 }

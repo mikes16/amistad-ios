@@ -338,10 +338,10 @@ public struct CalendarEntry: Identifiable, Equatable, Sendable {
         days = nil
     }
 
-    /// El evento sin funciones, por sus días (ordenados). Con horas solo si el primer y el último día las traen:
-    /// del primero a la hora en que empieza al último a la hora en que termina (en hora de la iglesia; sin hora de
-    /// fin, dos horas después de su último inicio). Si a alguno de los dos le falta la hora, días completos del
-    /// primero al último: así un evento de varios días nunca se agenda como unas horas del primero.
+    /// El evento sin funciones, por sus días (ordenados). Con horas solo si todos los días las traen: del primero a
+    /// la hora en que empieza al último a la hora en que termina (en hora de la iglesia; sin hora de fin, dos horas
+    /// después de su último inicio). Si a alguno le falta la hora, días completos del primero al último: así un
+    /// evento de varios días nunca se agenda como unas horas.
     init?(days card: EventCard, place: String?) {
         let days = card.days.sorted { $0.date < $1.date }
         let first = days.first?.date ?? card.startsOn
@@ -350,7 +350,7 @@ public struct CalendarEntry: Identifiable, Equatable, Sendable {
         choice = card.title.localized
         location = place
         id = card.id
-        if let firstDay = days.first, let lastDay = days.last,
+        if let firstDay = days.first, let lastDay = days.last, days.allSatisfy({ $0.startTime != nil }),
            let start = Self.date(first, clock: firstDay.startTime),
            let lastStart = Self.date(last, clock: lastDay.secondStartTime ?? lastDay.startTime) {
             self.start = start
@@ -377,8 +377,13 @@ public struct CalendarEntry: Identifiable, Equatable, Sendable {
     ///   siguiente: el fin de un evento de días completos incluye su día, y con la medianoche siguiente quedaría un
     ///   día de más.
     ///
-    /// - Parameter calendar: el del teléfono (`Calendar.current`); las pruebas usan otro en otra zona.
-    public func eventDates(in calendar: Calendar) -> (start: Date, end: Date, timeZone: TimeZone?) {
+    /// Los días se arman con el calendario gregoriano en la zona del teléfono, no con `Calendar.current`: con otro
+    /// calendario del teléfono (budista, japonés) el año 2026 se leería como otro.
+    ///
+    /// - Parameter timeZone: la del teléfono; las pruebas usan otra.
+    public func eventDates(timeZone: TimeZone = .current) -> (start: Date, end: Date, timeZone: TimeZone?) {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
         guard let days,
               let start = calendar.date(from: DateComponents(year: days.lowerBound.year, month: days.lowerBound.month, day: days.lowerBound.day)),
               let end = calendar.date(from: DateComponents(year: days.upperBound.year, month: days.upperBound.month, day: days.upperBound.day))

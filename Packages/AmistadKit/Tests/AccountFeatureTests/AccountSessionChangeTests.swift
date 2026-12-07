@@ -213,13 +213,16 @@ struct CompleteProfileTimingTests {
         let session = FakeAccountSession(isSignedIn: true)
         let model = CompleteProfileViewModel(repository: FakeAccountRepository(me: .nameless), session: session, sleep: { _ in })
         let signInSheet = UUID()
+        #expect(!model.hasOpenSheet)
         model.holdPresentation(signInSheet)
+        #expect(model.hasOpenSheet, "Lo que abre una notificación espera")
 
         await model.check()
         #expect(!model.isRequired)
 
         model.releasePresentation(signInSheet)
         #expect(model.isRequired)
+        #expect(!model.hasOpenSheet)
     }
 
     @Test func waitsForEverySheet() async {

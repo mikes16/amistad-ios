@@ -202,7 +202,8 @@ public struct TicketContent: Equatable, Sendable {
         case valid
         /// Se anuló (se canceló el registro, o la iglesia lo anuló).
         case void
-        /// Ya entraron todos donde cuenta ahora (el evento, la función o el día): el QR se ve atenuado.
+        /// Ya entraron todos y el código ya no sirve para entrar (de un solo uso, o la función del boleto): el QR se
+        /// ve atenuado. Por día no: se puede volver a entrar, y solo se dice («Hoy ya entró…», en `progress`).
         case used(String)
         /// El evento se canceló.
         case eventCancelled
@@ -224,7 +225,8 @@ public struct TicketContent: Equatable, Sendable {
     /// El código firmado: la pantalla lo dibuja como QR.
     public let code: String
     public let validity: Validity
-    /// Cuántos ya entraron, mientras falta alguien: «Ya entraron 1 de 3».
+    /// Quién ya entró, sin atenuar el QR: «Ya entraron 1 de 3» mientras falta alguien, u «Hoy ya entraron
+    /// todos…» por día.
     public let progress: String?
     /// Las entradas ya marcadas, de un pase: «Entró el viernes 23 de octubre, 6:42 p.m.».
     public let entries: [String]
@@ -243,9 +245,7 @@ public struct TicketContent: Equatable, Sendable {
         sharedNote = ticket.shared ? "Compartido contigo" : nil
         let entry = ticket.entry(now: now)
         validity = Self.validity(ticket, entry: entry, now: now)
-        progress = validity == .valid && entry.entered > 0 && !entry.everyone
-            ? Self.progress(entry)
-            : nil
+        progress = validity == .valid ? Self.progress(entry) : nil
         entries = ticket.kind == .pass
             ? ticket.checkins.sorted { $0.scannedAt < $1.scannedAt }.map { Fmt.sentence("Entró el \(Fmt.dayAndTimeInSentence($0.scannedAt))") }
             : []
@@ -267,12 +267,17 @@ public struct TicketContent: Equatable, Sendable {
         case .session:
             return .used(Fmt.sentence("Ya se usó para entrar a esta función el \(when)"))
         case .today:
-            let who = entry.total == 1 ? "Hoy ya entró" : "Hoy ya entraron todos"
-            return .used(Fmt.sentence("\(who); la última entrada fue el \(when)"))
+            return .valid
         }
     }
 
-    private static func progress(_ entry: TicketEntry) -> String {
+    private static func progress(_ entry: TicketEntry) -> String? {
+        guard entry.entered > 0 else { return nil }
+        // Con todos adentro solo se llega aquí por día: de un solo uso o en la función, el boleto ya es `used`.
+        if entry.everyone, let last = entry.last {
+            let who = entry.total == 1 ? "Hoy ya entró" : "Hoy ya entraron todos"
+            return Fmt.sentence("\(who); la última entrada fue el \(Fmt.dayAndTimeInSentence(last))")
+        }
         let count = "\(entry.entered) de \(entry.total)"
         switch entry.scope {
         case .event: return "Ya entraron \(count)"

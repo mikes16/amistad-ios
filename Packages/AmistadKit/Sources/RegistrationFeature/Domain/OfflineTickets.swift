@@ -27,6 +27,10 @@ public final class OfflineTickets {
     private var needsClear = false
     /// Lo último que se le pidió al almacén: cada operación espera a la anterior.
     private var last: Task<Void, Never>?
+    /// Cuántas veces se pidió cambiar lo guardado: un refresco que salió antes de otro cambio no lo pisa.
+    private var changes = 0
+    /// El refresco en camino: uno solo a la vez.
+    private var refreshing: Task<Void, Never>?
 
     public init(store: any TicketStore, session: any SessionAccount) {
         self.store = store
@@ -66,6 +70,7 @@ public final class OfflineTickets {
     /// Guarda lo que la API acaba de dar, pedido con la sesión `generation`: solo los boletos activos de eventos
     /// que no han terminado, con la cuenta de esa sesión como dueña.
     public func save(_ tickets: [Ticket], at date: Date, generation: Int) async {
+        changes += 1
         await sync()
         guard session.isSignedIn, session.generation == generation, let owner = session.accountKey else { return }
         let kept = tickets.filter { $0.status == .active && !$0.eventEnded(now: date) }
@@ -75,17 +80,33 @@ public final class OfflineTickets {
     /// Pide mis boletos a la API y los guarda, sin que nadie abra «Mis boletos». La app lo llama al arrancar y al
     /// volver al frente con sesión, y cada vez que cambian mis registros (un registro confirmado, un pago, una
     /// oferta aceptada, un pase guardado). Sin respuesta, lo guardado se queda como estaba.
-    public func refresh(from repository: any TicketsRepository, now: @Sendable () -> Date) async {
+    ///
+    /// Uno solo a la vez: si ya hay uno en camino, se espera a ese. Y si mientras tanto se guardó otra cosa (un
+    /// pase que llegó, una lista más nueva), su respuesta, más vieja, no lo pisa.
+    public func refresh(from repository: any TicketsRepository, now: @escaping @Sendable () -> Date) async {
+        if let refreshing {
+            await refreshing.value
+            return
+        }
+        let task = Task { await self.refreshOnce(from: repository, now: now) }
+        refreshing = task
+        await task.value
+        refreshing = nil
+    }
+
+    private func refreshOnce(from repository: any TicketsRepository, now: @Sendable () -> Date) async {
         await sync()
         guard session.isSignedIn else { return }
         let generation = session.generation
-        guard let tickets = try? await repository.tickets(includePast: false) else { return }
+        let before = changes
+        guard let tickets = try? await repository.tickets(includePast: false), changes == before else { return }
         await save(tickets, at: now(), generation: generation)
     }
 
     /// Un boleto que acaba de llegar a mi cuenta (un pase guardado de un enlace), pedido con la sesión
     /// `generation`: se agrega a lo guardado por esta cuenta (o lo empieza), si sirve para entrar.
     public func add(_ ticket: Ticket, at date: Date, generation: Int) async {
+        changes += 1
         await sync()
         guard session.isSignedIn, session.generation == generation, let owner = session.accountKey,
               ticket.status == .active, !ticket.eventEnded(now: date) else { return }
@@ -99,6 +120,7 @@ public final class OfflineTickets {
     /// Un boleto como la API dice que está ahora, pedido con la sesión `generation`: si sigue activo se
     /// reemplaza en lo guardado; si se anuló, deja de estar guardado. Solo en lo guardado por esta cuenta.
     public func update(_ ticket: Ticket, generation: Int) async {
+        changes += 1
         await sync()
         guard session.isSignedIn, session.generation == generation, let owner = session.accountKey else { return }
         await run { [store] in

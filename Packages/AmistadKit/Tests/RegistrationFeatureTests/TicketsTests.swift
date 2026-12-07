@@ -55,6 +55,15 @@ let endedEvent = RegisteredEvent(
     cancelled: false
 )
 
+/// Una cuenta de llamadas.
+private actor Calls {
+    private(set) var value = 0
+
+    func increment() {
+        value += 1
+    }
+}
+
 /// Mis boletos, pero cada respuesta la suelta la prueba.
 private struct HeldTicketsRepository: TicketsRepository, WalletPassRepository {
     let answers = Gate<[Ticket]>()
@@ -62,10 +71,13 @@ private struct HeldTicketsRepository: TicketsRepository, WalletPassRepository {
     let shares = Gate<TicketShareLink>()
     let claims = Gate<Ticket>()
     let passes = Gate<Data>()
+    /// Cuántas veces se pidieron mis boletos.
+    let calls = Calls()
     /// Mis boletos sin esperar; `nil`: los suelta la prueba (`answers`).
     var mine: [Ticket]?
 
     func tickets(includePast: Bool) async throws -> [Ticket] {
+        await calls.increment()
         if let mine { return mine }
         return try await answers.wait()
     }
@@ -285,6 +297,41 @@ struct OfflineTicketsTests {
         await refreshing.value
 
         #expect(await store.saved == nil)
+    }
+
+    @Test func anOlderRefreshDoesNotOverwriteWhatWasSavedAfter() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        let held = HeldTicketsRepository()
+
+        // El refresco sale; mientras, llega un pase guardado de un enlace.
+        let refreshing = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        await held.answers.requested()
+        await offline.add(ticket("t_9", shared: true), at: Sample.now, generation: session.generation)
+        await held.answers.answer([ticket("t_1")])
+        await refreshing.value
+
+        #expect(await store.saved?.tickets.map(\.id) == ["t_9"], "La respuesta vieja no lo quita")
+    }
+
+    @Test func oneRefreshAtATime() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        let held = HeldTicketsRepository()
+
+        let first = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        await held.answers.requested()
+        let second = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        for _ in 0 ..< 50 { await Task.yield() }
+        #expect(await held.calls.value == 1, "El segundo espera al que ya va")
+        await held.answers.answer([ticket("t_1")])
+        // Si hubiera salido otra petición, también se contesta: la prueba falla arriba en lugar de quedarse colgada.
+        await held.answers.answer([ticket("t_1")])
+        await first.value
+        await second.value
+
+        #expect(await held.calls.value == 1)
+        #expect(await store.saved?.tickets.map(\.id) == ["t_1"])
     }
 
     @Test func aSavedPassIsAddedToWhatIsSaved() async {
@@ -675,6 +722,10 @@ struct TicketTests {
         #expect(open(both).content.validity == .used("Ya se usó para entrar el viernes 18 de diciembre, 6:09 p.m."))
         #expect(open(both).content.progress == nil)
 
+        // Sin personas en el boleto no hay «todos».
+        let nobody = ticket("t_1", checkins: [checkin("a_1", .singleUse, at: "2026-12-19T00:05:00Z")], holders: [])
+        #expect(open(nobody).content.validity == .valid)
+
         // Alguien que no es de este boleto no cuenta.
         let stranger = ticket("t_1", checkins: [checkin("a_1", .singleUse, at: "2026-12-19T00:05:00Z"), checkin("a_9", .singleUse, at: "2026-12-19T00:06:00Z")])
         #expect(open(stranger).content.validity == .valid)
@@ -714,8 +765,16 @@ struct TicketTests {
         #expect(open(yesterday).content.validity == .valid)
         #expect(open(yesterday).content.entries == ["Entró el viernes 11 de diciembre, 9:42 a.m."])
 
+        // Hoy ya entró: se dice, sin atenuar el QR (el congreso deja volver a entrar).
         let today = ticket("t_2", kind: .pass, checkins: [checkin("a_1", .perDay, at: "2026-12-12T15:42:00Z", day: "d_2")], holders: ana)
-        #expect(open(today).content.validity == .used("Hoy ya entró; la última entrada fue el sábado 12 de diciembre, 9:42 a.m."))
+        #expect(open(today).content.validity == .valid)
+        #expect(open(today).content.progress == "Hoy ya entró; la última entrada fue el sábado 12 de diciembre, 9:42 a.m.")
+        let everyone = ticket("t_1", checkins: [
+            checkin("a_1", .perDay, at: "2026-12-12T15:40:00Z", day: "d_2"),
+            checkin("a_2", .perDay, at: "2026-12-12T15:42:00Z", day: "d_2"),
+        ])
+        #expect(open(everyone).content.validity == .valid)
+        #expect(open(everyone).content.progress == "Hoy ya entraron todos; la última entrada fue el sábado 12 de diciembre, 9:42 a.m.")
 
         let group = ticket("t_1", checkins: [checkin("a_2", .perDay, at: "2026-12-12T15:42:00Z", day: "d_2")])
         #expect(open(group).content.validity == .valid)
@@ -1053,13 +1112,54 @@ struct SharedTicketTests {
         #expect(await repository.claimRequests == ["tok_1"])
     }
 
-    @Test func aLinkAlreadySavedInAnAccountSaysSoFromTheStart() async {
-        let model = open(FakeTicketsRepository(shared: ["tok_1": shared(claimed: true)]))
+    @Test func aLinkAlreadySavedSaysSoAndOffersToSignIn() async {
+        let repository = FakeTicketsRepository(tickets: [mine(shared: true)], shared: ["tok_1": shared(claimed: true)])
+        let model = open(repository)
         await model.load()
 
         #expect(model.standing == .claimedElsewhere)
-        #expect(model.standingText == "Este boleto ya se guardó en otra cuenta: solo se puede guardar una vez.")
+        #expect(model.standingText == "Este pase ya se guardó en una cuenta. Si es la tuya, inicia sesión para verlo en tus boletos.")
         #expect(!model.canSave)
+        #expect(model.canSignIn)
+
+        // Entra quien lo guardó: se revisa y ya está en sus boletos; no se vuelve a guardar.
+        model.signIn()
+        #expect(model.sheet == .signIn)
+        session.isSignedIn = true
+        model.sheet = nil
+        await model.signInClosed()
+        #expect(model.standing == .inMyTickets)
+        #expect(!model.canSignIn)
+        #expect(await repository.claimRequests.isEmpty)
+    }
+
+    @Test func withASessionAClaimedLinkIsFromAnotherAccount() async {
+        session.isSignedIn = true
+        let model = open(FakeTicketsRepository(tickets: [], shared: ["tok_1": shared(claimed: true)]))
+        await model.load()
+
+        #expect(model.standingText == "Este boleto ya se guardó en otra cuenta: solo se puede guardar una vez.")
+        #expect(!model.canSignIn)
+        model.signIn()
+        #expect(model.sheet == nil)
+    }
+
+    @Test func signingOutWhileCheckingDoesNotReopenSignIn() async {
+        let held = HeldTicketsRepository()
+        let model = open(held)
+        await model.load()
+        await model.save()
+        #expect(model.sheet == .signIn)
+
+        session.isSignedIn = true
+        model.sheet = nil
+        let closing = Task { await model.signInClosed() }
+        await held.answers.requested()
+        session.isSignedIn = false
+        await held.answers.answer([])
+        await closing.value
+
+        #expect(model.sheet == nil, "«Iniciar sesión» no se vuelve a abrir sola")
     }
 
     @Test func withASessionItKnowsItIsAlreadyInMyTickets() async {

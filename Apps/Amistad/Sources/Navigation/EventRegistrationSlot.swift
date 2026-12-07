@@ -35,7 +35,7 @@ struct EventRegistrationSlot: View {
                     SignInScreen(model: container.makeSignIn())
                 case .register:
                     RegistrationFlowScreen(
-                        model: container.makeRegistrationFlow(model.event),
+                        model: container.makeRegistrationFlow(model.event, waitlisted: model.waitlistedSessions),
                         openRegistration: { id in
                             model.sheet = nil
                             push(.registrationID(id))

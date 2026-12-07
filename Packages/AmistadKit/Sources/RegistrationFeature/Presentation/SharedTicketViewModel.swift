@@ -50,6 +50,8 @@ public final class SharedTicketViewModel {
     private var known: (standing: Standing, generation: Int)?
     /// «Guardar» abrió «Iniciar sesión»: al cerrarse con sesión, se guarda.
     private var waitingForSignIn = false
+    /// «Iniciar sesión» desde un enlace ya guardado: al cerrarse con sesión, se revisa si es de mi cuenta.
+    private var checkingAfterSignIn = false
 
     /// - Parameter token: el token del enlace. Solo se usa para pedir el boleto y guardarlo; no se muestra.
     public init(
@@ -103,7 +105,9 @@ public final class SharedTicketViewModel {
     public var standingText: String? {
         switch standing {
         case .available: nil
-        case .claimedElsewhere: "Este boleto ya se guardó en otra cuenta: solo se puede guardar una vez."
+        case .claimedElsewhere: session.isSignedIn
+            ? "Este boleto ya se guardó en otra cuenta: solo se puede guardar una vez."
+            : "Este pase ya se guardó en una cuenta. Si es la tuya, inicia sesión para verlo en tus boletos."
         case .inMyTickets: "Guardado en tus boletos: abre sin internet."
         case .mine: "Este pase es tuyo. Manda el enlace a quien lo va a usar."
         }
@@ -144,13 +148,29 @@ public final class SharedTicketViewModel {
         }
     }
 
-    /// Se cerró «Iniciar sesión». Si se abrió para guardar y ya hay sesión, se guarda ahora (guardar no pide el
-    /// perfil completo); antes, se revisa si el boleto ya es mío. Si no entró, ya no se guarda solo.
+    /// «Iniciar sesión», sin sesión, con un enlace que ya se guardó en una cuenta: quien lo guardó puede entrar y
+    /// verlo.
+    public var canSignIn: Bool {
+        !session.isSignedIn && standing == .claimedElsewhere
+    }
+
+    public func signIn() {
+        guard canSignIn else { return }
+        checkingAfterSignIn = true
+        sheet = .signIn
+    }
+
+    /// Se cerró «Iniciar sesión». Con sesión, se revisa si el boleto ya es mío y, si la hoja se abrió para guardar,
+    /// se guarda ahora (guardar no pide el perfil completo). Si no entró, o salió mientras se revisaba, no se
+    /// guarda ni se vuelve a abrir la hoja.
     public func signInClosed() async {
-        guard waitingForSignIn, sheet == nil else { return }
+        guard sheet == nil, waitingForSignIn || checkingAfterSignIn else { return }
+        let shouldSave = waitingForSignIn
         waitingForSignIn = false
-        guard session.isSignedIn else { return }
+        checkingAfterSignIn = false
         await checkMyTickets()
+        // Sin sesión (no entró, o salió mientras se revisaba) no se guarda ni se vuelve a abrir la hoja.
+        guard shouldSave, session.isSignedIn else { return }
         await save()
     }
 
@@ -158,8 +178,9 @@ public final class SharedTicketViewModel {
     /// ofrece guardar. Si no se pudo saber, queda lo que dice el enlace (`claimed`).
     private func checkMyTickets() async {
         guard session.isSignedIn, let code = state.value?.code else { return }
+        // Lo que se sepa queda con la sesión con que se pidió: con otra, `standing` no lo usa.
         let generation = session.generation
-        guard let mine = try? await repository.tickets(includePast: true), session.generation == generation else { return }
+        guard let mine = try? await repository.tickets(includePast: true) else { return }
         let found = mine.first { $0.code == code }
         let standing: Standing = switch found {
         case .some(let ticket): ticket.shared ? .inMyTickets : .mine

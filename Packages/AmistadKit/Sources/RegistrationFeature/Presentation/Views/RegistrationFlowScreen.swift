@@ -227,6 +227,10 @@ public struct RegistrationFlowScreen: View {
             }
         case .loaded(let quote):
             VStack(alignment: .leading, spacing: Space.s14) {
+                // El lugar de la lista de espera depende de terminar el pago con tarjeta a tiempo.
+                if let note = model.offerPaymentNote {
+                    Banner(note, tone: .warning)
+                }
                 VStack(spacing: 0) {
                     ForEach(quote.lines) { line in
                         ListRow(title: line.name, subtitle: line.detail) {

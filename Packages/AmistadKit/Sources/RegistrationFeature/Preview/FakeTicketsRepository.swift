@@ -11,6 +11,7 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
     private var claimed: [String: String] = [:]
     private var entries: [WaitlistEntry]
     private var events: [String: RegisteredEvent]
+    private let sessionStarts: [String: Date]
     private var joinOutcomes: [JoinWaitlistOutcome] = []
     private var error: AppError?
     private var passError: AppError?
@@ -34,14 +35,17 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
     ///   - shared: los boletos de enlaces compartidos, por token.
     ///   - entries: mis entradas en listas de espera.
     ///   - events: los eventos que se pueden pedir por id (los de las entradas).
+    ///   - sessionStarts: cuándo empieza cada función de esos eventos, por id.
     ///   - failing: si es `true`, todo falla sin conexión.
     public init(
         tickets: [Ticket] = Ticket.samples,
         shared: [String: SharedTicket] = ["tok_1": .sample],
         entries: [WaitlistEntry] = [],
         events: [RegisteredEvent] = [MyRegistration.samples[0].event, MyRegistration.samples[1].event],
+        sessionStarts: [String: Date] = [:],
         failing: Bool = false
     ) {
+        self.sessionStarts = sessionStarts
         error = failing ? AppError(.offline) : nil
         mine = tickets
         self.shared = shared
@@ -184,11 +188,11 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
         )
     }
 
-    public func event(id: String) async throws -> RegisteredEvent {
+    public func event(id: String) async throws -> WaitlistEvent {
         eventRequests.append(id)
         if let error { throw error }
         guard let event = events[id] else { throw AppError(.failed, code: "not_found") }
-        return event
+        return WaitlistEvent(event: event, sessionStarts: sessionStarts)
     }
 }
 

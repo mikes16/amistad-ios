@@ -194,7 +194,8 @@ final class AppContainer {
 
     /// Registrarse a un evento. Lo que se paga con tarjeta va por `cardCheckout`; sin llave publicable, la tarjeta
     /// se ve sin poder elegirse. Con `offer`, para aceptar un lugar ofrecido de la lista de espera.
-    func makeRegistrationFlow(_ event: Event, offer: WaitlistOffer? = nil) -> RegistrationFlowViewModel {
+    /// - Parameter waitlisted: dónde ya estoy en la lista de espera (lo sabe la barra): ahí no se ofrece anotarse.
+    func makeRegistrationFlow(_ event: Event, offer: WaitlistOffer? = nil, waitlisted: Set<String?>? = []) -> RegistrationFlowViewModel {
         RegistrationFlowViewModel(
             event: event,
             repository: repositories.registration,
@@ -202,7 +203,8 @@ final class AppContainer {
             session: session,
             changes: registrationChanges,
             checkout: cardCheckout,
-            offer: offer
+            offer: offer,
+            waitlisted: waitlisted
         )
     }
 

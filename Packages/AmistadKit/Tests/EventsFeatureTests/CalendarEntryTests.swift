@@ -66,7 +66,7 @@ struct CalendarEntryTests {
         #expect(entry.start == Sample.date("2026-12-19T00:00:00Z"))
         #expect(entry.end == Sample.date("2026-12-20T19:00:00Z"))
         #expect(!entry.isAllDay)
-        let dates = entry.eventDates(in: phoneCalendar("Asia/Tokyo"))
+        let dates = entry.eventDates(timeZone: TimeZone(identifier: "Asia/Tokyo")!)
         #expect(dates.start == entry.start && dates.end == entry.end)
         #expect(dates.timeZone == ChurchTime.timeZone)
     }
@@ -94,11 +94,11 @@ struct CalendarEntryTests {
         #expect(entry.days == Sample.day("2026-12-18") ... Sample.day("2026-12-19"))
         #expect(entry.end == Sample.date("2026-12-20T06:00:00Z"), "Ya pasó cuando termina el último día en Saltillo")
 
-        // Al calendario va sin zona, con los días del teléfono: del 18 al 19 (el fin incluye su día), también con
-        // el teléfono en otra zona.
+        // Al calendario va sin zona, con los días gregorianos en la zona del teléfono: del 18 al 19 (el fin incluye
+        // su día), también con el teléfono en otra zona.
         for zone in ["America/Monterrey", "Asia/Tokyo", "Pacific/Honolulu"] {
             let calendar = phoneCalendar(zone)
-            let dates = entry.eventDates(in: calendar)
+            let dates = entry.eventDates(timeZone: calendar.timeZone)
             #expect(dates.timeZone == nil)
             #expect(calendar.dateComponents([.year, .month, .day, .hour], from: dates.start) == DateComponents(year: 2026, month: 12, day: 18, hour: 0), "\(zone)")
             #expect(calendar.dateComponents([.year, .month, .day, .hour], from: dates.end) == DateComponents(year: 2026, month: 12, day: 19, hour: 0), "\(zone)")
@@ -111,6 +111,10 @@ struct CalendarEntryTests {
 
         let firstWithout = try await entry([day("2026-12-18", nil), day("2026-12-20", "09:00", end: "13:00")])
         #expect(firstWithout.days == Sample.day("2026-12-18") ... Sample.day("2026-12-20"))
+
+        // También si le falta a uno de en medio: se miran todos los días.
+        let middleWithout = try await entry([day("2026-12-18", "18:00"), day("2026-12-19", nil), day("2026-12-20", "09:00", end: "13:00")])
+        #expect(middleWithout.days == Sample.day("2026-12-18") ... Sample.day("2026-12-20"))
     }
 
     @Test func eachUpcomingSessionIsItsOwnEntry() async throws {

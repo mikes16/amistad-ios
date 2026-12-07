@@ -97,6 +97,11 @@ public struct MyEventsScreen: View {
                     .textStyle(.bodyStrong)
                     .foregroundStyle(palette.ink)
                     .multilineTextAlignment(.leading)
+                if let session = row.session {
+                    Text(session)
+                        .textStyle(.callout)
+                        .foregroundStyle(palette.ink)
+                }
                 // El reloj de un lugar ofrecido avanza mientras se ve.
                 TimelineView(.periodic(from: .now, by: 30)) { context in
                     Text(row.detail(at: context.date))

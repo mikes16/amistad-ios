@@ -263,7 +263,8 @@ public final class RegistrationBarViewModel {
     /// función del sábado 19 de diciembre, 6:00 p.m.».
     public var otherWaitlistEntries: [String] {
         guard waitlistState != nil, let current = currentEntry else { return [] }
-        return (self.current?.entries ?? []).filter { $0.id != current.id && ($0.status == .offered || $0.status == .waiting) }.map { entry in
+        // Las entradas ya son solo las vigentes (`load()`).
+        return (self.current?.entries ?? []).filter { $0.id != current.id }.map { entry in
             Fmt.sentence("También estás en la lista de espera\(sessionName(entry))")
         }
     }
@@ -301,12 +302,22 @@ public final class RegistrationBarViewModel {
     }
 
     /// «Anotarme en la lista de espera» desde el registro, cuando quedan menos lugares que personas: para todo el
-    /// grupo, en la función elegida. Solo con sesión, con mis entradas conocidas y sin estar ya en la lista.
+    /// grupo, en la función elegida. Como la API: una entrada vigente por familia, evento y función. Se puede
+    /// aunque ya tenga registro o esté en la lista de otra función; no si ya estoy en la de esta, o si no se
+    /// saben mis entradas.
     public func joinWaitlist(sessionId: String?, partySize: Int) {
-        guard let waitlist, session.isSignedIn, event.rules.registration.waitlist, current?.entries != nil,
-              currentEntry == nil, myRegistration == nil else { return }
+        // Sin sesión no se saben mis entradas (`waitlistedSessions` es `nil`).
+        guard let waitlist, event.rules.registration.waitlist,
+              let waitingIn = waitlistedSessions, !waitingIn.contains(sessionId) else { return }
         continuation = nil
         openJoin(waitlist, request: (sessionId, partySize))
+    }
+
+    /// Las funciones (o el evento, `nil`) en cuya lista ya tengo una entrada vigente: el registro no ofrece
+    /// anotarse ahí. `nil` si no se saben mis entradas.
+    public var waitlistedSessions: Set<String?>? {
+        guard let entries = current?.entries else { return nil }
+        return Set(entries.map(\.sessionId))
     }
 
     private func openJoin(_ waitlist: any WaitlistRepository, request: (sessionId: String?, partySize: Int)?) {

@@ -109,8 +109,8 @@ public final class MyEventsViewModel {
         let version = changes.version
         guard let entries = try? await waitlist.entries(eventId: nil) else { return }
         let active = entries.filter(\.isActive)
-        var events: [String: RegisteredEvent] = [:]
-        await withTaskGroup(of: (String, RegisteredEvent?).self) { group in
+        var events: [String: WaitlistEvent] = [:]
+        await withTaskGroup(of: (String, WaitlistEvent?).self) { group in
             for id in Set(active.map(\.eventId)) {
                 group.addTask { (id, try? await waitlist.event(id: id)) }
             }
@@ -121,7 +121,10 @@ public final class MyEventsViewModel {
         guard session.generation == generation, changes.version == version else { return }
         let now = now()
         // Si no llegó el evento de una entrada, se ve igual (sin su nombre): un lugar ofrecido no se esconde.
-        let rows = active.map { WaitlistRow($0, event: events[$0.eventId], now: now) }
+        let rows = active.map { entry in
+            let info = events[entry.eventId]
+            return WaitlistRow(entry, event: info?.event, sessionStartsAt: entry.sessionId.flatMap { info?.sessionStarts[$0] }, now: now)
+        }
         let later = CalendarDay(year: 9999, month: 12, day: 31)
         waiting = (rows.sorted { ($0.event?.startsOn ?? later, $0.id) < ($1.event?.startsOn ?? later, $1.id) }, generation)
     }
@@ -141,12 +144,17 @@ public struct WaitlistRow: Identifiable, Equatable, Sendable {
 
     public var id: WaitlistEntry.ID { entry.id }
 
-    init(_ entry: WaitlistEntry, event: RegisteredEvent?, now: Date) {
+    /// «Función del viernes 18 de diciembre, 6:00 p.m.», si la entrada es de una función: dos entradas del mismo
+    /// evento no se ven iguales.
+    public let session: String?
+
+    init(_ entry: WaitlistEntry, event: RegisteredEvent?, sessionStartsAt: Date?, now: Date) {
         self.entry = entry
         self.event = event
         month = event?.startsOn.date.map(Fmt.shortMonth)
         day = event.map { String($0.startsOn.day) }
         title = event?.title.localized ?? "Evento con lista de espera"
+        session = sessionStartsAt.map(Fmt.session)
         detail = Self.detail(of: entry, at: now)
     }
 

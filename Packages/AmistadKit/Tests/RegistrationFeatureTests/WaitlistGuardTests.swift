@@ -19,7 +19,7 @@ private struct HeldWaitlist: WaitlistRepository {
 
     func join(_ request: JoinWaitlistRequest) async throws -> JoinWaitlistOutcome { try await joins.wait() }
     func leave(entryId: WaitlistEntry.ID) async throws -> WaitlistEntry { try await leaves.wait() }
-    func event(id: String) async throws -> RegisteredEvent { MyRegistration.samples[0].event }
+    func event(id: String) async throws -> WaitlistEvent { WaitlistEvent(event: MyRegistration.samples[0].event) }
 }
 
 /// Una hora que la prueba mueve.
@@ -232,6 +232,58 @@ struct WaitlistBarGuardTests {
         #expect(model.waitlistState == nil)
     }
 
+    @Test func joiningFromTheFlowFollowsWhatTheAPIAccepts() async {
+        let event = retreat(registration: rules(available: 1), sessions: [
+            eventSession("se_1", at: "2026-12-19T00:00:00Z", available: 1),
+            eventSession("se_2", at: "2026-12-19T02:00:00Z", available: 1),
+        ])
+        // Con registro y en la lista de otra función: la API lo acepta.
+        let model = bar(
+            event,
+            waitlist: FakeTicketsRepository(entries: [entry("w_2", sessionId: "se_2")]),
+            registrations: FakeRegistrationRepository(upcoming: [registration("r_1", people: ["p_1"])])
+        )
+        await model.load()
+        #expect(model.waitlistedSessions == ["se_2"])
+        model.joinWaitlist(sessionId: "se_1", partySize: 2)
+        #expect(model.sheet == .joinWaitlist)
+
+        // Ya en la lista de esta función: no.
+        let already = bar(event, waitlist: FakeTicketsRepository(entries: [entry("w_1", sessionId: "se_1")]))
+        await already.load()
+        already.joinWaitlist(sessionId: "se_1", partySize: 2)
+        #expect(already.sheet == nil)
+
+        // Sin saber mis entradas, sin lista o sin sesión: no.
+        let failing = FakeTicketsRepository()
+        await failing.setFailure(AppError(.offline))
+        let unknown = bar(event, waitlist: failing)
+        await unknown.load()
+        #expect(unknown.waitlistedSessions == nil)
+        unknown.joinWaitlist(sessionId: "se_1", partySize: 2)
+        #expect(unknown.sheet == nil)
+
+        let withoutList = bar(retreat(
+            registration: RegistrationRules(enabled: true, open: true, opensAt: nil, closesAt: nil, capacity: 120, available: 1, maxPartySize: 4, waitlist: false),
+            sessions: event.sessions
+        ))
+        await withoutList.load()
+        withoutList.joinWaitlist(sessionId: "se_1", partySize: 2)
+        #expect(withoutList.sheet == nil)
+
+        let signedOut = bar(event)
+        await signedOut.load()
+        session.isSignedIn = false
+        signedOut.joinWaitlist(sessionId: "se_1", partySize: 2)
+        #expect(signedOut.sheet == nil)
+    }
+
+    @Test func onlyAnOfferedPlaceHasAClock() async {
+        let model = bar(waitlist: FakeTicketsRepository(entries: [entry(status: .waiting, offerExpiresAt: Sample.now.addingTimeInterval(60))]))
+        await model.load()
+        #expect(model.offerDeadline == nil)
+    }
+
     @Test func joiningFromTheFlowAsksForTheWholeGroup() async {
         let event = retreat(registration: rules(available: 2), sessions: [eventSession("se_1", at: "2026-12-19T00:00:00Z", available: 2)])
         let model = bar(event)
@@ -297,6 +349,16 @@ struct WaitlistJoinGuardTests {
         #expect(model.isBlocked)
         #expect(!model.canJoin)
         #expect(model.problem == "El registro cerró.")
+    }
+
+    @Test func fromTheFlowOnlyTheChosenSessionAndUpToTheMaximum() {
+        let event = retreat(registration: rules(available: 1, maxPartySize: 4), sessions: [
+            eventSession("se_1", at: "2026-12-19T00:00:00Z", available: 1),
+            eventSession("se_2", at: "2026-12-19T02:00:00Z", available: 0),
+        ])
+        let model = WaitlistJoinViewModel(event: event, repository: FakeTicketsRepository(), session: session, changes: changes, now: Sample.now, sessionId: "se_1", partySize: 9) { _ in }
+        #expect(model.sessions.map(\.id) == ["se_1"])
+        #expect(model.partySize == 4, "No más que el máximo por registro")
     }
 
     @Test func aFullEventOffersEverySessionAndOneSessionIsNamed() {
@@ -382,9 +444,12 @@ struct WaitlistOfferGuardTests {
         await model.loadFamily()
         await model.continueFromPeople()
         #expect(model.offerNote == "Tienes 1 lugar apartado de la lista de espera hasta el sábado 12 de diciembre, 11:00 a.m.")
+        #expect(model.offerPaymentNote == nil, "Sin tarjeta, no")
         model.selectPayment(.card)
         #expect(model.payment == .card)
-        #expect(model.offerNote?.hasSuffix("Termina el pago antes de que venza el apartado: si vence, el lugar pasa a la siguiente familia.") == true)
+        // En el resumen, donde se elige el pago.
+        #expect(model.step == .summary)
+        #expect(model.offerPaymentNote == "Termina el pago antes de que venza el apartado: si vence, el lugar pasa a la siguiente familia.")
     }
 
     @Test func whenTheCardHoldOfAnOfferExpiresItCannotStartOverWithIt() async {
@@ -413,6 +478,20 @@ struct WaitlistOfferGuardTests {
         #expect(!model.canStartOver, "La API ya dio por usado el lugar de la lista")
         await model.startOver()
         #expect(model.checkoutState == .ended(message: RegistrationFlowViewModel.offerLost))
+    }
+
+    @Test func withAnOfferJoiningTheListIsNotOffered() async {
+        let offer = WaitlistOffer(entryId: "w_1", sessionId: nil, partySize: 1, expiresAt: Sample.now.addingTimeInterval(3600))
+        let repository = FakeRegistrationRepository(upcoming: [])
+        let model = flow(repository, offer: offer)
+        await model.loadFamily()
+        await model.continueFromPeople()
+        await repository.enqueue(.eventFull(waitlistAvailable: true))
+
+        await model.confirm()
+
+        #expect(model.problem?.actions == [])
+        #expect(model.problem?.message == "Ya no quedan lugares para este evento.")
     }
 
     @Test func withAnOfferThereIsNoOtherSessionToChoose() async {
@@ -444,6 +523,19 @@ struct WaitlistMyEventsGuardTests {
         await first.value
 
         #expect(model.waitlistRows.map(\.id) == ["w_new"])
+    }
+
+    @Test func theRowNamesItsSession() async {
+        let waitlist = FakeTicketsRepository(
+            entries: [entry("w_1", sessionId: "se_1", eventId: MyRegistration.samples[0].event.id), entry("w_2", sessionId: "se_2", eventId: MyRegistration.samples[0].event.id)],
+            sessionStarts: ["se_1": Sample.date("2026-12-19T00:00:00Z"), "se_2": Sample.date("2026-12-20T00:00:00Z")]
+        )
+        let model = MyEventsViewModel(repository: FakeRegistrationRepository(), waitlist: waitlist, session: session, changes: changes, now: { Sample.now })
+        await model.load()
+        #expect(model.waitlistRows.map(\.session) == [
+            "Función del viernes 18 de diciembre, 6:00 p.m.",
+            "Función del sábado 19 de diciembre, 6:00 p.m.",
+        ])
     }
 
     @Test func aPlaceWhoseEventDidNotArriveIsStillShown() async {

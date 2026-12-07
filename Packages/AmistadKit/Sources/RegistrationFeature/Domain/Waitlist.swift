@@ -114,8 +114,21 @@ public protocol WaitlistRepository: Sendable {
     func join(_ request: JoinWaitlistRequest) async throws -> JoinWaitlistOutcome
     /// Salir de la lista. Si había un lugar ofrecido, se libera.
     func leave(entryId: WaitlistEntry.ID) async throws -> WaitlistEntry
-    /// El evento de una entrada, para nombrarlo en «Mis eventos» (la entrada solo trae su id).
-    func event(id: String) async throws -> RegisteredEvent
+    /// El evento de una entrada y cuándo empieza cada función, para nombrarlos en «Mis eventos» (la entrada solo
+    /// trae sus ids).
+    func event(id: String) async throws -> WaitlistEvent
+}
+
+/// El evento de una entrada de la lista de espera, con la hora de cada función.
+public struct WaitlistEvent: Hashable, Sendable {
+    public let event: RegisteredEvent
+    /// Cuándo empieza cada función, por id.
+    public let sessionStarts: [String: Date]
+
+    public init(event: RegisteredEvent, sessionStarts: [String: Date] = [:]) {
+        self.event = event
+        self.sessionStarts = sessionStarts
+    }
 }
 
 /// Un lugar ofrecido de la lista de espera, para aceptarlo registrándose: la función y los lugares son los de

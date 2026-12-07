@@ -73,7 +73,7 @@ struct GraphQLTicketsRepository: TicketsRepository, WalletPassRepository, Waitli
             .leaveWaitlist.toDomain()
     }
 
-    func event(id: String) async throws -> RegisteredEvent {
+    func event(id: String) async throws -> WaitlistEvent {
         try await api.perform(TicketOperations.waitlistEvent, variables: ["id": .string(id)]).event.toDomain()
     }
 }

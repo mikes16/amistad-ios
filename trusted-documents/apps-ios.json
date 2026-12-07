@@ -201,10 +201,10 @@
       "body": "query WaitlistEntries($eventId: ID) {\n  waitlistEntries(eventId: $eventId) {\n    id\n    eventId\n    sessionId\n    partySize\n    status\n    position\n    offerExpiresAt\n  }\n}"
     },
     {
-      "id": "98bb5562c6a97da4dd747f4e672b2144c0fd284d90dcd75ed71b6b21152ebd99",
+      "id": "a305f027dac733f5075e58434133879b53d392c1100da62ea579d44e7f4ac56d",
       "name": "WaitlistEvent",
       "type": "query",
-      "body": "query WaitlistEvent($id: ID!) {\n  event(id: $id) {\n    id\n    startsOn\n    endsOn\n    status\n    title {\n      es\n      en\n    }\n  }\n}"
+      "body": "query WaitlistEvent($id: ID!) {\n  event(id: $id) {\n    id\n    startsOn\n    endsOn\n    status\n    title {\n      es\n      en\n    }\n    sessions {\n      id\n      startsAt\n    }\n  }\n}"
     }
   ]
 }
