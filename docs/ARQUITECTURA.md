@@ -243,6 +243,7 @@ Como el cliente queda detrás de los repositorios, cambiar a Apollo más adelant
    - Renueva bien: `GraphQLClient` repite esa petición **una vez** con el token nuevo. Es seguro en mutaciones: es la misma petición, byte por byte, con la misma `Idempotency-Key`.
    - El token recién renovado también se rechaza: la llamada falla con `sessionUnverified` («No pudimos verificar tu sesión. Inténtalo de nuevo en un momento.»). La sesión sigue abierta, sin aviso y sin más reintentos.
    - Falla la red o el servicio al renovar: igual, `sessionUnverified` y la sesión intacta.
+   - La renovación devuelve el mismo token que se rechazó: no renovó. Cuenta como fallida (`sessionUnverified`, con su enfriamiento); si contara como renovada, cada rechazo de ese token se repetiría con él mismo para siempre.
 3. **Sin token pero con sesión** (`.unavailable`: no hubo conexión para renovarlo, o el servicio tardó): la llamada va sin token y un `unauthenticated` es `sessionUnverified`, no «Tu sesión terminó».
 4. **Una renovación a la vez, con enfriamiento de 30 segundos.** La última renovación se recuerda, con cómo terminó y cuándo:
    - en curso para ese token: los rechazos del mismo token la comparten;
@@ -406,7 +407,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - En una Mac el paquete se prueba en el simulador de iPhone, no con `swift test` (ver «Compilar y probar sin Mac»).
 - Las pruebas son las mismas en Linux y en el simulador: ninguna toca SwiftUI.
 - Las pruebas de los repositorios reales usan `AmistadTestSupport` (en `Tests/`, no es un producto): un `GraphQLClient` con su propia `URLSession` y un `URLProtocol` de prueba que guarda cada petición y la contesta con una respuesta de ejemplo. El cliente ya recibía la `URLSession` de fuera; no cambió. Ninguna de las mutaciones de hoy lleva `Idempotency-Key` (no crean registros, pagos, entradas ni ventas) y las pruebas lo revisan. Solo las pruebas pueden importar `AmistadTestSupport`; el script de reglas lo revisa.
-- **Xcode 27.** Los trabajos de macOS (el paquete en el simulador y las dos apps) corren en la imagen `xcode-27` de GitHub (arm64, macOS 27) con su Xcode por omisión, 27.1; el trabajo falla si el Xcode no es 27. La imagen trae también Xcode 27.0 y 27.2, y simuladores de iOS 27.0 a 27.2: se elige el iPhone del iOS más nuevo que soporta el Xcode en uso. La etiqueta `macos-27` no existe (por eso, en el primer intento, los trabajos se quedaban en cola) y `macos-26` solo trae Xcode 26.
+- **Xcode 27.** Los trabajos de macOS (el paquete en el simulador y las apps) corren en la imagen `xcode-27` de GitHub (arm64, macOS 27) con su Xcode por omisión, 27.1; el trabajo falla si el Xcode no es 27. La imagen trae también Xcode 27.0 y 27.2, y simuladores de iOS 27.0 a 27.2: se elige el iPhone del iOS más nuevo que soporta el Xcode en uso. La etiqueta `macos-27` no existe (por eso, en el primer intento, los trabajos se quedaban en cola) y `macos-26` solo trae Xcode 26.
 
 ## Cómo quedó el paso 2
 
@@ -425,6 +426,7 @@ Sesión real con Supabase, «Completar perfil» y «Mi cuenta». Lo que se decid
   - la limpieza del llavero en la primera apertura suponía que el borrado falla con el teléfono bloqueado: ahora no se hace sin los datos protegidos disponibles;
   - algunas pantallas recargaban por `isSignedIn` y no por la generación, y volver al frente durante un inicio de sesión abría la sesión dos veces: ahora recargan por generación y volver al frente espera a que termine la entrada;
   - una notificación abierta con «Completar perfil» en pantalla retiraba la pantalla obligatoria: ahora espera, y las hojas de la raíz ya no pueden dejar al perfil esperando para siempre.
+- **Tercera revisión del PR.** Una renovación que devolvía el mismo token rechazado se repetía con él para siempre: ahora cuenta como fallida. Dos protecciones que ninguna prueba sostenía (la petición de token no pasa de una sesión a otra; una entrada que terminó, bien o mal, no detiene a volver al frente) tienen ahora la suya. Y la compilación automática compila las dos apps en un solo trabajo («Apps»): cada cambio pedía tres runners de macOS a la vez y alguno no llegaba.
 - **El orden con el teléfono.** Al entrar: Supabase, luego `isSignedIn`, luego registrar el teléfono, en segundo plano. Al salir: dar de baja el teléfono (con el token todavía vigente), luego `isSignedIn = false`, luego cerrar en Supabase. Al vencer la sesión o al borrar la cuenta no se da de baja: el token ya no sirve y, al borrar, la API borra los teléfonos con la cuenta. `PushManager` es el `SessionDevice` de la sesión; se conecta con `attach(device:)` al armar `LiveServices`, porque el registro necesita la API y la API necesita el token de la sesión. La sesión lo guarda débil.
 - Cerrar sesión es solo en este teléfono (`signOut(scope: .local)`): si Supabase no contesta, la sesión se olvida aquí igual, y los otros teléfonos de la persona siguen con la suya.
 - **Apple.** El botón nativo (`SignInWithAppleButton`). Cada intento lleva un nonce nuevo de 32 caracteres; Apple recibe su sha256 y Supabase el original. Antes de mandar el token a Supabase, la app confirma que trae la huella de este nonce. El nombre que Apple entrega la primera vez se usa para llenar «Completar perfil».
@@ -459,6 +461,8 @@ Lo que solo se puede comprobar en un teléfono (las pruebas corren en Linux y en
 - **Llavero y `UserDefaults` antes del primer desbloqueo:** que con la app arrancada en segundo plano no se borre nada ni se deje la marca, y que la sesión se abra al volver al frente.
 - **Apple y Google de verdad**, con los proveedores configurados en Supabase.
 - **La hoja web de Google sin `CFBundleURLTypes`:** que vuelva a la app por `<bundle id>://auth-callback`.
+- **La red de seguridad de un segundo (`AccountGate.swift`) no se adelanta a un cierre lento:** que una hoja o la pantalla del perfil que tarda más de un segundo en terminar de cerrarse no deje presentar la siguiente encima mientras todavía se cierra.
+- **`UIApplication.shared` ya existe cuando `AppDelegate` crea los servicios:** los crea al inicializarse (`private let services = LiveServices()`, antes de `didFinishLaunching`), cuando SwiftUI arma el delegado de `@UIApplicationDelegateAdaptor`, y `SupabaseAuthenticator` consulta `UIApplication.shared.isProtectedDataAvailable` al crearse.
 
 ## Plan
 

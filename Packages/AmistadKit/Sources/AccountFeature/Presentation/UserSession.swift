@@ -228,7 +228,8 @@ public final class UserSession: AccountSession {
     /// 4. Si es el vigente, se le pide al servicio una renovación de verdad, con tope de `timeout`:
     ///    renovada, la llamada se repite una vez con el token nuevo (`retry`); si el servicio dice que la
     ///    sesión ya no existe, se cierra con el aviso, una sola vez (`sessionEnded`); si no se pudo renovar,
-    ///    la llamada falla y la sesión sigue (`unverified`).
+    ///    la llamada falla y la sesión sigue (`unverified`). Una renovación que devuelve el mismo token que
+    ///    se rechazó no renovó: cuenta como fallida, con su enfriamiento.
     /// 5. Un token que no es el vigente ni el de la última renovación: la llamada falla (`unverified`), sin
     ///    repetirla con el vigente. Solo se sabe el token, no de quién era: la llamada pudo salir con otra
     ///    cuenta (salir y entrar con otra mientras iba en camino), y repetirla con el token de ahora la
@@ -366,15 +367,25 @@ public final class UserSession: AccountSession {
             let result = await withDeadline(timeout, fallback: RefreshResult.failed) {
                 await authenticator.refresh()
             }
-            return await self.settle(result, renewal: id, generation: expected)
+            return await self.settle(result, renewal: id, of: token, generation: expected)
         }
         renewal = Renewal(id: id, token: token, generation: expected, task: task)
         return await wait(for: task)
     }
 
-    private func settle(_ result: RefreshResult, renewal id: Int, generation expected: Int) async -> RejectionOutcome {
+    private func settle(
+        _ result: RefreshResult,
+        renewal id: Int,
+        of rejected: String,
+        generation expected: Int
+    ) async -> RejectionOutcome {
         guard isSignedIn, generation == expected, closing == nil else { return .unverified }
         switch result {
+        case .renewed(let token) where token == rejected:
+            // Devolvió el mismo token que se rechazó: no renovó. Si contara como renovada, cada rechazo de
+            // ese token se repetiría con él mismo, sin enfriamiento ni otra renovación, para siempre.
+            end(renewal: id, as: .failed(at: now()))
+            return .unverified
         case .renewed(let token):
             end(renewal: id, as: .renewed(token, at: now()))
             return .retry(token)

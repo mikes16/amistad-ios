@@ -513,6 +513,30 @@ struct UserSessionTests {
         }
     }
 
+    /// Una renovación que devuelve el mismo token que se rechazó no renovó: cuenta como fallida. Las
+    /// llamadas fallan sin repetirse con ese mismo token, no se pide otra renovación dentro del
+    /// enfriamiento, y pasado este (una hora después) el siguiente rechazo sí la pide.
+    @Test func aRenewalThatReturnsTheSameTokenCountsAsFailed() async {
+        let clock = ManualClock()
+        let fixture = SessionFixture(token: "vigente", clock: clock)
+        fixture.authenticator.answerRefresh(with: .renewed("vigente"))
+        let api = fixture.api { _ in Reply.unauthenticated }
+        let repository = AccountFeature.liveRepository(api: api.client)
+
+        for _ in 0..<3 {
+            #expect(await reason { try await repository.me() } == .sessionUnverified)
+        }
+        #expect(api.requests.count == 3)
+        #expect(fixture.log.count("auth.refresh") == 1)
+
+        clock.advance(by: .seconds(3600))
+        #expect(await reason { try await repository.me() } == .sessionUnverified)
+        #expect(api.requests.count == 4)
+        #expect(fixture.log.count("auth.refresh") == 2)
+        #expect(fixture.session.isSignedIn)
+        #expect(fixture.session.notice == nil)
+    }
+
     /// De punta a punta, con la API rechazando todo: cinco llamadas cuestan una renovación, no cinco.
     @Test func whileTheAPIKeepsRejectingCallsDoNotEachForceARenewal() async {
         let fixture = SessionFixture(token: "vigente")
@@ -889,6 +913,33 @@ struct UserSessionTests {
         #expect(await next.value == .token("nuevo"))
     }
 
+    /// La petición de token de la cuenta anterior, todavía colgada, no la comparte la que entró después:
+    /// esta pide la suya. Si la compartiera, la llamada de B saldría con el token de A.
+    @Test func aTokenRequestDoesNotCrossToTheNextAccount() async throws {
+        let tokens = Gate<AccessTokenState>()
+        let fixture = SessionFixture(token: "de-a", tokenGate: tokens)
+        let session = fixture.session
+
+        let fromA = Task { await session.credential() }
+        await tokens.requested()
+        await session.signOut()
+        try await session.signIn(devToken: "de-b")
+        let fromB = Task { await session.credential() }
+        await eventually { session.credentialsWaiting == 2 }
+
+        // La petición más vieja es la de A.
+        await tokens.answer(.valid("de-a"))
+        #expect(await fromA.value == .unavailable)
+        await eventually { fixture.log.count("auth.token") == 2 }
+        if fixture.log.count("auth.token") == 2 {
+            await tokens.requested()
+            await tokens.answer(.valid("de-b"))
+        }
+
+        #expect(await fromB.value == .token("de-b"))
+        #expect(fixture.log.count("auth.token") == 2)
+    }
+
     // MARK: - Volver al frente mientras se entra
 
     /// El servicio ya guardó la sesión pero la entrada no ha terminado: volver al frente no la abre (la
@@ -914,6 +965,37 @@ struct UserSessionTests {
         // Un rato después sigue habiendo un solo registro.
         try await Task.sleep(for: .milliseconds(20))
         #expect(fixture.log.count("device.sync(signedIn: true)") == 1)
+    }
+
+    /// Una entrada que terminó ya no detiene a volver al frente: si después de salir aparece una sesión
+    /// guardada, se abre.
+    @Test func afterASignInReturningToTheForegroundStillOpensASavedSession() async throws {
+        let fixture = SessionFixture()
+        let session = fixture.session
+        try await session.signInWithGoogle()
+        await session.signOut()
+        #expect(!session.isSignedIn)
+
+        fixture.authenticator.rotate(to: "guardado")
+        session.restoreIfNeeded()
+
+        #expect(session.isSignedIn)
+        #expect(await session.credential() == .token("guardado"))
+    }
+
+    /// Lo mismo después de una entrada que falla.
+    @Test func afterAFailedSignInReturningToTheForegroundStillOpensASavedSession() async {
+        let fixture = SessionFixture()
+        let session = fixture.session
+        fixture.authenticator.failSignIn(with: .offline)
+        await #expect(throws: SignInError.offline) { try await session.signInWithGoogle() }
+        #expect(!session.isSignedIn)
+
+        fixture.authenticator.rotate(to: "guardado")
+        session.restoreIfNeeded()
+
+        #expect(session.isSignedIn)
+        #expect(session.generation == 1)
     }
 }
 

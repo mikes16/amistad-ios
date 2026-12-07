@@ -137,7 +137,7 @@ Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 - **Reglas y archivos generados** (Linux): `check_architecture.py` (antes, su autoprueba), que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
 - **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI.
 - **Paquete en el simulador** (macOS, Xcode 27): las mismas pruebas, más las pantallas, en un iPhone del simulador.
-- **App Amistad** y **App Servidores** (macOS, Xcode 27): compilan para el simulador.
+- **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner. Servidores se compila aunque Amistad falle, para ver los dos resultados.
 
 Lo mismo a mano:
 

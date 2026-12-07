@@ -97,8 +97,11 @@ final class PushManager: NSObject, PushNotifications, SessionDevice {
     }
 
     /// Da de baja el teléfono antes de cerrar sesión, para que la cuenta deje de recibir aquí.
+    ///
+    /// La salida cancela la baja que pasó su tope: una cancelada ya no llama a la API, para no quitarle el
+    /// teléfono a la cuenta que haya entrado después.
     func unregisterDevice() async {
-        guard session.isSignedIn else { return }
+        guard session.isSignedIn, !Task.isCancelled else { return }
         try? await devices.unregister(installationId: Installation.id)
     }
 
