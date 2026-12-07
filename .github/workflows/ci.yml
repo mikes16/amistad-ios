@@ -83,8 +83,13 @@ jobs:
             -destination "id=${{ steps.simulador.outputs.udid }}" \
             -skipPackagePluginValidation \
             -skipMacroValidation \
+            -resultBundlePath "$RUNNER_TEMP/AmistadKit.xcresult" \
             -quiet \
             CODE_SIGNING_ALLOWED=NO
+      # Con -quiet no se ven las pruebas: el resumen dice cuántas corrieron y cuántas fallaron.
+      - name: Resumen de las pruebas
+        if: always()
+        run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/AmistadKit.xcresult"
 
   apps:
     name: App ${{ matrix.scheme }}
