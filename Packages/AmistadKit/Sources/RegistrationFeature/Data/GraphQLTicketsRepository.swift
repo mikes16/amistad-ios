@@ -33,8 +33,24 @@ struct GraphQLTicketsRepository: TicketsRepository, WalletPassRepository, Waitli
     // MARK: - Apple Wallet
 
     func applePass(ticketId: Ticket.ID) async throws -> Data {
-        let id = ticketId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? ticketId
-        return try await api.file(at: "files/tickets/\(id)/pass.pkpass")
+        let file = try await api.file(at: "files/tickets/\(GraphQLClient.pathSegment(ticketId))/pass.pkpass")
+        guard Self.isApplePass(file) else { throw AppError(.failed, code: Self.invalidPass) }
+        return file.data
+    }
+
+    /// El código del error cuando lo que llegó no es un pase.
+    static let invalidPass = "invalid_pass"
+    /// Un pase pesa unos cuantos KB; más de esto no es un pase.
+    static let maxPassSize = 5 * 1024 * 1024
+
+    /// Lo que manda la API (`apple-wallet.controller.ts`): `application/vnd.apple.pkpass` (sin importar
+    /// mayúsculas ni parámetros), un ZIP firmado (empieza con los bytes `50 4B 03 04`) y de un tamaño razonable.
+    /// Si no, no se entrega a PassKit.
+    static func isApplePass(_ file: APIFile) -> Bool {
+        let type = file.contentType?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        return type == "application/vnd.apple.pkpass"
+            && file.data.count <= maxPassSize
+            && file.data.starts(with: [0x50, 0x4B, 0x03, 0x04])
     }
 
     // MARK: - Lista de espera

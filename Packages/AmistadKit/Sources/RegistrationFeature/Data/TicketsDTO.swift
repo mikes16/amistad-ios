@@ -110,13 +110,25 @@ struct SharedTicketResponse: Decodable, Sendable {
 
 /// Los boletos guardados en el teléfono, en el archivo de `FileTicketStore`. Es el formato del archivo, no de la
 /// API: si cambia, se sube `version` y lo guardado con la anterior se descarta (la siguiente carga con red lo
-/// vuelve a guardar).
+/// vuelve a guardar). La versión 1 no llevaba dueño: se descarta.
 struct StoredTicketsDTO: Codable, Sendable {
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     let version: Int
     let savedAt: Date
+    /// La llave de la cuenta dueña. `nil` en el archivo vacío que queda si no se pudo borrar: nadie lo lee.
+    let owner: String?
     let tickets: [StoredTicket]
+
+    /// Lo que se escribe en lugar del archivo si no se puede quitar: sin dueño y sin boletos.
+    static let empty = StoredTicketsDTO(version: currentVersion, savedAt: Date(timeIntervalSince1970: 0), owner: nil, tickets: [])
+
+    private init(version: Int, savedAt: Date, owner: String?, tickets: [StoredTicket]) {
+        self.version = version
+        self.savedAt = savedAt
+        self.owner = owner
+        self.tickets = tickets
+    }
 
     struct StoredTicket: Codable, Sendable {
         let id: String
@@ -156,6 +168,7 @@ struct StoredTicketsDTO: Codable, Sendable {
     init(_ saved: SavedTickets) {
         version = Self.currentVersion
         savedAt = saved.savedAt
+        owner = saved.owner
         tickets = saved.tickets.map { ticket in
             StoredTicket(
                 id: ticket.id,
@@ -182,9 +195,9 @@ struct StoredTicketsDTO: Codable, Sendable {
         }
     }
 
-    /// Lo guardado; `nil` si es de otra versión del formato o algo no se entiende.
+    /// Lo guardado; `nil` si es de otra versión del formato, no tiene dueño o algo no se entiende.
     func toDomain() -> SavedTickets? {
-        guard version == Self.currentVersion else { return nil }
+        guard version == Self.currentVersion, let owner else { return nil }
         var result: [Ticket] = []
         for stored in tickets {
             guard let startsOn = CalendarDay(iso: stored.event.startsOn),
@@ -211,6 +224,6 @@ struct StoredTicketsDTO: Codable, Sendable {
                 )
             ))
         }
-        return SavedTickets(tickets: result, savedAt: savedAt)
+        return SavedTickets(tickets: result, savedAt: savedAt, owner: owner)
     }
 }

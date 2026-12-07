@@ -12,7 +12,9 @@ import FoundationNetworking
 /// las pruebas en paralelo no se mezclan.
 public final class RecordingAPI: @unchecked Sendable {
     public let client: GraphQLClient
-    private let respond: @Sendable (RecordedRequest) -> (status: Int, body: Data)
+    /// La dirección de GraphQL del cliente (`https://api.test/<id>/graphql`): la raíz de la API es su carpeta.
+    public let endpoint: URL
+    private let respond: @Sendable (RecordedRequest) -> RecordedResponse
     private let lock = NSLock()
     private var recorded: [RecordedRequest] = []
 
@@ -38,21 +40,35 @@ public final class RecordingAPI: @unchecked Sendable {
         self.init(app: app, appVersion: appVersion, tokenProvider: tokenProvider, respondHTTP: { (200, respond($0)) })
     }
 
-    /// - Parameter respondHTTP: el estado HTTP y el cuerpo de cada respuesta (p. ej. un archivo, o un error
-    ///   con su estado).
-    public init(
+    /// - Parameter respondHTTP: el estado HTTP y el cuerpo de cada respuesta (p. ej. un error con su estado),
+    ///   como JSON.
+    public convenience init(
         app: ClientApp = .amistad,
         appVersion: String = "1.2.3",
         tokenProvider: (any AccessTokenProviding)? = nil,
         respondHTTP: @escaping @Sendable (RecordedRequest) -> (status: Int, body: Data)
     ) {
-        self.respond = respondHTTP
+        self.init(app: app, appVersion: appVersion, tokenProvider: tokenProvider, respondFile: {
+            let (status, body) = respondHTTP($0)
+            return RecordedResponse(status: status, body: body)
+        })
+    }
+
+    /// - Parameter respondFile: la respuesta completa a cada petición, con su tipo (p. ej. un archivo).
+    public init(
+        app: ClientApp = .amistad,
+        appVersion: String = "1.2.3",
+        tokenProvider: (any AccessTokenProviding)? = nil,
+        respondFile: @escaping @Sendable (RecordedRequest) -> RecordedResponse
+    ) {
+        self.respond = respondFile
         let id = UUID().uuidString
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RecordingURLProtocol.self]
+        endpoint = URL(string: "https://api.test/\(id)/graphql")!
         client = GraphQLClient(
             configuration: APIConfiguration(
-                endpoint: URL(string: "https://api.test/\(id)/graphql")!,
+                endpoint: endpoint,
                 app: app,
                 appVersion: appVersion
             ),
@@ -69,12 +85,25 @@ public final class RecordingAPI: @unchecked Sendable {
         return recorded
     }
 
-    fileprivate func answer(_ request: URLRequest) throws -> (status: Int, body: Data) {
+    fileprivate func answer(_ request: URLRequest) throws -> RecordedResponse {
         let recordedRequest = try RecordedRequest(request)
         lock.lock()
         recorded.append(recordedRequest)
         lock.unlock()
         return respond(recordedRequest)
+    }
+}
+
+/// Una respuesta de prueba: el estado HTTP, el cuerpo y su tipo (`Content-Type`; sin él si es `nil`).
+public struct RecordedResponse: Sendable {
+    public var status: Int
+    public var body: Data
+    public var contentType: String?
+
+    public init(status: Int = 200, body: Data, contentType: String? = "application/json") {
+        self.status = status
+        self.body = body
+        self.contentType = contentType
     }
 }
 
@@ -179,15 +208,15 @@ final class RecordingURLProtocol: URLProtocol {
             guard let api = Self.routes.api(for: request.url), let url = request.url else {
                 throw URLError(.unsupportedURL)
             }
-            let (status, data) = try api.answer(request)
+            let answer = try api.answer(request)
             let response = HTTPURLResponse(
                 url: url,
-                statusCode: status,
+                statusCode: answer.status,
                 httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": "application/json"]
+                headerFields: answer.contentType.map { ["Content-Type": $0] } ?? [:]
             )!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocol(self, didLoad: answer.body)
             client?.urlProtocolDidFinishLoading(self)
         } catch {
             client?.urlProtocol(self, didFailWithError: error)

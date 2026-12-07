@@ -1,43 +1,46 @@
 import AmistadCore
 import Foundation
 
-/// Los boletos que se abren sin señal. Son de una sola sesión, y aquí viven sus reglas (el almacén, `TicketStore`,
-/// solo guarda y lee):
+/// Los boletos que se abren sin señal. Son de una sola cuenta, y aquí viven sus reglas (el almacén, `TicketStore`,
+/// solo guarda, lee y borra):
 ///
-/// - Se guardan los boletos activos de eventos que no han terminado, cada vez que la API los da con esta sesión.
-///   Lo que se pidió con otra sesión no se guarda.
-/// - Solo se muestran con sesión.
-/// - Cuando termina la sesión que los guardó (se sale, vence, se borra la cuenta, entra otra cuenta) se borran.
-///   La app avisa cada vez que cambia la generación (`sessionChanged()`), y por si el aviso llega tarde, cada
-///   lectura y cada guardado revisan antes si cambió: lo de otra cuenta nunca se muestra.
-/// - Entrar después de no tener sesión no borra: es la misma cuenta que se abre al volver al frente (el llavero no
-///   se lee antes del primer desbloqueo), o una cuenta nueva sobre un almacén que ya se borró al salir.
-/// - Al arrancar sin sesión, lo guardado era de una sesión que ya no está: se borra (salvo que los datos del
-///   teléfono todavía no se puedan leer; ver `launched(protectedDataAvailable:)`).
+/// - Lo guardado lleva la llave de la cuenta que lo guardó (`SessionAccount.accountKey`, estable entre arranques)
+///   y **solo se entrega a esa cuenta**: lo que no es de la sesión de ahora no se entrega y se borra. Así, lo de
+///   otra cuenta nunca se muestra, aunque un borrado haya fallado o la app se haya cerrado antes de borrar.
+/// - Se guardan los boletos activos de eventos que no han terminado, cada vez que la API los da con esta sesión,
+///   con el dueño de esa sesión. Lo que se pidió con otra sesión no se guarda.
+/// - Además, se borra cuando termina la sesión que los guardó (se sale, vence, se borra la cuenta, entra otra
+///   cuenta) y al arrancar sin sesión. Un borrado que falla no queda en silencio: se vuelve a intentar en la
+///   siguiente operación mientras no haya sesión (con sesión, la llave decide).
+/// - La app avisa cada cambio de generación (`sessionChanged()`); por si el aviso llega tarde, cada lectura y cada
+///   guardado revisan antes si cambió.
+/// - Entrar después de no tener sesión no borra: si es la misma cuenta, lo guardado es suyo.
 ///
 /// Lo que se le pide al almacén va en orden: un guardado que salió antes de un borrado no puede quedar después.
 @MainActor
 public final class OfflineTickets {
     private let store: any TicketStore
-    private let session: any SessionStatus
+    private let session: any SessionAccount
     /// La última sesión que se vio: su generación y si tenía sesión.
     private var seen: (generation: Int, isSignedIn: Bool)
+    /// Un borrado no se pudo: se vuelve a intentar.
+    private var needsClear = false
     /// Lo último que se le pidió al almacén: cada operación espera a la anterior.
     private var last: Task<Void, Never>?
 
-    public init(store: any TicketStore, session: any SessionStatus) {
+    public init(store: any TicketStore, session: any SessionAccount) {
         self.store = store
         self.session = session
         seen = (session.generation, session.isSignedIn)
     }
 
     /// Al arrancar la app. Sin sesión, lo guardado era de una sesión que ya terminó: se borra. Si los datos del
-    /// teléfono todavía no se pueden leer (la app arrancó antes del primer desbloqueo), no se toca: el llavero
-    /// tampoco se pudo leer y la sesión puede abrirse al volver al frente.
+    /// teléfono todavía no se pueden leer (la app arrancó antes del primer desbloqueo), no se toca; la llave de la
+    /// cuenta decide al leer.
     public func launched(protectedDataAvailable: Bool) async {
         seen = (session.generation, session.isSignedIn)
         guard !session.isSignedIn, protectedDataAvailable else { return }
-        await run { [store] in await store.clear() }
+        await clear()
     }
 
     /// La sesión cambió (otra generación). Si había sesión, terminó: lo guardado era suyo y se borra.
@@ -45,48 +48,64 @@ public final class OfflineTickets {
         await sync()
     }
 
-    /// Lo guardado, si hay sesión y es de ella.
+    /// Lo guardado, si hay sesión y es de su cuenta. Lo de otra cuenta no se entrega y se borra.
     public func saved() async -> SavedTickets? {
         await sync()
         let generation = session.generation
+        let owner = session.accountKey
         let saved = await value { [store] in await store.load() }
         // Sin sesión no se muestra nada; y lo que se leyó para otra sesión, tampoco.
-        guard session.isSignedIn, session.generation == generation else { return nil }
+        guard session.isSignedIn, session.generation == generation, let owner, let saved else { return nil }
+        guard saved.owner == owner else {
+            await clear()
+            return nil
+        }
         return saved
     }
 
     /// Guarda lo que la API acaba de dar, pedido con la sesión `generation`: solo los boletos activos de eventos
-    /// que no han terminado.
+    /// que no han terminado, con la cuenta de esa sesión como dueña.
     public func save(_ tickets: [Ticket], at date: Date, generation: Int) async {
         await sync()
-        guard session.isSignedIn, session.generation == generation else { return }
+        guard session.isSignedIn, session.generation == generation, let owner = session.accountKey else { return }
         let kept = tickets.filter { $0.status == .active && !$0.eventEnded(now: date) }
-        await run { [store] in await store.save(SavedTickets(tickets: kept, savedAt: date)) }
+        await run { [store] in await store.save(SavedTickets(tickets: kept, savedAt: date, owner: owner)) }
     }
 
     /// Un boleto como la API dice que está ahora, pedido con la sesión `generation`: si sigue activo se
-    /// reemplaza en lo guardado; si se anuló, deja de estar guardado.
+    /// reemplaza en lo guardado; si se anuló, deja de estar guardado. Solo en lo guardado por esta cuenta.
     public func update(_ ticket: Ticket, generation: Int) async {
         await sync()
-        guard session.isSignedIn, session.generation == generation else { return }
+        guard session.isSignedIn, session.generation == generation, let owner = session.accountKey else { return }
         await run { [store] in
-            guard let saved = await store.load(), saved.tickets.contains(where: { $0.id == ticket.id }) else { return }
+            guard let saved = await store.load(), saved.owner == owner,
+                  saved.tickets.contains(where: { $0.id == ticket.id }) else { return }
             let tickets = saved.tickets.compactMap { $0.id == ticket.id ? (ticket.status == .active ? ticket : nil) : $0 }
-            await store.save(SavedTickets(tickets: tickets, savedAt: saved.savedAt))
+            await store.save(SavedTickets(tickets: tickets, savedAt: saved.savedAt, owner: owner))
         }
     }
 
     // MARK: - Privado
 
-    /// Si la generación cambió desde lo último que se vio y había sesión, esa sesión terminó: se borra.
+    /// Si la generación cambió desde lo último que se vio y había sesión, esa sesión terminó: se borra. Sin
+    /// sesión, un borrado que había fallado se vuelve a intentar.
     private func sync() async {
         let current = (generation: session.generation, isSignedIn: session.isSignedIn)
-        guard current.generation != seen.generation else { return }
-        let ended = seen.isSignedIn
-        seen = current
-        if ended {
-            await run { [store] in await store.clear() }
+        if current.generation != seen.generation {
+            let ended = seen.isSignedIn
+            seen = current
+            if ended {
+                await clear()
+                return
+            }
         }
+        if needsClear, !current.isSignedIn {
+            await clear()
+        }
+    }
+
+    private func clear() async {
+        needsClear = !(await value { [store] in await store.clear() })
     }
 
     private func run(_ operation: @escaping @Sendable () async -> Void) async {

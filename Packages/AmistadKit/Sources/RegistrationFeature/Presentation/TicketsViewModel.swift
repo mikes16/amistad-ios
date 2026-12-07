@@ -82,15 +82,15 @@ public final class TicketsViewModel {
         do {
             let tickets = try await repository.tickets()
             let date = now()
-            // Lo pedido con otra sesión no se guarda (lo revisa `OfflineTickets`) ni se muestra (abajo).
-            await offline.save(tickets, at: date, generation: generation)
-            // De otra sesión, o pedida antes de un cambio: ya viene lo nuevo.
+            // De otra sesión, o pedida antes de un cambio: ya viene lo nuevo. Ni se muestra ni se guarda.
             guard session.generation == generation, changes.version == version else { return }
             loaded = (Self.state(of: shown(tickets, now: date)), nil, generation)
+            // Para abrirlos sin señal (`OfflineTickets` vuelve a revisar la sesión).
+            await offline.save(tickets, at: date, generation: generation)
         } catch {
-            guard session.generation == generation else { return }
             let failure = AppError(error)
             let saved = await offline.saved()
+            // Lo mismo con un error: si ya viene una carga más nueva, no dice «Sin conexión».
             guard session.generation == generation, changes.version == version else { return }
             if let saved {
                 let shown = shown(saved.tickets, now: now())

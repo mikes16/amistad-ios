@@ -169,6 +169,8 @@ public final class TicketViewModel {
             return "Este boleto ya no está en tu cuenta."
         case (_, "not_configured"), (_, "feature_disabled"):
             return "Apple Wallet todavía no está disponible para los boletos de Amistad."
+        case (_, "invalid_pass"):
+            return "Lo que llegó no es un pase de Apple Wallet. Inténtalo más tarde."
         default:
             return error.message
         }

@@ -72,6 +72,10 @@ public protocol Authenticator: Sendable {
     var hasSession: Bool { get }
     /// El token guardado ahora, sin renovarlo. Sirve para saber si un rechazo de la API es del token vigente.
     var currentToken: String? { get }
+    /// Una llave estable de la cuenta guardada ahora: la huella de su identificador (el usuario del servicio, o
+    /// el token de desarrollo) hecha con `AccountFeature.accountKey(for:)`, que no se puede revertir. La misma al
+    /// renovar el token y al reiniciar; `nil` sin sesión guardada.
+    var accountKey: String? { get }
     /// Entra con lo que entregó «Iniciar sesión con Apple»: su token de identidad y el nonce sin huella.
     func signInWithApple(identityToken: String, nonce: String) async throws
     /// Entra con Google en la hoja web del sistema.

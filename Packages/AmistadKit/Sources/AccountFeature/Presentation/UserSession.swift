@@ -106,6 +106,11 @@ public final class UserSession: AccountSession {
 
     public var providers: [SignInProvider] { authenticator.providers }
 
+    /// La llave de la cuenta, mientras hay sesión.
+    public var accountKey: String? {
+        isSignedIn ? authenticator.accountKey : nil
+    }
+
     public func dismissNotice() {
         notice = nil
     }

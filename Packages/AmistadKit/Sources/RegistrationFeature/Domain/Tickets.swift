@@ -125,14 +125,17 @@ public struct TicketShareLink: Hashable, Sendable {
     }
 }
 
-/// Los boletos guardados en el teléfono, y cuándo se guardaron.
+/// Los boletos guardados en el teléfono, cuándo se guardaron y de qué cuenta son.
 public struct SavedTickets: Hashable, Sendable {
     public let tickets: [Ticket]
     public let savedAt: Date
+    /// La llave de la cuenta que los guardó (`SessionAccount.accountKey`): solo se entregan a esa cuenta.
+    public let owner: String
 
-    public init(tickets: [Ticket], savedAt: Date) {
+    public init(tickets: [Ticket], savedAt: Date, owner: String) {
         self.tickets = tickets
         self.savedAt = savedAt
+        self.owner = owner
     }
 }
 
@@ -159,7 +162,9 @@ public protocol WalletPassRepository: Sendable {
 /// Donde se guardan los boletos para abrirlos sin señal. No sabe de sesiones: las reglas de qué se guarda, qué
 /// se muestra y cuándo se borra son de `OfflineTickets`.
 public protocol TicketStore: Sendable {
+    /// Lo guardado; `nil` si no hay nada o no se entiende (y entonces lo quita).
     func load() async -> SavedTickets?
     func save(_ saved: SavedTickets) async
-    func clear() async
+    /// Borra lo guardado. `true` si ya no queda nada que leer; `false` si no se pudo (se vuelve a intentar).
+    func clear() async -> Bool
 }

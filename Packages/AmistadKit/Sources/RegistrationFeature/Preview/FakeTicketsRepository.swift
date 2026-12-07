@@ -192,9 +192,15 @@ public actor MemoryTicketStore: TicketStore {
     public private(set) var saved: SavedTickets?
     public private(set) var clears = 0
     public private(set) var saves = 0
+    /// Borrar falla (como un archivo que el sistema no deja quitar): lo guardado se queda.
+    public private(set) var clearFails = false
 
     public init(saved: SavedTickets? = nil) {
         self.saved = saved
+    }
+
+    public func setClearFails(_ fails: Bool) {
+        clearFails = fails
     }
 
     public func load() async -> SavedTickets? {
@@ -206,9 +212,11 @@ public actor MemoryTicketStore: TicketStore {
         self.saved = saved
     }
 
-    public func clear() async {
+    public func clear() async -> Bool {
         clears += 1
+        guard !clearFails else { return false }
         saved = nil
+        return true
     }
 }
 
@@ -268,7 +276,7 @@ public extension TicketsViewModel {
     static func preview(_ scenario: PreviewScenario = .samples) -> TicketsViewModel {
         let session = FixedSession(isSignedIn: true)
         let repository = FakeTicketsRepository(tickets: scenario == .empty ? [] : Ticket.samples, failing: scenario == .offline)
-        let store = MemoryTicketStore(saved: SavedTickets(tickets: Ticket.samples, savedAt: Sample.now))
+        let store = MemoryTicketStore(saved: SavedTickets(tickets: Ticket.samples, savedAt: Sample.now, owner: session.accountKey ?? ""))
         return TicketsViewModel(
             scope: .all,
             repository: repository,

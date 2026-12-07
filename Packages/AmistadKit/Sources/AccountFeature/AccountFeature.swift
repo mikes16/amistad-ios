@@ -16,6 +16,13 @@ public enum AccountFeature {
         AppleNonceGenerator()
     }
 
+    /// La llave de una cuenta (`SessionAccount.accountKey`) a partir de su identificador estable (el usuario del
+    /// servicio de sesión): su sha256 con un prefijo de la app. La misma cada vez para la misma cuenta, y no se
+    /// puede volver de ella al identificador. La usa el `Authenticator` de la app.
+    public static func accountKey(for accountId: String) -> String {
+        Hashing.sha256Hex("amistad-cuenta:\(accountId)")
+    }
+
     /// El token de la sesión para el cliente de la API: lo pide antes de cada llamada y, si la API contesta
     /// `unauthenticated`, la sesión decide (ver `UserSession.tokenRejected(_:)`).
     public static func tokenProvider(for session: UserSession) -> any AccessTokenProviding {

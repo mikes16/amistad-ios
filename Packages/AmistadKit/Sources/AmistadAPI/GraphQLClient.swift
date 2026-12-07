@@ -98,8 +98,13 @@ public final class GraphQLClient: @unchecked Sendable {
     /// token de la sesión, los mismos encabezados de la app y el mismo trato a un token rechazado que
     /// `perform`. Los errores llegan con la misma forma que los de GraphQL.
     ///
-    /// - Parameter path: la ruta desde la raíz de la API, sin `/` al inicio (`files/tickets/<id>/pass.pkpass`).
-    public func file(at path: String) async throws -> Data {
+    /// El archivo siempre se pide a la API (su servidor, bajo su raíz): el token solo sale hacia ella. Una ruta
+    /// que no es de `files/` o que podría salirse (`..`, `//`, una dirección completa, `%2F`) no se pide: falla
+    /// con `invalidPath`.
+    ///
+    /// - Parameter path: la ruta desde la raíz de la API, sin `/` al inicio, con cada tramo codificado con
+    ///   `pathSegment(_:)` (`files/tickets/<id>/pass.pkpass`).
+    public func file(at path: String) async throws -> APIFile {
         try await withSession(
             makeRequest: { try makeFileRequest(path: path, token: $0) },
             send: { try await sendFile($0) }
@@ -154,16 +159,17 @@ public final class GraphQLClient: @unchecked Sendable {
         return try Self.decode(Response.self, from: result.0, status: status)
     }
 
-    private func sendFile(_ request: URLRequest) async throws -> Data {
+    private func sendFile(_ request: URLRequest) async throws -> APIFile {
         let result: (Data, URLResponse)
         do {
             result = try await session.data(for: request)
         } catch let error as URLError {
             throw APIError.transport(error)
         }
-        let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 200
+        let response = result.1 as? HTTPURLResponse
+        let status = response?.statusCode ?? 200
         if (200..<300).contains(status) {
-            return result.0
+            return APIFile(data: result.0, contentType: response?.value(forHTTPHeaderField: "Content-Type"))
         }
         if let failure = try? JSONDecoder().decode(ErrorEnvelope.self, from: result.0), let errors = failure.errors, !errors.isEmpty {
             throw APIError.server(errors)
@@ -172,10 +178,35 @@ public final class GraphQLClient: @unchecked Sendable {
     }
 
     func makeFileRequest(path: String, token: AccessToken) throws -> URLRequest {
-        var request = URLRequest(url: configuration.endpoint.deletingLastPathComponent().appendingPathComponent(path))
+        // Solo `files/…`, y ningún tramo puede subir de carpeta ni empezar otra dirección. La ruta se resuelve
+        // como relativa a la dirección de GraphQL: la petición (y el token) se quedan en el servidor de la API,
+        // bajo su raíz (la carpeta de `graphql`).
+        let segments = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard segments.first == "files", segments.allSatisfy({ Self.isSafeSegment(String($0)) }),
+              let url = URL(string: path, relativeTo: configuration.endpoint)?.absoluteURL else {
+            throw APIError.invalidPath(path)
+        }
+        var request = URLRequest(url: url)
         request.httpMethod = "GET"
         setAppHeaders(on: &request, token: token)
         return request
+    }
+
+    /// Un texto como un solo tramo de la ruta de un archivo (p. ej. el id de un boleto): todo lo que no es letra
+    /// o número ASCII, `-`, `.`, `_` o `~` va como `%XX`, también `/`.
+    public static func pathSegment(_ text: String) -> String {
+        text.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+    }
+
+    /// Letras y números ASCII, `-`, `.`, `_` y `~`: lo que va en una ruta sin codificar.
+    private static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+    /// Un tramo seguro: solo caracteres sin reservar o `%XX`, y ya decodificado no está vacío, no es `.` ni `..`
+    /// y no lleva `/` ni `\` (que un servidor podría leer como otra carpeta).
+    static func isSafeSegment(_ segment: String) -> Bool {
+        guard segment.unicodeScalars.allSatisfy({ unreserved.contains($0) || $0 == "%" }),
+              let decoded = segment.removingPercentEncoding else { return false }
+        return !decoded.isEmpty && decoded != "." && decoded != ".." && !decoded.contains("/") && !decoded.contains("\\")
     }
 
     func makeRequest<Response: Decodable>(
@@ -262,5 +293,16 @@ enum APIDate {
         }
         formatter.formatOptions = [.withInternetDateTime]
         return formatter.date(from: text)
+    }
+}
+
+/// Un archivo que bajó la API: sus bytes y el tipo que dijo (`Content-Type`).
+public struct APIFile: Sendable {
+    public let data: Data
+    public let contentType: String?
+
+    public init(data: Data, contentType: String?) {
+        self.data = data
+        self.contentType = contentType
     }
 }

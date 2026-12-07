@@ -182,16 +182,70 @@ struct TicketsRepositoryTests {
         #expect(input["waitlistEntryId"] == .string("w_1"))
     }
 
-    @Test func theApplePassComesWithTheSession() async throws {
-        let api = RecordingAPI(tokenProvider: SignedIn()) { _ in (200, Data("pkpass".utf8)) }
-        let data = try await RegistrationFeature.liveWalletPassRepository(api: api.client).applePass(ticketId: "t_1")
+    /// Un pase como lo manda la API: su tipo y un ZIP (empieza con `PK\u{3}\u{4}`).
+    private static let pass = Data([0x50, 0x4B, 0x03, 0x04]) + Data("resto del pase".utf8)
+
+    private func applePass(
+        _ ticketId: String = "t_1",
+        type: String? = "application/vnd.apple.pkpass",
+        body: Data = pass
+    ) async throws -> (Data, RecordingAPI) {
+        let api = RecordingAPI(appVersion: "4.5.6", tokenProvider: SignedIn(), respondFile: { _ in RecordedResponse(body: body, contentType: type) })
+        let data = try await RegistrationFeature.liveWalletPassRepository(api: api.client).applePass(ticketId: ticketId)
+        return (data, api)
+    }
+
+    @Test func theApplePassComesFromTheAPIWithTheSession() async throws {
+        let (data, api) = try await applePass()
 
         let sent = try #require(api.requests.first)
-        #expect(data == Data("pkpass".utf8))
+        #expect(data == Self.pass)
         #expect(sent.method == "GET")
-        #expect(sent.url?.path.hasSuffix("/files/tickets/t_1/pass.pkpass") == true)
+        // A la API (su servidor y bajo su raíz, donde vive `graphql`): el token solo va ahí.
+        #expect(sent.url == URL(string: "files/tickets/t_1/pass.pkpass", relativeTo: api.endpoint)?.absoluteURL)
+        #expect(sent.url?.host == "api.test")
         #expect(sent.header("Authorization") == "Bearer tok_sesion")
         #expect(sent.header("X-App") == "amistad")
+        #expect(sent.header("X-Platform") == "ios")
+        #expect(sent.header("X-App-Version") == "4.5.6")
+    }
+
+    @Test func aTicketIdIsOnlyOnePieceOfThePath() async throws {
+        // Lo que podría salirse de `files/tickets/` no se pide.
+        for id in ["..", ".", "", "../../graphql", "a/b", "https://otro.test/x", "a\\b"] {
+            do {
+                _ = try await applePass(id)
+                Issue.record("Se pidió \(id)")
+            } catch {
+                #expect(AppError(error).reason == .failed, "\(id)")
+            }
+        }
+
+        // Lo demás va codificado, en su lugar.
+        let (_, api) = try await applePass("t 1ñ")
+        #expect(api.requests.first?.url?.absoluteString.hasSuffix("/files/tickets/t%201%C3%B1/pass.pkpass") == true)
+    }
+
+    @Test func whatIsNotAPassIsNotHandedToWallet() async throws {
+        let notPasses: [(String?, Data, String)] = [
+            ("application/json", Self.pass, "otro tipo"),
+            (nil, Self.pass, "sin tipo"),
+            ("application/vnd.apple.pkpass", Data("pkpass".utf8), "no es un ZIP"),
+            ("application/vnd.apple.pkpass", Data(), "vacío"),
+            ("application/vnd.apple.pkpass", Self.pass + Data(count: GraphQLTicketsRepository.maxPassSize), "demasiado grande"),
+        ]
+        for (type, body, why) in notPasses {
+            do {
+                _ = try await applePass(type: type, body: body)
+                Issue.record("Se aceptó: \(why)")
+            } catch {
+                #expect(AppError(error).code == "invalid_pass", "\(why)")
+            }
+        }
+
+        // El tipo sin importar mayúsculas ni parámetros, y hasta el límite.
+        let biggest = Self.pass + Data(count: GraphQLTicketsRepository.maxPassSize - Self.pass.count)
+        _ = try await applePass(type: "Application/VND.Apple.pkpass ; charset=binary", body: biggest)
     }
 
     @Test func applePassErrorsKeepTheirCode() async throws {
@@ -224,25 +278,97 @@ struct FileTicketStoreTests {
         let store = RegistrationFeature.ticketStore(directory: directory)
         #expect(await store.load() == nil)
 
-        let saved = SavedTickets(tickets: Ticket.samples, savedAt: Sample.now)
+        let saved = SavedTickets(tickets: Ticket.samples, savedAt: Sample.now, owner: "cuenta-1")
         await store.save(saved)
         #expect(await store.load() == saved, "Todo vuelve igual, también las entradas y los pases")
 
         // Otra instancia (la app se reinició) lee lo mismo.
         #expect(await RegistrationFeature.ticketStore(directory: directory).load() == saved)
 
-        await store.clear()
+        #expect(await store.clear())
         #expect(await store.load() == nil)
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("tickets.json").path))
     }
 
-    @Test func aFileItDoesNotUnderstandIsNothing() async throws {
+    @Test func aFileItDoesNotUnderstandIsNothingAndIsRemoved() async throws {
         let directory = folder()
         defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("tickets.json")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data("no es json".utf8).write(to: directory.appendingPathComponent("tickets.json"))
+        try Data("no es json".utf8).write(to: file)
         #expect(await RegistrationFeature.ticketStore(directory: directory).load() == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
 
-        try Data(#"{"version": 99, "savedAt": 0, "tickets": []}"#.utf8).write(to: directory.appendingPathComponent("tickets.json"))
+        try Data(#"{"version": 99, "savedAt": 0, "owner": "cuenta-1", "tickets": []}"#.utf8).write(to: file)
         #expect(await RegistrationFeature.ticketStore(directory: directory).load() == nil, "De otra versión del formato, se descarta")
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func aFileWithoutOwnerIsNotReadAndIsRemoved() async throws {
+        let directory = folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("tickets.json")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        // El formato anterior (versión 1) no llevaba dueño.
+        let old = #"{"version": 1, "savedAt": 0, "tickets": [{"id": "t_1", "code": "AMS1.k.t_1.s", "kind": "ticket", "status": "active", "holders": [], "checkins": [], "registrationId": "r_1", "shared": false, "event": {"id": "ev_1", "titleEs": "Retiro", "startsOn": "2026-12-18", "endsOn": "2026-12-20", "cancelled": false}}]}"#
+        try Data(old.utf8).write(to: file)
+        #expect(await RegistrationFeature.ticketStore(directory: directory).load() == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        // Lo mismo, con versión y dueño, sí se lee: lo que lo descarta es eso.
+        try Data(old.replacingOccurrences(of: #""version": 1,"#, with: #""version": 2, "owner": "cuenta-1","#).utf8).write(to: file)
+        #expect(await RegistrationFeature.ticketStore(directory: directory).load()?.tickets.map(\.id) == ["t_1"])
+
+        // Ni uno de este formato sin dueño.
+        try Data(#"{"version": 2, "savedAt": 0, "tickets": []}"#.utf8).write(to: file)
+        #expect(await RegistrationFeature.ticketStore(directory: directory).load() == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func clearingWithNothingSavedLeavesNothing() async throws {
+        let directory = folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        #expect(await RegistrationFeature.ticketStore(directory: directory).clear())
+        #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("tickets.json").path))
+    }
+
+    @Test func whenTheFileCannotBeRemovedItIsEmptied() async throws {
+        let directory = folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileTicketStore(directory: directory, removeItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+        await store.save(SavedTickets(tickets: Ticket.samples, savedAt: Sample.now, owner: "cuenta-1"))
+
+        #expect(await store.clear(), "No se pudo quitar, pero ya no queda nada que leer")
+        #expect(await store.load() == nil)
+        let left = try Data(contentsOf: directory.appendingPathComponent("tickets.json"))
+        #expect(!String(decoding: left, as: UTF8.self).contains("AMS1"), "Sin boletos")
+        #expect(!String(decoding: left, as: UTF8.self).contains("cuenta-1"), "Sin dueño")
+    }
+
+    @Test func whenItCannotBeRemovedNorEmptiedItSaysSo() async throws {
+        let directory = folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // En lugar del archivo hay una carpeta con algo dentro: no se puede quitar ni escribir encima.
+        let blocked = directory.appendingPathComponent("tickets.json", isDirectory: true)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: blocked.appendingPathComponent("algo"))
+        let store = FileTicketStore(directory: directory, removeItem: { _ in throw CocoaError(.fileWriteNoPermission) })
+
+        #expect(await store.clear() == false)
+    }
+
+    @Test func aSaveThatFailsLeavesNothingOld() async throws {
+        let directory = folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // Lo de antes quedó donde ya no se puede escribir (una carpeta en lugar del archivo).
+        let blocked = directory.appendingPathComponent("tickets.json", isDirectory: true)
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: blocked.appendingPathComponent("algo"))
+        let store = RegistrationFeature.ticketStore(directory: directory)
+
+        await store.save(SavedTickets(tickets: Ticket.samples, savedAt: Sample.now, owner: "cuenta-1"))
+
+        #expect(!FileManager.default.fileExists(atPath: blocked.path), "No se deja lo de antes")
     }
 }

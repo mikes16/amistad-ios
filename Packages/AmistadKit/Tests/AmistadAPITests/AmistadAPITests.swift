@@ -87,6 +87,61 @@ final class RequestTests: XCTestCase {
             XCTAssertNil(request.value(forHTTPHeaderField: "Idempotency-Key"))
         }
     }
+
+    // MARK: - Archivos
+
+    func testAFileIsAskedOfTheAPIUnderItsRootWithTheAppHeaders() throws {
+        let request = try client.makeFileRequest(path: "files/tickets/t_1/pass.pkpass", token: .bearer("abc"))
+        XCTAssertEqual(request.url?.absoluteString, "https://api.example.org/files/tickets/t_1/pass.pkpass")
+        XCTAssertEqual(request.httpMethod, "GET")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-App"), "amistad")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Platform"), "ios")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-App-Version"), "1.2.3")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer abc")
+
+        // Con la API bajo una carpeta, el archivo también.
+        let nested = GraphQLClient(configuration: APIConfiguration(
+            endpoint: URL(string: "https://api.example.org/v1/graphql")!,
+            app: .servidores,
+            appVersion: "2.0"
+        ))
+        let inFolder = try nested.makeFileRequest(path: "files/x.pkpass", token: .signedOut)
+        XCTAssertEqual(inFolder.url?.absoluteString, "https://api.example.org/v1/files/x.pkpass")
+        XCTAssertEqual(inFolder.value(forHTTPHeaderField: "X-App"), "servidores")
+        XCTAssertNil(inFolder.value(forHTTPHeaderField: "Authorization"))
+
+        // Y sin carpeta, en la raíz del mismo servidor.
+        let bare = GraphQLClient(configuration: APIConfiguration(
+            endpoint: URL(string: "https://api.example.org")!,
+            app: .amistad,
+            appVersion: "2.0"
+        ))
+        XCTAssertEqual(try bare.makeFileRequest(path: "files/x.pkpass", token: .signedOut).url?.absoluteString, "https://api.example.org/files/x.pkpass")
+    }
+
+    func testAFilePathThatCouldLeaveTheAPIIsNotAsked() {
+        let paths = [
+            "graphql", "/files/x", "files/../graphql", "files/./x", "files//x", "files/x/", "//otro.example/files/x",
+            "https://otro.example/files/x", "files/https://otro.example/x", "files/%2E%2E/graphql", "files/a%2Fb",
+            "files/a%5Cb", "files/a?b=1", "files/a#b", "files/a b", "files/a%2", "files/ñ",
+        ]
+        for path in paths {
+            XCTAssertThrowsError(try client.makeFileRequest(path: path, token: .bearer("abc")), path) { error in
+                guard case APIError.invalidPath(let rejected) = error else {
+                    return XCTFail("\(path): \(error)")
+                }
+                XCTAssertEqual(rejected, path)
+                XCTAssertEqual(AppError(error).reason, .failed)
+            }
+        }
+    }
+
+    func testAPathSegmentIsEncodedWhole() throws {
+        XCTAssertEqual(GraphQLClient.pathSegment("t_1-a.b~c"), "t_1-a.b~c")
+        XCTAssertEqual(GraphQLClient.pathSegment("a/b ñ?#%"), "a%2Fb%20%C3%B1%3F%23%25")
+        let request = try client.makeFileRequest(path: "files/\(GraphQLClient.pathSegment("t 1ñ"))", token: .signedOut)
+        XCTAssertEqual(request.url?.absoluteString, "https://api.example.org/files/t%201%C3%B1")
+    }
 }
 
 /// Cuando la API rechaza el token, el cliente le pregunta a la sesión qué hacer y repite la llamada a lo
@@ -217,6 +272,32 @@ final class TokenRejectionTests: XCTestCase {
         _ = await reason(api)
         XCTAssertEqual(tokens.rejected, [])
         XCTAssertEqual(api.requests.count, 1)
+    }
+
+    func testAFilePathThatCouldLeaveTheAPISendsNothing() async {
+        let api = RecordingAPI(responding: Self.pong, tokenProvider: ScriptedTokens(token: .bearer("abc")))
+        do {
+            _ = try await api.client.file(at: "files/../graphql")
+            XCTFail("Se pidió")
+        } catch {
+            XCTAssertEqual(AppError(error).reason, .failed)
+        }
+        XCTAssertTrue(api.requests.isEmpty, "Ni el token ni nada salió")
+    }
+
+    func testAFileRejectedForItsTokenIsRetriedLikeAnyCall() async throws {
+        let tokens = ScriptedTokens(token: .bearer("viejo"), decision: .retry(with: "nuevo"))
+        let api = RecordingAPI(tokenProvider: tokens, respondFile: { request in
+            request.header("Authorization") == "Bearer viejo"
+                ? RecordedResponse(status: 401, body: Self.failure("unauthenticated"))
+                : RecordedResponse(body: Data("archivo".utf8), contentType: "application/vnd.apple.pkpass")
+        })
+
+        let file = try await api.client.file(at: "files/x.pkpass")
+
+        XCTAssertEqual(file.data, Data("archivo".utf8))
+        XCTAssertEqual(file.contentType, "application/vnd.apple.pkpass")
+        XCTAssertEqual(api.requests.map { $0.header("Authorization") }, ["Bearer viejo", "Bearer nuevo"])
     }
 
     func testTheDefaultEndsTheSession() async {
