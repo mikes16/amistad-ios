@@ -1,0 +1,15 @@
+{
+  "name": "amistad-ios-operations",
+  "private": true,
+  "description": "Valida las operaciones GraphQL de la app contra el schema de la API y genera sus respuestas de ejemplo.",
+  "type": "module",
+  "scripts": {
+    "check": "node check_operations.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "graphql": "16.15.0"
+  }
+}

@@ -12,5 +12,11 @@ DerivedData/
 .swiftpm/
 *.xcresult
 
+# En Linux el paquete baja swift-crypto (en macOS no tiene dependencias): su versión no se fija aquí
+Packages/AmistadKit/Package.resolved
+
+# Dependencias de scripts/operations (se instalan con npm ci)
+node_modules/
+
 # Configuración de Firebase de cada app: se baja de la consola de Firebase
 GoogleService-Info.plist
