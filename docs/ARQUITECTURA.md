@@ -341,7 +341,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - El script de operaciones vive en `scripts/operations/`, junto a su `package.json` (graphql-js). Las respuestas de ejemplo quedan en `Tests/<Funcionalidad>Tests/Responses/`. Sin el schema, la compilación automática solo revisa que cada operación tenga sus dos respuestas y que tengan la forma de su selección.
 - En una Mac el paquete se prueba en el simulador de iPhone, no con `swift test` (ver «Compilar y probar sin Mac»).
 - Las pruebas son las mismas en Linux y en el simulador: ninguna toca SwiftUI.
-- **Xcode 27, pendiente.** La compilación automática de macOS sigue en la imagen `macos-15` con su Xcode por omisión (16.4). Se probó pasarla a Xcode 27 y se revirtió: la imagen `macos-26` (20261130) solo trae Xcode 26.0 a 26.6, y con la etiqueta `macos-27` los trabajos se quedan en cola sin runner. Falta confirmar en el aviso de GitHub qué etiqueta trae Xcode 27; el cambio en `ci.yml` es elegir esa imagen y `/Applications/Xcode_27*.app`.
+- **Xcode 27, pendiente.** La compilación automática de macOS sigue en la imagen `macos-15` con su Xcode por omisión (16.4). Se probó pasarla a Xcode 27 y se revirtió: la imagen `macos-26` (20261130) solo trae Xcode 26.0 a 26.6, y con la etiqueta `macos-27` los trabajos se quedaron más de 8 minutos en cola sin runner. Como GitHub avisaba en esas horas de falta de capacidad en sus Mac arm64, no quedó claro si esa etiqueta no existe o solo no había máquinas. Falta confirmar en el aviso de GitHub qué etiqueta trae Xcode 27; el cambio en `ci.yml` es elegir esa imagen y `/Applications/Xcode_27*.app`.
 
 ## Plan
 
