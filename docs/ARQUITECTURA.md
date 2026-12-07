@@ -2,7 +2,7 @@
 
 Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
 
-Estado: **propuesta**. El código de hoy todavía no sigue esta estructura; el plan para pasarlo está al final.
+Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1».
 
 ## En una página
 
@@ -52,7 +52,7 @@ Así se cumplen los principios SOLID sin ceremonia:
 
 ## Módulos
 
-Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación.
+Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va; `RegistrationFeature` y `StaffFeature` llegan con los pasos 3 y 7 del plan.
 
 ```
 Packages/AmistadKit/Sources/
@@ -225,7 +225,7 @@ Apollo iOS es la librería de GraphQL más usada y genera los tipos de Swift a p
 
 Lo que se pierde es la revisión automática de tipos: si un DTO escrito a mano no coincide con la API, la app compila y falla al leer la respuesta. Se compensa con dos revisiones automáticas:
 
-- `scripts/check_operations.mjs` valida cada operación contra el schema de la API.
+- `scripts/operations/check_operations.mjs` valida cada operación contra el schema de la API.
 - El mismo script genera dos respuestas de ejemplo por operación a partir del schema —una con todo lleno y otra con cada campo opcional vacío— y una prueba decodifica las dos con el DTO. Un campo mal escrito o un opcional mal declarado truena en la prueba, no en el teléfono.
 
 Lo que protege a las versiones ya instaladas no es Apollo: es que la API no rompa las operaciones registradas en `trusted-documents/`.
@@ -267,10 +267,10 @@ Límite a saber: YouTube no permite seguir reproduciendo el audio con la app en 
 
 | Qué | Cómo | Dónde corre |
 |---|---|---|
-| View models y casos de uso | Con repositorios falsos, sin red | Linux y macOS |
-| Mapeo de DTO a entidad | Decodificando las respuestas de ejemplo generadas del schema | Linux y macOS |
-| Cliente de GraphQL | Encabezados, errores e idempotencia | Linux y macOS |
-| Operaciones GraphQL | Validadas contra el schema de la API | Donde esté el schema |
+| View models y casos de uso | Con repositorios falsos, sin red | Linux y simulador de iOS |
+| Mapeo de DTO a entidad | Decodificando las respuestas de ejemplo generadas del schema | Linux y simulador de iOS |
+| Cliente de GraphQL | Encabezados, errores e idempotencia | Linux y simulador de iOS |
+| Operaciones GraphQL | Validadas contra el schema de la API (`node scripts/operations/check_operations.mjs --schema <ruta>`) | Donde esté el schema |
 | Pantallas y las dos apps | Compilan para el simulador | macOS (compilación automática) |
 
 Cada funcionalidad nueva llega con las pruebas de su view model y de su mapeo.
@@ -289,6 +289,7 @@ Cómo se logra:
 - En Linux, `Package.swift` deja fuera `AmistadDesign` y la carpeta `Presentation/Views/` de cada funcionalidad.
 - Donde Apple y Linux difieren se importa con condición: `CryptoKit` o `Crypto` (swift-crypto), y `FoundationNetworking` para `URLSession`.
 - Las pantallas, las vistas previas y las dos apps solo compilan en macOS; eso lo cubre la compilación automática de GitHub.
+- En una Mac el paquete se prueba en el simulador de iPhone (`xcodebuild test -scheme AmistadKit-Package`), no con `swift test`: este compila para macOS y las pantallas usan piezas que solo existen en iOS.
 
 ## Herramientas y versiones
 
@@ -308,9 +309,42 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 - un archivo importa SwiftUI fuera de `AmistadDesign` o de una carpeta `Presentation/Views/`;
 - una librería externa se importa fuera de su archivo envoltorio.
 
+Además aplica la tabla de capas completa (lo que no está en la lista de una capa no se permite ahí), revisa que las pruebas no importen interfaz ni otra funcionalidad, que todo módulo importado sea conocido (uno nuevo pide decidir su regla en el script) y que cada funcionalidad tenga la misma forma: `Domain/`, `Data/Operations/`, `Presentation/Views/`, `Preview/`, `<Funcionalidad>.swift` y su carpeta de pruebas. Como interfaz cuentan SwiftUI, `AmistadDesign` y los marcos de Apple que no existen en Linux (UIKit, CoreImage, UserNotifications, Security, Combine…).
+
+## Cómo quedó el paso 1
+
+El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito arriba, o lo que el documento no decía, y por qué.
+
+**Módulos y capas**
+
+- `AmistadAPI` depende de `AmistadCore` por dos cosas: `APIError` sabe convertirse en `AppError` (`AppErrorConvertible`), y los formatos de la API que comparten los DTO de todas las funcionalidades (fechas, textos localizados, páginas) viven en `AmistadAPI/WireFormats.swift`. Sigue sin modelos de negocio.
+- «La capa de datos convierte los errores» se cumple sin código en cada repositorio: el repositorio deja pasar el `APIError` y el view model lo vuelve `AppError` con `AppError(error)` (lo hace `ViewState.fail(with:)`). La app decide por `reason`, que sale del `code`.
+- En `AmistadCore` también viven `Me`, `MyRegistration` y `RemoteConfig` (los usan dos funcionalidades), la lectura de notificaciones y enlaces (`PushDestination`, `SiteLink`), los protocolos que las funcionalidades le piden a la app (`SessionStatus`, `NotificationPermissions`) y, en `Preview/`, datos de ejemplo y versiones fijas de esos protocolos.
+- `RemoteConfig` en el dominio no trae `settings`: ninguna pantalla lo usa. El DTO sí lo decodifica y su prueba lo revisa.
+- «Mis eventos» y los boletos quedaron en `EventsFeature` hasta que exista `RegistrationFeature` (paso 3). La bienvenida de Servidores y la entrada a la cuenta viven en `AccountFeature` hasta `StaffFeature` (paso 7).
+- El registro del teléfono (`DeviceRegistry`) es de `AnnouncementsFeature` y lo usa `PushManager` en `Apps/Shared`, así que Servidores también enlaza esa funcionalidad.
+- Además de los repositorios reales de `<Funcionalidad>.swift`, son públicos los protocolos, los view models, las pantallas y los falsos de `Preview/`: la app y las vistas previas los usan.
+- El buzón devuelve `AnnouncementInbox` (la página más `unreadCount`), no `Page<Announcement>` como en el ejemplo de «Anatomía».
+
+**Apps y navegación**
+
+- `AppContainer` es `@Observable` aunque todo lo que guarda es constante: es lo que pide `.environment(_:)`. Arma los repositorios en su inicializador (`init(live:)` en la app, `preview` con los falsos) en vez de `lazy var`.
+- El view model de Inicio vive en el contenedor lo que vive la app: «Mis eventos» lee de ahí mis registros, como antes. La configuración remota que trae Inicio la guarda `RemoteConfigStore`; «Más» lee de ahí los textos legales.
+- «Más» usa filas `NavigationLink(value:)` con el valor de ruta que le da la app, en lugar de un closure: así conserva la fila nativa con su flecha. La pantalla sigue sin saber a dónde lleva.
+- Una notificación abre su pantalla en una hoja con «Cerrar» (una `AppRoute` presentada), como antes. `AppLinks` es el único lugar que hace esa conversión. `/e/<id>` sigue abriendo el sitio: la app no tiene registrada la operación que pide un evento por id; llega con el paso 3. Lo único nuevo: un enlace `/a/<id>` en una notificación que no es de aviso abre el aviso en la app y no en el sitio.
+- Servidores tiene una sola pantalla y todavía no tiene `AppRoute`; llega con sus pantallas en el paso 7.
+- Diferencia visible mínima: las listas empiezan con el indicador de carga en lugar de mostrar un instante el estado vacío.
+- Todavía sin caché: la app no la tenía y este paso no cambia comportamiento.
+
+**Revisiones y pruebas**
+
+- El script de operaciones vive en `scripts/operations/`, junto a su `package.json` (graphql-js). Las respuestas de ejemplo quedan en `Tests/<Funcionalidad>Tests/Responses/`. Sin el schema, la compilación automática solo revisa que cada operación tenga sus dos respuestas y que tengan la forma de su selección.
+- En una Mac el paquete se prueba en el simulador de iPhone, no con `swift test` (ver «Compilar y probar sin Mac»).
+- Las pruebas son las mismas en Linux y en el simulador: ninguna toca SwiftUI.
+
 ## Plan
 
-1. **Pasar el código actual a esta estructura**, sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27.
+1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27.
 2. **Sesión real** con Supabase, «Iniciar sesión con Apple» y Google, y completar el perfil.
 3. **Eventos completos:** detalle, registro, pago, boletos y billetera.
 4. **Mensajes:** reproductor y «Seguir viendo».
@@ -320,6 +354,6 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 
 ## Decisiones abiertas
 
-- **Copia del schema en este repositorio.** `scripts/check_operations.mjs` recibe la ruta del `schema.graphql` de la API y deja aquí solo las respuestas de ejemplo. Para que la compilación automática también valide las operaciones haría falta una copia del schema aquí; este repositorio es público, así que conviene agregarla cuando sea privado.
+- **Copia del schema en este repositorio.** `scripts/operations/check_operations.mjs` recibe la ruta del `schema.graphql` de la API y deja aquí solo las respuestas de ejemplo. Para que la compilación automática también valide las operaciones haría falta una copia del schema aquí; este repositorio es público, así que conviene agregarla cuando sea privado.
 - **Base local de Servidores:** SwiftData o GRDB. Se decide al llegar al paso 7.
 - **Inicio de sesión con Google:** por la hoja web del sistema (sin librería extra) o con el SDK de Google (más pulido, una dependencia más). Se decide en el paso 2.

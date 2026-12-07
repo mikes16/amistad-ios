@@ -23,23 +23,37 @@ Cada vez que agregues o muevas archivos, vuelve a correr `xcodegen generate`.
 
 ## Cómo está armado
 
-La arquitectura a la que va el código (capas, módulos por funcionalidad, inyección de dependencias y librerías) está en [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md). Lo de abajo describe el código como está hoy.
+La arquitectura (capas, módulos por funcionalidad, inyección de dependencias, navegación y librerías) está en [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md) y el código la sigue. En corto: las apps solo arman las piezas y la navegación; todo lo demás vive en el paquete `AmistadKit`, un módulo por funcionalidad, y ninguna funcionalidad importa a otra.
 
 ```
-project.yml                      Las dos apps, sus Info.plist y sus dependencias
+project.yml                        Las dos apps, sus Info.plist y sus dependencias
 Apps/
-  Shared/Sources/                Lo que comparten las dos: sesión, notificaciones, formato de fechas
-  Amistad/Sources/               Pantallas de Amistad
-  Servidores/Sources/            Pantallas de Servidores
+  Shared/Sources/                  Lo que comparten las dos: arranque (AppDelegate), sesión y llavero,
+                                   notificaciones (PushManager, el único archivo que importa Firebase)
+  Amistad/Sources/                 AppContainer, rutas (AppRoute), enlaces (AppLinks) y barra inferior
+  Servidores/Sources/              AppContainer y su pantalla de entrada
 Packages/AmistadKit/
-  Sources/AmistadDesign/         Tokens y componentes del design system
-  Sources/AmistadAPI/            Cliente de GraphQL, modelos y operaciones
-    Operations/*.graphql         Una operación por archivo
-  Tests/AmistadAPITests/         Pruebas del cliente y de los modelos
-Design/tokens.json               Copia de los tokens del design system
-scripts/generate_tokens.py       tokens.json → Tokens.generated.swift
-scripts/trusted_documents.py     Operations/*.graphql → trusted-documents/apps-ios.json
-trusted-documents/apps-ios.json  Lo que la API necesita para aceptar a estas apps
+  Sources/AmistadCore/             Dominio compartido: entidades, CalendarDay, LocalizedText, Page,
+                                   ViewState, AppError, formato de fechas. Solo Foundation
+  Sources/AmistadAPI/              Transporte de GraphQL: cliente, encabezados, errores y operaciones
+                                   registradas. Sin modelos de negocio
+  Sources/AmistadDesign/           Tokens y componentes del design system
+  Sources/<Funcionalidad>Feature/  Home, Announcements, Events, Messages, Groups y Account:
+    Domain/                        Protocolos de repositorio y entidades propias
+    Data/Operations/*.graphql      Una operación por archivo
+    Data/                          DTO internos, mapeo a entidades y repositorio real
+    Presentation/                  View models (@Observable, sin SwiftUI)
+    Presentation/Views/            Pantallas: lo único de la funcionalidad que importa SwiftUI
+    Preview/                       Repositorios falsos para vistas previas y pruebas
+    <Funcionalidad>Feature.swift   Los repositorios reales que arma la app
+  Tests/                           Pruebas por módulo; Responses/ trae las respuestas de ejemplo
+Design/tokens.json                 Copia de los tokens del design system
+scripts/generate_tokens.py         tokens.json → Tokens.generated.swift
+scripts/trusted_documents.py       Data/Operations/*.graphql → trusted-documents/apps-ios.json
+scripts/check_architecture.py      Revisa las reglas del documento de arquitectura
+scripts/operations/                Valida las operaciones contra el schema de la API y genera
+                                   las respuestas de ejemplo (Node y graphql-js)
+trusted-documents/apps-ios.json    Lo que la API necesita para aceptar a estas apps
 ```
 
 ### Design system
@@ -58,13 +72,20 @@ Por ahora los textos usan la fuente del sistema. Para empaquetar Inter, Inter Ti
 
 ### API
 
-`GraphQLClient` manda cada operación a `POST /graphql` con los encabezados que pide la API (`X-App`, `X-Platform`, `X-App-Version`, `Authorization` cuando hay sesión e `Idempotency-Key` en las mutaciones que lo requieren). Los errores llegan como `APIError`, y la app decide por su `code` (`unauthenticated`, `maintenance`, `update_required`…), nunca por el mensaje.
+`GraphQLClient` manda cada operación a `POST /graphql` con los encabezados que pide la API (`X-App`, `X-Platform`, `X-App-Version`, `Authorization` cuando hay sesión e `Idempotency-Key` en las mutaciones que lo requieren). Los errores llegan como `APIError` y los view models los convierten en `AppError` (de `AmistadCore`): la app decide por su `reason`, que sale del `code` de la API (`unauthenticated`, `maintenance`, `update_required`…), nunca por el mensaje.
 
-**Operaciones registradas.** En producción la API solo ejecuta operaciones que conoce. Por eso cada operación vive en un archivo de `Operations/` y la app manda exactamente ese texto. Cuando agregues o cambies una operación:
+**Operaciones registradas.** En producción la API solo ejecuta operaciones que conoce. Por eso cada operación vive en un archivo `.graphql` dentro de `Data/Operations/` de su funcionalidad, y la app manda exactamente ese texto. Cuando agregues o cambies una operación:
 
-1. Edita o crea el archivo `.graphql` (solo ASCII) y agrégalo a `GraphQLDocuments.names`.
-2. Corre `python3 scripts/trusted_documents.py`.
-3. Copia `trusted-documents/apps-ios.json` a la carpeta `trusted-documents/` de `amistad-api` y despliega la API **antes** de publicar la versión de la app que usa la operación nueva.
+1. Edita o crea el archivo `.graphql` (solo ASCII; el nombre del archivo es el de la operación), su DTO y su `GraphQLOperation` en el repositorio de la funcionalidad.
+2. Valídala y genera sus respuestas de ejemplo con el schema de `amistad-api`, y agrega la prueba que las decodifica:
+
+   ```sh
+   npm ci --prefix scripts/operations
+   node scripts/operations/check_operations.mjs --schema <ruta al schema.graphql de amistad-api>
+   ```
+
+3. Corre `python3 scripts/trusted_documents.py`.
+4. Copia `trusted-documents/apps-ios.json` a la carpeta `trusted-documents/` de `amistad-api` y despliega la API **antes** de publicar la versión de la app que usa la operación nueva.
 
 La compilación automática falla si el manifiesto no está al día.
 
@@ -83,7 +104,7 @@ La API envía las notificaciones por Firebase Cloud Messaging, así que el telé
 1. Pide el permiso cuando la persona toca «Activar notificaciones» (en «Más → Notificaciones»), nunca al abrir la app.
 2. Recibe el token de Apple, se lo pasa a Firebase y recibe el token de FCM.
 3. Registra el teléfono con `registerDevice`. La API lo pide con sesión: un teléfono sin cuenta no recibe notificaciones.
-4. Al tocar una notificación lee `type`, `id` y `link`. Un aviso abre su pantalla; lo que todavía no tiene pantalla en la app abre su página en el sitio.
+4. Al tocar una notificación lee `type`, `id` y `link`, y `AppLinks` decide qué se abre: un aviso abre su pantalla en una hoja; lo que todavía no tiene pantalla en la app abre su página en el sitio.
 5. Al cerrar sesión da de baja el teléfono con `unregisterDevice`.
 
 Para encenderlas hace falta, una sola vez:
@@ -96,10 +117,19 @@ Sin el `GoogleService-Info.plist` la app funciona igual; solo no recibe notifica
 
 ## Compilación automática
 
-Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`): las pruebas de `AmistadKit`, la revisión de que tokens y manifiesto estén al día, y la compilación de las dos apps para el simulador.
+Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
+
+- **Reglas y archivos generados** (Linux): `check_architecture.py`, que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
+- **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI.
+- **Paquete en el simulador** (macOS): las mismas pruebas, más las pantallas, en un iPhone del simulador.
+- **App Amistad** y **App Servidores** (macOS): compilan para el simulador.
+
+Lo mismo a mano:
 
 ```sh
-swift test --package-path Packages/AmistadKit
+python3 scripts/check_architecture.py
+python3 scripts/trusted_documents.py --check
+swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, con xcodebuild (ver CLAUDE.md)
 ```
 
 ## Lo que falta
