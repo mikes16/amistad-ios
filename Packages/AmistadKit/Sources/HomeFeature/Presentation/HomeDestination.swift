@@ -15,6 +15,12 @@ public enum HomeDestination: Hashable, Sendable {
     case event(EventCard)
     /// «Ver todos» de Mensajes.
     case allMessages
+    /// Un mensaje del estante: se ve en la app.
+    case message(MessageSummary)
+    /// La serie actual.
+    case series(id: String)
+    /// La reunión en vivo, en el reproductor de la app.
+    case live(videoId: String, title: String)
     /// «Ver todos» de Próximos eventos.
     case allEvents
     /// «Ver todos» de Grupos, o un tipo de grupo.

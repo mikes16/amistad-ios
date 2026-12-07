@@ -1,5 +1,5 @@
-query Messages($first: Int!, $after: String, $kind: MessageKind) {
-  messages(first: $first, after: $after, kind: $kind) {
+query Messages($first: Int!, $after: String, $kind: MessageKind, $search: String) {
+  messages(first: $first, after: $after, kind: $kind, search: $search) {
     nodes {
       id
       title

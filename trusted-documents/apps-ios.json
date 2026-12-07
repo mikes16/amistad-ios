@@ -111,10 +111,16 @@
       "body": "query Me {\n  me {\n    personId\n    name\n    email\n    phone\n    birthDate\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n}"
     },
     {
-      "id": "6962455b6acb353877c61e70002b6a2f9d2dafc22236b19b30933bc0d99544dc",
+      "id": "907a511fff5b58989b2be8eb12972738cfe01321014c35f2406ed9d3ac82338f",
+      "name": "Message",
+      "type": "query",
+      "body": "query Message($id: ID!) {\n  message(id: $id) {\n    id\n    title\n    kind\n    thumbnailUrl\n    durationSeconds\n    publishedAt\n    url\n    youtubeVideoId\n    description\n    views\n  }\n}"
+    },
+    {
+      "id": "845257fa2249a57c00d89396b76e17630f246abaa8d37fd448261c5dd23e9224",
       "name": "Messages",
       "type": "query",
-      "body": "query Messages($first: Int!, $after: String, $kind: MessageKind) {\n  messages(first: $first, after: $after, kind: $kind) {\n    nodes {\n      id\n      title\n      kind\n      thumbnailUrl\n      durationSeconds\n      publishedAt\n      url\n      youtubeVideoId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
+      "body": "query Messages($first: Int!, $after: String, $kind: MessageKind, $search: String) {\n  messages(first: $first, after: $after, kind: $kind, search: $search) {\n    nodes {\n      id\n      title\n      kind\n      thumbnailUrl\n      durationSeconds\n      publishedAt\n      url\n      youtubeVideoId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
     },
     {
       "id": "41c9bd3384497449633bfe12d99ef1124628e7357fc6dbef673f11873e91b629",
@@ -151,6 +157,18 @@
       "name": "RegistrationQuote",
       "type": "query",
       "body": "query RegistrationQuote($input: RegistrationQuoteInput!) {\n  registrationQuote(input: $input) {\n    lines {\n      personId\n      name\n      age\n      amount\n      priceTierLabel\n      countsTowardCapacity\n    }\n    total\n    deposit\n    paymentMethods\n    payLaterAllowed\n    payBy\n    placesLeft\n    open\n  }\n}"
+    },
+    {
+      "id": "1506a310e408610681437da02d52fefda2c9d4827cce892150262e75b53d7c19",
+      "name": "Series",
+      "type": "query",
+      "body": "query Series($id: ID!) {\n  series(id: $id) {\n    id\n    title\n    coverUrl\n    episodes {\n      id\n      title\n      kind\n      thumbnailUrl\n      durationSeconds\n      publishedAt\n      url\n      youtubeVideoId\n    }\n  }\n}"
+    },
+    {
+      "id": "5d2b998d79de14e62bdeaa2f3205d390208dd2c48b688ea1db40270d1f2e40d4",
+      "name": "SeriesList",
+      "type": "query",
+      "body": "query SeriesList($first: Int!, $after: String) {\n  seriesList(first: $first, after: $after) {\n    nodes {\n      id\n      title\n      coverUrl\n      itemCount\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
     },
     {
       "id": "257b7e883d1fb27270934fe3c704d56ad3b9060927dbc3419c12b49054a2dcb9",

@@ -2,6 +2,7 @@ import AccountFeature
 import AmistadCore
 import AnnouncementsFeature
 import EventsFeature
+import MessagesFeature
 import RegistrationFeature
 import SwiftUI
 
@@ -41,6 +42,23 @@ enum AppRoute: Hashable, Identifiable {
     case eventID(EventCard.ID)
     /// «Mi cuenta»: el perfil, cerrar sesión y borrar la cuenta.
     case account
+    /// Un mensaje, en el reproductor de la app; desde una serie, con la serie.
+    case message(MessageSummary, seriesId: String?)
+    /// Una serie con sus episodios.
+    case series(id: String)
+    /// Las series.
+    case seriesList
+    /// La reunión en vivo, en el reproductor de la app.
+    case live(videoId: String, title: String)
+
+    /// La ruta de lo que se abre desde Mensajes.
+    init(_ destination: MessagesDestination) {
+        switch destination {
+        case .message(let message, let seriesId): self = .message(message, seriesId: seriesId)
+        case .series(let id): self = .series(id: id)
+        case .seriesList: self = .seriesList
+        }
+    }
 
     var id: Self { self }
 }
@@ -104,6 +122,19 @@ struct AppRouteView: View {
             }
         case .account:
             AccountScreen(model: container.makeAccount())
+        case .message(let message, let seriesId):
+            // Mensajes deja el hueco del reproductor; lo llena la app con la librería.
+            MessageScreen(model: container.makeMessage(message, seriesId: seriesId), open: { push(AppRoute($0)) }) { request, events in
+                YouTubePlayerSlot(request: request, events: events)
+            }
+        case .live(let videoId, let title):
+            MessageScreen(model: container.makeLive(videoId: videoId, title: title), open: { push(AppRoute($0)) }) { request, events in
+                YouTubePlayerSlot(request: request, events: events)
+            }
+        case .series(let id):
+            SeriesScreen(model: container.makeSeries(id: id), open: { push(AppRoute($0)) })
+        case .seriesList:
+            SeriesListScreen(model: container.makeSeriesList(), open: { push(AppRoute($0)) })
         }
     }
 }

@@ -2,7 +2,7 @@
 
 Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
 
-Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1», «Cómo quedó el paso 2», «Cómo quedó el paso 3a», «Cómo quedó el paso 3b» y «Cómo quedó el paso 3c».
+Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1», «Cómo quedó el paso 2», «Cómo quedó el paso 3a», «Cómo quedó el paso 3b», «Cómo quedó el paso 3c» y «Cómo quedó el paso 4».
 
 ## En una página
 
@@ -299,7 +299,7 @@ Primero lo de Apple. Una librería externa entra solo si Apple no trae la pieza 
 | Estado de pantalla | Observation (`@Observable`) | Apple | Reemplaza a `ObservableObject` desde iOS 17 |
 | Red | `URLSession` | Apple | |
 | Imágenes | Nuke (`LazyImage`) | Externa | `AsyncImage` de Apple no guarda en disco con control, no precarga ni reduce la imagen al tamaño en que se pinta; en estantes con muchas fotos se nota |
-| Video | YouTubePlayerKit | Externa | Los mensajes son videos de YouTube y sus condiciones obligan a usar su reproductor oficial. `AVPlayer` de Apple no puede reproducirlos |
+| Video | YouTubePlayerKit 2.0.5 (fija) | Externa | Los mensajes son videos de YouTube y sus condiciones obligan a usar su reproductor oficial. `AVPlayer` de Apple no puede reproducirlos. Vive en un solo archivo de la app (`Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift`; el script de reglas lo revisa) |
 | Inicio de sesión | Supabase (`Auth`) y `AuthenticationServices` | Externa y Apple | La API valida tokens de Supabase. «Iniciar sesión con Apple» es nativo |
 | Pago | Stripe (`stripe-ios` 27.0.0 exacta, solo `StripePaymentSheet`) con Apple Pay | Externa | La API crea el cobro en Stripe y entrega su `clientSecret`; la hoja de Stripe cobra con tarjeta (y 3-D Secure) sin que los datos pasen por la app. Solo ese producto: los demás (`Stripe`, `StripePaymentsUI`, `StripeIdentity`…) traen pantallas que la app no usa. La versión va fija (`exactVersion`), no «desde»: la app depende del orden interno de su hoja (ver «Cómo quedó el paso 3b») |
 | Notificaciones | Firebase Messaging | Externa | La API envía por Firebase |
@@ -702,6 +702,64 @@ Lo que le falta a la API:
 - `joinWaitlist` sin familia contesta un `not_found` genérico.
 - `WaitlistEntry` no trae evento ni función; las ofertas vencidas no aparecen en `waitlistEntries`.
 
+## Cómo quedó el paso 4
+
+Mensajes con reproductor: ver un mensaje o una alabanza dentro de la app, seguir una serie y retomar lo que quedó a medias. Todo es público: no depende de la sesión, salvo el historial local.
+
+**El reproductor**
+
+- YouTubePlayerKit **2.0.5**, la versión estable más reciente, con la API confirmada en su código. Vive en un solo archivo de la app (`Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift`, en `WRAPPERS` de `check_architecture.py`, con sus casos en la autoprueba). `MessagesFeature` no la importa: `MessageScreen` deja un hueco (`player`, como el de registro en el detalle de evento) que la app llena. El hueco recibe `PlaybackRequest` (video, segundo de inicio y una llave que cambia con «Empezar de nuevo») y avisa con `PlaybackEvent` (segundo, duración, reproduciendo, en pausa, terminó, falló). El archivo no decide nada: pasa los avisos al view model.
+- **Versión fija**, como Stripe: el tiempo actual llega por `currentTimePublisher`, que la librería marca como no oficial (el evento `.videoProgress`). Antes de subirla hay que volver a revisar en su código esa API, `durationPublisher`, `playbackStatePublisher`, `statePublisher` (los errores) y los parámetros (`startTime`, `Configuration`).
+- Privacidad y reglas de YouTube: el iframe oficial, sin reproducción en segundo plano, sin imagen en imagen, sin descargas, pantalla completa del sistema y datos del sitio que no se guardan entre sesiones (`useNonPersistentWebsiteDataStore`). La 2.0.5 no ofrece el dominio de privacidad mejorada (`youtube-nocookie.com`): queda anotado. La app no registra lo que se ve en ningún lado; el avance solo se guarda en el teléfono.
+- Si el reproductor falla (no se permite embebido, no existe, falló la página), se dice «Este video no se puede ver aquí.» y se ofrece «Abrir en YouTube».
+- El arnés de tipos revisa el archivo contra stubs de Combine, SwiftUI y YouTubePlayerKit con las firmas de la 2.0.5.
+
+**Pantallas**
+
+- **La pestaña Mensajes** (`MessagesViewModel`) tiene «Seguir viendo», la entrada a «Series», mensajes o alabanza (`kind`), buscar por texto (`search`) y la página que sigue al llegar al final. Buscar espera un momento después de la última tecla y cancela la búsqueda anterior; una respuesta vieja que llega tarde no pisa la nueva (cada carga lleva su número). Si no hay nada: «No encontramos nada con «…».», «Todavía no hay mensajes» o «Todavía no hay alabanza».
+- **Un mensaje** (`MessageViewModel`, `MessageScreen`) muestra el reproductor arriba, el título, la fecha y las vistas, la descripción con enlaces tocables (`TextPart`) y «Compartir» (la dirección de YouTube, con la hoja del sistema). Si se abrió desde una serie, muestra los episodios que siguen. Al terminar ofrece el siguiente episodio, sin reproducirlo solo. Mientras llega el mensaje completo se pinta lo que traía la lista; si falla (o ya no existe), se queda con eso.
+- **Series**: la lista (`SeriesListViewModel`, paginada) y una serie (`SeriesViewModel`) con sus episodios en orden, cuáles ya se vieron en este teléfono y cuál sigue: el que va a medias o, si no hay, el primero sin ver después del último visto.
+- **Inicio**:
+  - El estante de mensajes y la serie actual ya no abren YouTube: se ven en la app (`HomeDestination.message` y `.series`).
+  - «Seguir viendo» aparece debajo de la reunión. Es un hueco de `HomeScreen` que la app llena con `ContinueWatchingShelf`, porque Inicio no conoce Mensajes.
+  - La tarjeta en vivo abre el reproductor con `live.youtubeVideoId` cuando viene (`.live`), y sin id abre `watchUrl` fuera de la app. En vivo no se guarda avance.
+- Pantallas que no estaban en el lienzo: la lista de series y el aviso de error del reproductor.
+
+**«Seguir viendo» es del teléfono**
+
+- La API no guarda el avance. `WatchHistory` (dominio, probado en Linux) tiene las reglas y guarda detrás de `WatchProgressStore`:
+  - Mientras se reproduce se guarda cada 10 segundos, y también al pausar, al terminar y al salir de la pantalla.
+  - Menos de 30 segundos no entra.
+  - Desde el 95 %, o a menos de un minuto del final, cuenta como visto: sale de «Seguir viendo» y la serie lo marca.
+  - Al abrir un mensaje con avance retoma donde iba («Retomas en 12:34», con «Empezar de nuevo»).
+  - Se guardan los 50 más recientes y lo viejo se descarta.
+- «Seguir viendo» (en Inicio y en la pestaña, un solo `ContinueWatchingViewModel`) pide cada video a la API (`message(id)`). Si ya no existe (`not_found`), se quita sin decir nada; sin red no se quita nada.
+- **Al cerrar sesión o cambiar de cuenta se borra**, para que quien entre después no vea lo que veía otra persona. La raíz avisa cada cambio de generación y además cada lectura lo revisa. Entrar sin haber tenido sesión no borra: es la misma persona que ya estaba viendo. «Borrar lo que vi» está en el menú de la pestaña Mensajes.
+- **Desviación:** el almacén (`DefaultsWatchProgressStore`, en `UserDefaults` con un formato con versión) vive en `MessagesFeature/Data` y no en la app, para probarlo en Linux. La app solo le da el `UserDefaults`.
+
+**Enlaces**: `PublicLinksService` de la API no manda enlaces a mensajes ni a series, así que `SiteLink` y `LinkTarget` no cambian.
+
+**Operaciones**: son nuevas `Message`, `Series` y `SeriesList`, y `Messages` acepta `search` (37 en total, con sus respuestas de ejemplo y el manifiesto al día).
+
+**Pendientes conocidos**
+
+Solo se pueden comprobar en un teléfono:
+
+- La reproducción real.
+- Que la pantalla completa sea la del sistema.
+- Que «Seguir viendo» retome en el segundo exacto (la librería arranca en el segundo entero).
+- La rotación.
+- Que el tiempo llegue mientras se reproduce: es un evento no oficial.
+- Que un video sin permiso para embebido muestre «Abrir en YouTube».
+- Que no siga sonando en segundo plano.
+
+Lo que le falta a la API:
+
+- El avance de reproducción no se guarda en la cuenta: «Seguir viendo» es solo de este teléfono.
+- `Message` no dice a qué serie pertenece: los episodios que siguen solo se ofrecen si se abrió desde la serie.
+- No hay enlaces públicos a mensajes ni a series (`PublicLinksService`).
+- `views` llega como `Float`.
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
@@ -710,7 +768,7 @@ Lo que le falta a la API:
    - **3a. Detalle de evento y registro, sin tarjeta** (hecho; ver «Cómo quedó el paso 3a»): el detalle según las reglas del evento; registrarme a mí y a mi familia en eventos gratuitos o que se apartan para pagar en la iglesia; «Mis eventos», el detalle de mi registro y cancelarlo.
    - **3b. Pago con tarjeta** (hecho; ver «Cómo quedó el paso 3b»): Stripe con Apple Pay preparado, pagar el total o el anticipo de un apartado, el saldo de un apartado y reintentar el cobro (`payRegistration`).
    - **3c. Boletos y billetera** (hecho; ver «Cómo quedó el paso 3c»): boletos sin señal, compartirlos, el pase de la billetera, la lista de espera y «Agendar».
-4. **Mensajes:** reproductor y «Seguir viendo».
+4. **Mensajes:** reproductor y «Seguir viendo» (hecho; ver «Cómo quedó el paso 4»).
 5. **Grupos:** detalle y «Quiero unirme».
 6. **Familia.**
 7. **Servidores:** hoy, escanear sin señal y taquilla.

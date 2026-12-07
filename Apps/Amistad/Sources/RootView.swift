@@ -32,7 +32,9 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             RouteStack(path: $homePath) {
-                HomeScreen(model: container.home, navigate: navigate)
+                HomeScreen(model: container.home, navigate: navigate) {
+                    ContinueWatchingShelf(model: container.continueWatching, open: { homePath.append(AppRoute($0)) })
+                }
             }
             .tabItem { Label("Inicio", systemImage: "house") }
             .tag(AppTab.home)
@@ -44,7 +46,11 @@ struct RootView: View {
             .tag(AppTab.events)
 
             RouteStack(path: $messagesPath) {
-                MessagesScreen(model: container.makeMessages())
+                MessagesScreen(
+                    model: container.makeMessages(),
+                    continueWatching: container.continueWatching,
+                    open: { messagesPath.append(AppRoute($0)) }
+                )
             }
             .tabItem { Label("Mensajes", systemImage: "play.rectangle") }
             .tag(AppTab.messages)
@@ -106,6 +112,8 @@ struct RootView: View {
         // Cada entrada y cada salida: los boletos guardados de una sesión que terminó se borran.
         .onChange(of: container.session.generation) {
             Task { await container.offlineTickets.sessionChanged() }
+            // «Seguir viendo» es del teléfono: al terminar una sesión se borra.
+            Task { await container.watchHistory.sessionChanged() }
         }
         // Un enlace del sitio que abre la app (enlace universal, con el dominio asociado configurado): lo que tiene
         // pantalla en la app se abre donde dice `LinkTarget.placement`; lo demás no es de aquí (el regreso del
@@ -139,6 +147,12 @@ struct RootView: View {
             homePath.append(.event(event))
         case .allMessages:
             tab = .messages
+        case .message(let message):
+            homePath.append(.message(message, seriesId: nil))
+        case .series(let id):
+            homePath.append(.series(id: id))
+        case .live(let videoId, let title):
+            homePath.append(.live(videoId: videoId, title: title))
         case .allEvents:
             tab = .events
         case .allGroups:

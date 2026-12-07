@@ -45,6 +45,10 @@ final class AppContainer {
     let cardSheet: any CardPaymentSheet
     /// Mis boletos guardados en el teléfono, para abrirlos sin señal. La raíz avisa cada cambio de sesión.
     let offlineTickets: OfflineTickets
+    /// «Seguir viendo»: lo visto en este teléfono. La raíz avisa cada cambio de sesión (al terminar una, se borra).
+    let watchHistory: WatchHistory
+    /// «Seguir viendo» de Inicio y de la pestaña Mensajes: uno para los dos.
+    let continueWatching: ContinueWatchingViewModel
 
     private let repositories: Repositories
     private let remoteConfig: RemoteConfigStore
@@ -61,6 +65,7 @@ final class AppContainer {
         session: any AccountSession,
         cardSheet: any CardPaymentSheet,
         ticketStore: any TicketStore,
+        watchStore: any WatchProgressStore,
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         repositories: Repositories,
@@ -78,6 +83,9 @@ final class AppContainer {
         self.registrationChanges = registrationChanges
         self.cardSheet = cardSheet
         offlineTickets = OfflineTickets(store: ticketStore, session: session)
+        let watchHistory = WatchHistory(store: watchStore, session: session)
+        self.watchHistory = watchHistory
+        continueWatching = ContinueWatchingViewModel(repository: repositories.messages, history: watchHistory)
         cardCheckout = CardCheckout(
             registrations: repositories.myRegistrations,
             sheet: cardSheet,
@@ -106,6 +114,7 @@ final class AppContainer {
             session: services.session,
             cardSheet: StripeCardSheet(),
             ticketStore: RegistrationFeature.ticketStore(directory: support.appendingPathComponent("Tickets", isDirectory: true)),
+            watchStore: MessagesFeature.watchProgressStore(defaults: .standard),
             nonces: services.nonces,
             notifications: services.push,
             repositories: Repositories(
@@ -140,6 +149,7 @@ final class AppContainer {
             session: FakeAccountSession(isSignedIn: true),
             cardSheet: PreviewCardSheet(),
             ticketStore: MemoryTicketStore(),
+            watchStore: MemoryWatchProgressStore(),
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(),
             repositories: Repositories(
@@ -277,6 +287,23 @@ final class AppContainer {
 
     func makeMessages() -> MessagesViewModel {
         MessagesViewModel(repository: repositories.messages)
+    }
+
+    func makeMessage(_ message: MessageSummary, seriesId: Series.ID?) -> MessageViewModel {
+        MessageViewModel(messageId: message.id, summary: message, seriesId: seriesId, repository: repositories.messages, history: watchHistory)
+    }
+
+    /// La reunión en vivo: el reproductor, sin avance.
+    func makeLive(videoId: String, title: String) -> MessageViewModel {
+        MessageViewModel(liveVideoId: videoId, title: title)
+    }
+
+    func makeSeries(id: Series.ID) -> SeriesViewModel {
+        SeriesViewModel(id: id, repository: repositories.messages, history: watchHistory)
+    }
+
+    func makeSeriesList() -> SeriesListViewModel {
+        SeriesListViewModel(repository: repositories.messages)
     }
 
     func makeGroups() -> GroupsViewModel {

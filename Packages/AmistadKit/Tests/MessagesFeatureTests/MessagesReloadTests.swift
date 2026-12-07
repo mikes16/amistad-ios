@@ -8,9 +8,13 @@ import Testing
 private struct GatedMessagesRepository: MessagesRepository {
     let gate = Gate<Page<MessageSummary>>()
 
-    func messages(after cursor: String?, kind: MessageKind) async throws -> Page<MessageSummary> {
+    func messages(after cursor: String?, kind: MessageKind, search: String?) async throws -> Page<MessageSummary> {
         try await gate.wait()
     }
+
+    func message(id: MessageSummary.ID) async throws -> MessageDetail { throw AppError(.failed) }
+    func series(id: Series.ID) async throws -> Series { throw AppError(.failed) }
+    func seriesList(after cursor: String?) async throws -> Page<SeriesSummary> { throw AppError(.failed) }
 }
 
 @MainActor

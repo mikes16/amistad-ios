@@ -13,7 +13,7 @@ private func response<DTO: Decodable>(_ name: String, as type: DTO.Type) throws 
 @Suite("Mensajes: operaciones y mapeo")
 struct MessagesMappingTests {
     @Test func operationShipsWithTheModule() throws {
-        #expect(GraphQLDocuments.names(in: Operations.messages.bundle) == ["Messages"])
+        #expect(GraphQLDocuments.names(in: Operations.messages.bundle) == ["Message", "Messages", "Series", "SeriesList"])
         #expect(try Operations.messages.document().hasPrefix("query Messages("))
     }
 
@@ -46,7 +46,7 @@ struct MessagesViewModelTests {
 
         #expect(model.rows.map(\.id) == ["m_1", "m_2"])
         #expect(model.rows[0].detail.hasPrefix("42 min · "))
-        #expect(model.rows[0].url?.absoluteString == "https://www.youtube.com/watch?v=abc")
+        #expect(model.rows[0].message.youtubeVideoId == "abc", "Se abre en la app")
         #expect(await repository.requests.map(\.kind) == [.message])
     }
 

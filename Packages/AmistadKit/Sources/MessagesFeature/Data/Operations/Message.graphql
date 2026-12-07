@@ -1,0 +1,14 @@
+query Message($id: ID!) {
+  message(id: $id) {
+    id
+    title
+    kind
+    thumbnailUrl
+    durationSeconds
+    publishedAt
+    url
+    youtubeVideoId
+    description
+    views
+  }
+}

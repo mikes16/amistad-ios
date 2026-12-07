@@ -1,0 +1,17 @@
+query Series($id: ID!) {
+  series(id: $id) {
+    id
+    title
+    coverUrl
+    episodes {
+      id
+      title
+      kind
+      thumbnailUrl
+      durationSeconds
+      publishedAt
+      url
+      youtubeVideoId
+    }
+  }
+}

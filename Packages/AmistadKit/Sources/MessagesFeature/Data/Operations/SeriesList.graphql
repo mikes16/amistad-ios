@@ -1,0 +1,14 @@
+query SeriesList($first: Int!, $after: String) {
+  seriesList(first: $first, after: $after) {
+    nodes {
+      id
+      title
+      coverUrl
+      itemCount
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+}
