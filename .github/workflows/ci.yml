@@ -10,19 +10,81 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  paquete:
-    name: Paquete (pruebas)
-    runs-on: macos-15
+  reglas:
+    name: Reglas y archivos generados
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scripts/operations/package-lock.json
+      - name: Las reglas de arquitectura se cumplen
+        run: python3 scripts/check_architecture.py
       - name: Las operaciones registradas están al día
-        run: python3 scripts/trusted_documents.py --check
+        run: |
+          python3 scripts/trusted_documents.py --check
+          git diff --exit-code -- trusted-documents/
       - name: Los tokens generados están al día
         run: |
           python3 scripts/generate_tokens.py
           git diff --exit-code -- Packages/AmistadKit/Sources/AmistadDesign/Tokens.generated.swift
+      # Sin el schema de la API (este repositorio es público) no se validan las operaciones: solo que cada
+      # una tenga sus dos respuestas de ejemplo y que estas tengan la forma de su selección.
+      - name: Las respuestas de ejemplo corresponden a las operaciones
+        run: |
+          npm ci --prefix scripts/operations
+          node scripts/operations/check_operations.mjs
+
+  linux:
+    name: Paquete en Linux
+    runs-on: ubuntu-24.04
+    container: swift:6.4.3-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar AmistadKit (sin SwiftUI)
+        run: swift build --package-path Packages/AmistadKit
       - name: Pruebas de AmistadKit
         run: swift test --package-path Packages/AmistadKit
+
+  paquete:
+    name: Paquete en el simulador
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versión de Xcode
+        run: xcodebuild -version
+      # Las pantallas usan piezas de iOS, así que en una Mac el paquete se prueba en el simulador de iPhone
+      # y no con `swift test` (que compila para macOS).
+      - name: Elegir un iPhone del simulador
+        id: simulador
+        run: |
+          udid=$(xcrun simctl list devices available --json | python3 -c '
+          import json, re, sys
+          devices = json.load(sys.stdin)["devices"]
+          def version(runtime):
+              return [int(n) for n in re.findall(r"\d+", runtime.rsplit("iOS", 1)[-1])]
+          phones = [
+              (version(runtime), device["udid"])
+              for runtime, items in devices.items() if ".iOS-" in runtime
+              for device in items if device["name"].startswith("iPhone")
+          ]
+          if not phones:
+              sys.exit("No hay ningún iPhone en el simulador.")
+          print(max(phones)[1])
+          ')
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Pruebas de AmistadKit
+        working-directory: Packages/AmistadKit
+        run: |
+          xcodebuild test \
+            -scheme AmistadKit-Package \
+            -destination "id=${{ steps.simulador.outputs.udid }}" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            -quiet \
+            CODE_SIGNING_ALLOWED=NO
 
   apps:
     name: App ${{ matrix.scheme }}
