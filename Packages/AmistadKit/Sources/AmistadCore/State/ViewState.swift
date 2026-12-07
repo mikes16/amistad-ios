@@ -29,6 +29,14 @@ public extension ViewState {
         return false
     }
 
+    /// Empieza una carga (la primera, o al jalar para refrescar). Sin datos en pantalla (vacía o con error)
+    /// vuelve a `.loading` y se ve el indicador; con datos, se quedan mientras llega lo nuevo.
+    mutating func startLoading() {
+        if value == nil {
+            self = .loading
+        }
+    }
+
     /// Una carga falló. Si ya había algo en pantalla se queda; el error solo se muestra con la pantalla vacía.
     mutating func fail(with error: any Error) {
         if value == nil {

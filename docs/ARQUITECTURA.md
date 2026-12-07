@@ -343,7 +343,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - «Más» usa filas `NavigationLink(value:)` con el valor de ruta que le da la app, en lugar de un closure: así conserva la fila nativa con su flecha. La pantalla sigue sin saber a dónde lleva.
 - Una notificación abre su pantalla en una hoja con «Cerrar» (una `AppRoute` presentada), como antes. `AppLinks` es el único lugar que hace esa conversión. `/e/<id>` sigue abriendo el sitio: la app no tiene registrada la operación que pide un evento por id; llega con el paso 3. Lo único nuevo: un enlace `/a/<id>` en una notificación que no es de aviso abre el aviso en la app y no en el sitio.
 - Servidores tiene una sola pantalla y todavía no tiene `AppRoute`; llega con sus pantallas en el paso 7.
-- Diferencia visible mínima: las listas empiezan con el indicador de carga en lugar de mostrar un instante el estado vacío.
+- Diferencia visible mínima: las listas empiezan con el indicador de carga en lugar de mostrar un instante el estado vacío. Al jalar para refrescar se queda como antes: sin datos en pantalla (vacía o con error) vuelve el indicador (`ViewState.startLoading()`); con datos, se quedan mientras llega lo nuevo.
 - Todavía sin caché: la app no la tenía y este paso no cambia comportamiento.
 
 **Revisiones y pruebas**

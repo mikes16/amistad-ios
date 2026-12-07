@@ -22,6 +22,7 @@ public final class EventsViewModel {
 
     /// Pide la primera página y reemplaza lo que había.
     public func load() async {
+        state.startLoading()
         do {
             state.replace(with: try await repository.events(after: nil, from: CalendarDay(now())))
         } catch {

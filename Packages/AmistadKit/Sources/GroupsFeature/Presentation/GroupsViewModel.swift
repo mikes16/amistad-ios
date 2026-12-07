@@ -25,6 +25,7 @@ public final class GroupsViewModel {
 
     /// Pide la primera página y reemplaza lo que había.
     public func load() async {
+        state.startLoading()
         do {
             state.replace(with: try await repository.groups(after: nil))
         } catch {

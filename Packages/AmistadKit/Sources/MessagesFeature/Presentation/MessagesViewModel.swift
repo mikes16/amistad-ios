@@ -28,6 +28,7 @@ public final class MessagesViewModel {
 
     /// Pide la primera página y reemplaza lo que había.
     public func load() async {
+        state.startLoading()
         do {
             state.replace(with: try await repository.messages(after: nil, kind: .message))
         } catch {

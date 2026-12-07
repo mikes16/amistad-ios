@@ -70,6 +70,7 @@ public final class AnnouncementsViewModel {
 
     /// Pide la primera página. Abrir el buzón cuenta como leerlo.
     public func load() async {
+        state.startLoading()
         let loaded: Bool
         do {
             let inbox = try await repository.inbox(after: nil)
