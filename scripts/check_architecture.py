@@ -10,21 +10,31 @@ Revisa los `import` de cada archivo .swift según dónde vive:
   fuera de `AmistadDesign` o de una carpeta `Presentation/Views/`. Las apps (`Apps/`) son interfaz;
 - una librería externa se importa fuera de su archivo envoltorio.
 
+Un `import` cuenta con modificador de acceso (`private import`…), con atributos (`@testable`,
+`@preconcurrency`…, también en la línea anterior) y aunque comparta la línea con otro (`import A; import B`).
+
 Además, cada capa solo importa lo que dice la tabla de capas del documento (lo que no está en la lista
 de una capa no se permite ahí), y cada funcionalidad tiene la misma forma: `Domain/`, `Data/Operations/`,
-`Presentation/Views/`, `Preview/` y `<Funcionalidad>.swift`.
+`Presentation/Views/`, `Preview/` y `<Funcionalidad>.swift`. Y, por nombre (heurísticas):
 
-    python3 scripts/check_architecture.py
+- nada en `Domain/` ni en `AmistadCore` menciona `Codable`, `Decodable` o `Encodable`;
+- los tipos declarados en `Data/` de una funcionalidad no aparecen en su `Domain/` ni en su
+  `Presentation/` (`<Funcionalidad>.swift` y `Preview/` sí pueden nombrarlos);
+- ningún archivo de `Presentation/Views/` nombra un tipo `…Repository`: la vista habla con su view model;
+- la carpeta de pruebas de cada funcionalidad tiene al menos una prueba (`@Test` o `func test…`).
+
+Los comentarios y el texto entre comillas no cuentan para ninguna regla.
+
+    python3 scripts/check_architecture.py               # revisa el repositorio
+    python3 scripts/check_architecture.py --self-test   # prueba el propio script con casos armados
 """
+import dataclasses
 import pathlib
 import re
 import sys
+import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PACKAGE = ROOT / "Packages" / "AmistadKit"
-SOURCES = PACKAGE / "Sources"
-TESTS = PACKAGE / "Tests"
-APPS = ROOT / "Apps"
 
 BASE_MODULES = {"AmistadCore", "AmistadAPI", "AmistadDesign"}
 
@@ -61,25 +71,148 @@ INTERFACE = {
 
 TESTING = {"Testing", "XCTest"}
 
-IMPORT = re.compile(r"^\s*(?:@\w+\s+)*import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?([\w.]+)")
+ATTRIBUTE = r"@\w+(?:\([^)]*\))?"
+MODIFIER = r"(?:public|package|internal|fileprivate|private|open)"
+# Una línea que solo trae atributos o modificadores: se junta con la siguiente.
+DANGLING = re.compile(rf"^(?:(?:{ATTRIBUTE}|{MODIFIER})\s*)+$")
+IMPORT = re.compile(
+    rf"^(?:(?:{ATTRIBUTE}|{MODIFIER})\s+)*import\s+"
+    r"(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?([\w.]+)"
+)
+STRING_START = re.compile(r'(#*)("""|")')
+CODING = re.compile(r"\b(Codable|Decodable|Encodable)\b")
+DECLARATION = re.compile(r"\b(?:struct|class|enum|actor|typealias)\s+([A-Za-z_]\w*)")
+NOT_A_NAME = {"func", "var", "let", "subscript", "init", "case"}
+IDENTIFIER = re.compile(r"\b[A-Za-z_]\w*\b")
+REPOSITORY = re.compile(r"\b[A-Z]\w*Repository\b")
+TEST = re.compile(r"@Test\b|\bfunc\s+test\w*\s*\(")
 
 
-def features() -> list[str]:
-    return sorted(p.name for p in SOURCES.iterdir() if p.is_dir() and p.name.endswith("Feature"))
+@dataclasses.dataclass(frozen=True)
+class Layout:
+    """Dónde está cada cosa. La autoprueba arma el mismo árbol en una carpeta temporal."""
+
+    root: pathlib.Path
+
+    @property
+    def sources(self) -> pathlib.Path:
+        return self.root / "Packages" / "AmistadKit" / "Sources"
+
+    @property
+    def tests(self) -> pathlib.Path:
+        return self.root / "Packages" / "AmistadKit" / "Tests"
+
+    @property
+    def apps(self) -> pathlib.Path:
+        return self.root / "Apps"
+
+    def swift(self, folder: pathlib.Path) -> list[pathlib.Path]:
+        return sorted(folder.rglob("*.swift")) if folder.is_dir() else []
+
+    def name(self, path: pathlib.Path) -> str:
+        return str(path.relative_to(self.root))
+
+
+def features(layout: Layout) -> list[str]:
+    return sorted(p.name for p in layout.sources.iterdir() if p.is_dir() and p.name.endswith("Feature"))
+
+
+def code(path: pathlib.Path) -> str:
+    """El archivo sin comentarios ni texto entre comillas (las interpolaciones sí quedan).
+
+    Conserva los saltos de línea, así que los números de línea siguen valiendo.
+    """
+    text = path.read_text(encoding="utf-8")
+    out: list[str] = []
+    # Pila: una cadena abierta es (cierre, escape); una interpolación es su profundidad de paréntesis.
+    stack: list = []
+    i, n = 0, len(text)
+    while i < n:
+        top = stack[-1] if stack else None
+        if isinstance(top, tuple):
+            closing, escape = top
+            if text.startswith(closing, i):
+                stack.pop()
+                out.append('"')
+                i += len(closing)
+            elif text.startswith(escape + "(", i):
+                stack.append(0)
+                out.append("(")
+                i += len(escape) + 1
+            elif text.startswith(escape, i):
+                i += len(escape)
+                if i < n and text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            else:
+                if text[i] == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end == -1 else end
+            continue
+        if text.startswith("/*", i):
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text.startswith("/*", i):
+                    depth, i = depth + 1, i + 2
+                elif text.startswith("*/", i):
+                    depth, i = depth - 1, i + 2
+                else:
+                    if text[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            out.append(" ")
+            continue
+        start = STRING_START.match(text, i)
+        if start:
+            hashes, quote = start.groups()
+            stack.append((quote + hashes, "\\" + hashes))
+            out.append('"')
+            i = start.end()
+            continue
+        char = text[i]
+        if isinstance(top, int):
+            if char == "(":
+                stack[-1] += 1
+            elif char == ")":
+                if top == 0:
+                    stack.pop()
+                else:
+                    stack[-1] -= 1
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def lines(path: pathlib.Path) -> list[tuple[int, str]]:
+    return list(enumerate(code(path).splitlines(), start=1))
 
 
 def imports(path: pathlib.Path) -> list[tuple[int, str]]:
     found = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        match = IMPORT.match(line)
-        if match:
-            found.append((number, match.group(1).split(".")[0]))
+    pending = ""
+    for number, line in lines(path):
+        for statement in line.split(";"):
+            statement = statement.strip()
+            if not statement:
+                continue
+            if pending:
+                statement, pending = f"{pending} {statement}", ""
+            if DANGLING.match(statement):
+                pending = statement
+                continue
+            match = IMPORT.match(statement)
+            if match:
+                found.append((number, match.group(1).split(".")[0]))
     return found
 
 
-def allowed_for(path: pathlib.Path, all_features: list[str]) -> tuple[str, set[str]] | None:
+def allowed_for(layout: Layout, path: pathlib.Path, all_features: list[str]) -> tuple[str, set[str]] | None:
     """La capa de un archivo y lo que puede importar. `None` para lo que no se revisa por capa."""
-    relative = path.relative_to(SOURCES)
+    relative = path.relative_to(layout.sources)
     module = relative.parts[0]
     if module == "AmistadCore":
         return "AmistadCore (dominio compartido)", {"Foundation"}
@@ -115,15 +248,14 @@ def explain(module: str, layer: str) -> str:
     return f"{layer} no puede importar {module}"
 
 
-def check_package(all_features: list[str], problems: list[str]) -> None:
-    for path in sorted(SOURCES.rglob("*.swift")):
-        relative = path.relative_to(ROOT)
-        module = path.relative_to(SOURCES).parts[0]
-        rule = allowed_for(path, all_features)
+def check_package(layout: Layout, all_features: list[str], problems: list[str]) -> None:
+    for path in layout.swift(layout.sources):
+        module = path.relative_to(layout.sources).parts[0]
+        rule = allowed_for(layout, path, all_features)
         for number, name in imports(path):
-            where = f"{relative}:{number}"
+            where = f"{layout.name(path)}:{number}"
             if name in WRAPPERS:
-                if str(relative) != WRAPPERS[name]:
+                if layout.name(path) != WRAPPERS[name]:
                     problems.append(f"{where}: {name} es una librería externa; solo se importa en {WRAPPERS[name]}")
                 continue
             if name in all_features:
@@ -138,76 +270,316 @@ def check_package(all_features: list[str], problems: list[str]) -> None:
                 problems.append(f"{where}: {explain(name, layer)}")
 
 
-def check_tests(all_features: list[str], problems: list[str]) -> None:
-    for path in sorted(TESTS.rglob("*.swift")):
-        relative = path.relative_to(ROOT)
-        target = path.relative_to(TESTS).parts[0]
-        own = target.removesuffix("Tests")
+def check_tests(layout: Layout, all_features: list[str], problems: list[str]) -> None:
+    for path in layout.swift(layout.tests):
+        own = path.relative_to(layout.tests).parts[0].removesuffix("Tests")
         for number, name in imports(path):
+            where = f"{layout.name(path)}:{number}"
             if name in all_features and name != own:
-                problems.append(f"{relative}:{number}: las pruebas de {own} importan {name}")
+                problems.append(f"{where}: las pruebas de {own} importan {name}")
             elif name in INTERFACE:
-                problems.append(f"{relative}:{number}: las pruebas importan {name}; deben correr en Linux")
+                problems.append(f"{where}: las pruebas importan {name}; deben correr en Linux")
             elif name in WRAPPERS:
-                problems.append(f"{relative}:{number}: las pruebas importan la librería externa {name}")
+                problems.append(f"{where}: las pruebas importan la librería externa {name}")
 
 
-def check_apps(problems: list[str]) -> None:
-    for path in sorted(APPS.rglob("*.swift")):
-        relative = path.relative_to(ROOT)
+def check_apps(layout: Layout, problems: list[str]) -> None:
+    for path in layout.swift(layout.apps):
         for number, name in imports(path):
-            if name in WRAPPERS and str(relative) != WRAPPERS[name]:
-                problems.append(f"{relative}:{number}: {name} es una librería externa; solo se importa en {WRAPPERS[name]}")
+            if name in WRAPPERS and layout.name(path) != WRAPPERS[name]:
+                problems.append(
+                    f"{layout.name(path)}:{number}: {name} es una librería externa; solo se importa en {WRAPPERS[name]}"
+                )
 
 
-def check_known_modules(all_features: list[str], problems: list[str]) -> None:
+def check_known_modules(layout: Layout, all_features: list[str], problems: list[str]) -> None:
     """Un módulo que el script no conoce es una dependencia nueva: hay que decidir su regla aquí."""
     known = BASE_MODULES | set(all_features) | PORTABLE | INTERFACE | TESTING | set(WRAPPERS)
-    for folder in (SOURCES, TESTS, APPS):
-        for path in sorted(folder.rglob("*.swift")):
+    for folder in (layout.sources, layout.tests, layout.apps):
+        for path in layout.swift(folder):
             for number, name in imports(path):
                 if name not in known:
                     problems.append(
-                        f"{path.relative_to(ROOT)}:{number}: {name} no está en scripts/check_architecture.py; "
+                        f"{layout.name(path)}:{number}: {name} no está en scripts/check_architecture.py; "
                         "si es una librería externa, agrégala a WRAPPERS con su archivo envoltorio"
                     )
 
 
-def check_anatomy(all_features: list[str], problems: list[str]) -> None:
+def check_anatomy(layout: Layout, all_features: list[str], problems: list[str]) -> None:
     for feature in all_features:
-        folder = SOURCES / feature
+        folder = layout.sources / feature
         for required in ("Domain", "Data/Operations", "Presentation/Views", "Preview"):
             if not (folder / required).is_dir():
-                problems.append(f"{folder.relative_to(ROOT)}: falta la carpeta {required}/")
+                problems.append(f"{layout.name(folder)}: falta la carpeta {required}/")
         if not (folder / f"{feature}.swift").is_file():
-            problems.append(f"{folder.relative_to(ROOT)}: falta {feature}.swift, la entrada pública de la funcionalidad")
+            problems.append(f"{layout.name(folder)}: falta {feature}.swift, la entrada pública de la funcionalidad")
         for path in folder.iterdir():
             if path.is_file() and path.name != f"{feature}.swift":
-                problems.append(f"{path.relative_to(ROOT)}: fuera de Domain/, Data/, Presentation/ o Preview/")
+                problems.append(f"{layout.name(path)}: fuera de Domain/, Data/, Presentation/ o Preview/")
             if path.is_dir() and path.name not in ("Domain", "Data", "Presentation", "Preview"):
-                problems.append(f"{path.relative_to(ROOT)}: carpeta que no está en la anatomía de una funcionalidad")
+                problems.append(f"{layout.name(path)}: carpeta que no está en la anatomía de una funcionalidad")
         for path in (folder / "Data" / "Operations").glob("*"):
             if path.suffix != ".graphql":
-                problems.append(f"{path.relative_to(ROOT)}: en Data/Operations/ solo van archivos .graphql")
-        if not (TESTS / f"{feature}Tests").is_dir():
+                problems.append(f"{layout.name(path)}: en Data/Operations/ solo van archivos .graphql")
+
+
+def check_coding(layout: Layout, all_features: list[str], problems: list[str]) -> None:
+    """El dominio no sabe de JSON: la decodificación vive en los DTO de `Data/`."""
+    folders = [layout.sources / "AmistadCore"] + [layout.sources / f / "Domain" for f in all_features]
+    for folder in folders:
+        for path in layout.swift(folder):
+            for number, line in lines(path):
+                for match in CODING.finditer(line):
+                    problems.append(
+                        f"{layout.name(path)}:{number}: {match.group(1)} en el dominio; "
+                        "la decodificación va en un DTO de Data/ que se traduce a la entidad"
+                    )
+
+
+def check_data_types(layout: Layout, all_features: list[str], problems: list[str]) -> None:
+    """Los tipos de `Data/` (DTO, repositorios reales, operaciones) no salen de `Data/`."""
+    for feature in all_features:
+        folder = layout.sources / feature
+        declared: dict[str, str] = {}
+        for path in layout.swift(folder / "Data"):
+            for _, line in lines(path):
+                for match in DECLARATION.finditer(line):
+                    if match.group(1) not in NOT_A_NAME:
+                        declared.setdefault(match.group(1), layout.name(path))
+        for layer in ("Domain", "Presentation"):
+            for path in layout.swift(folder / layer):
+                for number, line in lines(path):
+                    for name in sorted(set(IDENTIFIER.findall(line)) & declared.keys()):
+                        problems.append(
+                            f"{layout.name(path)}:{number}: nombra {name}, que es de Data/ ({declared[name]}); "
+                            "el dominio y la presentación solo conocen las entidades y los protocolos del dominio"
+                        )
+
+
+def check_views(layout: Layout, all_features: list[str], problems: list[str]) -> None:
+    """La vista solo habla con su view model; un `#Preview` usa la fábrica `.preview` del view model."""
+    for feature in all_features:
+        for path in layout.swift(layout.sources / feature / "Presentation" / "Views"):
+            for number, line in lines(path):
+                for name in sorted(set(REPOSITORY.findall(line))):
+                    problems.append(
+                        f"{layout.name(path)}:{number}: la vista nombra {name}; habla solo con su view model "
+                        "(en un #Preview, usa la fábrica .preview del view model)"
+                    )
+
+
+def check_test_folders(layout: Layout, all_features: list[str], problems: list[str]) -> None:
+    for feature in all_features:
+        folder = layout.tests / f"{feature}Tests"
+        if not folder.is_dir():
             problems.append(f"{feature}: falta Packages/AmistadKit/Tests/{feature}Tests")
+        elif not any(TEST.search(code(path)) for path in layout.swift(folder)):
+            problems.append(f"{layout.name(folder)}: no tiene ninguna prueba (@Test o func test…)")
+
+
+def run(layout: Layout) -> tuple[list[str], list[str]]:
+    all_features = features(layout)
+    problems: list[str] = []
+    check_package(layout, all_features, problems)
+    check_tests(layout, all_features, problems)
+    check_apps(layout, problems)
+    check_known_modules(layout, all_features, problems)
+    check_anatomy(layout, all_features, problems)
+    check_coding(layout, all_features, problems)
+    check_data_types(layout, all_features, problems)
+    check_views(layout, all_features, problems)
+    check_test_folders(layout, all_features, problems)
+    return all_features, problems
 
 
 def main() -> None:
-    all_features = features()
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+        return
+    if sys.argv[1:]:
+        sys.exit("uso: python3 scripts/check_architecture.py [--self-test]")
+    all_features, problems = run(Layout(ROOT))
     if not all_features:
         sys.exit("No se encontró ninguna funcionalidad en Packages/AmistadKit/Sources.")
-    problems: list[str] = []
-    check_package(all_features, problems)
-    check_tests(all_features, problems)
-    check_apps(problems)
-    check_known_modules(all_features, problems)
-    check_anatomy(all_features, problems)
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)
         sys.exit(f"{len(problems)} problema(s) de arquitectura. Ver docs/ARQUITECTURA.md.")
     print(f"arquitectura en orden: {len(all_features)} funcionalidades")
+
+
+# MARK: - Autoprueba
+
+SOURCES = "Packages/AmistadKit/Sources"
+TESTS = "Packages/AmistadKit/Tests"
+VIEW_MODEL = f"{SOURCES}/DemoFeature/Presentation/ThingsViewModel.swift"
+SCREEN = f"{SOURCES}/DemoFeature/Presentation/Views/ThingsScreen.swift"
+DOMAIN = f"{SOURCES}/DemoFeature/Domain/Thing.swift"
+CORE = f"{SOURCES}/AmistadCore/Day.swift"
+DEMO_TESTS = f"{TESTS}/DemoFeatureTests/ThingsTests.swift"
+APP = "Apps/Amistad/Sources/AmistadApp.swift"
+
+
+def feature_tree(feature: str, thing: str) -> dict[str, str]:
+    base = f"{SOURCES}/{feature}"
+    return {
+        f"{base}/{feature}.swift": (
+            "import AmistadAPI\nimport AmistadCore\n\n"
+            f"public func liveRepository(api: GraphQLClient) -> any {thing}sRepository {{\n"
+            f"    GraphQL{thing}sRepository(api: api)\n}}\n"
+        ),
+        f"{base}/Domain/{thing}.swift": (
+            "import AmistadCore\nimport Foundation\n\n"
+            "/// Se decodifica en Data/ (este Codable está en un comentario y no cuenta).\n"
+            f"public struct {thing}: Hashable, Sendable {{\n    public let id: String\n}}\n\n"
+            f"public protocol {thing}sRepository: Sendable {{\n    func all() async throws -> [{thing}]\n}}\n"
+        ),
+        f"{base}/Data/GraphQL{thing}sRepository.swift": (
+            "import AmistadAPI\nimport AmistadCore\nimport Foundation\n\n"
+            f"struct GraphQL{thing}sRepository: {thing}sRepository {{\n"
+            "    let api: GraphQLClient\n\n"
+            f"    func all() async throws -> [{thing}] {{ [] }}\n}}\n\n"
+            f"struct {thing}DTO: Decodable {{\n    let id: String\n}}\n\n"
+            f"enum {thing}Operations {{}}\n"
+        ),
+        f"{base}/Data/Operations/{thing}s.graphql": f"query {thing}s {{ all {{ id }} }}\n",
+        f"{base}/Presentation/{thing}sViewModel.swift": (
+            "import AmistadCore\nimport Observation\n\n"
+            f"// {thing}DTO y GraphQL{thing}sRepository en un comentario no cuentan.\n"
+            f"@MainActor @Observable public final class {thing}sViewModel {{\n"
+            f"    let repository: any {thing}sRepository\n"
+            f"    let label = \"{thing}DTO: \\(1 + 1)\"\n\n"
+            f"    init(repository: any {thing}sRepository) {{ self.repository = repository }}\n}}\n"
+        ),
+        f"{base}/Presentation/Views/{thing}sScreen.swift": (
+            "import AmistadDesign\nimport SwiftUI\n\n"
+            f"struct {thing}sScreen: View {{\n    let model: {thing}sViewModel\n\n"
+            f"    var body: some View {{ Text(\"Fake{thing}sRepository\") }}\n}}\n\n"
+            f"/* Fake{thing}sRepository en un comentario no cuenta. */\n"
+            f"#Preview {{ {thing}sScreen(model: .preview(repository: nil)) }}\n"
+        ),
+        f"{base}/Preview/Fake{thing}sRepository.swift": (
+            "import AmistadCore\n\n"
+            f"public actor Fake{thing}sRepository: {thing}sRepository {{\n"
+            f"    public func all() async throws -> [{thing}] {{ [] }}\n}}\n\n"
+            f"/// Preview/ puede nombrar tipos de Data/.\ntypealias Live = GraphQL{thing}sRepository\n"
+        ),
+        f"{TESTS}/{feature}Tests/{thing}sTests.swift": (
+            f"@testable import {feature}\nimport Testing\n\n@Test func {thing.lower()}s() {{}}\n"
+        ),
+    }
+
+
+def base_tree() -> dict[str, str]:
+    tree = {
+        CORE: "import Foundation\n\npublic struct Day: Hashable, Sendable {}\n",
+        f"{SOURCES}/AmistadAPI/GraphQLClient.swift": "import AmistadCore\nimport Foundation\n\npublic struct GraphQLClient {}\n",
+        f"{SOURCES}/AmistadAPI/GraphQLOperation.swift": "#if canImport(CryptoKit)\nimport CryptoKit\n#else\nimport Crypto\n#endif\n",
+        f"{SOURCES}/AmistadDesign/Theme.swift": "import SwiftUI\n",
+        f"{TESTS}/AmistadAPITests/ClientTests.swift": (
+            "@testable import AmistadAPI\nimport XCTest\n\nfinal class ClientTests: XCTestCase {\n    func testNothing() {}\n}\n"
+        ),
+        "Apps/Shared/Sources/PushManager.swift": "import FirebaseCore\nimport FirebaseMessaging\nimport UserNotifications\n",
+        APP: "import DemoFeature\nimport SwiftUI\n",
+    }
+    tree |= feature_tree("DemoFeature", "Thing")
+    tree |= feature_tree("OtherFeature", "Item")
+    return tree
+
+
+def before(path: str, text: str):
+    return lambda tree: tree.__setitem__(path, text + tree[path])
+
+
+def after(path: str, text: str):
+    return lambda tree: tree.__setitem__(path, tree[path] + text)
+
+
+def replace(path: str, text: str):
+    return lambda tree: tree.__setitem__(path, text)
+
+
+PRESENTATION_API = "la presentación importa AmistadAPI"
+
+# (qué se prueba, cambio sobre el árbol base, texto que debe aparecer en algún problema; None = ninguno).
+CASES = [
+    ("el árbol base está en orden", lambda tree: None, None),
+    # Punto 1: todas las formas de escribir un import.
+    ("import simple", before(VIEW_MODEL, "import AmistadAPI\n"), PRESENTATION_API),
+    ("private import", before(VIEW_MODEL, "private import AmistadAPI\n"), PRESENTATION_API),
+    ("internal import", before(VIEW_MODEL, "internal import AmistadAPI\n"), PRESENTATION_API),
+    ("public import", before(VIEW_MODEL, "public import AmistadAPI\n"), PRESENTATION_API),
+    ("package import", before(VIEW_MODEL, "package import AmistadAPI\n"), PRESENTATION_API),
+    ("fileprivate import", before(VIEW_MODEL, "fileprivate import AmistadAPI\n"), PRESENTATION_API),
+    ("@testable import", before(VIEW_MODEL, "@testable import AmistadAPI\n"), PRESENTATION_API),
+    ("@_exported import", before(VIEW_MODEL, "@_exported import AmistadAPI\n"), PRESENTATION_API),
+    ("@preconcurrency import", before(VIEW_MODEL, "@preconcurrency import AmistadAPI\n"), PRESENTATION_API),
+    ("atributo con argumentos y modificador", before(VIEW_MODEL, "@_spi(Testing) public import AmistadAPI\n"), PRESENTATION_API),
+    ("atributo en la línea anterior", before(VIEW_MODEL, "@preconcurrency\nimport AmistadAPI\n"), PRESENTATION_API),
+    ("dos imports en una línea", before(VIEW_MODEL, "import Foundation; import AmistadAPI\n"), PRESENTATION_API),
+    ("tres imports pegados", before(VIEW_MODEL, "import Foundation;import Observation;private import AmistadAPI\n"), PRESENTATION_API),
+    ("import de un solo tipo", before(VIEW_MODEL, "import struct AmistadAPI.GraphQLClient\n"), PRESENTATION_API),
+    ("import con sangría", before(VIEW_MODEL, "    import AmistadAPI\n"), PRESENTATION_API),
+    ("import en un comentario o en texto no cuenta", after(
+        VIEW_MODEL, '// import AmistadAPI\n/* import AmistadAPI */\nlet sample = "import AmistadAPI"\n'), None),
+    ("el dominio importa interfaz", before(DOMAIN, "import SwiftUI; import Foundation\n"), "el dominio importa SwiftUI"),
+    ("una funcionalidad importa otra", before(VIEW_MODEL, "private import OtherFeature\n"), "una funcionalidad no depende de otra"),
+    ("las pruebas importan otra funcionalidad", before(DEMO_TESTS, "@testable import OtherFeature\n"), "las pruebas de DemoFeature importan OtherFeature"),
+    ("las pruebas importan interfaz", before(DEMO_TESTS, "@preconcurrency import SwiftUI\n"), "deben correr en Linux"),
+    ("la app importa Firebase fuera del envoltorio", before(APP, "@preconcurrency import FirebaseMessaging\n"), "es una librería externa"),
+    ("el paquete importa swift-crypto fuera del envoltorio", before(CORE, "internal import Crypto\n"), "es una librería externa"),
+    ("módulo desconocido", before(VIEW_MODEL, "@_implementationOnly import Alamofire\n"), "no está en scripts/check_architecture.py"),
+    # Punto 3: Codable fuera del dominio.
+    ("AmistadCore declara Codable", after(CORE, "extension Day: Codable {}\n"), "Codable en el dominio"),
+    ("el dominio declara Decodable en varias líneas", after(
+        DOMAIN, "public enum Kind: String,\n    Sendable,\n    Decodable { case a }\n"), "Decodable en el dominio"),
+    ("el dominio declara Encodable", after(DOMAIN, "extension Thing: Encodable {}\n"), "Encodable en el dominio"),
+    # Punto 3: los tipos de Data/ no salen de Data/.
+    ("el dominio nombra un DTO", after(DOMAIN, "public func load(_ dto: ThingDTO) {}\n"), "nombra ThingDTO, que es de Data/"),
+    ("el view model nombra el repositorio real", after(
+        VIEW_MODEL, "func live() -> GraphQLThingsRepository? { nil }\n"), "nombra GraphQLThingsRepository, que es de Data/"),
+    ("la vista nombra un tipo de Data/", after(SCREEN, "let operations = ThingOperations.self\n"), "nombra ThingOperations, que es de Data/"),
+    ("Preview/ y <Funcionalidad>.swift sí nombran tipos de Data/", lambda tree: None, None),
+    ("un tipo de Data/ de otra funcionalidad no cuenta", after(VIEW_MODEL, "let other: ItemDTO? = nil\n"), None),
+    # Punto 3: la vista no nombra repositorios.
+    ("un #Preview usa un repositorio falso", after(
+        SCREEN, "#Preview { ThingsScreen(model: .preview(repository: FakeThingsRepository())) }\n"), "la vista nombra FakeThingsRepository"),
+    ("la vista guarda el protocolo del repositorio", after(
+        SCREEN, "struct Extra { let repository: any ThingsRepository }\n"), "la vista nombra ThingsRepository"),
+    # Punto 3: cada funcionalidad tiene pruebas.
+    ("la carpeta de pruebas no tiene pruebas", replace(
+        DEMO_TESTS, "import Testing\n\n// @Test en un comentario no cuenta.\nstruct Helpers {\n    let name = \"func testThing()\"\n}\n"),
+     "DemoFeatureTests: no tiene ninguna prueba"),
+    ("una prueba de XCTest cuenta", replace(
+        DEMO_TESTS, "import XCTest\n\nfinal class ThingsTests: XCTestCase {\n    func testThings() {}\n}\n"), None),
+    ("falta la carpeta de pruebas", lambda tree: tree.pop(DEMO_TESTS), "falta Packages/AmistadKit/Tests/DemoFeatureTests"),
+    # La anatomía.
+    ("falta Preview/", lambda tree: tree.pop(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift"), "falta la carpeta Preview/"),
+]
+
+
+def self_test() -> None:
+    failures = []
+    with tempfile.TemporaryDirectory() as folder:
+        for index, (title, change, expected) in enumerate(CASES):
+            root = pathlib.Path(folder) / str(index)
+            tree = base_tree()
+            change(tree)
+            for relative, text in tree.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8")
+            _, problems = run(Layout(root))
+            if expected is None and problems:
+                failures.append(f"«{title}»: no debía haber problemas y hubo:\n    " + "\n    ".join(problems))
+            elif expected is not None and not any(expected in problem for problem in problems):
+                found = "\n    ".join(problems) or "(ninguno)"
+                failures.append(f"«{title}»: se esperaba «{expected}» y hubo:\n    {found}")
+    if failures:
+        for failure in failures:
+            print(failure, file=sys.stderr)
+        sys.exit(f"autoprueba: {len(failures)} de {len(CASES)} casos fallaron")
+    print(f"autoprueba en orden: {len(CASES)} casos")
 
 
 if __name__ == "__main__":

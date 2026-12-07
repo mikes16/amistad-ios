@@ -309,7 +309,16 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 - un archivo importa SwiftUI fuera de `AmistadDesign` o de una carpeta `Presentation/Views/`;
 - una librería externa se importa fuera de su archivo envoltorio.
 
-Además aplica la tabla de capas completa (lo que no está en la lista de una capa no se permite ahí), revisa que las pruebas no importen interfaz ni otra funcionalidad, que todo módulo importado sea conocido (uno nuevo pide decidir su regla en el script) y que cada funcionalidad tenga la misma forma: `Domain/`, `Data/Operations/`, `Presentation/Views/`, `Preview/`, `<Funcionalidad>.swift` y su carpeta de pruebas. Como interfaz cuentan SwiftUI, `AmistadDesign` y los marcos de Apple que no existen en Linux (UIKit, CoreImage, UserNotifications, Security, Combine…).
+Además aplica la tabla de capas completa (lo que no está en la lista de una capa no se permite ahí), revisa que las pruebas no importen interfaz ni otra funcionalidad, que todo módulo importado sea conocido (uno nuevo pide decidir su regla en el script) y que cada funcionalidad tenga la misma forma: `Domain/`, `Data/Operations/`, `Presentation/Views/`, `Preview/`, `<Funcionalidad>.swift` y su carpeta de pruebas. Como interfaz cuentan SwiftUI, `AmistadDesign` y los marcos de Apple que no existen en Linux (UIKit, CoreImage, UserNotifications, Security, Combine…). Un `import` cuenta escrito de cualquier forma: con modificador de acceso (`private import`…), con atributos (`@testable`, `@preconcurrency`…, también en la línea de arriba) o junto a otro en la misma línea (`import A; import B`).
+
+Y cuatro revisiones por nombre (heurísticas; comentarios y texto entre comillas no cuentan):
+
+- nada en `Domain/` ni en `AmistadCore` menciona `Codable`, `Decodable` o `Encodable`: la decodificación vive en los DTO;
+- los tipos que declara el `Data/` de una funcionalidad (`struct`, `class`, `enum`, `actor`, `typealias`) no aparecen en su `Domain/` ni en su `Presentation/`, vistas incluidas. `<Funcionalidad>.swift` y `Preview/` sí pueden nombrarlos;
+- ningún archivo de `Presentation/Views/` nombra un tipo `…Repository`: la vista solo habla con su view model, y un `#Preview` usa la fábrica `.preview` del view model (con `PreviewScenario`: ejemplos, vacío o sin conexión);
+- la carpeta de pruebas de cada funcionalidad tiene al menos una prueba (`@Test` o `func test…`).
+
+El script trae su propia autoprueba (`python3 scripts/check_architecture.py --self-test`), que la compilación automática corre antes: arma un árbol de ejemplo en una carpeta temporal y revisa que cada forma de romper una regla se detecte y que lo permitido pase.
 
 ## Cómo quedó el paso 1
 

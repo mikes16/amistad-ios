@@ -139,12 +139,12 @@ private struct AnnouncementRowView: View {
 
 #Preview("Vacío") {
     NavigationStack {
-        AnnouncementsScreen(model: .preview(repository: FakeAnnouncementsRepository(announcements: [])), open: { _ in }, openSettings: {})
+        AnnouncementsScreen(model: .preview(.empty), open: { _ in }, openSettings: {})
     }
 }
 
 #Preview("Con error") {
     NavigationStack {
-        AnnouncementsScreen(model: .preview(repository: FakeAnnouncementsRepository(failing: true)), open: { _ in }, openSettings: {})
+        AnnouncementsScreen(model: .preview(.offline), open: { _ in }, openSettings: {})
     }
 }

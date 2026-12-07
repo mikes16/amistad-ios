@@ -25,7 +25,11 @@ public actor FakeMessagesRepository: MessagesRepository {
 }
 
 public extension MessagesViewModel {
-    static func preview(repository: any MessagesRepository = FakeMessagesRepository()) -> MessagesViewModel {
-        MessagesViewModel(repository: repository, now: { Sample.now })
+    static func preview(_ scenario: PreviewScenario = .samples) -> MessagesViewModel {
+        let repository = FakeMessagesRepository(
+            messages: scenario == .empty ? [] : MessageSummary.samples,
+            failing: scenario == .offline
+        )
+        return MessagesViewModel(repository: repository, now: { Sample.now })
     }
 }

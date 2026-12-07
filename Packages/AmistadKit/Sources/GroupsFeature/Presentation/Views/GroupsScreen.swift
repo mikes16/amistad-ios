@@ -58,6 +58,6 @@ public struct GroupsScreen: View {
 
 #Preview("Vacío") {
     NavigationStack {
-        GroupsScreen(model: .preview(repository: FakeGroupsRepository(groups: [])))
+        GroupsScreen(model: .preview(.empty))
     }
 }

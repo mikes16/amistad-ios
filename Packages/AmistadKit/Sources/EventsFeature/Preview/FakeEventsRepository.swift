@@ -25,7 +25,11 @@ public actor FakeEventsRepository: EventsRepository {
 }
 
 public extension EventsViewModel {
-    static func preview(repository: any EventsRepository = FakeEventsRepository()) -> EventsViewModel {
-        EventsViewModel(repository: repository, now: { Sample.now })
+    static func preview(_ scenario: PreviewScenario = .samples) -> EventsViewModel {
+        let repository = FakeEventsRepository(
+            events: scenario == .empty ? [] : EventCard.samples,
+            failing: scenario == .offline
+        )
+        return EventsViewModel(repository: repository, now: { Sample.now })
     }
 }

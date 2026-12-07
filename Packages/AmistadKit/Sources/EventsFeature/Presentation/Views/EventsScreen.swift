@@ -66,12 +66,12 @@ public struct EventsScreen: View {
 
 #Preview("Vacío") {
     NavigationStack {
-        EventsScreen(model: .preview(repository: FakeEventsRepository(events: [])), open: { _ in })
+        EventsScreen(model: .preview(.empty), open: { _ in })
     }
 }
 
 #Preview("Con error") {
     NavigationStack {
-        EventsScreen(model: .preview(repository: FakeEventsRepository(failing: true)), open: { _ in })
+        EventsScreen(model: .preview(.offline), open: { _ in })
     }
 }

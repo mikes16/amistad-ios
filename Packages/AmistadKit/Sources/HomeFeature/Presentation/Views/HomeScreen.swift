@@ -490,6 +490,6 @@ private struct DiscoverSection: View {
 
 #Preview("Con error") {
     NavigationStack {
-        HomeScreen(model: .preview(repository: FakeHomeRepository(failing: true)), navigate: { _ in })
+        HomeScreen(model: .preview(.offline), navigate: { _ in })
     }
 }

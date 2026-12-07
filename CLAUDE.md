@@ -22,7 +22,7 @@ Código, tipos y nombres de archivo en inglés. Textos de la app, comentarios, c
 ## Cómo verificar
 
 ```sh
-python3 scripts/check_architecture.py
+python3 scripts/check_architecture.py --self-test && python3 scripts/check_architecture.py
 python3 scripts/trusted_documents.py --check
 python3 scripts/generate_tokens.py && git diff --exit-code -- Packages/AmistadKit/Sources/AmistadDesign/Tokens.generated.swift
 npm ci --prefix scripts/operations && node scripts/operations/check_operations.mjs   # con --schema <ruta> si tienes el de amistad-api

@@ -74,6 +74,6 @@ public struct MessagesScreen: View {
 
 #Preview("Con error") {
     NavigationStack {
-        MessagesScreen(model: .preview(repository: FakeMessagesRepository(failing: true)))
+        MessagesScreen(model: .preview(.offline))
     }
 }

@@ -111,11 +111,12 @@ public actor FakeDeviceRegistry: DeviceRegistry {
 // MARK: - View models de ejemplo
 
 public extension AnnouncementsViewModel {
-    static func preview(
-        repository: any AnnouncementsRepository = FakeAnnouncementsRepository(),
-        signedIn: Bool = true
-    ) -> AnnouncementsViewModel {
-        AnnouncementsViewModel(repository: repository, session: FixedSession(isSignedIn: signedIn), now: { Sample.now })
+    static func preview(_ scenario: PreviewScenario = .samples, signedIn: Bool = true) -> AnnouncementsViewModel {
+        let repository = FakeAnnouncementsRepository(
+            announcements: scenario == .empty ? [] : Announcement.samples,
+            failing: scenario == .offline
+        )
+        return AnnouncementsViewModel(repository: repository, session: FixedSession(isSignedIn: signedIn), now: { Sample.now })
     }
 }
 

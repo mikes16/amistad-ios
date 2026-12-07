@@ -15,8 +15,9 @@ DerivedData/
 # En Linux el paquete baja swift-crypto (en macOS no tiene dependencias): su versión no se fija aquí
 Packages/AmistadKit/Package.resolved
 
-# Dependencias de scripts/operations (se instalan con npm ci)
+# Dependencias de scripts/operations (se instalan con npm ci) y cachés de Python
 node_modules/
+__pycache__/
 
 # Configuración de Firebase de cada app: se baja de la consola de Firebase
 GoogleService-Info.plist

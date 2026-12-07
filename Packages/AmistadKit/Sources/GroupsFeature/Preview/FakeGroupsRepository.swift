@@ -25,7 +25,11 @@ public actor FakeGroupsRepository: GroupsRepository {
 }
 
 public extension GroupsViewModel {
-    static func preview(repository: any GroupsRepository = FakeGroupsRepository()) -> GroupsViewModel {
-        GroupsViewModel(repository: repository)
+    static func preview(_ scenario: PreviewScenario = .samples) -> GroupsViewModel {
+        let repository = FakeGroupsRepository(
+            groups: scenario == .empty ? [] : GroupSummary.samples,
+            failing: scenario == .offline
+        )
+        return GroupsViewModel(repository: repository)
     }
 }

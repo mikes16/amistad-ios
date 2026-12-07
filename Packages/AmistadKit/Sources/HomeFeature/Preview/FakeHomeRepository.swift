@@ -33,9 +33,9 @@ public actor FakeHomeRepository: HomeRepository {
 
 public extension HomeViewModel {
     /// Inicio armado con datos de ejemplo y la hora fija de los ejemplos.
-    static func preview(repository: any HomeRepository = FakeHomeRepository(), signedIn: Bool = true) -> HomeViewModel {
+    static func preview(_ scenario: PreviewScenario = .samples, signedIn: Bool = true) -> HomeViewModel {
         HomeViewModel(
-            repository: repository,
+            repository: FakeHomeRepository(feed: scenario == .empty ? .empty : .sample, failing: scenario == .offline),
             session: FixedSession(isSignedIn: signedIn),
             inviteURL: URL(string: "https://somosamistad.org")!,
             now: { Sample.now }

@@ -20,6 +20,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: scripts/operations/package-lock.json
+      # La autoprueba arma casos que deben fallar (y otros que no) y revisa que el script los vea.
+      - name: El script de reglas se prueba a sí mismo
+        run: python3 scripts/check_architecture.py --self-test
       - name: Las reglas de arquitectura se cumplen
         run: python3 scripts/check_architecture.py
       - name: Las operaciones registradas están al día
