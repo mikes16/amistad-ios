@@ -20,6 +20,32 @@ struct EventRulesTests {
         #expect(Fmt.money(-2505) == "-$25.05")
     }
 
+    @Test func timeLeftOnAHold() {
+        let until = Sample.now.addingTimeInterval(12 * 60 + 30)
+        #expect(Fmt.timeLeft(until: until, now: Sample.now) == "quedan 12 min")
+        #expect(Fmt.timeLeft(until: Sample.now.addingTimeInterval(90), now: Sample.now) == "queda 1 min")
+        #expect(Fmt.timeLeft(until: Sample.now.addingTimeInterval(59), now: Sample.now) == "queda menos de 1 min")
+        #expect(Fmt.timeLeft(until: Sample.now.addingTimeInterval(65 * 60), now: Sample.now) == "quedan 1 h 5 min")
+        #expect(Fmt.timeLeft(until: Sample.now, now: Sample.now) == nil, "Ya pasó")
+    }
+
+    @Test func whatAPendingRegistrationOwes() {
+        func pending(payBy: Date? = nil, hold: Date? = nil, status: RegistrationStatus = .pendingPayment) -> MyRegistration {
+            MyRegistration(id: "r", status: status, balanceDue: 25000, event: MyRegistration.samples[0].event, tickets: [],
+                           payBy: payBy, holdExpiresAt: hold)
+        }
+        let later = Sample.now.addingTimeInterval(600)
+        let before = Sample.now.addingTimeInterval(-600)
+        #expect(pending(hold: later).paymentDue(at: Sample.now) == .cardHold(until: later))
+        #expect(pending(hold: before).paymentDue(at: Sample.now) == .cardHoldExpired)
+        // Un apartado con anticipo: mientras se paga el anticipo manda el reloj; después, la fecha límite.
+        #expect(pending(payBy: later, hold: later).paymentDue(at: Sample.now) == .cardHold(until: later))
+        #expect(pending(payBy: later).paymentDue(at: Sample.now) == .payBy(later))
+        #expect(pending(payBy: before).paymentDue(at: Sample.now) == .payByPassed)
+        #expect(pending().paymentDue(at: Sample.now) == .unpaid)
+        #expect(pending(hold: later, status: .confirmed).paymentDue(at: Sample.now) == nil)
+    }
+
     @Test func placesAndPeople() {
         #expect(Fmt.placesLeft(1) == "Queda 1 lugar")
         #expect(Fmt.placesLeft(8) == "Quedan 8 lugares")

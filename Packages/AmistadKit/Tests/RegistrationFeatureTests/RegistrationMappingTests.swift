@@ -30,8 +30,9 @@ struct RegistrationMappingTests {
     @Test func operationsShipWithTheModule() throws {
         #expect(GraphQLDocuments.names(in: Operations.family.bundle) == [
             "CancelRegistration", "CancellationQuote", "CreateRegistration", "Family", "MyRegistrations",
-            "Registration", "RegistrationQuote",
+            "PayRegistration", "Registration", "RegistrationQuote",
         ])
+        #expect(try Operations.payRegistration.document().hasPrefix("mutation PayRegistration("))
         #expect(try Operations.createRegistration.document().hasPrefix("mutation CreateRegistration("))
         #expect(try Operations.cancelRegistration.document().hasPrefix("mutation CancelRegistration("))
         #expect(try Operations.quote.document().hasPrefix("query RegistrationQuote("))
@@ -137,6 +138,49 @@ struct RegistrationMappingTests {
         #expect(minimal.tickets.first?.sessionStartsAt == nil)
         #expect(minimal.payBy == nil && minimal.sessionId == nil)
         #expect(minimal.attendees.map(\.personId) == [nil], "Un registro sin cuenta no tiene persona")
+    }
+
+    @Test func theCardPaymentAndTheHoldMap() throws {
+        guard case .registered(let full) = try outcome("Registration.full") else {
+            Issue.record("Debía ser el registro")
+            return
+        }
+        #expect(full.holdExpiresAt == Sample.date("2026-12-13T17:00:00Z"))
+        #expect(full.payment == RegistrationDetails.Payment(
+            id: "payment_1", status: .cancelled, amount: 1, isDeposit: true,
+            clientSecret: "Payment.clientSecret", failureReason: "Payment.failureReason"
+        ))
+        guard case .registered(let minimal) = try outcome("Registration.minimal") else {
+            Issue.record("Debía ser el registro")
+            return
+        }
+        #expect(minimal.holdExpiresAt == nil && minimal.payment == nil)
+
+        let mine = try response("MyRegistrations.full", as: MyRegistrationsResponse.self).registrations
+        #expect(mine.first?.toDomain().holdExpiresAt == Sample.date("2026-12-13T17:00:00Z"))
+    }
+
+    // MARK: - payRegistration: cada respuesta de la unión
+
+    @Test func everyPayResultMaps() throws {
+        func pay(_ name: String) throws -> PayOutcome {
+            try response("PayRegistration.\(name)", as: PayRegistrationResponse.self).payRegistration.toDomain()
+        }
+        guard case .registration(let registration) = try pay("Registration.full") else {
+            Issue.record("Debía ser el registro")
+            return
+        }
+        #expect(registration.payment?.id == "payment_1")
+        #expect(try pay("HoldExpired.full") == .holdExpired(message: "HoldExpired.message"))
+        #expect(try pay("PaymentFailed.full") == .paymentFailed(declineCode: "PaymentFailed.declineCode", message: "PaymentFailed.message"))
+        #expect(try pay("PaymentFailed.minimal") == .paymentFailed(declineCode: nil, message: "PaymentFailed.message"))
+        #expect(try pay("PaymentMethodNotAllowed.full") == .paymentMethodNotAllowed)
+        #expect(try pay("PriceChanged.full") == .priceChanged(newTotal: 1))
+
+        let unknown = #"{"payRegistration":{"__typename":"AlgoNuevo","code":"x"}}"#
+        #expect(throws: APIError.self) {
+            try decode(unknown, as: PayRegistrationResponse.self).payRegistration.toDomain()
+        }
     }
 
     // MARK: - createRegistration: cada respuesta de la unión

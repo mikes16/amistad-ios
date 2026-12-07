@@ -141,13 +141,7 @@ public struct NextEventCard: Equatable, Sendable {
         title = event.title.localized
 
         if registration.status == .pendingPayment {
-            let payBy: String
-            switch registration.payBy {
-            case let date? where date <= now: payBy = " · venció el plazo de pago"
-            case let date?: payBy = " · paga antes del \(Self.inSentence(Fmt.dayAndTime(date)))"
-            case nil: payBy = " · falta pagar"
-            }
-            detail = "Apartado\(payBy)"
+            detail = Self.detail(of: registration, at: now) ?? "Apartado"
             ticketsButton = nil
             opensRegistration = true
             return
@@ -166,6 +160,28 @@ public struct NextEventCard: Equatable, Sendable {
         detail = parts.joined(separator: " · ")
         ticketsButton = count == 0 ? nil : (count == 1 ? "Boleto" : "Boletos")
         opensRegistration = false
+    }
+
+    /// Lo que se dice a la hora `now`: el reloj de un apartado de tarjeta avanza mientras se ve.
+    public func detail(at now: Date) -> String {
+        opensRegistration ? Self.detail(of: registration, at: now) ?? detail : detail
+    }
+
+    /// «Termina tu pago · quedan 12 min», «Apartado · paga antes del …», o que venció.
+    static func detail(of registration: MyRegistration, at now: Date) -> String? {
+        guard let due = registration.paymentDue(at: now) else { return nil }
+        switch due {
+        case .cardHold(let until):
+            return "Termina tu pago · \(Fmt.timeLeft(until: until, now: now) ?? "venció el apartado")"
+        case .cardHoldExpired:
+            return "Apartado · venció el plazo para pagar"
+        case .payBy(let date):
+            return "Apartado · paga antes del \(inSentence(Fmt.dayAndTime(date)))"
+        case .payByPassed:
+            return "Apartado · venció el plazo de pago"
+        case .unpaid:
+            return "Apartado · falta pagar"
+        }
     }
 
     /// «Viernes 18 de diciembre» a media frase: «viernes 18 de diciembre».

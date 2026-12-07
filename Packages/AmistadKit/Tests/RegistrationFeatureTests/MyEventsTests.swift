@@ -23,6 +23,10 @@ private struct HeldList: MyRegistrationsRepository {
     func cancel(_ id: MyRegistration.ID, idempotencyKey: UUID) async throws -> CancellationOutcome {
         throw AppError(.failed)
     }
+
+    func pay(_ request: PayRequest, idempotencyKey: UUID) async throws -> PayOutcome {
+        throw AppError(.failed)
+    }
 }
 
 @MainActor
@@ -125,6 +129,20 @@ struct MyEventsTests {
         await model.load()
         #expect(model.state.value?.map(\.detail) == ["Falta pagar $250", "Venció el plazo de pago"],
                 "La API todavía no lo marca vencido, pero la fecha ya pasó")
+    }
+
+    @Test func aCardHoldShowsItsClock() async throws {
+        let held = MyRegistration.samples[1]
+        let card = MyRegistration(
+            id: "r_4", status: .pendingPayment, balanceDue: 50000, event: held.event, tickets: [],
+            holdExpiresAt: Sample.now.addingTimeInterval(12 * 60)
+        )
+        let model = myEvents(FakeRegistrationRepository(upcoming: [card]))
+        await model.load()
+        let row = try #require(model.state.value?.first)
+        #expect(row.detail == "Termina tu pago · quedan 12 min")
+        #expect(row.detail(at: Sample.now.addingTimeInterval(5 * 60)) == "Termina tu pago · quedan 7 min", "El reloj avanza")
+        #expect(row.detail(at: Sample.now.addingTimeInterval(13 * 60)) == "Venció el apartado")
     }
 
     @Test func theListOfThePreviousAccountIsNotShown() async {

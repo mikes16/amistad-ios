@@ -24,6 +24,8 @@ public final class RegistrationDetailViewModel {
     public let initialTitle: String?
     public var dialog: Dialog?
     public private(set) var isCancelling = false
+    /// Abriendo el pago, con la hoja abierta o confirmándolo.
+    public private(set) var isPaying = false
 
     /// El registro, y de qué sesión es.
     private var loaded: (state: ViewState<RegistrationContent>, generation: Int)?
@@ -31,11 +33,18 @@ public final class RegistrationDetailViewModel {
     private let session: any SessionStatus
     private let changes: any RegistrationChanges
     private let cancel: CancelRegistration
+    private let pay: PayRegistration
+    private let checkout: CardCheckout?
+    private let sleep: @Sendable (Duration) async throws -> Void
     private let now: @Sendable () -> Date
+    /// El saldo que dio la API al cambiar el precio (`priceChanged`): lo que se espera pagar ahora.
+    private var repricedBalance: Int?
 
     /// - Parameters:
     ///   - registration: el registro como venía en la lista, si se llegó desde una.
+    ///   - checkout: el cobro con tarjeta; `nil` si la app no lo tiene.
     ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
+    ///   - sleep: cómo se espera mientras se confirma un pago; las pruebas no esperan.
     ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
         id: MyRegistration.ID,
@@ -43,10 +52,15 @@ public final class RegistrationDetailViewModel {
         repository: any MyRegistrationsRepository,
         session: any SessionStatus,
         changes: any RegistrationChanges,
+        checkout: CardCheckout? = nil,
         makeKey: @escaping () -> UUID = { UUID() },
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.now = now
+        self.sleep = sleep
+        self.checkout = checkout
+        pay = PayRegistration(repository: repository, makeKey: makeKey)
         self.id = id
         initialTitle = registration?.event.title.localized
         self.repository = repository
@@ -138,7 +152,125 @@ public final class RegistrationDetailViewModel {
         }
     }
 
+    // MARK: - Pagar con tarjeta
+
+    /// «Pagar $250 con tarjeta» o «Pagar anticipo de $100» a la hora `now`: lo que falta, si se puede pagar
+    /// desde la app. `nil` si no: ya pagado, las reglas no aceptan tarjeta, la app no cobra con tarjeta, venció
+    /// el apartado o el plazo, o se está confirmando un pago que la hoja ya terminó. La pantalla lo pide con su
+    /// reloj: el botón desaparece cuando vence.
+    public func payTitle(at now: Date) -> String? {
+        guard let content = state.value, let checkout, checkout.isAvailable else { return nil }
+        let details = content.details
+        guard details.status == .pendingPayment, details.balanceDue > 0, details.terms.paymentMethods.contains(.card),
+              !checkout.isConfirming(details.payment) else { return nil }
+        if let holdExpiresAt = details.holdExpiresAt, holdExpiresAt <= now { return nil }
+        if let payBy = details.payBy, details.holdExpiresAt == nil, payBy <= now { return nil }
+        if let payment = details.payment, payment.isDeposit, payment.status == .pending || payment.status == .failed {
+            return "Pagar anticipo de \(Fmt.money(payment.amount))"
+        }
+        return "Pagar \(Fmt.money(repricedBalance ?? details.balanceDue)) con tarjeta"
+    }
+
+    /// La hoja ya terminó un pago de este registro y la API todavía no lo confirma: «Estamos confirmando tu pago».
+    public var isConfirmingPayment: Bool {
+        guard let content = state.value, let checkout else { return false }
+        return checkout.isConfirming(content.details.payment)
+    }
+
+    /// Paga con tarjeta lo que falta: `payRegistration` abre (o reabre) el pago y `CardCheckout` cobra. Tocar dos
+    /// veces no abre dos hojas.
+    public func payByCard() async {
+        guard payTitle(at: now()) != nil, !isPaying, let content = state.value, let checkout else { return }
+        let generation = session.generation
+        isPaying = true
+        defer { isPaying = false }
+        let request = PayRequest(registrationId: id, expectedBalanceDue: repricedBalance ?? content.details.balanceDue)
+        do {
+            let outcome = try await pay(request)
+            guard session.generation == generation else { return }
+            switch outcome {
+            case .registration(let registration):
+                repricedBalance = nil
+                loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
+                // `CardCheckout` mira la sesión después de cada espera: si cambió, contesta `sessionChanged`.
+                show(await checkout.pay(registration), generation: generation)
+            case .holdExpired(let message):
+                changes.record()
+                dialog = .notice(title: "Venció el apartado", message: Fmt.sentence(message))
+            case .paymentFailed(_, let message):
+                dialog = .notice(title: "No pudimos cobrar", message: Fmt.sentence(message))
+            case .paymentMethodNotAllowed:
+                dialog = .notice(title: "No se puede pagar con tarjeta", message: "Este registro ya no acepta pago con tarjeta. Paga en la iglesia.")
+            case .priceChanged(let newTotal):
+                let balance = max(0, newTotal - content.amountPaid)
+                repricedBalance = balance
+                dialog = .notice(title: "El precio cambió", message: "Ahora falta pagar \(Fmt.money(balance)). Revisa y paga de nuevo.")
+            }
+        } catch {
+            guard session.generation == generation else { return }
+            dialog = .notice(title: "No pudimos abrir el pago", message: AppError(error).message)
+        }
+    }
+
+    /// Mientras se confirma un pago que la hoja ya terminó, el registro vuelve a cargar solo, hasta que cambie (o
+    /// hasta `attempts` veces).
+    public func watchConfirmation(every interval: Duration = .seconds(5), attempts: Int = 60) async {
+        for _ in 0 ..< attempts {
+            guard isConfirmingPayment else { return }
+            do {
+                try await sleep(interval)
+            } catch {
+                return
+            }
+            await load()
+        }
+    }
+
     // MARK: - Privado
+
+    private func show(_ result: CardCheckout.Outcome, generation: Int) {
+        switch result {
+        case .paid(let registration):
+            loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
+            changes.record()
+            dialog = .notice(
+                title: "¡Listo!",
+                message: registration.status == .confirmed
+                    ? "Tu registro está confirmado."
+                    : "Pagaste el anticipo. Lo demás se paga en la iglesia."
+            )
+        case .processing(let registration):
+            loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
+            changes.record()
+        case .notPaid(let registration, let reason):
+            loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
+            if let message = RegistrationFlowViewModel.text(for: reason) {
+                dialog = .notice(title: "No se pagó", message: message)
+            }
+        case .expired(let registration, let afterPaying):
+            loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
+            changes.record()
+            switch (registration.status, afterPaying) {
+            case (.cancelled, true):
+                dialog = .notice(title: "Se canceló el registro", message: "Si el cobro entra, se te devuelve completo.")
+            case (.cancelled, false):
+                dialog = .notice(title: "Se canceló el registro", message: "Los lugares quedaron libres.")
+            case (_, true):
+                dialog = .notice(
+                    title: "Venció el apartado",
+                    message: "Si el cobro entra y todavía hay lugar, tu registro se confirma; si no, se te devuelve completo."
+                )
+            case (_, false):
+                dialog = .notice(title: "Venció el apartado", message: "Los lugares quedaron libres. Puedes registrarte de nuevo.")
+            }
+        case .notPayable(let registration):
+            // Ya no es un apartado (lista de espera, o un estado que esta versión no conoce): se muestra como está.
+            loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
+            changes.record()
+        case .sessionChanged:
+            return
+        }
+    }
 
     private static func confirmation(_ quote: CancellationQuote, paid: Int) -> String {
         let release = "Se liberan los lugares de todas las personas del registro."
@@ -194,6 +326,10 @@ public struct RegistrationContent: Equatable, Sendable {
     public let terms: [String]
     /// Para «Ver boletos».
     public let registration: MyRegistration
+    /// El registro completo, para pagarlo.
+    let details: RegistrationDetails
+    /// Hasta cuándo se guardan los lugares mientras se paga con tarjeta.
+    public let holdExpiresAt: Date?
     /// Boletos activos.
     public let ticketCount: Int
     /// Se puede pedir cancelar (la API decide si se puede).
@@ -213,6 +349,8 @@ public struct RegistrationContent: Equatable, Sendable {
             date = nil
         }
         registration = details.summary
+        self.details = details
+        holdExpiresAt = details.status == .pendingPayment ? details.holdExpiresAt : nil
         badge = StatusBadge(details.summary)
         people = details.attendees.map {
             Person(id: $0.id, name: $0.name, amount: $0.amount == 0 ? "Sin costo" : Fmt.money($0.amount), isInactive: !$0.isActive)
@@ -238,6 +376,16 @@ public struct RegistrationContent: Equatable, Sendable {
         terms = Self.terms(details.terms, pending: pending, paid: details.amountPaid > 0)
         ticketCount = details.summary.activeTickets.count
         canCancel = (details.status == .confirmed || pending) && !event.cancelled
+    }
+
+    /// El reloj del apartado de tarjeta: «Termina tu pago: quedan 12 min (hasta las 6:42 p.m.)», o que venció.
+    /// `nil` si no hay apartado de tarjeta.
+    public func holdText(at now: Date) -> String? {
+        guard let holdExpiresAt else { return nil }
+        guard let left = Fmt.timeLeft(until: holdExpiresAt, now: now) else {
+            return "Venció el apartado: los lugares quedan libres."
+        }
+        return "Termina tu pago: \(left) (hasta las \(Fmt.time(holdExpiresAt)))."
     }
 
     /// Las reglas, como las aplica la API (`decide` y `decideCancellation`):

@@ -38,18 +38,23 @@ final class AppContainer {
     let home: HomeViewModel
     /// «Completar perfil» y los avisos de la sesión, encima de toda la app.
     let profile: CompleteProfileViewModel
+    /// La hoja de pago con tarjeta (Stripe). La raíz la presenta (`stripeCardSheet(_:)`).
+    let cardSheet: any CardPaymentSheet
 
     private let repositories: Repositories
     private let remoteConfig: RemoteConfigStore
     /// Sube cada vez que me registro o cancelo un registro: Inicio, «Mis eventos», el detalle de un registro
     /// y la barra de registro de un evento vuelven a cargar mis registros.
     private let registrationChanges: RegistrationLog
+    /// El cobro con tarjeta, uno para toda la app: sabe qué pagos terminó la hoja y la API todavía confirma.
+    private let cardCheckout: CardCheckout
     private let nonces: any AppleNonceProviding
     private let version: String
     private let allowsDevToken: Bool
 
     init(
         session: any AccountSession,
+        cardSheet: any CardPaymentSheet,
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         repositories: Repositories,
@@ -65,6 +70,13 @@ final class AppContainer {
         self.repositories = repositories
         self.remoteConfig = remoteConfig
         self.registrationChanges = registrationChanges
+        self.cardSheet = cardSheet
+        cardCheckout = CardCheckout(
+            registrations: repositories.myRegistrations,
+            sheet: cardSheet,
+            session: session,
+            submitted: SubmittedCardPayments()
+        )
         self.siteURL = siteURL
         self.version = version
         self.allowsDevToken = allowsDevToken
@@ -83,6 +95,7 @@ final class AppContainer {
         let api = services.api
         self.init(
             session: services.session,
+            cardSheet: StripeCardSheet(),
             nonces: services.nonces,
             notifications: services.push,
             repositories: Repositories(
@@ -107,6 +120,7 @@ final class AppContainer {
         let registrations = FakeRegistrationRepository()
         return AppContainer(
             session: FakeAccountSession(isSignedIn: true),
+            cardSheet: PreviewCardSheet(),
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(),
             repositories: Repositories(
@@ -150,19 +164,21 @@ final class AppContainer {
             family: repositories.registration,
             session: session,
             changes: registrationChanges,
-            isEnabled: { [remoteConfig] in remoteConfig.value?.features.registration ?? true }
+            isEnabled: { [remoteConfig] in remoteConfig.value?.features.registration ?? true },
+            cardAvailable: cardCheckout.isAvailable
         )
     }
 
-    /// Registrarse a un evento. Sin cobro con tarjeta todavía (paso 3b): lo que se paga con tarjeta dice que
-    /// esta versión no lo puede hacer.
+    /// Registrarse a un evento. Lo que se paga con tarjeta va por `cardCheckout`; sin llave publicable, la tarjeta
+    /// se ve sin poder elegirse.
     func makeRegistrationFlow(_ event: Event) -> RegistrationFlowViewModel {
         RegistrationFlowViewModel(
             event: event,
             repository: repositories.registration,
             registrations: repositories.myRegistrations,
             session: session,
-            changes: registrationChanges
+            changes: registrationChanges,
+            checkout: cardCheckout
         )
     }
 
@@ -176,7 +192,8 @@ final class AppContainer {
             registration: registration,
             repository: repositories.myRegistrations,
             session: session,
-            changes: registrationChanges
+            changes: registrationChanges,
+            checkout: cardCheckout
         )
     }
 

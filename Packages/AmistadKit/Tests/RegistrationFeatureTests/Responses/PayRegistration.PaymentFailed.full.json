@@ -1,0 +1,10 @@
+{
+  "data": {
+    "payRegistration": {
+      "__typename": "PaymentFailed",
+      "code": "PaymentFailed.code",
+      "message": "PaymentFailed.message",
+      "declineCode": "PaymentFailed.declineCode"
+    }
+  }
+}

@@ -7,6 +7,7 @@ public struct RegistrationFlowScreen: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     @State private var model: RegistrationFlowViewModel
+    @State private var confirmsCancel = false
     private let openRegistration: (MyRegistration.ID) -> Void
     private let addPerson: (() -> Void)?
 
@@ -52,7 +53,11 @@ public struct RegistrationFlowScreen: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    if model.step != .done {
+                    if model.step == .payment {
+                        // El registro ya existe: cerrar no lo cancela, se queda apartado o en «Mis eventos».
+                        Button("Cerrar") { dismiss() }
+                            .disabled(model.isWorking)
+                    } else if model.step != .done {
                         Button("Cancelar") { dismiss() }
                             .disabled(model.isConfirming)
                     }
@@ -65,7 +70,15 @@ public struct RegistrationFlowScreen: View {
                     .background(palette.bg)
             }
             .task { await model.loadFamily() }
-            .interactiveDismissDisabled(model.isConfirming)
+            .interactiveDismissDisabled(model.isConfirming || model.isWorking)
+            .confirmationDialog("¿Cancelar tu registro?", isPresented: $confirmsCancel, titleVisibility: .visible) {
+                Button("Cancelar registro", role: .destructive) {
+                    Task { await model.cancelHold() }
+                }
+                Button("No cancelar", role: .cancel) {}
+            } message: {
+                Text("Se liberan los lugares apartados.")
+            }
         }
     }
 
@@ -74,7 +87,8 @@ public struct RegistrationFlowScreen: View {
         case .session: return "Elige la función"
         case .people: return "¿Quién va?"
         case .summary: return "Resumen"
-        case .done: return "¡Listo!"
+        case .payment: return "Pago"
+        case .done: return model.result?.title ?? "¡Listo!"
         }
     }
 
@@ -84,6 +98,7 @@ public struct RegistrationFlowScreen: View {
         case .session: sessionStep
         case .people: peopleStep
         case .summary: summaryStep
+        case .payment: paymentStep
         case .done: doneStep
         }
     }
@@ -267,16 +282,81 @@ public struct RegistrationFlowScreen: View {
     }
 
     @ViewBuilder
+    private var paymentStep: some View {
+        VStack(alignment: .leading, spacing: Space.s14) {
+            // El reloj del apartado avanza mientras se ve.
+            TimelineView(.periodic(from: .now, by: 15)) { context in
+                if let hold = model.holdText(at: context.date) {
+                    Label {
+                        Text(hold)
+                            .textStyle(.bodyStrong)
+                            .foregroundStyle(palette.ink)
+                    } icon: {
+                        Image(systemName: "clock")
+                            .foregroundStyle(palette.brandText)
+                    }
+                }
+            }
+            switch model.checkoutState {
+            case .paying, nil:
+                HStack(spacing: Space.s10) {
+                    ProgressView()
+                    Text("Abriendo el pago…")
+                        .textStyle(.body)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            case .confirming:
+                HStack(spacing: Space.s10) {
+                    ProgressView()
+                    Text("Confirmando tu pago…")
+                        .textStyle(.body)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            case .checking:
+                // La hoja no terminó el pago: se revisa si el cobro entró antes de decir que no.
+                HStack(spacing: Space.s10) {
+                    ProgressView()
+                    Text("Revisando tu pago…")
+                        .textStyle(.body)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            case .notPaid(let message):
+                if let message {
+                    Banner(message, tone: .warning)
+                }
+                Text("Tu registro sigue apartado. Paga ahora o cancélalo para liberar los lugares.")
+                    .textStyle(.body)
+                    .foregroundStyle(palette.ink)
+            case .processing:
+                Banner("Estamos confirmando tu pago. Tu registro ya está en «Mis eventos» y se actualiza solo.", tone: .info)
+            case .ended(let message):
+                Banner(message, tone: .warning)
+            case .cancelled:
+                Banner("Cancelamos tu registro. Los lugares quedaron libres.", tone: .info)
+            }
+            Label("Amistad no guarda los datos de tu tarjeta.", systemImage: "lock")
+                .textStyle(.caption)
+                .foregroundStyle(palette.inkMuted)
+        }
+    }
+
+    @ViewBuilder
     private var doneStep: some View {
         if let result = model.result {
             VStack(alignment: .leading, spacing: Space.s14) {
-                Label {
-                    Text(result.message)
-                        .textStyle(.bodyStrong)
-                        .foregroundStyle(palette.ink)
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(palette.success)
+                if result.isDone {
+                    Label {
+                        Text(result.message)
+                            .textStyle(.bodyStrong)
+                            .foregroundStyle(palette.ink)
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(palette.success)
+                    }
+                } else {
+                    // No quedó lo que se pidió (lista de espera, o un estado que esta versión no conoce): se dice
+                    // cómo quedó, sin palomita.
+                    Banner(result.message, tone: .warning)
                 }
                 VStack(spacing: 0) {
                     ForEach(result.people, id: \.self) { name in
@@ -351,9 +431,49 @@ public struct RegistrationFlowScreen: View {
             }
             .buttonStyle(.amistad(.primary, fullWidth: true))
             .disabled(!model.canConfirm)
+        case .payment:
+            paymentAction
         case .done:
+            Button(model.result?.isDone == false ? "Cerrar" : "Listo") { dismiss() }
+                .buttonStyle(.amistad(.primary, fullWidth: true))
+        }
+    }
+
+    @ViewBuilder
+    private var paymentAction: some View {
+        switch model.checkoutState {
+        case .notPaid:
+            VStack(spacing: Space.s10) {
+                Button(model.payTitle) {
+                    Task { await model.payAgain() }
+                }
+                .buttonStyle(.amistad(.primary, fullWidth: true))
+                .disabled(!model.canPayAgain)
+                Button("Cancelar registro", role: .destructive) { confirmsCancel = true }
+                    .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
+                    .disabled(!model.canPayAgain)
+            }
+        case .processing:
+            VStack(spacing: Space.s10) {
+                if let hold = model.hold {
+                    Button("Ver mi registro") { openRegistration(hold.id) }
+                        .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
+                }
+                Button("Listo") { dismiss() }
+                    .buttonStyle(.amistad(.primary, fullWidth: true))
+            }
+        case .ended:
+            Button("Empezar de nuevo") {
+                Task { await model.startOver() }
+            }
+            .buttonStyle(.amistad(.primary, fullWidth: true))
+        case .cancelled:
             Button("Listo") { dismiss() }
                 .buttonStyle(.amistad(.primary, fullWidth: true))
+        case .paying, .confirming, .checking, nil:
+            Button(model.payTitle) {}
+                .buttonStyle(.amistad(.primary, fullWidth: true))
+                .disabled(true)
         }
     }
 }

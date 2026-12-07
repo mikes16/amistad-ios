@@ -224,6 +224,20 @@ struct HomeHeldRegistrationTests {
         #expect(next.opensRegistration)
     }
 
+    @Test func aCardHoldShowsItsClock() async throws {
+        let held = MyRegistration.samples[1]
+        let card = MyRegistration(
+            id: held.id, status: held.status, balanceDue: held.balanceDue, event: held.event, tickets: [],
+            holdExpiresAt: Sample.now.addingTimeInterval(12 * 60)
+        )
+        let next = try #require(try await content([card]).nextEvent)
+        #expect(next.detail == "Termina tu pago · quedan 12 min", "Sin fecha límite: el reloj del apartado, no «falta pagar»")
+        #expect(next.detail(at: Sample.now.addingTimeInterval(11 * 60 + 30)) == "Termina tu pago · queda menos de 1 min")
+        #expect(next.detail(at: Sample.now.addingTimeInterval(13 * 60)) == "Apartado · venció el plazo para pagar")
+        #expect(next.opensRegistration)
+        #expect(next.ticketsButton == nil)
+    }
+
     @Test func aConfirmedOneKeepsItsTickets() async throws {
         let next = try #require(try await content(MyRegistration.samples).nextEvent)
         #expect(next.registration.id == "r_1")

@@ -1,0 +1,9 @@
+{
+  "data": {
+    "payRegistration": {
+      "__typename": "PriceChanged",
+      "code": "PriceChanged.code",
+      "newTotal": 1
+    }
+  }
+}

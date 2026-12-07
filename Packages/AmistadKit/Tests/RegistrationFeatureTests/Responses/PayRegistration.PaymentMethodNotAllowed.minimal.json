@@ -1,0 +1,12 @@
+{
+  "data": {
+    "payRegistration": {
+      "__typename": "PaymentMethodNotAllowed",
+      "code": "PaymentMethodNotAllowed.code",
+      "allowedMethods": [
+        "card"
+      ],
+      "payLaterAllowed": true
+    }
+  }
+}

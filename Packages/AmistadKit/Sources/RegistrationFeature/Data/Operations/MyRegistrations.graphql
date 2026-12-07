@@ -4,6 +4,7 @@ query MyRegistrations($scope: RegistrationScope) {
     status
     balanceDue
     payBy
+    holdExpiresAt
     sessionId
     attendees {
       personId

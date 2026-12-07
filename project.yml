@@ -30,6 +30,12 @@ settings:
     # es la pública (`anon`): nunca la de servicio.
     SUPABASE_URL: ""
     SUPABASE_ANON_KEY: ""
+    # Stripe, solo en Amistad (ver «Pago con tarjeta» en el README). Vacía, la app no cobra con tarjeta: la
+    # tarjeta se ve sin poder elegirse. La llave es la publicable (`pk_…`): nunca la secreta.
+    STRIPE_PUBLISHABLE_KEY: ""
+    # Vacío, la hoja de pago no ofrece Apple Pay. Con valor hace falta también la capacidad de Apple Pay
+    # (entitlement `com.apple.developer.in-app-payments`), que todavía no está.
+    APPLE_PAY_MERCHANT_ID: ""
 
 packages:
   AmistadKit:
@@ -41,6 +47,12 @@ packages:
   Supabase:
     url: https://github.com/supabase/supabase-swift
     from: "2.55.8"
+  # Solo su producto `StripePaymentSheet`, y solo en Apps/Amistad/Sources/Payments/StripeCardSheet.swift.
+  # Versión fija: ese archivo depende del orden interno con que la hoja de Stripe apaga su binding y entrega el
+  # resultado. Antes de subirla, volver a leer las líneas que cita su comentario (ver «Cómo quedó el paso 3b»).
+  Stripe:
+    url: https://github.com/stripe/stripe-ios
+    exactVersion: "27.0.0"
 
 targetTemplates:
   App:
@@ -86,6 +98,9 @@ targets:
         product: MessagesFeature
       - package: AmistadKit
         product: GroupsFeature
+      # Solo Amistad cobra con tarjeta.
+      - package: Stripe
+        product: StripePaymentSheet
     info:
       path: Apps/Amistad/Info.plist
       properties:
@@ -108,6 +123,14 @@ targets:
         # A donde vuelve la hoja web de Google: org.somosamistad.amistad://auth-callback. La hoja
         # (ASWebAuthenticationSession) recibe ese esquema ella misma: no hace falta CFBundleURLTypes.
         AmistadAuthCallback: $(PRODUCT_BUNDLE_IDENTIFIER)://auth-callback
+        StripePublishableKey: $(STRIPE_PUBLISHABLE_KEY)
+        ApplePayMerchantID: $(APPLE_PAY_MERCHANT_ID)
+        # A donde vuelve el banco después de autenticar un pago (3-D Secure): org.somosamistad.amistad://stripe-redirect.
+        # Stripe lo recibe en `onOpenURL`; la hoja de Google recibe su propio regreso (auth-callback) sin pasar por aquí.
+        AmistadStripeReturnURL: $(PRODUCT_BUNDLE_IDENTIFIER)://stripe-redirect
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).stripe-redirect
+            CFBundleURLSchemes: [$(PRODUCT_BUNDLE_IDENTIFIER)]
     entitlements:
       path: Apps/Amistad/Amistad.entitlements
       properties:

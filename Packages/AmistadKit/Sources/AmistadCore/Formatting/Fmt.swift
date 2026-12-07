@@ -97,6 +97,18 @@ public enum Fmt {
         return rest == 0 ? "\(sign)$\(whole)" : "\(sign)$\(whole).\(String(format: "%02ld", rest))"
     }
 
+    /// «quedan 12 min», «queda 1 min», «queda menos de 1 min», «quedan 1 h 5 min»: lo que falta para `date`, a
+    /// media frase. `nil` si ya pasó.
+    public static func timeLeft(until date: Date, now: Date) -> String? {
+        let seconds = date.timeIntervalSince(now)
+        guard seconds > 0 else { return nil }
+        if seconds < 60 { return "queda menos de 1 min" }
+        let minutes = Int(seconds / 60)
+        if minutes == 1 { return "queda 1 min" }
+        if minutes < 60 { return "quedan \(minutes) min" }
+        return "quedan \(duration(seconds: minutes * 60))"
+    }
+
     /// «Quedan 3 lugares», «Queda 1 lugar».
     public static func placesLeft(_ count: Int) -> String {
         count == 1 ? "Queda 1 lugar" : "Quedan \(count) lugares"

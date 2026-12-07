@@ -282,6 +282,37 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// Un cobro del registro: el pago con tarjeta abierto o, si no hay, el último.
+    public struct Payment: Identifiable, Hashable, Sendable {
+        public enum Status: String, Sendable {
+            case pending, succeeded, failed, cancelled, unknown
+
+            public init(apiValue: String) {
+                self = Status(rawValue: apiValue) ?? .unknown
+            }
+        }
+
+        public let id: String
+        public let status: Status
+        /// En centavos.
+        public let amount: Int
+        /// Si es el anticipo de un apartado.
+        public let isDeposit: Bool
+        /// Para cobrar con la hoja de pago. Solo en un pago con tarjeta pendiente (o rechazado que se puede
+        /// reintentar); puede llegar `null` un momento después de crearse.
+        public let clientSecret: String?
+        public let failureReason: String?
+
+        public init(id: String, status: Status, amount: Int, isDeposit: Bool, clientSecret: String?, failureReason: String?) {
+            self.id = id
+            self.status = status
+            self.amount = amount
+            self.isDeposit = isDeposit
+            self.clientSecret = clientSecret
+            self.failureReason = failureReason
+        }
+    }
+
     /// Las reglas con las que se hizo el registro; no cambian aunque el evento cambie.
     public struct Terms: Hashable, Sendable {
         public let cancelByAttendee: Bool
@@ -322,8 +353,12 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
     public let balanceDue: Int
     /// La fecha límite para pagar un apartado.
     public let payBy: Date?
+    /// Hasta cuándo se guardan los lugares mientras se paga con tarjeta. `nil` si no hay apartado de tarjeta.
+    public let holdExpiresAt: Date?
     /// `nil` si es gratuito.
     public let paymentMethod: PaymentMethod?
+    /// El pago con tarjeta abierto o, si no hay, el último.
+    public let payment: Payment?
     public let attendees: [Attendee]
     public let terms: Terms
     public let tickets: [TicketSummary]
@@ -339,7 +374,9 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
         amountPaid: Int,
         balanceDue: Int,
         payBy: Date?,
+        holdExpiresAt: Date? = nil,
         paymentMethod: PaymentMethod?,
+        payment: Payment? = nil,
         attendees: [Attendee],
         terms: Terms,
         tickets: [TicketSummary],
@@ -354,7 +391,9 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
         self.amountPaid = amountPaid
         self.balanceDue = balanceDue
         self.payBy = payBy
+        self.holdExpiresAt = holdExpiresAt
         self.paymentMethod = paymentMethod
+        self.payment = payment
         self.attendees = attendees
         self.terms = terms
         self.tickets = tickets
@@ -373,10 +412,39 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
             event: event,
             tickets: tickets,
             payBy: payBy,
+            holdExpiresAt: holdExpiresAt,
             sessionId: sessionId,
             attendees: attendees.map { MyRegistration.Attendee(personId: $0.personId, isActive: $0.isActive) }
         )
     }
+}
+
+/// Pagar con tarjeta lo que falta de un registro apartado: el anticipo pendiente, el saldo, o el mismo pago
+/// abierto otra vez.
+public struct PayRequest: Hashable, Sendable {
+    public let registrationId: MyRegistration.ID
+    /// El saldo que vio la persona, en centavos. Si el evento no conserva el precio y cambió, la API contesta
+    /// `priceChanged`.
+    public let expectedBalanceDue: Int
+
+    public init(registrationId: MyRegistration.ID, expectedBalanceDue: Int) {
+        self.registrationId = registrationId
+        self.expectedBalanceDue = expectedBalanceDue
+    }
+}
+
+/// Lo que contestó la API a `payRegistration`.
+public enum PayOutcome: Hashable, Sendable {
+    /// El registro con su pago abierto (se cobra con `payment.clientSecret`), o ya confirmado.
+    case registration(RegistrationDetails)
+    /// Venció el apartado: hay que empezar el registro de nuevo.
+    case holdExpired(message: String)
+    /// Stripe no aceptó el cobro.
+    case paymentFailed(declineCode: String?, message: String)
+    /// Las reglas con que se hizo no aceptan tarjeta.
+    case paymentMethodNotAllowed
+    /// El evento no conserva el precio y cambió: el total nuevo, en centavos.
+    case priceChanged(newTotal: Int)
 }
 
 /// Lo que pasaría si se cancela ahora.

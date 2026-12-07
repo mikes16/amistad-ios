@@ -47,9 +47,32 @@ enum AppInfo {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// La llave publicable de Stripe (`STRIPE_PUBLISHABLE_KEY` en `project.yml`). `nil` mientras no se configure:
+    /// sin ella Amistad no cobra con tarjeta. Solo Amistad la tiene.
+    static var stripePublishableKey: String? {
+        nonEmpty(forKey: "StripePublishableKey")
+    }
+
+    /// El Merchant ID de Apple Pay (`APPLE_PAY_MERCHANT_ID`). `nil` mientras no se configure: sin él la hoja de
+    /// pago no ofrece Apple Pay.
+    static var applePayMerchantID: String? {
+        nonEmpty(forKey: "ApplePayMerchantID")
+    }
+
+    /// A dónde vuelve el banco después de autenticar un pago con tarjeta: `<bundle id>://stripe-redirect`.
+    static var stripeReturnURL: URL? {
+        url(forKey: "AmistadStripeReturnURL")
+    }
+
     /// A dónde vuelve la hoja web de Google al terminar: `<bundle id>://auth-callback`.
     static var authCallbackURL: URL? {
         url(forKey: "AmistadAuthCallback")
+    }
+
+    private static func nonEmpty(forKey key: String) -> String? {
+        let text = (Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 
     private static func url(forKey key: String) -> URL? {

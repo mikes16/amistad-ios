@@ -92,6 +92,8 @@ struct RootView: View {
             RouteSheet(route: route, close: { presented = nil })
         }
         .accountGate(container.profile)
+        // La hoja de pago con tarjeta, encima de lo que esté arriba; se cierra si la sesión cambia.
+        .stripeCardSheet(container.cardSheet as? StripeCardSheet, sessionGeneration: container.session.generation)
     }
 
     /// Lo que se tocó en Inicio: unas cosas se abren en su pila y otras llevan a otra pestaña.

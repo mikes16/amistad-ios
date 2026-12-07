@@ -59,6 +59,18 @@ struct GraphQLRegistrationRepository: RegistrationRepository, MyRegistrationsRep
         return try response.cancelRegistration.toDomain()
     }
 
+    func pay(_ request: PayRequest, idempotencyKey: UUID) async throws -> PayOutcome {
+        let response = try await api.perform(
+            Operations.payRegistration,
+            variables: ["input": .object([
+                "registrationId": .string(request.registrationId),
+                "expectedBalanceDue": .int(request.expectedBalanceDue),
+            ])],
+            idempotencyKey: idempotencyKey
+        )
+        return try response.payRegistration.toDomain()
+    }
+
     /// El evento, la función y las personas, como los piden la cotización y el registro.
     private static func input(_ request: QuoteRequest) -> [String: JSONValue] {
         var input: [String: JSONValue] = [
@@ -81,4 +93,5 @@ enum Operations {
     static let registration = GraphQLOperation<RegistrationResponse>("Registration", bundle: .module)
     static let cancellationQuote = GraphQLOperation<CancellationQuoteResponse>("CancellationQuote", bundle: .module)
     static let cancelRegistration = GraphQLOperation<CancelRegistrationResponse>("CancelRegistration", bundle: .module)
+    static let payRegistration = GraphQLOperation<PayRegistrationResponse>("PayRegistration", bundle: .module)
 }

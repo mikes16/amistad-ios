@@ -243,10 +243,13 @@ private struct NextEventSection: View {
                     .textStyle(.bodyStrong)
                     .foregroundStyle(palette.ink)
                     .multilineTextAlignment(.leading)
-                Text(card.detail)
-                    .textStyle(.caption)
-                    .foregroundStyle(palette.inkMuted)
-                    .multilineTextAlignment(.leading)
+                // El reloj de un apartado de tarjeta avanza mientras se ve.
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    Text(card.detail(at: context.date))
+                        .textStyle(.caption)
+                        .foregroundStyle(palette.inkMuted)
+                        .multilineTextAlignment(.leading)
+                }
             }
             Spacer(minLength: 0)
             if let tickets = card.ticketsButton {
