@@ -50,20 +50,11 @@ jobs:
 
   paquete:
     name: Paquete en el simulador
-    runs-on: macos-27
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      # Xcode 27 en la imagen de macOS 27. Se elige por su carpeta para no depender del Xcode por omisión.
-      - name: Elegir Xcode 27
-        run: |
-          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v -i beta | sort -V | tail -n 1)
-          if [ -z "$xcode" ]; then
-            echo "Esta imagen no trae Xcode 27. Los que hay:"
-            ls -d /Applications/Xcode*.app
-            exit 1
-          fi
-          sudo xcode-select -s "$xcode"
-          xcodebuild -version
+      - name: Versión de Xcode
+        run: xcodebuild -version
       # Las pantallas usan piezas de iOS, así que en una Mac el paquete se prueba en el simulador de iPhone
       # y no con `swift test` (que compila para macOS).
       - name: Elegir un iPhone del simulador
@@ -102,24 +93,13 @@ jobs:
 
   apps:
     name: App ${{ matrix.scheme }}
-    runs-on: macos-27
+    runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
         scheme: [Amistad, Servidores]
     steps:
       - uses: actions/checkout@v4
-      # Xcode 27 en la imagen de macOS 27. Se elige por su carpeta para no depender del Xcode por omisión.
-      - name: Elegir Xcode 27
-        run: |
-          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v -i beta | sort -V | tail -n 1)
-          if [ -z "$xcode" ]; then
-            echo "Esta imagen no trae Xcode 27. Los que hay:"
-            ls -d /Applications/Xcode*.app
-            exit 1
-          fi
-          sudo xcode-select -s "$xcode"
-          xcodebuild -version
       - name: Instalar XcodeGen
         run: brew install xcodegen
       - name: Generar el proyecto

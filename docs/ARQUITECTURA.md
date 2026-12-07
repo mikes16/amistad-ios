@@ -341,7 +341,6 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - El script de operaciones vive en `scripts/operations/`, junto a su `package.json` (graphql-js). Las respuestas de ejemplo quedan en `Tests/<Funcionalidad>Tests/Responses/`. Sin el schema, la compilación automática solo revisa que cada operación tenga sus dos respuestas y que tengan la forma de su selección.
 - En una Mac el paquete se prueba en el simulador de iPhone, no con `swift test` (ver «Compilar y probar sin Mac»).
 - Las pruebas son las mismas en Linux y en el simulador: ninguna toca SwiftUI.
-- La compilación automática de macOS corre en la imagen `macos-27` de GitHub y elige Xcode 27 por su carpeta (`/Applications/Xcode_27*.app`).
 
 ## Plan
 

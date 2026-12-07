@@ -9,7 +9,7 @@ Las dos hablan con la misma API de GraphQL (`amistad-api`) y comparten los compo
 
 ## Cómo abrirlo
 
-Necesitas Xcode 27 (desde abril de 2027 el App Store solo acepta apps compiladas con el SDK de iOS 27). El proyecto de Xcode no se commitea: se genera con [XcodeGen](https://github.com/yonaskolb/XcodeGen) a partir de `project.yml`.
+Necesitas Xcode 16 o más nuevo. El proyecto de Xcode no se commitea: se genera con [XcodeGen](https://github.com/yonaskolb/XcodeGen) a partir de `project.yml`.
 
 ```sh
 brew install xcodegen
