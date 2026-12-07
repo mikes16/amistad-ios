@@ -119,7 +119,7 @@ Sin el `GoogleService-Info.plist` la app funciona igual; solo no recibe notifica
 
 Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 
-- **Reglas y archivos generados** (Linux): `check_architecture.py` (antes, su autoprueba), que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
+- **Reglas y archivos generados** (Linux): `check_architecture.py` (antes, su autoprueba), que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
 - **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI.
 - **Paquete en el simulador** (macOS): las mismas pruebas, más las pantallas, en un iPhone del simulador.
 - **App Amistad** y **App Servidores** (macOS): compilan para el simulador.

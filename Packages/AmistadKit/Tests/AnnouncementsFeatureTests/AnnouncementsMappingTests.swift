@@ -41,8 +41,15 @@ struct AnnouncementsMappingTests {
         #expect(full.nodes[0].read == true)
         #expect(full.pageInfo.hasNextPage)
 
+        // La mínima trae un aviso con todo lo opcional en null: así se decodifican también esos opcionales.
         let minimal = try response("Announcements.minimal", as: AnnouncementsResponse.self).announcements.toDomain()
-        #expect(minimal.nodes.isEmpty)
+        #expect(minimal.nodes.count == 1)
+        let item = try #require(minimal.nodes.first)
+        #expect(item.categoryId == nil)
+        #expect(item.categoryName == nil)
+        #expect(item.eventId == nil)
+        #expect(item.read == nil)
+        #expect(item.title.en == nil)
         #expect(minimal.unreadCount == nil)
         #expect(minimal.pageInfo.endCursor == nil)
     }
@@ -75,11 +82,15 @@ struct AnnouncementsMappingTests {
 
         let minimal = try response("NotificationPreferences.minimal", as: NotificationPreferencesResponse.self)
             .notificationPreferences.toDomain()
-        #expect(minimal.categories.isEmpty)
+        #expect(minimal.categories.count == 1)
+        #expect(minimal.categories.first?.name.en == nil)
 
         let updated = try response("UpdateNotificationPreferences.full", as: UpdateNotificationPreferencesResponse.self)
             .updateNotificationPreferences.toDomain()
         #expect(updated.categories.count == 1)
-        _ = try response("UpdateNotificationPreferences.minimal", as: UpdateNotificationPreferencesResponse.self)
+        let updatedMinimal = try response("UpdateNotificationPreferences.minimal", as: UpdateNotificationPreferencesResponse.self)
+            .updateNotificationPreferences.toDomain()
+        #expect(updatedMinimal.categories.count == 1)
+        #expect(updatedMinimal.categories.first?.name.en == nil)
     }
 }

@@ -26,7 +26,11 @@ struct MessagesMappingTests {
         #expect(message.thumbnailUrl != nil)
 
         let minimal = try response("Messages.minimal", as: MessagesResponse.self).messages.toDomain { $0.toDomain() }
-        #expect(minimal.nodes.isEmpty)
+        #expect(minimal.nodes.count == 1)
+        let bare = try #require(minimal.nodes.first)
+        #expect(bare.thumbnailUrl == nil)
+        #expect(bare.durationSeconds == nil)
+        #expect(bare.publishedAt == nil)
     }
 }
 

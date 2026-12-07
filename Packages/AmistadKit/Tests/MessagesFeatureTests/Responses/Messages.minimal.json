@@ -1,7 +1,18 @@
 {
   "data": {
     "messages": {
-      "nodes": [],
+      "nodes": [
+        {
+          "id": "message_1",
+          "title": "Message.title",
+          "kind": "message",
+          "thumbnailUrl": null,
+          "durationSeconds": null,
+          "publishedAt": null,
+          "url": "https://example.org/message/url",
+          "youtubeVideoId": "Message.youtubeVideoId"
+        }
+      ],
       "pageInfo": {
         "endCursor": null,
         "hasNextPage": true

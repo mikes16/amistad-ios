@@ -1,7 +1,18 @@
 {
   "data": {
     "groups": {
-      "nodes": [],
+      "nodes": [
+        {
+          "id": "group_1",
+          "name": "Group.name",
+          "type": "class",
+          "zone": null,
+          "weekday": null,
+          "time": null,
+          "place": null,
+          "leaderName": null
+        }
+      ],
       "pageInfo": {
         "endCursor": null,
         "hasNextPage": true

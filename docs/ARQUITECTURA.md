@@ -226,7 +226,7 @@ Apollo iOS es la librería de GraphQL más usada y genera los tipos de Swift a p
 Lo que se pierde es la revisión automática de tipos: si un DTO escrito a mano no coincide con la API, la app compila y falla al leer la respuesta. Se compensa con dos revisiones automáticas:
 
 - `scripts/operations/check_operations.mjs` valida cada operación contra el schema de la API.
-- El mismo script genera dos respuestas de ejemplo por operación a partir del schema —una con todo lleno y otra con cada campo opcional vacío— y una prueba decodifica las dos con el DTO. Un campo mal escrito o un opcional mal declarado truena en la prueba, no en el teléfono.
+- El mismo script genera dos respuestas de ejemplo por operación a partir del schema y una prueba decodifica las dos con el DTO. La llena trae cada opcional con valor y cada lista con un elemento. La mínima trae cada opcional en `null` (una lista opcional también) y cada lista no nula con un elemento que a su vez es mínimo, así que los opcionales de lo que viene en listas también se prueban en `null`. Un campo mal escrito o un opcional mal declarado, en cualquier nivel, truena en la prueba, no en el teléfono. El script falla si una respuesta trae una lista vacía.
 
 Lo que protege a las versiones ya instaladas no es Apollo: es que la API no rompa las operaciones registradas en `trusted-documents/`.
 
@@ -347,7 +347,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 
 **Revisiones y pruebas**
 
-- El script de operaciones vive en `scripts/operations/`, junto a su `package.json` (graphql-js). Las respuestas de ejemplo quedan en `Tests/<Funcionalidad>Tests/Responses/`. Sin el schema, la compilación automática solo revisa que cada operación tenga sus dos respuestas y que tengan la forma de su selección.
+- El script de operaciones vive en `scripts/operations/`, junto a su `package.json` (graphql-js). Las respuestas de ejemplo quedan en `Tests/<Funcionalidad>Tests/Responses/`. Sin el schema, la compilación automática solo revisa que cada operación tenga sus dos respuestas, que tengan la forma de su selección y que ninguna traiga una lista vacía.
 - En una Mac el paquete se prueba en el simulador de iPhone, no con `swift test` (ver «Compilar y probar sin Mac»).
 - Las pruebas son las mismas en Linux y en el simulador: ninguna toca SwiftUI.
 - **Xcode 27, pendiente.** La compilación automática de macOS sigue en la imagen `macos-15` con su Xcode por omisión (16.4). Se probó pasarla a Xcode 27 y se revirtió: la imagen `macos-26` (20261130) solo trae Xcode 26.0 a 26.6, y con la etiqueta `macos-27` los trabajos se quedaron más de 8 minutos en cola sin runner. Como GitHub avisaba en esas horas de falta de capacidad en sus Mac arm64, no quedó claro si esa etiqueta no existe o solo no había máquinas. Falta confirmar en el aviso de GitHub qué etiqueta trae Xcode 27; el cambio en `ci.yml` es elegir esa imagen y `/Applications/Xcode_27*.app`.

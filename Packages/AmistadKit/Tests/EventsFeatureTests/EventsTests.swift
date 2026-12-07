@@ -28,8 +28,19 @@ struct EventsMappingTests {
     }
 
     @Test func minimalResponseMaps() throws {
+        // Un evento con todo lo opcional en null, también en sus días.
         let page = try response("Events.minimal", as: EventsResponse.self).events.toDomain { $0.toDomain() }
-        #expect(page.nodes.isEmpty)
+        #expect(page.nodes.count == 1)
+        let event = try #require(page.nodes.first)
+        #expect(event.title.en == nil)
+        #expect(event.summary == nil)
+        #expect(event.imageUrl == nil)
+        #expect(event.location == nil)
+        #expect(event.category.name.en == nil)
+        let day = try #require(event.days.first)
+        #expect(day.startTime == nil)
+        #expect(day.secondStartTime == nil)
+        #expect(day.endTime == nil)
         #expect(page.pageInfo.endCursor == nil)
     }
 }

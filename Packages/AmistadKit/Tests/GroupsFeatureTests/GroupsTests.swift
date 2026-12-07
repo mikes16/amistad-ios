@@ -25,7 +25,13 @@ struct GroupsMappingTests {
         #expect(group.zone != nil)
 
         let minimal = try response("Groups.minimal", as: GroupsResponse.self).groups.toDomain { $0.toDomain() }
-        #expect(minimal.nodes.isEmpty)
+        #expect(minimal.nodes.count == 1)
+        let bare = try #require(minimal.nodes.first)
+        #expect(bare.zone == nil)
+        #expect(bare.weekday == nil)
+        #expect(bare.time == nil)
+        #expect(bare.place == nil)
+        #expect(bare.leaderName == nil)
     }
 }
 

@@ -1,7 +1,39 @@
 {
   "data": {
     "events": {
-      "nodes": [],
+      "nodes": [
+        {
+          "id": "event_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": null
+          },
+          "summary": null,
+          "imageUrl": null,
+          "startsOn": "2026-12-13",
+          "endsOn": "2026-12-13",
+          "status": "cancelled",
+          "type": "conference",
+          "category": {
+            "id": "category_1",
+            "name": {
+              "es": "LocalizedText.es",
+              "en": null
+            }
+          },
+          "location": null,
+          "days": [
+            {
+              "id": "eventday_1",
+              "date": "2026-12-13",
+              "startTime": null,
+              "secondStartTime": null,
+              "endTime": null,
+              "isGeneralMeeting": true
+            }
+          ]
+        }
+      ],
       "pageInfo": {
         "endCursor": null,
         "hasNextPage": true

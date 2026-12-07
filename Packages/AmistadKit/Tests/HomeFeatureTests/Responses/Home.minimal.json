@@ -8,35 +8,115 @@
     },
     "announcements": {
       "unreadCount": null,
-      "nodes": [],
+      "nodes": [
+        {
+          "id": "announcement_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": null
+          },
+          "body": {
+            "es": "LocalizedText.es",
+            "en": null
+          },
+          "categoryId": null,
+          "categoryName": null,
+          "eventId": null,
+          "link": "https://example.org/announcement/link",
+          "read": null,
+          "sentAt": "2026-12-13T11:00:00-06:00"
+        }
+      ],
       "pageInfo": {
         "endCursor": null,
         "hasNextPage": true
       }
     },
     "messages": {
-      "nodes": [],
+      "nodes": [
+        {
+          "id": "message_1",
+          "title": "Message.title",
+          "kind": "message",
+          "thumbnailUrl": null,
+          "durationSeconds": null,
+          "publishedAt": null,
+          "url": "https://example.org/message/url",
+          "youtubeVideoId": "Message.youtubeVideoId"
+        }
+      ],
       "pageInfo": {
         "endCursor": null,
         "hasNextPage": true
       }
     },
     "seriesList": {
-      "nodes": [],
+      "nodes": [
+        {
+          "id": "series_1",
+          "title": "Series.title",
+          "coverUrl": null,
+          "itemCount": 1,
+          "youtubePlaylistId": "Series.youtubePlaylistId"
+        }
+      ],
       "pageInfo": {
         "endCursor": null,
         "hasNextPage": true
       }
     },
     "events": {
-      "nodes": [],
+      "nodes": [
+        {
+          "id": "event_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": null
+          },
+          "summary": null,
+          "imageUrl": null,
+          "startsOn": "2026-12-13",
+          "endsOn": "2026-12-13",
+          "status": "cancelled",
+          "type": "conference",
+          "category": {
+            "id": "category_1",
+            "name": {
+              "es": "LocalizedText.es",
+              "en": null
+            }
+          },
+          "location": null,
+          "days": [
+            {
+              "id": "eventday_1",
+              "date": "2026-12-13",
+              "startTime": null,
+              "secondStartTime": null,
+              "endTime": null,
+              "isGeneralMeeting": true
+            }
+          ]
+        }
+      ],
       "pageInfo": {
         "endCursor": null,
         "hasNextPage": true
       }
     },
     "groups": {
-      "nodes": [],
+      "nodes": [
+        {
+          "id": "group_1",
+          "name": "Group.name",
+          "type": "class",
+          "zone": null,
+          "weekday": null,
+          "time": null,
+          "place": null,
+          "leaderName": null
+        }
+      ],
       "pageInfo": {
         "endCursor": null,
         "hasNextPage": true
@@ -58,15 +138,33 @@
         "wallet": true
       },
       "home": {
-        "sections": [],
-        "shortcuts": []
+        "sections": [
+          "HomeConfig.sections"
+        ],
+        "shortcuts": [
+          {
+            "icon": "HomeShortcut.icon",
+            "link": "https://example.org/homeshortcut/link",
+            "label": {
+              "es": "LocalizedText.es",
+              "en": null
+            }
+          }
+        ]
       },
       "texts": {
         "privacyUrl": null,
         "termsUrl": null,
         "supportPhone": null
       },
-      "settings": []
+      "settings": [
+        {
+          "key": "AppSetting.key",
+          "value": {
+            "key": "value"
+          }
+        }
+      ]
     }
   }
 }

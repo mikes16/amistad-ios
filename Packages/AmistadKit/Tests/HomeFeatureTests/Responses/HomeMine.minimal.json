@@ -9,6 +9,31 @@
       "hasStaffAccess": true,
       "hasPanelAccess": true
     },
-    "registrations": []
+    "registrations": [
+      {
+        "id": "registration_1",
+        "status": "cancelled",
+        "balanceDue": 1,
+        "event": {
+          "id": "eventsummary_1",
+          "startsOn": "2026-12-13",
+          "endsOn": "2026-12-13",
+          "cancelled": true,
+          "title": {
+            "es": "LocalizedText.es",
+            "en": null
+          }
+        },
+        "tickets": [
+          {
+            "id": "ticket_1",
+            "kind": "pass",
+            "status": "active",
+            "code": "Ticket.code",
+            "sessionStartsAt": null
+          }
+        ]
+      }
+    ]
   }
 }

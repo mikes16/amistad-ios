@@ -6,16 +6,19 @@
 //     valida cada operación contra el schema y escribe, por operación, dos respuestas de ejemplo en
 //     Packages/AmistadKit/Tests/<Funcionalidad>Tests/Responses/:
 //       <Operación>.full.json     todo lleno: cada opcional con valor y cada lista con un elemento
-//       <Operación>.minimal.json  lo mínimo: cada opcional en null y cada lista vacía
+//       <Operación>.minimal.json  lo mínimo: cada opcional en null (una lista opcional también) y cada
+//                                 lista no nula con un elemento, a su vez mínimo (sus opcionales en null)
 //   Con --check no escribe: falla si alguna respuesta no está al día.
 //
 // Sin schema (como en la compilación automática, porque el schema no vive en este repositorio):
 //   node scripts/operations/check_operations.mjs
-//     revisa que cada operación tenga sus dos respuestas, que no sobren respuestas y que las llaves de
-//     cada respuesta sean exactamente los campos que pide la operación.
+//     revisa que cada operación tenga sus dos respuestas, que no sobren respuestas, que las llaves de
+//     cada respuesta sean exactamente los campos que pide la operación y que ninguna traiga una lista vacía
+//     (en la mínima, una lista vacía escondería los opcionales de sus elementos).
 //
-// Las pruebas de cada funcionalidad decodifican las dos respuestas con su DTO: un campo mal escrito o un
-// opcional mal declarado truena en la prueba, no en el teléfono. Ver docs/ARQUITECTURA.md, «Por qué no Apollo».
+// Las pruebas de cada funcionalidad decodifican las dos respuestas con su DTO: un campo mal escrito, o un
+// opcional mal declarado en cualquier nivel (también dentro de los elementos de una lista), truena en la
+// prueba, no en el teléfono. Ver docs/ARQUITECTURA.md, «Por qué no Apollo».
 
 import fs from 'node:fs'
 import path from 'node:path'
@@ -74,7 +77,13 @@ function main(argv) {
     for (const operation of operations) {
       for (const variant of ['full', 'minimal']) {
         const file = responsePath(operation, variant)
-        const text = JSON.stringify({ data: sampleResponse(schema, operation.document, variant) }, null, 2) + '\n'
+        const response = { data: sampleResponse(schema, operation.document, variant) }
+        // La misma revisión que corre sin schema, sobre lo recién generado: si el generador vuelve a dejar
+        // una lista vacía o un null en la llena, falla aquí y no se escribe nada.
+        const shape = []
+        compareShape(operation.document.definitions[0].selectionSet, response.data, 'data', variant, path.relative(ROOT, file), shape)
+        if (shape.length) report(shape.map((problem) => `generador: ${problem}`))
+        const text = JSON.stringify(response, null, 2) + '\n'
         const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null
         if (current === text) continue
         if (args.check) {
@@ -207,13 +216,12 @@ function sampleSelection(parentType, selectionSet, variant) {
 }
 
 function sampleValue(type, selection, parentType, variant) {
-  // En la respuesta mínima todo lo opcional va en null; en la llena, con valor.
+  // En la respuesta mínima todo lo opcional va en null (también una lista opcional); en la llena, con valor.
   if (!isNonNullType(type) && variant === 'minimal') return null
   const inner = isNonNullType(type) ? type.ofType : type
-  if (isListType(inner)) {
-    if (variant === 'minimal') return []
-    return [sampleValue(inner.ofType, selection, parentType, variant)]
-  }
+  // Una lista no nula lleva un elemento en las dos: en la mínima, ese elemento es mínimo (sus opcionales en
+  // null), para que la prueba decodifique también los opcionales de lo que viene en listas.
+  if (isListType(inner)) return [sampleValue(inner.ofType, selection, parentType, variant)]
   if (isObjectType(inner)) return sampleSelection(inner, selection.selectionSet, variant)
   if (isAbstractType(inner)) throw new Error(`${inner.name} es interfaz o unión: no soportado todavía.`)
   if (isEnumType(inner)) return inner.getValues()[0].value
@@ -255,7 +263,9 @@ function compareShape(selectionSet, value, where, variant, relative, problems) {
     return
   }
   if (Array.isArray(value)) {
-    if (variant === 'full' && value.length === 0) problems.push(`${relative}: ${where} viene vacía en la respuesta llena.`)
+    // En la mínima, una lista vacía escondería los opcionales de sus elementos: una lista opcional va en
+    // null y una no nula lleva un elemento mínimo.
+    if (value.length === 0) problems.push(`${relative}: ${where} viene vacía; cada lista lleva un elemento (en la mínima, una lista opcional va en null).`)
     value.forEach((item, index) => compareShape(selectionSet, item, `${where}[${index}]`, variant, relative, problems))
     return
   }
