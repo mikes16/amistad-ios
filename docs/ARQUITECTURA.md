@@ -210,7 +210,7 @@ No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son b
 - Cada pestaña tiene su `NavigationStack` con una lista de rutas tipadas.
 - Las rutas de toda la app viven en la app (`AppRoute`), no en las funcionalidades.
 - Una funcionalidad no sabe a dónde lleva un toque: avisa con un closure («tocaron este evento») y la app decide.
-- Los enlaces de una notificación y los del sitio (`/a/<id>`, `/e/<id>`) se convierten a `AppRoute` en un solo lugar.
+- Los enlaces de una notificación y los del sitio (`/a/<id>`, `/eventos/<id>`, `/registros/<id>`) se convierten a `AppRoute` en un solo lugar: qué abre cada uno lo decide `LinkTarget` (`AmistadCore`, con pruebas) y `AppLinks` lo vuelve ruta.
 - Elegir, confirmar y pagar van en hoja inferior (`.sheet`), como marca el design system.
 
 ## Datos
@@ -396,7 +396,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - `AppContainer` es `@Observable` aunque todo lo que guarda es constante: es lo que pide `.environment(_:)`. Arma los repositorios en su inicializador (`init(live:)` en la app, `preview` con los falsos) en vez de `lazy var`.
 - El view model de Inicio vive en el contenedor lo que vive la app: «Mis eventos» lee de ahí mis registros, como antes (desde el paso 3a los pide a la API). La configuración remota que trae Inicio la guarda `RemoteConfigStore`; «Más» lee de ahí los textos legales.
 - «Más» usa filas `NavigationLink(value:)` con el valor de ruta que le da la app, en lugar de un closure: así conserva la fila nativa con su flecha. La pantalla sigue sin saber a dónde lleva.
-- Una notificación abre su pantalla en una hoja con «Cerrar» (una `AppRoute` presentada), como antes. `AppLinks` es el único lugar que hace esa conversión. `/e/<id>` sigue abriendo el sitio: la app no tiene registrada la operación que pide un evento por id; llega con el paso 3 (la operación llegó en el 3a; el enlace sigue abriendo el sitio, ver «Pendientes conocidos» del paso 3a). Lo único nuevo: un enlace `/a/<id>` en una notificación que no es de aviso abre el aviso en la app y no en el sitio.
+- Una notificación abre su pantalla en una hoja con «Cerrar» (una `AppRoute` presentada), como antes. `AppLinks` es el único lugar que hace esa conversión. `/e/<id>` sigue abriendo el sitio: la app no tiene registrada la operación que pide un evento por id; llega con el paso 3 (desde el 3a, `/eventos/<id>` y `/registros/<id>`, las formas que manda la API, abren la app; ver «Rutas y enlaces» del paso 3a). Lo único nuevo: un enlace `/a/<id>` en una notificación que no es de aviso abre el aviso en la app y no en el sitio.
 - Servidores tiene una sola pantalla y todavía no tiene `AppRoute`; llega con sus pantallas en el paso 7.
 - Diferencia visible mínima: las listas empiezan con el indicador de carga en lugar de mostrar un instante el estado vacío. Al jalar para refrescar se queda como antes: sin datos en pantalla (vacía o con error) vuelve el indicador (`ViewState.startLoading()`); con datos, se quedan mientras llega lo nuevo.
 - Todavía sin caché: la app no la tenía y este paso no cambia comportamiento.
@@ -473,22 +473,35 @@ Detalle de evento y registro, sin tarjeta. Lo que se decidió aquí y lo que se 
 
 - `RegistrationFeature` es nuevo: la cotización, el registro, «Mis eventos», el detalle de un registro y cancelarlo. «Mis eventos» y los boletos se movieron ahí desde `EventsFeature`, que se queda con la lista y el detalle de eventos.
 - Lo que usan Eventos y Registro vive en `AmistadCore`: `Event` (el evento completo: días, lugar, funciones, invitados y reglas), `EventRules` (registro, pago, precios y bloques), los formatos de `Fmt` (dinero en centavos, horas en la zona de Saltillo) y `RegistrationChanges`.
-- Ninguna funcionalidad importa a otra. `EventDetailScreen` deja un hueco al pie (`registration: (Event) -> some View`) que pinta cuando ya llegó el evento completo; la app lo llena con la barra de Registro (`EventRegistrationSlot`, en `Apps/Amistad`). Si el evento vuelve a cargar con otros datos, la barra se arma de nuevo con ellos.
+- Ninguna funcionalidad importa a otra. `EventDetailScreen` deja un hueco al pie (`registration: (Event) -> some View`) que pinta cuando ya llegó el evento completo; la app lo llena con la barra de Registro (`EventRegistrationSlot`, en `Apps/Amistad`). La barra es una sola mientras se ve el evento: si el evento vuelve a cargar con otros datos, los recibe (`update(_:)`) y conserva su hoja y lo que esperaba.
 
 **El detalle del evento**
 
 - Arriba van los días con su horario (`HH:MM`, en hora de Saltillo), el lugar con «Cómo llegar» (abre el mapa) y la descripción. Después, los bloques de `rules.display.blocks` en su orden: agenda, invitados, qué incluye y funciones. Un bloque vacío o desconocido no se pinta.
 - El precio vigente, su etiqueta (`pricing.badge`) y el cupo (`available`) van en la barra de registro al pie, junto a «Registrarme». Si el evento no tiene registro, no hay barra.
+- «Agendar» (agregar al calendario), que está en el lienzo, llega en el 3c, con EventKitUI.
 - Si se llega desde una lista, se pinta de inmediato lo de la tarjeta y se pide el evento completo (`event(id)`); si falla, se queda la tarjeta con un aviso y «Reintentar».
 
 **Registrarse**
 
-- La barra (`RegistrationBarViewModel`) no aparece si el evento no tiene registro, si se canceló o si `features.registration` está apagado en la configuración remota; mientras no llega la configuración, sí aparece. Dice si el registro está abierto, cuándo abre, si cerró o se llenó, o que ya estoy registrado, con «Ver mi registro» y «Registrar a alguien más». Para saber si ya estoy registrado busca el evento en mis registros próximos: la API no lo dice en el evento.
-- Registrarse pide cuenta; no hay registro como invitado. Sin sesión, «Registrarme» abre «Iniciar sesión». Cuando ya hay sesión, el perfil está completo y no queda ninguna hoja abierta (`CompleteProfileViewModel.isAccountReady`), el registro se abre solo. Si se cierra «Iniciar sesión» sin entrar, ya no se abre.
-- El registro (`RegistrationFlowViewModel`) va en una hoja: la función (si el evento tiene funciones), quiénes van, el resumen con la cotización y confirmar. Quiénes van: yo y mi familia (`family`), hasta `maxPartySize`, mandados por `personId`. «Agregar a otra persona» es un closure opcional; la app todavía no lo pasa (la familia es el paso 6), así que la fila no aparece.
+- La barra (`RegistrationBarViewModel`) no aparece si el evento no tiene registro, si se canceló o si `features.registration` está apagado en la configuración remota; mientras no llega la configuración, sí aparece. Dice si el registro está abierto, cuándo abre, si cerró o se llenó, o que ya estoy registrado, con «Ver mi registro». Para saber si ya estoy registrado busca el evento en mis registros próximos: la API no lo dice en el evento.
+- Antes de empezar, la barra revisa con `rules.payment` que haya una forma de pagar desde la app (`EventRules.inAppPaymentBlock`, con las mismas reglas que la API): gratis; apartar y pagar en la iglesia mientras no pase `payLater.payBy` y sin anticipo; o con tarjeta (todavía no). Si no la hay, no ofrece «Registrarme» y dice por qué: «Este evento se paga en la iglesia. Regístrate en taquilla.», que ya no se puede apartar, o que esta versión no cobra con tarjeta. En el resumen manda la cotización: si llega sin formas de pago que se puedan elegir, lo dice ahí.
+- «Registrar a alguien más» aparece solo si se podría «Registrarme» (abierto, con lugar, con forma de pago en la app) y alguien de mi familia todavía no tiene lugar (en el evento, o en alguna función con lugar). Por eso la barra trae también mi familia.
+- Registrarse pide cuenta; no hay registro como invitado. Sin sesión, «Registrarme» abre «Iniciar sesión». Si entra, el registro se abre solo cuando la cuenta queda lista (`CompleteProfileViewModel.isAccountReady`: perfil completo, ninguna hoja abierta) y mis registros ya cargaron con esa sesión; si ya tengo lugar o el registro ya no se puede, no se abre: la barra lo dice. Se olvida si se cierra «Iniciar sesión» sin entrar, o si la sesión se cierra o cambia antes de quedar lista.
+- El registro (`RegistrationFlowViewModel`) va en una hoja: la función (si el evento tiene funciones; sin funciones próximas lo dice), quiénes van, el resumen con la cotización y confirmar. Quiénes van: yo y mi familia (`family`), hasta `maxPartySize`, mandados por `personId`. «Agregar a otra persona» es un closure opcional; la app todavía no lo pasa (la familia es el paso 6), así que la fila no aparece.
+- Quien ya tiene lugar no se puede elegir: su renglón se ve apagado con «Ya tiene lugar», y a mí no me elige de entrada. La regla es la de la API (`assertNotRegistered` y sus índices únicos): una persona tiene lugar mientras su renglón en un registro del evento está activo (se apaga al cancelar, vencer o quitarla), en el evento si no tiene funciones o en cada función por separado. La fuente son mis registros próximos, que ahora piden la función y quiénes van (`sessionId`, `attendees { personId active }`). Si todos ya tienen lugar, la hoja lo dice en lugar de la lista.
 - Las formas de pago salen de la cotización. Gratis: queda confirmado. Apartar y pagar en la iglesia (efectivo o terminal, sin anticipo): queda en `pending_payment`, con la fecha límite. Con tarjeta (el total o el anticipo de un apartado): pasa por `CardPayments`, un protocolo del dominio que en este paso no tiene implementación; esas opciones se ven sin poder elegirse y se explica que esta versión todavía no puede cobrar con tarjeta.
-- Cada respuesta de `createRegistration` tiene su manejo: registrado; ya registrado (con «Ver mi registro»); sin lugares (con o sin lista de espera); el registro no ha abierto o ya cerró; el apartado venció; demasiadas personas (ajusta el máximo y ofrece cambiar personas); forma de pago no permitida y precio cambiado (los dos vuelven a cotizar; el precio nuevo se muestra y se pide confirmar otra vez). `expectedTotal` es el total que se vio.
+- Cada respuesta de `createRegistration` tiene su manejo:
+  - registrado;
+  - ya registrado: nombra a la persona (`AlreadyRegistered.personId`), la quita de lo elegido y la marca, con «Cambiar personas» y, si viene `registrationId`, «Ver mi registro»;
+  - sin lugares: si quedan menos que las personas elegidas, «Solo quedan 2 lugares…» y «Cambiar personas»; si no queda ninguno, con o sin lista de espera;
+  - no abierto: el texto de la API, que distingue evento o función cancelados, función empezada, sin precio vigente y fuera de fechas (las fechas solo si no manda texto);
+  - el apartado venció; demasiadas personas (ajusta el máximo y ofrece cambiar personas);
+  - forma de pago no permitida y precio cambiado: los dos vuelven a cotizar; el precio nuevo se muestra y se pide confirmar otra vez.
+
+  `expectedTotal` es el total que se vio. Solo se confirma una cotización de lo que está elegido ahora.
 - Una respuesta que llega con otra sesión no se muestra, y la hoja dice que la sesión cambió.
+- Toda frase que puede terminar en una hora se cierra con `Fmt.sentence` (sin doblar el punto de «p.m.»), y `Fmt` fija «a.m.» y «p.m.», que cada versión de ICU escribe distinto.
 
 **La llave de idempotencia**
 
@@ -498,23 +511,44 @@ Detalle de evento y registro, sin tarjeta. Lo que se decidió aquí y lo que se 
 
 - Registrarse no cambia la sesión, así que la generación no basta para recargar. La señal es `RegistrationChanges` (`AmistadCore`). La app arma una sola, `RegistrationLog` (`@Observable`, en `AppContainer`), y la pasa por inicializador a quien registra o cancela, que llama `record()` con la respuesta ya en la mano, y a quien muestra mis registros: Inicio, «Mis eventos», el detalle de un registro y la barra de un evento.
 - Esos view models exponen `reloadKey` (la generación y la versión) y sus vistas recargan con `.task(id: model.reloadKey)`. Al pedir, anotan la versión; una respuesta pedida antes de un cambio se descarta, porque ya viene la nueva.
+- También se avisa cuando no se sabe qué pasó o el registro ya cambió: si registrar o cancelar falla sin respuesta (pudo llegar), con «ya registrado» y con «ya no está activo» (`not_active`). Avisar no gasta la llave del reintento, y quien avisa ya tiene su respuesta en pantalla; lo que recarga es lo demás (y el detalle, que vuelve a pedir el registro).
+- «Tu próximo evento» en Inicio cuenta también un apartado (`pending_payment`, evento no cancelado): «Apartado · paga antes del …», sin botón de boletos, y la tarjeta abre mi registro. Inicio pide `payBy` de mis registros.
 
 **«Mis eventos» y mi registro**
 
 - «Mis eventos» ya no lee lo que trajo Inicio: pide `registrations(scope:)`, próximos o anteriores, cada lista cuando se ve. Cada fila lleva a su registro.
-- El detalle de un registro (`registration(id)`) muestra el estado, las personas (las que ya no ocupan lugar, atenuadas), el total, lo pagado, el saldo y la fecha límite, la forma de pago, las condiciones con que se hizo (`terms`) y «Ver boletos», que abre la pantalla de boletos de antes.
+- El detalle de un registro (`registration(id)`) muestra el estado, las personas (las que ya no ocupan lugar, atenuadas), el total, lo pagado, el saldo y la fecha límite, la forma de pago, las condiciones con que se hizo (`terms`) y «Ver boletos», que abre la pantalla de boletos de antes. Las condiciones dicen lo que hace la API: un apartado sin nada pagado se suelta cuando sea; un escalón de 0 horas es «antes de que empiece el evento».
 - Cancelar: `cancellationQuote` dice si se puede y cuánto se devuelve. Se confirma con el diálogo del sistema y `cancelRegistration` contesta cancelado (con el reembolso) o no permitido (con su razón).
 
-**Rutas**
+**Rutas y enlaces**
 
-- `AppRoute.registration(MyRegistration)` abre un registro desde «Mis eventos» o desde la barra. `AppRoute.registrationID(_:)` abre el que se acaba de hacer, desde la hoja del registro.
+- `AppRoute.registration(MyRegistration)` abre un registro desde «Mis eventos» o desde la barra. `AppRoute.registrationID(_:)` abre el que se acaba de hacer, desde la hoja del registro, o el de un enlace. `AppRoute.eventID(_:)` abre un evento del que solo se sabe el id.
 - Las hojas de «Iniciar sesión» y del registro van con `gatedSheet`.
+- Los enlaces siguen a la API (`PublicLinksService`): `/eventos/<id>` abre el evento en la app (recordatorios y cambios de evento); `/registros/<id>`, mi registro en la app si hay sesión y el sitio si no; `/a/<id>`, el aviso. `/e/<id>` se sigue leyendo como evento. `/servidores/…` y lo demás van al sitio. Lo decide `LinkTarget` (`AmistadCore`), que se prueba sin la app; `AppLinks` solo lo vuelve ruta.
+
+**Revisión del PR**
+
+La revisión independiente encontró huecos de flujo, textos y pruebas; quedaron así (detalle arriba):
+
+- «Registrar a alguien más» mandaba otra vez a quien ya tenía lugar y la API contestaba `AlreadyRegistered` sin decir quién: ahora no se puede elegir a quien ya tiene lugar, se nombra a la persona y, al entrar con una cuenta ya registrada, el registro no se abre solo.
+- Un evento que solo se paga en la iglesia y ya no se aparta llevaba a un resumen sin formas de pago y sin explicación: ahora lo dice la barra antes de empezar y el resumen si la cotización llega así.
+- Punto doble después de una hora; textos de condiciones, de lugares y de un evento cancelado.
+- Una respuesta perdida o «ya no está activo» dejaba pantallas viejas: ahora se avisa el cambio.
+- La marca de «seguir al registro» sobrevivía a cerrar sesión; «Registrar a alguien más» se ofrecía siempre; Inicio no mostraba un apartado.
+- Nueve protecciones no tenían prueba; ahora cada una tiene la suya, comprobada quitándola. `Gate.requested()` tiene tope: una regresión falla la prueba en lugar de colgar la corrida.
 
 **Pendientes conocidos**
 
 - Solo se puede comprobar en un teléfono: que después de «Iniciar sesión» (y de «Completar perfil», si se pidió) el registro se abra solo una vez cerrada la hoja.
-- Los enlaces de evento y de registro siguen abriendo el sitio: la API manda `/eventos/<id>` y `/registros/<id>`, y la app lee `/e/<id>`. Hay que acordar la forma antes de abrirlos en la app.
 - Sin familia en la cuenta (`family` es `null`), no se puede registrar a nadie desde la app: la hoja lo explica.
+- Lo que le falta a la API (no se tocó):
+  - el evento no dice si ya estoy registrado: la barra lo busca en mis registros próximos;
+  - `registrationQuote` no marca a quien ya tiene lugar: la app lo calcula con mis registros;
+  - `AlreadyRegistered.registrationId` puede venir `null`;
+  - `EventNotOpen` junta evento cancelado, función cancelada o empezada, sin precio vigente y fuera de fechas: solo el texto los distingue;
+  - `EventFull` no dice cuántos lugares quedan: la app vuelve a cotizar para saberlo;
+  - `Registration` no trae la hora de la función si todavía no tiene boletos;
+  - la razón `not_active` de `CancellationNotAllowed` no está en el schema.
 
 ## Plan
 

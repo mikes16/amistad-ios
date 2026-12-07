@@ -125,10 +125,12 @@ public struct NextEventCard: Equatable, Sendable {
     public let month: String?
     public let day: String
     public let title: String
-    /// «Vie · 6:00 p.m. · 2 boletos»
+    /// «Vie · 6:00 p.m. · 2 boletos», o «Apartado · paga antes del viernes 18 de diciembre, 6:00 p.m.».
     public let detail: String
-    /// «Boleto» o «Boletos»; `nil` si todavía no tiene.
+    /// «Boleto» o «Boletos»; `nil` si todavía no tiene (un apartado no tiene).
     public let ticketsButton: String?
+    /// Un apartado: tocar la tarjeta abre mi registro, donde dice cuánto falta y hasta cuándo.
+    public let opensRegistration: Bool
 
     init(registration: MyRegistration) {
         self.registration = registration
@@ -137,6 +139,13 @@ public struct NextEventCard: Equatable, Sendable {
         day = String(event.startsOn.day)
         title = event.title.localized
 
+        if registration.status == .pendingPayment {
+            let payBy = registration.payBy.map { " · paga antes del \(Self.inSentence(Fmt.dayAndTime($0)))" } ?? " · falta pagar"
+            detail = "Apartado\(payBy)"
+            ticketsButton = nil
+            opensRegistration = true
+            return
+        }
         var parts: [String] = []
         if let date = event.startsOn.date {
             parts.append(Fmt.shortWeekday(date))
@@ -150,6 +159,13 @@ public struct NextEventCard: Equatable, Sendable {
         }
         detail = parts.joined(separator: " · ")
         ticketsButton = count == 0 ? nil : (count == 1 ? "Boleto" : "Boletos")
+        opensRegistration = false
+    }
+
+    /// «Viernes 18 de diciembre» a media frase: «viernes 18 de diciembre».
+    private static func inSentence(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        return first.lowercased() + text.dropFirst()
     }
 }
 

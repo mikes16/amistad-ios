@@ -64,19 +64,50 @@ public struct TicketSummary: Identifiable, Hashable, Sendable {
 
 /// Uno de mis registros a un evento, con sus boletos. Lo trae Inicio y lo muestran «Mis eventos» y Boletos.
 public struct MyRegistration: Identifiable, Hashable, Sendable {
+    /// Una persona del registro: quién es y si ocupa lugar.
+    public struct Attendee: Hashable, Sendable {
+        /// La persona de la familia; `nil` en un registro sin cuenta.
+        public let personId: String?
+        /// Ocupa un lugar. Deja de ocuparlo al cancelar, al vencer o si la iglesia la quita.
+        public let isActive: Bool
+
+        public init(personId: String?, isActive: Bool) {
+            self.personId = personId
+            self.isActive = isActive
+        }
+    }
+
     public let id: String
     public let status: RegistrationStatus
     /// Lo que falta por pagar, en centavos.
     public let balanceDue: Int
     public let event: RegisteredEvent
     public let tickets: [TicketSummary]
+    /// Hasta cuándo se paga un apartado.
+    public let payBy: Date?
+    /// La función, si el evento tiene funciones.
+    public let sessionId: String?
+    /// Quiénes van. Vacía si la operación no las pidió (Inicio no las pide).
+    public let attendees: [Attendee]
 
-    public init(id: String, status: RegistrationStatus, balanceDue: Int, event: RegisteredEvent, tickets: [TicketSummary]) {
+    public init(
+        id: String,
+        status: RegistrationStatus,
+        balanceDue: Int,
+        event: RegisteredEvent,
+        tickets: [TicketSummary],
+        payBy: Date? = nil,
+        sessionId: String? = nil,
+        attendees: [Attendee] = []
+    ) {
         self.id = id
         self.status = status
         self.balanceDue = balanceDue
         self.event = event
         self.tickets = tickets
+        self.payBy = payBy
+        self.sessionId = sessionId
+        self.attendees = attendees
     }
 
     public var activeTickets: [TicketSummary] {

@@ -91,7 +91,10 @@ public final class RegistrationDetailViewModel {
             if quote.allowed {
                 dialog = .confirmCancellation(message: Self.confirmation(quote, paid: content.amountPaid))
             } else {
-                dialog = .notice(title: "No se puede cancelar", message: Self.text(for: quote.refusal ?? .unknown))
+                let refusal = quote.refusal ?? .unknown
+                dialog = .notice(title: "No se puede cancelar", message: Self.text(for: refusal))
+                // Ya no está activo (lo canceló otro intento, o la iglesia): el registro vuelve a cargar.
+                if refusal == .notActive { changes.record() }
             }
         } catch {
             guard session.generation == generation else { return }
@@ -120,10 +123,14 @@ public final class RegistrationDetailViewModel {
                 )
             case .notAllowed(let refusal):
                 dialog = .notice(title: "No se puede cancelar", message: Self.text(for: refusal))
+                if refusal == .notActive { changes.record() }
             }
         } catch {
             guard session.generation == generation else { return }
             dialog = .notice(title: "No pudimos cancelar tu registro", message: AppError(error).message)
+            // Pudo llegar: el registro (y lo que muestra mis registros) vuelve a cargar. La llave se queda para
+            // el reintento.
+            changes.record()
         }
     }
 
@@ -170,9 +177,9 @@ public struct RegistrationContent: Equatable, Sendable {
     public let people: [Person]
     /// «$500» o «Sin costo».
     public let total: String
-    /// «$250 pagados», si se ha pagado algo.
+    /// Lo pagado, «$250», si se ha pagado algo. La pantalla lo pone junto a «Pagado».
     public let paid: String?
-    /// «Falta pagar $250», si falta.
+    /// Lo que falta, «$250», si falta. La pantalla lo pone junto a «Por pagar».
     public let balance: String?
     /// «Paga antes del sábado 12 de diciembre, 6:00 p.m.», si es un apartado.
     public let payBy: String?
@@ -207,8 +214,8 @@ public struct RegistrationContent: Equatable, Sendable {
         }
         total = details.total == 0 ? "Sin costo" : Fmt.money(details.total)
         amountPaid = details.amountPaid
-        paid = details.amountPaid > 0 ? "\(Fmt.money(details.amountPaid)) pagados" : nil
-        balance = details.balanceDue > 0 ? "Falta pagar \(Fmt.money(details.balanceDue))" : nil
+        paid = details.amountPaid > 0 ? Fmt.money(details.amountPaid) : nil
+        balance = details.balanceDue > 0 ? Fmt.money(details.balanceDue) : nil
         let pending = details.status == .pendingPayment
         payBy = pending ? details.payBy.map { "Paga antes del \(Fmt.dayAndTimeInSentence($0))" } : nil
         paymentMethod = details.paymentMethod.flatMap { method in
@@ -224,25 +231,28 @@ public struct RegistrationContent: Equatable, Sendable {
         canCancel = (details.status == .confirmed || pending) && !event.cancelled
     }
 
-    /// Las reglas, como las aplica la API: con algo pagado, se cancela hasta el último escalón y se devuelve el
-    /// porcentaje del escalón; sin nada pagado, hasta que empieza el evento.
+    /// Las reglas, como las aplica la API (`decide` y `decideCancellation`):
+    /// - un apartado sin nada pagado se suelta cuando sea, sin reembolso;
+    /// - si no, ya empezado el evento no se cancela, y si las reglas no dejan cancelar, solo la iglesia;
+    /// - sin nada pagado, hasta que empieza el evento; con algo pagado, hasta el último escalón, con el
+    ///   porcentaje del escalón.
     private static func terms(_ terms: RegistrationDetails.Terms, pending: Bool, paid: Bool) -> [String] {
         var lines: [String] = []
+        let unpaidHold = pending && !paid
+        if unpaidHold {
+            lines.append("Mientras no pagues nada, puedes soltar tu apartado cuando quieras.")
+        }
         if !terms.cancelByAttendee {
-            lines.append("Solo la iglesia puede cancelar este registro.")
+            lines.append(unpaidHold ? "Ya que pagues, solo la iglesia puede cancelarlo." : "Solo la iglesia puede cancelar este registro.")
         } else {
             for step in terms.cancellationSteps {
-                let hours = step.untilHoursBefore
-                let when = hours % 24 == 0
-                    ? (hours == 24 ? "1 día" : "\(hours / 24) días")
-                    : (hours == 1 ? "1 hora" : "\(hours) horas")
                 let refund = step.refundPercent == 0 ? "sin reembolso" : "se devuelve el \(step.refundPercent) %"
-                lines.append("Si cancelas hasta \(when) antes del evento, \(refund).")
+                lines.append("Si cancelas \(Self.until(hoursBefore: step.untilHoursBefore)), \(refund).")
             }
-            if !paid {
+            if !paid, !pending {
                 lines.append("Mientras no hayas pagado nada, puedes cancelar hasta que empiece el evento.")
             } else if terms.cancellationSteps.isEmpty {
-                lines.append("Como ya pagaste, solo la iglesia puede cancelar este registro.")
+                lines.append(unpaidHold ? "Ya que pagues, solo la iglesia puede cancelarlo." : "Como ya pagaste, solo la iglesia puede cancelar este registro.")
             }
         }
         if pending {
@@ -256,5 +266,14 @@ public struct RegistrationContent: Equatable, Sendable {
             }
         }
         return lines
+    }
+
+    /// «hasta 7 días antes del evento», «hasta 3 horas antes del evento», «antes de que empiece el evento».
+    private static func until(hoursBefore hours: Int) -> String {
+        if hours <= 0 { return "antes de que empiece el evento" }
+        let when = hours % 24 == 0
+            ? (hours == 24 ? "1 día" : "\(hours / 24) días")
+            : (hours == 1 ? "1 hora" : "\(hours) horas")
+        return "hasta \(when) antes del evento"
     }
 }

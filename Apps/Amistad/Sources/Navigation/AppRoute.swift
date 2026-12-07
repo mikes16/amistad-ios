@@ -31,6 +31,8 @@ enum AppRoute: Hashable, Identifiable {
     case tickets(MyRegistration)
     /// El detalle de un evento.
     case event(EventCard)
+    /// Un evento del que solo se sabe el id: llega de una notificación o de un enlace del sitio.
+    case eventID(EventCard.ID)
     /// «Mi cuenta»: el perfil, cerrar sesión y borrar la cuenta.
     case account
 
@@ -75,11 +77,13 @@ struct AppRouteView: View {
         case .tickets(let registration):
             TicketsScreen(model: container.makeTickets(registration))
         case .event(let event):
-            // Eventos deja el hueco de registro al pie; lo llena Registro. Si el evento vuelve a cargar con
-            // otros datos (cupo, funciones), la barra se arma de nuevo con ellos.
+            // Eventos deja el hueco de registro al pie; lo llena Registro.
             EventDetailScreen(model: container.makeEventDetail(event)) { loaded in
-                EventRegistrationSlot(model: container.makeRegistrationBar(loaded), push: push)
-                    .id(loaded)
+                EventRegistrationSlot(event: loaded, model: container.makeRegistrationBar(loaded), push: push)
+            }
+        case .eventID(let id):
+            EventDetailScreen(model: container.makeEventDetail(id: id)) { loaded in
+                EventRegistrationSlot(event: loaded, model: container.makeRegistrationBar(loaded), push: push)
             }
         case .account:
             AccountScreen(model: container.makeAccount())

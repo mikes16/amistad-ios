@@ -12,6 +12,7 @@ query HomeMine {
     id
     status
     balanceDue
+    payBy
     event {
       id
       startsOn

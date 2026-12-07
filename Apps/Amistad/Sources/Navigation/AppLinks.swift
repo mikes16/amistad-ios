@@ -1,7 +1,8 @@
 import AmistadCore
 import Foundation
 
-/// El único lugar que convierte una notificación o un enlace del sitio en lo que la app abre.
+/// El único lugar que convierte una notificación o un enlace del sitio en lo que la app abre. Qué se abre lo
+/// decide `LinkTarget` (en `AmistadCore`, con sus pruebas); aquí solo se convierte en ruta.
 enum AppLinks {
     /// Lo que se abre.
     enum Destination: Equatable {
@@ -12,25 +13,27 @@ enum AppLinks {
     }
 
     /// A dónde lleva una notificación que la persona tocó. `nil` si no trae nada que abrir.
-    static func destination(for push: PushDestination, site: URL) -> Destination? {
-        switch push.kind {
-        case .announcement:
-            return .route(.announcementID(push.refId))
-        case .eventReminder, .registrationUpdate, .eventChange, .family, .staff, .unknown:
-            return push.link.map { destination(for: $0, site: site) }
-        }
+    ///
+    /// - Parameter isSignedIn: un registro se abre en la app solo con sesión; sin ella, en el sitio.
+    static func destination(for push: PushDestination, site: URL, isSignedIn: Bool) -> Destination? {
+        LinkTarget(push: push, site: site, isSignedIn: isSignedIn).map(destination)
     }
 
-    /// A dónde lleva un enlace. `/a/<id>` abre el aviso en la app; lo demás, el sitio.
-    ///
-    /// `/e/<id>` todavía abre el sitio. La operación que pide el evento por id (`event`) ya está registrada,
-    /// pero la API manda los enlaces de evento como `/eventos/<id>`: hay que acordar la forma antes de abrirlos
-    /// en la app (ver «Pendientes conocidos» del paso 3a en `docs/ARQUITECTURA.md`).
-    static func destination(for url: URL, site: URL) -> Destination {
-        switch SiteLink(url, site: site) {
+    /// A dónde lleva un enlace: `/a/<id>` abre el aviso, `/eventos/<id>` el evento y `/registros/<id>` mi
+    /// registro (con sesión); lo demás, el sitio.
+    static func destination(for url: URL, site: URL, isSignedIn: Bool) -> Destination {
+        destination(LinkTarget(url: url, site: site, isSignedIn: isSignedIn))
+    }
+
+    private static func destination(_ target: LinkTarget) -> Destination {
+        switch target {
         case .announcement(let id):
             return .route(.announcementID(id))
-        case .event, nil:
+        case .event(let id):
+            return .route(.eventID(id))
+        case .registration(let id):
+            return .route(.registrationID(id))
+        case .web(let url):
             return .web(url)
         }
     }

@@ -28,7 +28,7 @@ private let twoPeople = RegistrationRequest(
 @Suite("Registro: la llave de idempotencia")
 struct IdempotencyTests {
     @Test func aRetryAfterAFailureRepeatsTheKey() async throws {
-        let repository = FakeRegistrationRepository(failing: true)
+        let repository = FakeRegistrationRepository(upcoming: [], failing: true)
         let keys = Keys()
         let register = RegisterForEvent(repository: repository, makeKey: keys.make)
 
@@ -44,7 +44,7 @@ struct IdempotencyTests {
     }
 
     @Test func anAnswerSpendsTheKey() async throws {
-        let repository = FakeRegistrationRepository()
+        let repository = FakeRegistrationRepository(upcoming: [])
         await repository.enqueue(.holdExpired)
         let keys = Keys()
         let register = RegisterForEvent(repository: repository, makeKey: keys.make)
@@ -119,5 +119,30 @@ struct PaymentOptionsTests {
         #expect(RegistrationPayment.card.needsCard)
         #expect(!RegistrationPayment.payLater(.cash).needsCard)
         #expect(!RegistrationPayment.free.needsCard)
+    }
+    @Test func eventRulesSayWhenTheAppCannotTakeThePayment() {
+        func rules(_ methods: [PaymentMethod], payLater: Bool = false, payBy: Date? = Sample.date("2026-12-16T06:00:00Z"),
+                   deposit: DepositType = .none, adult: Int = 25000) -> EventRules {
+            EventRules(
+                registration: Event.retreat.rules.registration,
+                payment: PaymentRules(methods: methods, payLater: PayLaterRules(enabled: payLater, payBy: payBy, deposit: deposit)),
+                pricing: PricingRules(badge: nil, tiers: [PriceTier(
+                    id: "t", label: LocalizedText(es: "General"), amount: adult, current: true, kind: .regular,
+                    channel: .any, ageMin: nil, ageMax: nil
+                )]),
+                display: Event.retreat.rules.display
+            )
+        }
+        let now = Sample.now
+        #expect(rules([]).inAppPaymentBlock(cardAvailable: false, now: now) == nil, "Gratis")
+        #expect(rules([.cash], adult: 0).inAppPaymentBlock(cardAvailable: false, now: now) == nil, "Sin costo ahora")
+        #expect(rules([.cash], payLater: true).inAppPaymentBlock(cardAvailable: false, now: now) == nil)
+        #expect(rules([.cash]).inAppPaymentBlock(cardAvailable: false, now: now) == .payAtChurch)
+        #expect(rules([.cash], payLater: true, deposit: .percent).inAppPaymentBlock(cardAvailable: false, now: now) == .payAtChurch)
+        #expect(rules([.cash], payLater: true, payBy: Sample.date("2026-12-01T00:00:00Z")).inAppPaymentBlock(cardAvailable: false, now: now)
+            == .payLaterClosed)
+        #expect(rules([.card, .cash]).inAppPaymentBlock(cardAvailable: false, now: now) == .needsCard)
+        #expect(rules([.card, .cash], payLater: true, deposit: .fixed).inAppPaymentBlock(cardAvailable: false, now: now) == .needsCard)
+        #expect(rules([.card, .cash], payLater: true, deposit: .fixed).inAppPaymentBlock(cardAvailable: true, now: now) == nil)
     }
 }

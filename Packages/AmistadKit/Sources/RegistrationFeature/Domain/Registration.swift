@@ -42,6 +42,24 @@ public struct FamilyMember: Identifiable, Hashable, Sendable {
     public var id: String { personId }
 }
 
+/// Quiénes de mi familia ya tienen lugar en un evento, según mis registros.
+///
+/// Es la regla con la que la API rechaza registrar dos veces a una persona (`AlreadyRegistered`, en
+/// `assertNotRegistered`): una persona tiene lugar mientras su renglón en un registro del evento está activo
+/// (pagado, apartado o por confirmar; se apaga al cancelar, vencer o quitarla). En un evento sin funciones
+/// cuenta el evento; con funciones, cada función por separado.
+public extension Sequence where Element == MyRegistration {
+    func peopleWithPlace(eventId: String, sessionId: String?) -> Set<String> {
+        var people: Set<String> = []
+        for registration in self where registration.event.id == eventId && registration.sessionId == sessionId {
+            for attendee in registration.attendees where attendee.isActive {
+                if let personId = attendee.personId { people.insert(personId) }
+            }
+        }
+        return people
+    }
+}
+
 /// Para cotizar: a qué evento (y función) y quiénes van.
 public struct QuoteRequest: Hashable, Sendable {
     public let eventId: String
@@ -144,6 +162,40 @@ public struct RegistrationQuote: Hashable, Sendable {
     }
 }
 
+/// Por qué las reglas de pago de un evento no dejan registrarse desde la app, aunque el registro esté abierto.
+public enum InAppPaymentBlock: Hashable, Sendable {
+    /// Solo se paga en la iglesia (efectivo o terminal) y no se puede apartar, o apartar pide un anticipo con
+    /// tarjeta que el evento no acepta.
+    case payAtChurch
+    /// Se podía apartar y pagar en la iglesia, pero ya pasó la fecha para hacerlo.
+    case payLaterClosed
+    /// Hay que pagar con tarjeta en la app (todo o el anticipo) y esta versión todavía no cobra con tarjeta.
+    case needsCard
+}
+
+public extension EventRules {
+    /// Por qué no hay ninguna forma de pagar desde la app; `nil` si la hay. Son las reglas con que la API
+    /// acepta `createRegistration`: gratis; apartar y pagar en la iglesia mientras `payLater.payBy` no pase y
+    /// sin anticipo; o con tarjeta (todo, o el anticipo de un apartado). Antes de empezar se decide con las
+    /// reglas del evento; en el resumen manda la cotización.
+    ///
+    /// - Parameter cardAvailable: si la app ya cobra con tarjeta (paso 3b).
+    func inAppPaymentBlock(cardAvailable: Bool, now: Date) -> InAppPaymentBlock? {
+        if payment.isFree || pricing.currentTier?.amount == 0 { return nil }
+        let methods = payment.methods
+        let atChurch = methods.contains(.cash) || methods.contains(.terminal)
+        let card = methods.contains(.card)
+        let payLater = payment.payLater
+        let payLaterOpen = payLater.enabled && (payLater.payBy.map { $0 > now } ?? false)
+        let deposit = payLater.deposit == .fixed || payLater.deposit == .percent
+        if payLaterOpen, atChurch, !deposit { return nil }
+        if card, cardAvailable { return nil }
+        if card { return .needsCard }
+        if payLater.enabled, atChurch, !payLaterOpen { return .payLaterClosed }
+        return .payAtChurch
+    }
+}
+
 /// Cómo se paga un registro.
 public enum RegistrationPayment: Hashable, Sendable {
     /// Gratuito: queda confirmado, con sus boletos.
@@ -181,8 +233,9 @@ public struct RegistrationRequest: Hashable, Sendable {
 /// Lo que contestó la API al registrarse: el registro, o por qué no se pudo.
 public enum RegistrationOutcome: Hashable, Sendable {
     case registered(RegistrationDetails)
-    /// Alguien de los que van ya tiene lugar en el evento (o en esa función); su registro, si se sabe.
-    case alreadyRegistered(registrationId: String?)
+    /// Alguien de los que van ya tiene lugar en el evento (o en esa función): quién, si se sabe, y su
+    /// registro, si es de mi familia (puede no venir).
+    case alreadyRegistered(personId: String?, registrationId: String?)
     /// Ya no hay lugares.
     case eventFull(waitlistAvailable: Bool)
     /// El registro aún no abre, ya cerró, el evento se canceló o la función ya empezó. `message` es el texto
@@ -313,7 +366,16 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
 
     /// El registro como lo muestran las listas y los boletos.
     public var summary: MyRegistration {
-        MyRegistration(id: id, status: status, balanceDue: balanceDue, event: event, tickets: tickets)
+        MyRegistration(
+            id: id,
+            status: status,
+            balanceDue: balanceDue,
+            event: event,
+            tickets: tickets,
+            payBy: payBy,
+            sessionId: sessionId,
+            attendees: attendees.map { MyRegistration.Attendee(personId: $0.personId, isActive: $0.isActive) }
+        )
     }
 }
 

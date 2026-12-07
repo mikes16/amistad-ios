@@ -348,6 +348,7 @@ struct RegistrationDTO: Decodable, Sendable {
     let id: String
     let status: String
     let balanceDue: Int
+    let payBy: Date?
     let event: EventSummaryDTO
     let tickets: [TicketDTO]
 
@@ -387,7 +388,8 @@ struct RegistrationDTO: Decodable, Sendable {
                     code: $0.code,
                     sessionStartsAt: $0.sessionStartsAt
                 )
-            }
+            },
+            payBy: payBy
         )
     }
 }

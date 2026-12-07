@@ -3,7 +3,7 @@ import AmistadDesign
 import SwiftUI
 
 /// La barra de registro al pie del detalle de un evento: precio y cupo con «Registrarme», o «Ya estás
-/// registrado» con «Ver mi registro» y «Registrar a alguien más».
+/// registrado» con «Ver mi registro» y, si queda alguien de la familia sin lugar, «Registrar a alguien más».
 ///
 /// No presenta hojas: «Registrarme» cambia `model.sheet` y la app abre «Entrar» o el registro (con
 /// `gatedSheet`, que respeta «Completar perfil»).
@@ -48,8 +48,10 @@ public struct RegistrationBar: View {
                 HStack(spacing: Space.s10) {
                     Button("Ver mi registro") { openRegistration(registration) }
                         .buttonStyle(.amistad(.primary, height: .medium, fullWidth: true))
-                    Button("Registrar a alguien más") { model.register() }
-                        .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
+                    if model.canRegisterSomeoneElse {
+                        Button("Registrar a alguien más") { model.register() }
+                            .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
+                    }
                 }
             }
         case .open:
@@ -65,6 +67,8 @@ public struct RegistrationBar: View {
             priceColumn(detail: "El registro está cerrado")
         case .full:
             priceColumn(detail: "Ya no hay lugares")
+        case .notInApp(let text):
+            priceColumn(detail: text)
         }
     }
 

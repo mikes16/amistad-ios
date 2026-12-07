@@ -9,6 +9,8 @@ public enum HomeDestination: Hashable, Sendable {
     case myEvents
     /// Los boletos de mi próximo evento.
     case tickets(MyRegistration)
+    /// Mi próximo evento, si está apartado: mi registro, con lo que falta pagar.
+    case registration(MyRegistration)
     /// Un evento de «Próximos eventos».
     case event(EventCard)
     /// «Ver todos» de Mensajes.

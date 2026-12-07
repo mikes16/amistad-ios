@@ -90,7 +90,16 @@ public struct RegistrationFlowScreen: View {
 
     // MARK: - Pasos
 
+    @ViewBuilder
     private var sessionStep: some View {
+        if let text = model.noSessionsText {
+            Banner(text, tone: .info)
+        } else {
+            sessionList
+        }
+    }
+
+    private var sessionList: some View {
         VStack(spacing: 0) {
             ForEach(model.sessions) { option in
                 Button {
@@ -130,46 +139,56 @@ public struct RegistrationFlowScreen: View {
                 systemImage: "person.2",
                 description: Text("Para registrar a alguien desde la app, tu cuenta necesita su familia. Pide ayuda en la iglesia.")
             )
-        case .loaded(let people):
+        case .loaded:
             VStack(alignment: .leading, spacing: Space.s10) {
-                if let note = model.peopleNote {
-                    Text(note)
-                        .textStyle(.caption)
-                        .foregroundStyle(palette.inkMuted)
-                }
-                VStack(spacing: 0) {
-                    ForEach(people) { person in
-                        Button {
-                            model.toggle(person.id)
-                        } label: {
-                            ListRow(title: person.name, subtitle: person.detail) {
-                                SelectionMark(isSelected: model.isSelected(person.id))
-                            } trailing: {
-                                EmptyView()
-                            }
-                            .padding(.vertical, Space.s6)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!model.canSelect(person.id))
-                        .accessibilityAddTraits(model.isSelected(person.id) ? .isSelected : [])
+                if let text = model.everyoneHasPlaceText {
+                    // Nadie más que elegir: se dice en lugar de una lista apagada.
+                    Banner(text, tone: .info)
+                } else {
+                    if let note = model.peopleNote {
+                        Text(note)
+                            .textStyle(.caption)
+                            .foregroundStyle(palette.inkMuted)
                     }
-                    if let addPerson {
-                        Button(action: addPerson) {
-                            ListRow(title: "Agregar a otra persona") {
-                                Image(systemName: "plus.circle")
-                                    .foregroundStyle(palette.brandText)
-                            } trailing: {
-                                EmptyView()
-                            }
-                            .padding(.vertical, Space.s6)
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    peopleList
                 }
-                .amistadCard(padding: Space.s14)
                 problemBanner
             }
         }
+    }
+
+    private var peopleList: some View {
+        VStack(spacing: 0) {
+            ForEach(model.people) { person in
+                Button {
+                    model.toggle(person.id)
+                } label: {
+                    ListRow(title: person.name, subtitle: person.detail) {
+                        SelectionMark(isSelected: person.isSelected)
+                    } trailing: {
+                        EmptyView()
+                    }
+                    .padding(.vertical, Space.s6)
+                    .opacity(person.hasPlace ? 0.5 : 1)
+                }
+                .buttonStyle(.plain)
+                .disabled(!person.isSelectable)
+                .accessibilityAddTraits(person.isSelected ? .isSelected : [])
+            }
+            if let addPerson {
+                Button(action: addPerson) {
+                    ListRow(title: "Agregar a otra persona") {
+                        Image(systemName: "plus.circle")
+                            .foregroundStyle(palette.brandText)
+                    } trailing: {
+                        EmptyView()
+                    }
+                    .padding(.vertical, Space.s6)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .amistadCard(padding: Space.s14)
     }
 
     @ViewBuilder
@@ -291,15 +310,15 @@ public struct RegistrationFlowScreen: View {
         if let problem = model.problem {
             VStack(alignment: .leading, spacing: Space.s8) {
                 Banner(problem.message, tone: .warning)
-                switch problem.action {
-                case .openRegistration(let id):
-                    Button("Ver mi registro") { openRegistration(id) }
-                        .buttonStyle(.amistad(.outline, height: .medium))
-                case .changePeople:
-                    Button("Cambiar personas") { model.changePeople() }
-                        .buttonStyle(.amistad(.outline, height: .medium))
-                case nil:
-                    EmptyView()
+                ForEach(problem.actions, id: \.self) { action in
+                    switch action {
+                    case .openRegistration(let id):
+                        Button("Ver mi registro") { openRegistration(id) }
+                            .buttonStyle(.amistad(.outline, height: .medium))
+                    case .changePeople:
+                        Button("Cambiar personas") { model.changePeople() }
+                            .buttonStyle(.amistad(.outline, height: .medium))
+                    }
                 }
             }
         }

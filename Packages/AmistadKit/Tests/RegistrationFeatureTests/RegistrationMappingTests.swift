@@ -129,9 +129,14 @@ struct RegistrationMappingTests {
         #expect(registration.balanceDue == 1)
         #expect(registration.event.startsOn == CalendarDay(year: 2026, month: 12, day: 13))
         #expect(registration.tickets.first?.code == "Ticket.code")
+        #expect(registration.payBy == Sample.date("2026-12-13T17:00:00Z"))
+        #expect(registration.sessionId == "registration_1")
+        #expect(registration.attendees == [MyRegistration.Attendee(personId: "registrationattendee_1", isActive: true)])
 
-        let minimal = try response("MyRegistrations.minimal", as: MyRegistrationsResponse.self).registrations
-        #expect(minimal.first?.toDomain().tickets.first?.sessionStartsAt == nil)
+        let minimal = try #require(try response("MyRegistrations.minimal", as: MyRegistrationsResponse.self).registrations.first?.toDomain())
+        #expect(minimal.tickets.first?.sessionStartsAt == nil)
+        #expect(minimal.payBy == nil && minimal.sessionId == nil)
+        #expect(minimal.attendees.map(\.personId) == [nil], "Un registro sin cuenta no tiene persona")
     }
 
     // MARK: - createRegistration: cada respuesta de la unión
@@ -148,8 +153,9 @@ struct RegistrationMappingTests {
     }
 
     @Test func everyRefusalMaps() throws {
-        #expect(try outcome("AlreadyRegistered.full") == .alreadyRegistered(registrationId: "AlreadyRegistered.registrationId"))
-        #expect(try outcome("AlreadyRegistered.minimal") == .alreadyRegistered(registrationId: nil))
+        #expect(try outcome("AlreadyRegistered.full")
+            == .alreadyRegistered(personId: "AlreadyRegistered.personId", registrationId: "AlreadyRegistered.registrationId"))
+        #expect(try outcome("AlreadyRegistered.minimal") == .alreadyRegistered(personId: nil, registrationId: nil))
         #expect(try outcome("EventFull.full") == .eventFull(waitlistAvailable: true))
         #expect(try outcome("EventFull.minimal") == .eventFull(waitlistAvailable: true))
         let opens = try #require(APIDate.parse("2026-12-13T11:00:00-06:00"))

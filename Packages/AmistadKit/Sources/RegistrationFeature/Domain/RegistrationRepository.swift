@@ -1,10 +1,14 @@
 import AmistadCore
 import Foundation
 
-/// Lo que pide registrarse a un evento. Todo con sesión.
-public protocol RegistrationRepository: Sendable {
-    /// Mi familia: quiénes pueden ir. Yo voy primero.
+/// Mi familia: quiénes puedo registrar. Con sesión.
+public protocol FamilyMembersRepository: Sendable {
+    /// Mi familia: quiénes pueden ir. Yo voy primero. Vacía si la cuenta no tiene familia.
     func family() async throws -> [FamilyMember]
+}
+
+/// Lo que pide registrarse a un evento. Todo con sesión.
+public protocol RegistrationRepository: FamilyMembersRepository {
     /// Lo que costaría registrarse ahora. No aparta nada.
     func quote(_ request: QuoteRequest) async throws -> RegistrationQuote
     /// Crea el registro. La API pide `Idempotency-Key`: con la misma llave contesta lo mismo que la primera

@@ -5,6 +5,14 @@
         "id": "registration_1",
         "status": "cancelled",
         "balanceDue": 1,
+        "payBy": null,
+        "sessionId": null,
+        "attendees": [
+          {
+            "personId": null,
+            "active": true
+          }
+        ],
         "event": {
           "id": "eventsummary_1",
           "startsOn": "2026-12-13",

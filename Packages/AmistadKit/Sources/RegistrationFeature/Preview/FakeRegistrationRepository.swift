@@ -4,8 +4,9 @@ import Foundation
 /// El registro y mis registros sin red, para vistas previas y pruebas.
 ///
 /// Cotiza con precios fijos por adulto y por niño. Registrarse contesta lo que la prueba haya puesto en la
-/// fila (`enqueue`) o, si no hay nada, registra: confirmado si es gratis, apartado si se paga después. El
-/// registro nuevo aparece en mis registros próximos. Cancelar contesta según `setCancellation`.
+/// fila (`enqueue`) o, si no hay nada, como la API: `alreadyRegistered` si alguien ya tiene lugar según mis
+/// registros próximos; si no, registra (confirmado si es gratis, apartado si se paga después) y el registro
+/// nuevo aparece en mis registros próximos. Cancelar contesta según `setCancellation`.
 public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrationsRepository {
     /// Cómo cotiza.
     public struct Pricing: Sendable {
@@ -57,6 +58,9 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
 
         /// Solo con tarjeta en la app.
         public static let cardOnly = Pricing(adult: 25000, child: 25000, methods: [.card], payLaterAllowed: false)
+
+        /// Solo se paga en la iglesia, y ya no se puede apartar.
+        public static let atChurch = Pricing(adult: 25000, child: 25000, methods: [.cash, .terminal], payLaterAllowed: false)
     }
 
     private var members: [FamilyMember]
@@ -171,6 +175,14 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
         if !outcomes.isEmpty {
             return outcomes.removeFirst()
         }
+        let taken = upcoming.peopleWithPlace(eventId: request.quote.eventId, sessionId: request.quote.sessionId)
+        if let person = request.quote.personIds.first(where: taken.contains) {
+            let registration = upcoming.first { registration in
+                registration.event.id == request.quote.eventId && registration.sessionId == request.quote.sessionId
+                    && registration.attendees.contains { $0.isActive && $0.personId == person }
+            }
+            return .alreadyRegistered(personId: person, registrationId: registration?.id)
+        }
         created += 1
         let pending = request.payment != .free
         let id = "r_new_\(created)"
@@ -266,6 +278,7 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
         )
         details[id] = cancelled
         upcoming = upcoming.map { $0.id == id ? cancelled.summary : $0 }
+        past = past.map { $0.id == id ? cancelled.summary : $0 }
         return .cancelled(refund: cancellation.refund, registration: cancelled)
     }
 }
@@ -273,9 +286,11 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
 public extension RegistrationBarViewModel {
     /// La barra de un evento de ejemplo, con sesión o sin ella; `registered`, con mis registros de ejemplo.
     static func preview(_ event: Event = .retreat, signedIn: Bool = true, registered: Bool = false) -> RegistrationBarViewModel {
-        RegistrationBarViewModel(
+        let repository = FakeRegistrationRepository(upcoming: registered ? MyRegistration.samples : [])
+        return RegistrationBarViewModel(
             event: event,
-            registrations: FakeRegistrationRepository(upcoming: registered ? MyRegistration.samples : []),
+            registrations: repository,
+            family: repository,
             session: FixedSession(isSignedIn: signedIn),
             changes: RegistrationChangeCounter(),
             now: { Sample.now }
@@ -289,13 +304,16 @@ public extension RegistrationFlowViewModel {
         pricing: FakeRegistrationRepository.Pricing = .retreat,
         scenario: PreviewScenario = .samples
     ) -> RegistrationFlowViewModel {
-        RegistrationFlowViewModel(
+        let repository = FakeRegistrationRepository(
+            family: scenario == .empty ? [] : FamilyMember.samples,
+            pricing: pricing,
+            upcoming: [],
+            failing: scenario == .offline
+        )
+        return RegistrationFlowViewModel(
             event: event,
-            repository: FakeRegistrationRepository(
-                family: scenario == .empty ? [] : FamilyMember.samples,
-                pricing: pricing,
-                failing: scenario == .offline
-            ),
+            repository: repository,
+            registrations: repository,
             session: FixedSession(isSignedIn: true),
             changes: RegistrationChangeCounter(),
             now: { Sample.now }

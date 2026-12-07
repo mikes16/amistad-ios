@@ -9,6 +9,9 @@ import Observation
 /// que vio la persona y, si cambió, la API lo dice (`priceChanged`) y se vuelve a cotizar. Cada respuesta de
 /// la API tiene su texto. Lo que se paga con tarjeta pasa por `CardPayments` (paso 3b); sin él, se explica
 /// que esta versión todavía no cobra con tarjeta.
+///
+/// Quien ya tiene lugar en el evento (o en la función) no se puede elegir: lo dicen mis registros próximos,
+/// con la misma regla de la API (`peopleWithPlace`).
 @MainActor
 @Observable
 public final class RegistrationFlowViewModel {
@@ -18,7 +21,7 @@ public final class RegistrationFlowViewModel {
 
     /// Algo que impidió registrarse, con lo que se puede hacer.
     public struct Problem: Equatable, Sendable {
-        public enum Action: Equatable, Sendable {
+        public enum Action: Hashable, Sendable {
             /// «Ver mi registro».
             case openRegistration(MyRegistration.ID)
             /// «Cambiar personas».
@@ -26,7 +29,12 @@ public final class RegistrationFlowViewModel {
         }
 
         public let message: String
-        public let action: Action?
+        public let actions: [Action]
+
+        public init(message: String, actions: [Action] = []) {
+            self.message = message
+            self.actions = actions
+        }
     }
 
     public private(set) var step: Step
@@ -56,6 +64,7 @@ public final class RegistrationFlowViewModel {
 
     private let event: Event
     private let repository: any RegistrationRepository
+    private let registrations: any MyRegistrationsRepository
     private let session: any SessionStatus
     private let changes: any RegistrationChanges
     private let cardPayments: (any CardPayments)?
@@ -65,14 +74,27 @@ public final class RegistrationFlowViewModel {
     private let generation: Int
     /// La cotización en pantalla, y lo que se pidió para ella.
     private var current: (request: QuoteRequest, quote: RegistrationQuote)?
+    /// Mis registros próximos: quién ya tiene lugar.
+    private var places: [MyRegistration] = []
+    /// Quienes la API dijo que ya tienen lugar (`alreadyRegistered`), por función.
+    private var refused: Set<Place> = []
+    /// Ya se eligió a quien abre (la primera vez que se ve la lista).
+    private var didPreselect = false
+
+    private struct Place: Hashable {
+        let sessionId: String?
+        let personId: String
+    }
 
     /// - Parameters:
+    ///   - registrations: mis registros próximos, para saber quién de mi familia ya tiene lugar.
     ///   - cardPayments: el cobro con tarjeta (paso 3b); `nil` mientras la app no lo tenga.
     ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
     ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
         event: Event,
         repository: any RegistrationRepository,
+        registrations: any MyRegistrationsRepository,
         session: any SessionStatus,
         changes: any RegistrationChanges,
         cardPayments: (any CardPayments)? = nil,
@@ -81,6 +103,7 @@ public final class RegistrationFlowViewModel {
     ) {
         self.event = event
         self.repository = repository
+        self.registrations = registrations
         self.session = session
         self.changes = changes
         self.cardPayments = cardPayments
@@ -120,6 +143,11 @@ public final class RegistrationFlowViewModel {
 
     // MARK: - Función
 
+    /// Sin funciones próximas a las que registrarse, por qué la lista está vacía.
+    public var noSessionsText: String? {
+        sessions.isEmpty ? "Este evento ya no tiene funciones próximas a las que registrarse." : nil
+    }
+
     public func selectSession(_ id: String) {
         guard let option = sessions.first(where: { $0.id == id }), option.isAvailable else { return }
         sessionId = id
@@ -130,6 +158,7 @@ public final class RegistrationFlowViewModel {
     public func continueFromSession() {
         guard step == .session, canContinueFromSession else { return }
         step = .people
+        settleSelection()
     }
 
     // MARK: - Personas
@@ -139,19 +168,49 @@ public final class RegistrationFlowViewModel {
         maxPartySize.map { "Hasta \(Fmt.people($0)) por registro" }
     }
 
+    /// Las personas para elegir, con quién ya tiene lugar.
+    public var people: [PersonRow] {
+        (family.value ?? []).map { person in
+            let taken = hasPlace(person.id)
+            return PersonRow(
+                id: person.id,
+                name: person.name,
+                detail: taken ? "Ya tiene lugar" : person.detail,
+                isSelected: isSelected(person.id),
+                isSelectable: canSelect(person.id),
+                hasPlace: taken
+            )
+        }
+    }
+
+    /// Todos en mi familia ya tienen lugar: no queda a quién registrar.
+    public var everyoneHasPlace: Bool {
+        guard let options = family.value, !options.isEmpty else { return false }
+        return options.allSatisfy { hasPlace($0.id) }
+    }
+
+    /// Lo que se dice en lugar de la lista cuando todos ya tienen lugar.
+    public var everyoneHasPlaceText: String? {
+        guard everyoneHasPlace else { return nil }
+        return event.sessions.isEmpty
+            ? "Todos en tu familia ya tienen lugar en este evento."
+            : "Todos en tu familia ya tienen lugar en esta función. Puedes elegir otra."
+    }
+
+    /// Trae mi familia y mis registros próximos (quién ya tiene lugar).
     public func loadFamily() async {
         family.startLoading()
         do {
-            let members = try await repository.family()
+            async let members = repository.family()
+            async let mine = registrations.registrations(.upcoming)
+            let (loadedMembers, loadedPlaces) = try await (members, mine)
             guard !sessionChanged else { return }
-            let options = members.map(PersonOption.init)
+            let options = loadedMembers.map(PersonOption.init)
+            places = loadedPlaces
             family = options.isEmpty ? .empty : .loaded(options)
-            // Lo que ya había elegido se queda; la primera vez, voy yo.
             let ids = Set(options.map(\.id))
             selected = selected.filter(ids.contains)
-            if selected.isEmpty, let me = options.first(where: \.isMe) {
-                selected = [me.id]
-            }
+            settleSelection()
         } catch {
             guard !sessionChanged else { return }
             family.fail(with: error)
@@ -162,9 +221,14 @@ public final class RegistrationFlowViewModel {
         selected.contains(personId)
     }
 
-    /// Se puede elegir: ya está elegida o todavía cabe.
+    /// Quien ya tiene lugar en el evento (o en la función elegida): no se puede elegir.
+    public func hasPlace(_ personId: String) -> Bool {
+        taken.contains(personId)
+    }
+
+    /// Se puede elegir: no tiene lugar ya, y ya está elegida o todavía cabe.
     public func canSelect(_ personId: String) -> Bool {
-        isSelected(personId) || maxPartySize.map { selected.count < $0 } ?? true
+        !hasPlace(personId) && (isSelected(personId) || maxPartySize.map { selected.count < $0 } ?? true)
     }
 
     public func toggle(_ personId: String) {
@@ -178,7 +242,7 @@ public final class RegistrationFlowViewModel {
     }
 
     public var canContinueFromPeople: Bool {
-        !selected.isEmpty && selected.count <= (maxPartySize ?? .max)
+        !selected.isEmpty && selected.count <= (maxPartySize ?? .max) && !selected.contains(where: hasPlace)
     }
 
     /// «Continuar»: al resumen, con la cotización.
@@ -194,7 +258,7 @@ public final class RegistrationFlowViewModel {
 
     /// Cotiza lo elegido. Lo que ya estaba elegido para pagar se queda si sigue siendo una opción.
     public func loadQuote() async {
-        let request = QuoteRequest(eventId: event.id, sessionId: sessionId, personIds: selected)
+        let request = selection
         if current?.request != request {
             current = nil
             quote = .loading
@@ -204,7 +268,7 @@ public final class RegistrationFlowViewModel {
             let answer = try await repository.quote(request)
             guard !sessionChanged else { return }
             // Ya se eligió otra cosa mientras llegaba.
-            guard request == QuoteRequest(eventId: event.id, sessionId: sessionId, personIds: selected) else { return }
+            guard request == selection else { return }
             current = (request, answer)
             let options = answer.paymentOptions
             if payment.map({ !options.contains($0) || !isAvailable($0) }) ?? true {
@@ -233,8 +297,11 @@ public final class RegistrationFlowViewModel {
         }
     }
 
+    /// Se puede confirmar lo que se ve: la cotización es de lo elegido ahora, tiene precio, está abierta y hay
+    /// una forma de pago que esta versión cobra.
     public var canConfirm: Bool {
-        guard let quote = current?.quote, quote.total != nil, quote.open, let payment, isAvailable(payment) else {
+        guard let current, current.request == selection, current.quote.total != nil, current.quote.open,
+              let payment, isAvailable(payment) else {
             return false
         }
         return !isConfirming && !isBlocked && !sessionChanged
@@ -259,7 +326,9 @@ public final class RegistrationFlowViewModel {
         } catch {
             isConfirming = false
             guard !sessionChanged else { return }
-            problem = Problem(message: "No pudimos confirmar tu registro. \(AppError(error).message)", action: nil)
+            // Pudo llegar: lo que muestra mis registros vuelve a cargar. La llave se queda para el reintento.
+            changes.record()
+            problem = Problem(message: "No pudimos confirmar tu registro. \(AppError(error).message)")
         }
     }
 
@@ -272,6 +341,31 @@ public final class RegistrationFlowViewModel {
 
     // MARK: - Privado
 
+    /// Lo que se cotiza y se confirma: el evento, la función y quiénes van ahora.
+    private var selection: QuoteRequest {
+        QuoteRequest(eventId: event.id, sessionId: sessionId, personIds: selected)
+    }
+
+    /// Quienes ya tienen lugar en el evento, o en la función elegida.
+    private var taken: Set<String> {
+        var people = places.peopleWithPlace(eventId: event.id, sessionId: sessionId)
+        for place in refused where place.sessionId == sessionId {
+            people.insert(place.personId)
+        }
+        return people
+    }
+
+    /// Quita de lo elegido a quien ya tiene lugar y, la primera vez que se ve la lista, me elige a mí si no
+    /// tengo lugar.
+    private func settleSelection() {
+        selected.removeAll(where: hasPlace)
+        guard step == .people, !didPreselect, let options = family.value else { return }
+        didPreselect = true
+        if selected.isEmpty, let me = options.first(where: \.isMe), !hasPlace(me.id) {
+            selected = [me.id]
+        }
+    }
+
     private func isAvailable(_ payment: RegistrationPayment) -> Bool {
         !payment.needsCard || cardPayments != nil
     }
@@ -282,49 +376,91 @@ public final class RegistrationFlowViewModel {
             changes.record()
             result = DoneContent(registration)
             step = .done
-        case .alreadyRegistered(let registrationId):
+        case .alreadyRegistered(let personId, let registrationId):
+            // Mis registros cambiaron (o no los tenía al día): lo que los muestra vuelve a cargar.
+            changes.record()
+            let scope = event.sessions.isEmpty ? "en este evento" : "en esta función"
+            let name = personId.flatMap { id in family.value?.first { $0.id == id }?.name }
+            if let personId {
+                refused.insert(Place(sessionId: sessionId, personId: personId))
+                selected.removeAll { $0 == personId }
+            }
+            var actions: [Problem.Action] = [.changePeople]
+            if let registrationId { actions.append(.openRegistration(registrationId)) }
             problem = Problem(
-                message: "Alguien de los que elegiste ya está registrado a este evento.",
-                action: registrationId.map { .openRegistration($0) }
+                message: name.map { "\($0) ya tiene lugar \(scope)." }
+                    ?? "Alguien de los que elegiste ya tiene lugar \(scope).",
+                actions: actions
             )
+            await refreshPlaces()
         case .eventFull(let waitlistAvailable):
-            isBlocked = true
-            problem = Problem(
-                message: waitlistAvailable
-                    ? "Ya no quedan lugares. El evento tiene lista de espera, pero todavía no puedes anotarte desde la app."
-                    : "Ya no quedan lugares para este evento.",
-                action: nil
-            )
+            // Con la cotización al día se sabe si quedan menos lugares que personas o ninguno.
+            await loadQuote()
+            let quote = current?.quote
+            let needed = quote?.lines.filter(\.countsTowardCapacity).count ?? selected.count
+            if let left = quote?.placesLeft, left > 0, left < needed {
+                problem = Problem(
+                    message: "Solo \(Fmt.placesLeft(left).lowercasedFirst) para \(Fmt.people(needed)). Elige a menos personas.",
+                    actions: [.changePeople]
+                )
+            } else {
+                isBlocked = true
+                problem = Problem(
+                    message: waitlistAvailable
+                        ? "Ya no quedan lugares. El evento tiene lista de espera, pero todavía no puedes anotarte desde la app."
+                        : "Ya no quedan lugares para este evento."
+                )
+            }
         case .notOpen(let opensAt, let closesAt, let message):
             isBlocked = true
-            problem = Problem(message: notOpenText(opensAt: opensAt, closesAt: closesAt, message: message), action: nil)
+            problem = Problem(message: notOpenText(opensAt: opensAt, closesAt: closesAt, message: message))
         case .holdExpired:
-            problem = Problem(message: "Se venció el lugar que tenías apartado. Vuelve a intentarlo.", action: nil)
+            problem = Problem(message: "Se venció el lugar que tenías apartado. Vuelve a intentarlo.")
         case .partyTooLarge(let max):
             maxPartySize = max
-            problem = Problem(message: "Puedes registrar hasta \(Fmt.people(max)) a la vez.", action: .changePeople)
+            problem = Problem(message: "Puedes registrar hasta \(Fmt.people(max)) a la vez.", actions: [.changePeople])
         case .paymentMethodNotAllowed:
             payment = nil
-            problem = Problem(message: "El evento ya no acepta esa forma de pago. Revisa las opciones.", action: nil)
+            problem = Problem(message: "El evento ya no acepta esa forma de pago. Revisa las opciones.")
             await loadQuote()
         case .priceChanged(let newTotal):
-            problem = Problem(
-                message: "El precio cambió: ahora el total es \(Fmt.money(newTotal)). Revisa y confirma de nuevo.",
-                action: nil
-            )
+            problem = Problem(message: "El precio cambió: ahora el total es \(Fmt.money(newTotal)). Revisa y confirma de nuevo.")
             await loadQuote()
         }
     }
 
+    /// Vuelve a traer mis registros, para marcar a quien ya tiene lugar. Si falla, se queda lo que había.
+    private func refreshPlaces() async {
+        guard let mine = try? await registrations.registrations(.upcoming), !sessionChanged else { return }
+        places = mine
+        selected.removeAll(where: hasPlace)
+    }
+
+    /// Por qué no está abierto. El texto de la API explica cada caso (se canceló el evento o la función, ya
+    /// empezó, sin precio vigente, fuera de fechas); las fechas solo se usan si no lo manda.
     private func notOpenText(opensAt: Date?, closesAt: Date?, message: String) -> String {
+        if !message.isEmpty { return Fmt.sentence(message) }
         if let opensAt, opensAt > now() {
-            return "El registro abre el \(Fmt.dayAndTimeInSentence(opensAt))."
+            return Fmt.sentence("El registro abre el \(Fmt.dayAndTimeInSentence(opensAt))")
         }
         if let closesAt, closesAt <= now() {
-            return "El registro cerró el \(Fmt.dayAndTimeInSentence(closesAt))."
+            return Fmt.sentence("El registro cerró el \(Fmt.dayAndTimeInSentence(closesAt))")
         }
-        return message.isEmpty ? "El registro no está abierto." : message
+        return "El registro no está abierto."
     }
+}
+
+/// Una persona para elegir, con lo que se puede hacer.
+public struct PersonRow: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    /// «Tú», «Cónyuge», o «Ya tiene lugar».
+    public let detail: String?
+    public let isSelected: Bool
+    /// Se puede tocar: no tiene lugar ya y cabe (o ya está elegida).
+    public let isSelectable: Bool
+    /// Ya tiene lugar en el evento o en la función: se ve apagada.
+    public let hasPlace: Bool
 }
 
 /// Una función para elegir.
@@ -413,10 +549,11 @@ public struct QuoteContent: Equatable, Sendable {
     public let lines: [Line]
     /// «$500», «Sin costo»; `nil` sin precio vigente.
     public let total: String?
-    /// «Quedan 8 lugares».
+    /// «Quedan 8 lugares»; `nil` sin límite o si ya no queda ninguno.
     public let places: String?
     public let options: [PaymentOption]
-    /// Por qué no se puede confirmar, si no se puede: sin precio, cerrado o solo con tarjeta.
+    /// Por qué no se puede confirmar, si no se puede: sin precio, cerrado, solo en la iglesia o solo con
+    /// tarjeta.
     public let notice: String?
 
     init(_ quote: RegistrationQuote, cardAvailable: Bool) {
@@ -430,7 +567,7 @@ public struct QuoteContent: Equatable, Sendable {
             )
         }
         total = quote.total.map { $0 == 0 ? "Sin costo" : Fmt.money($0) }
-        places = quote.placesLeft.map(Fmt.placesLeft)
+        places = quote.placesLeft.flatMap { $0 > 0 ? Fmt.placesLeft($0) : nil }
         let payBy = quote.payBy.map { " antes del \(Fmt.dayAndTimeInSentence($0))" } ?? ""
         options = quote.paymentOptions.map { payment in
             switch payment {
@@ -440,7 +577,7 @@ public struct QuoteContent: Equatable, Sendable {
                 return PaymentOption(
                     payment: payment,
                     title: method == .terminal ? "Pagar con tarjeta en la iglesia" : "Pagar en efectivo en la iglesia",
-                    detail: "Apartas tus lugares y pagas\(payBy).",
+                    detail: Fmt.sentence("Apartas tus lugares y pagas\(payBy)"),
                     isAvailable: true
                 )
             case .card:
@@ -456,7 +593,7 @@ public struct QuoteContent: Equatable, Sendable {
                     payment: payment,
                     title: "Apartar con un anticipo de \(Fmt.money(quote.deposit))",
                     detail: cardAvailable
-                        ? "El anticipo se paga con tarjeta en la app y el resto \(rest)\(payBy)."
+                        ? Fmt.sentence("El anticipo se paga con tarjeta en la app y el resto \(rest)\(payBy)")
                         : "Todavía no disponible en esta versión de la app.",
                     isAvailable: cardAvailable
                 )
@@ -466,7 +603,13 @@ public struct QuoteContent: Equatable, Sendable {
             notice = "Este evento todavía no tiene un precio para registrarse desde la app."
         } else if !quote.open {
             notice = "El registro no está abierto ahora."
-        } else if !options.isEmpty, !options.contains(where: \.isAvailable) {
+        } else if options.isEmpty {
+            // Solo se paga en la iglesia y no se puede apartar (o apartar pide un anticipo con tarjeta que el
+            // evento no acepta).
+            notice = quote.payLaterAllowed
+                ? "Para apartar se pide un anticipo con tarjeta, y este evento no la acepta. Regístrate en taquilla."
+                : "Este evento se paga en la iglesia y no se puede apartar desde la app. Regístrate en taquilla."
+        } else if !options.contains(where: \.isAvailable) {
             notice = "Este evento se paga con tarjeta, y esta versión de la app todavía no cobra con tarjeta. "
                 + "Puedes registrarte en la iglesia."
         } else {
@@ -489,7 +632,7 @@ public struct DoneContent: Equatable, Sendable {
         switch registration.status {
         case .pendingPayment:
             let payBy = registration.payBy.map { " antes del \(Fmt.dayAndTimeInSentence($0))" } ?? ""
-            message = "Apartamos tus lugares. Paga \(Fmt.money(registration.balanceDue)) en la iglesia\(payBy)."
+            message = Fmt.sentence("Apartamos tus lugares. Paga \(Fmt.money(registration.balanceDue)) en la iglesia\(payBy)")
         case .waitlisted:
             message = "Quedaste en la lista de espera."
         default:

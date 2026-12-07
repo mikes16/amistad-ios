@@ -51,6 +51,7 @@ mutation CreateRegistration($input: CreateRegistrationInput!) {
     }
     ... on AlreadyRegistered {
       code
+      personId
       registrationId
     }
     ... on EventFull {

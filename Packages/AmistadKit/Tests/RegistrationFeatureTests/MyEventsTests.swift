@@ -115,6 +115,15 @@ struct MyEventsTests {
         #expect(model.state == .loading)
     }
 
+    @Test func theListOfThePreviousAccountIsNotShown() async {
+        let model = myEvents(FakeRegistrationRepository())
+        await model.load()
+        #expect(model.state.value?.count == 2)
+
+        session.switchAccount()
+        #expect(model.state == .loading, "Sin volver a cargar, la lista de la cuenta anterior ya no se ve")
+    }
+
     @Test func ticketsAreNumbered() {
         let model = TicketsViewModel(registration: MyRegistration.samples[0])
         #expect(model.navigationTitle == "Boletos")

@@ -219,28 +219,47 @@ private struct NextEventSection: View {
                     LinkLabel("Mis eventos")
                 }
             }
-            HStack(spacing: Space.s12) {
-                if let month = card.month {
-                    DateTile(month: month, day: card.day)
+            if card.opensRegistration {
+                // Un apartado: toda la tarjeta lleva a mi registro.
+                Button {
+                    navigate(.registration(card.registration))
+                } label: {
+                    row
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(card.title)
-                        .textStyle(.bodyStrong)
-                        .foregroundStyle(palette.ink)
-                    Text(card.detail)
-                        .textStyle(.caption)
-                        .foregroundStyle(palette.inkMuted)
-                }
-                Spacer(minLength: 0)
-                if let tickets = card.ticketsButton {
-                    Button(tickets) {
-                        navigate(.tickets(card.registration))
-                    }
-                    .buttonStyle(.amistad(.tint, height: .small))
-                }
+                .buttonStyle(.plain)
+            } else {
+                row
             }
-            .amistadCard()
         }
+    }
+
+    private var row: some View {
+        HStack(spacing: Space.s12) {
+            if let month = card.month {
+                DateTile(month: month, day: card.day)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(card.title)
+                    .textStyle(.bodyStrong)
+                    .foregroundStyle(palette.ink)
+                    .multilineTextAlignment(.leading)
+                Text(card.detail)
+                    .textStyle(.caption)
+                    .foregroundStyle(palette.inkMuted)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+            if let tickets = card.ticketsButton {
+                Button(tickets) {
+                    navigate(.tickets(card.registration))
+                }
+                .buttonStyle(.amistad(.tint, height: .small))
+            } else if card.opensRegistration {
+                RowChevron()
+            }
+        }
+        .amistadCard()
+        .contentShape(Rectangle())
     }
 }
 

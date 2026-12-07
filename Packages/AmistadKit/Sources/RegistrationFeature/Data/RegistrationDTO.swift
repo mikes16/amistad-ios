@@ -164,8 +164,16 @@ struct RegistrationSummaryDTO: Decodable, Sendable {
     let id: String
     let status: String
     let balanceDue: Int
+    let payBy: Date?
+    let sessionId: String?
+    let attendees: [AttendeeDTO]
     let event: RegisteredEventDTO
     let tickets: [TicketDTO]
+
+    struct AttendeeDTO: Decodable, Sendable {
+        let personId: String?
+        let active: Bool
+    }
 
     func toDomain() -> MyRegistration {
         MyRegistration(
@@ -173,7 +181,10 @@ struct RegistrationSummaryDTO: Decodable, Sendable {
             status: RegistrationStatus(apiValue: status),
             balanceDue: balanceDue,
             event: event.toDomain(),
-            tickets: tickets.map { $0.toDomain() }
+            tickets: tickets.map { $0.toDomain() },
+            payBy: payBy,
+            sessionId: sessionId,
+            attendees: attendees.map { MyRegistration.Attendee(personId: $0.personId, isActive: $0.active) }
         )
     }
 }
@@ -253,7 +264,7 @@ struct RegistrationDTO: Decodable, Sendable {
 /// La unión `CreateRegistrationResult`: se lee por `__typename`.
 enum CreateRegistrationResultDTO: Decodable, Sendable {
     case registration(RegistrationDTO)
-    case alreadyRegistered(registrationId: String?)
+    case alreadyRegistered(personId: String?, registrationId: String?)
     case eventFull(waitlistAvailable: Bool)
     case eventNotOpen(opensAt: Date?, closesAt: Date?, message: String)
     case holdExpired
@@ -265,7 +276,7 @@ enum CreateRegistrationResultDTO: Decodable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case typename = "__typename"
-        case registrationId, waitlistAvailable, opensAt, closesAt, message, maxPartySize, allowedMethods
+        case personId, registrationId, waitlistAvailable, opensAt, closesAt, message, maxPartySize, allowedMethods
         case payLaterAllowed, newTotal
     }
 
@@ -276,7 +287,10 @@ enum CreateRegistrationResultDTO: Decodable, Sendable {
         case "Registration":
             self = .registration(try RegistrationDTO(from: decoder))
         case "AlreadyRegistered":
-            self = .alreadyRegistered(registrationId: try container.decodeIfPresent(String.self, forKey: .registrationId))
+            self = .alreadyRegistered(
+                personId: try container.decodeIfPresent(String.self, forKey: .personId),
+                registrationId: try container.decodeIfPresent(String.self, forKey: .registrationId)
+            )
         case "EventFull":
             self = .eventFull(waitlistAvailable: try container.decode(Bool.self, forKey: .waitlistAvailable))
         case "EventNotOpen":
@@ -305,8 +319,8 @@ enum CreateRegistrationResultDTO: Decodable, Sendable {
         switch self {
         case .registration(let registration):
             return .registered(registration.toDomain())
-        case .alreadyRegistered(let registrationId):
-            return .alreadyRegistered(registrationId: registrationId)
+        case .alreadyRegistered(let personId, let registrationId):
+            return .alreadyRegistered(personId: personId, registrationId: registrationId)
         case .eventFull(let waitlistAvailable):
             return .eventFull(waitlistAvailable: waitlistAvailable)
         case .eventNotOpen(let opensAt, let closesAt, let message):

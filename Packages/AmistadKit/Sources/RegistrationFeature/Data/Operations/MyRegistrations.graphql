@@ -3,6 +3,12 @@ query MyRegistrations($scope: RegistrationScope) {
     id
     status
     balanceDue
+    payBy
+    sessionId
+    attendees {
+      personId
+      active
+    }
     event {
       id
       startsOn

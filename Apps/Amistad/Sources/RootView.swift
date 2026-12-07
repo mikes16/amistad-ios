@@ -65,7 +65,11 @@ struct RootView: View {
         }
         .onChange(of: container.notifications.opened) { _, push in
             guard let push else { return }
-            if let destination = AppLinks.destination(for: push, site: container.siteURL) {
+            if let destination = AppLinks.destination(
+                for: push,
+                site: container.siteURL,
+                isSignedIn: container.session.isSignedIn
+            ) {
                 open(destination)
             }
             container.notifications.opened = nil
@@ -99,6 +103,8 @@ struct RootView: View {
             homePath.append(.myEvents)
         case .tickets(let registration):
             homePath.append(.tickets(registration))
+        case .registration(let registration):
+            homePath.append(.registration(registration))
         case .event(let event):
             homePath.append(.event(event))
         case .allMessages:

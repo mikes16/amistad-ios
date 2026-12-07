@@ -4,6 +4,13 @@ import Testing
 
 @Suite("Dinero, cupo y precios de un evento")
 struct EventRulesTests {
+    @Test func timesAreWrittenTheSameEverywhere() {
+        // Fijos, sin depender de la versión de ICU: «6:00 p.m.», nunca «6:00 p. m.».
+        #expect(Fmt.time(Sample.date("2026-12-20T00:00:00Z")) == "6:00 p.m.")
+        #expect(Fmt.time(Sample.date("2026-12-16T06:00:00Z")) == "12:00 a.m.")
+        #expect(Fmt.dayAndTime(Sample.date("2026-12-20T00:00:00Z")) == "Sábado 19 de diciembre, 6:00 p.m.")
+    }
+
     @Test func moneyInPesos() {
         #expect(Fmt.money(0) == "$0")
         #expect(Fmt.money(5000) == "$50")
@@ -46,6 +53,12 @@ struct EventRulesTests {
     @Test func upcomingSessions() {
         #expect(Event.play.upcomingSessions(now: Sample.now).map(\.id) == ["se_1", "se_2"])
         #expect(Event.play.upcomingSessions(now: Sample.date("2026-12-20T01:00:00Z")).map(\.id) == ["se_2"])
+        // Una función cancelada no se ofrece, aunque todavía no empiece.
+        let cancelled = EventSession(id: "se_x", title: nil, room: nil, startsAt: Sample.date("2026-12-21T00:00:00Z"),
+                                     endsAt: nil, dayId: nil, capacity: 10, available: 10, isCancelled: true)
+        let event = Event(card: Event.play.card, description: nil, agenda: [], guests: [],
+                          sessions: Event.play.sessions + [cancelled], rules: Event.play.rules)
+        #expect(event.upcomingSessions(now: Sample.now).map(\.id) == ["se_1", "se_2"])
     }
 
     @Test func theCurrentPriceIsTheAdultOneOnline() {

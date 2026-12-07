@@ -4,6 +4,28 @@ import Foundation
 import Testing
 @testable import RegistrationFeature
 
+/// Un registro cuya carga contesta la prueba; cancelar va al falso.
+private struct HeldDetail: MyRegistrationsRepository {
+    let fake = FakeRegistrationRepository()
+    let details = Gate<RegistrationDetails>()
+
+    func registrations(_ scope: RegistrationScope) async throws -> [MyRegistration] {
+        try await fake.registrations(scope)
+    }
+
+    func registration(id: MyRegistration.ID) async throws -> RegistrationDetails {
+        try await details.wait()
+    }
+
+    func cancellationQuote(for id: MyRegistration.ID) async throws -> CancellationQuote {
+        try await fake.cancellationQuote(for: id)
+    }
+
+    func cancel(_ id: MyRegistration.ID, idempotencyKey: UUID) async throws -> CancellationOutcome {
+        try await fake.cancel(id, idempotencyKey: idempotencyKey)
+    }
+}
+
 /// Un registro cuya cancelación contesta la prueba.
 private struct HeldCancellation: MyRegistrationsRepository {
     let fake = FakeRegistrationRepository()
@@ -64,7 +86,7 @@ struct RegistrationDetailTests {
         #expect(content.people.map(\.name) == ["Ana López", "Luis Pérez"])
         #expect(content.people.map(\.amount) == ["$250", "$250"])
         #expect(content.total == "$500")
-        #expect(content.paid == "$500 pagados")
+        #expect(content.paid == "$500", "La pantalla lo pone junto a «Pagado»: sin repetir")
         #expect(content.balance == nil)
         #expect(content.payBy == nil)
         #expect(content.paymentMethod == "Con tarjeta en la app")
@@ -83,11 +105,16 @@ struct RegistrationDetailTests {
         let content = try #require(model.state.value)
         #expect(content.badge?.text == "Pago pendiente")
         #expect(content.paid == nil)
-        #expect(content.balance == "Falta pagar $250")
-        #expect(content.payBy == "Paga antes del \(Fmt.dayAndTimeInSentence(Sample.date("2026-12-16T06:00:00Z")))")
+        #expect(content.balance == "$250", "La pantalla lo pone junto a «Por pagar»")
+        #expect(content.payBy == "Paga antes del miércoles 16 de diciembre, 12:00 a.m.")
         #expect(content.paymentMethod == "En efectivo en la iglesia")
-        #expect(content.terms.last == "Tu apartado conserva el precio con el que te registraste.")
-        #expect(content.terms.contains("Mientras no hayas pagado nada, puedes cancelar hasta que empiece el evento."))
+        #expect(content.terms == [
+            "Mientras no pagues nada, puedes soltar tu apartado cuando quieras.",
+            "Si cancelas hasta 7 días antes del evento, se devuelve el 100 %.",
+            "Si cancelas hasta 2 días antes del evento, se devuelve el 50 %.",
+            "Tu apartado conserva el precio con el que te registraste.",
+        ])
+        #expect(content.canCancel)
         #expect(content.ticketCount == 0)
     }
 
@@ -175,12 +202,120 @@ struct RegistrationDetailTests {
 
         await model.confirmCancellation()
         #expect(model.dialog == .notice(title: "No pudimos cancelar tu registro", message: AppError(.offline).message))
-        #expect(changes.version == 0)
+        #expect(changes.version == 1, "Pudo llegar: el registro y lo que muestra mis registros vuelven a cargar")
 
         await repository.setFailure(nil)
         await model.confirmCancellation()
-        #expect(await repository.cancelRequests.map(\.key) == [Keys.key(1), Keys.key(1)])
-        #expect(changes.version == 1)
+        #expect(await repository.cancelRequests.map(\.key) == [Keys.key(1), Keys.key(1)], "Avisar no gasta la llave")
+        #expect(changes.version == 2)
+    }
+
+    @Test func aLostAnswerShowsWhatTheAPIDid() async throws {
+        let repository = FakeRegistrationRepository()
+        let model = detail(repository: repository)
+        await model.load()
+        let before = model.reloadKey
+        await repository.setFailure(AppError(.offline))
+        await model.confirmCancellation()
+        // La API sí lo canceló, pero la respuesta se perdió.
+        await repository.setFailure(nil)
+        _ = try await repository.cancel("r_1", idempotencyKey: Keys.key(1))
+
+        #expect(model.reloadKey != before, "La pantalla vuelve a cargar")
+        await model.load()
+        #expect(model.state.value?.badge?.text == "Cancelado")
+        #expect(model.state.value?.canCancel == false)
+    }
+
+    @Test func notActiveReloads() async {
+        let repository = FakeRegistrationRepository()
+        await repository.setCancellation(CancellationQuote(allowed: false, refusal: .notActive, refund: 0, refundPercent: 0))
+        let model = detail(repository: repository)
+        await model.load()
+
+        await model.requestCancellation()
+        #expect(model.dialog == .notice(title: "No se puede cancelar", message: "Este registro ya no está activo."))
+        #expect(changes.version == 1, "Ya no está activo: el registro vuelve a cargar")
+
+        let other = FakeRegistrationRepository()
+        await other.setCancellation(CancellationQuote(allowed: true, refusal: nil, refund: 0, refundPercent: 0), refusal: .notActive)
+        let cancelling = detail(repository: other)
+        await cancelling.load()
+        await cancelling.confirmCancellation()
+        #expect(cancelling.dialog == .notice(title: "No se puede cancelar", message: "Este registro ya no está activo."))
+        #expect(changes.version == 2)
+
+        // Otras razones no cambian nada.
+        let tooLate = FakeRegistrationRepository()
+        await tooLate.setCancellation(CancellationQuote(allowed: false, refusal: .tooLate, refund: 0, refundPercent: 0))
+        let late = detail(repository: tooLate)
+        await late.load()
+        await late.requestCancellation()
+        #expect(changes.version == 2)
+    }
+
+    @Test func anOldLoadDoesNotReplaceTheCancellation() async throws {
+        let repository = HeldDetail()
+        let model = detail(repository: repository)
+        let confirmed = RegistrationDetails.sample(MyRegistration.samples[0])
+        let first = Task { await model.load() }
+        await repository.details.requested()
+        await repository.details.answer(confirmed)
+        await first.value
+
+        // Una carga sale, y mientras llega, se cancela.
+        let stale = Task { await model.load() }
+        await repository.details.requested()
+        await model.confirmCancellation()
+        #expect(model.state.value?.badge?.text == "Cancelado")
+        await repository.details.answer(confirmed)
+        await stale.value
+
+        #expect(model.state.value?.badge?.text == "Cancelado", "La carga pedida antes de cancelar no se muestra")
+    }
+
+    @Test func termsSayWhatTheAPIDoes() {
+        let base = RegistrationDetails.sample(MyRegistration.samples[1])
+        func content(_ terms: RegistrationDetails.Terms, status: RegistrationStatus, paid: Int) -> RegistrationContent {
+            RegistrationContent(RegistrationDetails(
+                id: base.id, status: status, total: 50000, amountPaid: paid, balanceDue: 50000 - paid, payBy: nil,
+                paymentMethod: .cash, attendees: base.attendees, terms: terms, tickets: [], event: base.event,
+                sessionId: nil, createdAt: Sample.now, cancelledAt: nil
+            ))
+        }
+        func terms(byAttendee: Bool, steps: [(Int, Int)]) -> RegistrationDetails.Terms {
+            RegistrationDetails.Terms(
+                cancelByAttendee: byAttendee,
+                cancellationSteps: steps.map { RegistrationDetails.CancellationStep(untilHoursBefore: $0.0, refundPercent: $0.1) },
+                paymentMethods: [.cash], payLaterEnabled: true, payBy: nil, depositRefundable: true, keepsPrice: true
+            )
+        }
+
+        // Un apartado sin pagar se suelta aunque las reglas digan que solo cancela la iglesia.
+        let churchOnly = content(terms(byAttendee: false, steps: []), status: .pendingPayment, paid: 0)
+        #expect(churchOnly.terms == [
+            "Mientras no pagues nada, puedes soltar tu apartado cuando quieras.",
+            "Ya que pagues, solo la iglesia puede cancelarlo.",
+            "Tu apartado conserva el precio con el que te registraste.",
+        ])
+        #expect(churchOnly.canCancel)
+
+        // Un escalón de 0 horas es hasta que empieza el evento.
+        let steps = content(terms(byAttendee: true, steps: [(48, 100), (0, 50)]), status: .confirmed, paid: 50000)
+        #expect(steps.terms == [
+            "Si cancelas hasta 2 días antes del evento, se devuelve el 100 %.",
+            "Si cancelas antes de que empiece el evento, se devuelve el 50 %.",
+        ])
+        #expect(steps.paid == "$500")
+
+        #expect(content(terms(byAttendee: true, steps: [(3, 0)]), status: .confirmed, paid: 0).terms == [
+            "Si cancelas hasta 3 horas antes del evento, sin reembolso.",
+            "Mientras no hayas pagado nada, puedes cancelar hasta que empiece el evento.",
+        ])
+        #expect(content(terms(byAttendee: false, steps: []), status: .confirmed, paid: 50000).terms
+            == ["Solo la iglesia puede cancelar este registro."])
+        #expect(content(terms(byAttendee: true, steps: []), status: .confirmed, paid: 50000).terms
+            == ["Como ya pagaste, solo la iglesia puede cancelar este registro."])
     }
 
     @Test func aCancellationAnsweredInAnotherSessionIsNotShown() async {

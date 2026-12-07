@@ -190,3 +190,44 @@ struct HomeViewModelTests {
         #expect(content.groups?.tiles.map(\.count) == [nil, nil], "Sin todos los grupos no se muestra el conteo")
     }
 }
+
+@MainActor
+@Suite("Inicio: un apartado como próximo evento")
+struct HomeHeldRegistrationTests {
+    private func content(_ registrations: [MyRegistration]) async throws -> HomeContent {
+        let model = HomeViewModel(
+            repository: FakeHomeRepository(mine: HomeMine(me: .sample, registrations: registrations)),
+            session: FixedSession(isSignedIn: true),
+            inviteURL: URL(string: "https://somosamistad.org")!,
+            now: { Sample.now }
+        )
+        await model.load()
+        return try #require(model.content)
+    }
+
+    @Test func aHoldSaysUntilWhenAndOpensMyRegistration() async throws {
+        let next = try #require(try await content([MyRegistration.samples[1]]).nextEvent)
+        #expect(next.registration.id == "r_2")
+        #expect(next.detail == "Apartado · paga antes del miércoles 16 de diciembre, 12:00 a.m.")
+        #expect(next.ticketsButton == nil, "Un apartado no tiene boletos")
+        #expect(next.opensRegistration)
+    }
+
+    @Test func aConfirmedOneKeepsItsTickets() async throws {
+        let next = try #require(try await content(MyRegistration.samples).nextEvent)
+        #expect(next.registration.id == "r_1")
+        #expect(next.ticketsButton == "Boletos")
+        #expect(!next.opensRegistration)
+    }
+
+    @Test func aCancelledEventIsNotTheNextOne() async throws {
+        let held = MyRegistration.samples[1]
+        let cancelled = MyRegistration(
+            id: held.id, status: held.status, balanceDue: held.balanceDue,
+            event: RegisteredEvent(id: held.event.id, title: held.event.title, startsOn: held.event.startsOn,
+                                   endsOn: held.event.endsOn, cancelled: true),
+            tickets: [], payBy: held.payBy
+        )
+        #expect(try await content([cancelled]).nextEvent == nil)
+    }
+}

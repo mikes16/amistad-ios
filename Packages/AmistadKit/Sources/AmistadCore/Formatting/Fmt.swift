@@ -10,6 +10,9 @@ public enum Fmt {
         formatter.calendar = ChurchTime.calendar
         formatter.timeZone = ChurchTime.timeZone
         formatter.dateFormat = format
+        // Fijos: cada versión de ICU escribe distinto «p.m.» (con o sin espacio), y el design system dice «6:00 p.m.».
+        formatter.amSymbol = "a.m."
+        formatter.pmSymbol = "p.m."
         return formatter
     }
 

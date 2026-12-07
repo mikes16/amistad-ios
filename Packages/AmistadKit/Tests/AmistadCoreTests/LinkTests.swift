@@ -10,11 +10,11 @@ struct LinkTests {
         let destination = try #require(PushDestination(userInfo: [
             "type": "event_reminder",
             "id": "ev_1",
-            "link": "https://somosamistad.org/e/ev_1",
+            "link": "https://somosamistad.org/eventos/ev_1",
         ]))
         #expect(destination.kind == .eventReminder)
         #expect(destination.refId == "ev_1")
-        #expect(destination.link?.absoluteString == "https://somosamistad.org/e/ev_1")
+        #expect(destination.link?.absoluteString == "https://somosamistad.org/eventos/ev_1")
         #expect(destination.id == "event_reminder:ev_1")
 
         #expect(PushDestination(userInfo: ["type": "algo_nuevo", "id": "x"])?.kind == .unknown)
@@ -23,10 +23,52 @@ struct LinkTests {
 
     @Test func recognizesSitePages() {
         #expect(SiteLink(URL(string: "https://somosamistad.org/a/an_1")!, site: site) == .announcement(id: "an_1"))
+        // Las formas que manda la API (`PublicLinksService`).
+        #expect(SiteLink(URL(string: "https://somosamistad.org/eventos/ev_1")!, site: site) == .event(id: "ev_1"))
+        #expect(SiteLink(URL(string: "https://somosamistad.org/registros/r_1")!, site: site) == .registration(id: "r_1"))
+        // La forma corta de un evento que la app ya leía.
         #expect(SiteLink(URL(string: "https://www.somosamistad.org/e/ev_1")!, site: site) == .event(id: "ev_1"))
         #expect(SiteLink(URL(string: "https://somosamistad.org/dar")!, site: site) == nil)
         #expect(SiteLink(URL(string: "https://otro.org/a/an_1")!, site: site) == nil)
         #expect(SiteLink(URL(string: "https://somosamistad.org/a/an_1/extra")!, site: site) == nil)
+        // Servidores no es de Amistad.
+        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores/eventos/ev_1")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores")!, site: site) == nil)
+        // Otras páginas del sitio que la app todavía no tiene.
+        #expect(SiteLink(URL(string: "https://somosamistad.org/registro/token")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/boleto/token")!, site: site) == nil)
+    }
+
+    @Test func whatALinkOpens() {
+        func target(_ path: String, signedIn: Bool = true) -> LinkTarget {
+            LinkTarget(url: URL(string: "https://somosamistad.org\(path)")!, site: site, isSignedIn: signedIn)
+        }
+        #expect(target("/a/an_1") == .announcement(id: "an_1"))
+        #expect(target("/eventos/ev_1") == .event(id: "ev_1"))
+        #expect(target("/eventos/ev_1", signedIn: false) == .event(id: "ev_1"), "Un evento es público")
+        #expect(target("/registros/r_1") == .registration(id: "r_1"))
+        #expect(target("/registros/r_1", signedIn: false) == .web(URL(string: "https://somosamistad.org/registros/r_1")!),
+                "Sin sesión, mi registro se ve en el sitio")
+        #expect(target("/servidores/eventos/ev_1") == .web(URL(string: "https://somosamistad.org/servidores/eventos/ev_1")!))
+        #expect(target("/dar") == .web(URL(string: "https://somosamistad.org/dar")!))
+    }
+
+    @Test func whatANotificationOpens() {
+        func push(_ kind: PushDestination.Kind, _ link: String?) -> PushDestination {
+            PushDestination(kind: kind, refId: "x_1", link: link.flatMap(URL.init(string:)))
+        }
+        #expect(LinkTarget(push: push(.announcement, nil), site: site, isSignedIn: false) == .announcement(id: "x_1"))
+        #expect(LinkTarget(push: push(.eventReminder, "https://somosamistad.org/eventos/ev_1"), site: site, isSignedIn: true)
+            == .event(id: "ev_1"))
+        #expect(LinkTarget(push: push(.eventChange, "https://somosamistad.org/eventos/ev_1"), site: site, isSignedIn: false)
+            == .event(id: "ev_1"))
+        #expect(LinkTarget(push: push(.registrationUpdate, "https://somosamistad.org/registros/r_1"), site: site, isSignedIn: true)
+            == .registration(id: "r_1"))
+        #expect(LinkTarget(push: push(.registrationUpdate, "https://somosamistad.org/registros/r_1"), site: site, isSignedIn: false)
+            == .web(URL(string: "https://somosamistad.org/registros/r_1")!))
+        #expect(LinkTarget(push: push(.family, "https://somosamistad.org/familia"), site: site, isSignedIn: true)
+            == .web(URL(string: "https://somosamistad.org/familia")!))
+        #expect(LinkTarget(push: push(.eventReminder, nil), site: site, isSignedIn: true) == nil, "Sin enlace no hay nada que abrir")
     }
 
     @Test func webURLOnlyAcceptsAddresses() {

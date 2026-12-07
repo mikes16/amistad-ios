@@ -136,12 +136,18 @@ final class AppContainer {
         EventDetailViewModel(event: event, repository: repositories.events)
     }
 
+    /// Un evento del que solo se sabe el id: llega de una notificación o de un enlace.
+    func makeEventDetail(id: EventCard.ID) -> EventDetailViewModel {
+        EventDetailViewModel(id: id, repository: repositories.events)
+    }
+
     /// La barra de registro al pie del detalle de un evento. Con `features.registration` apagado en la
     /// configuración remota no se ofrece registrarse; mientras no llega la configuración, sí.
     func makeRegistrationBar(_ event: Event) -> RegistrationBarViewModel {
         RegistrationBarViewModel(
             event: event,
             registrations: repositories.myRegistrations,
+            family: repositories.registration,
             session: session,
             changes: registrationChanges,
             isEnabled: { [remoteConfig] in remoteConfig.value?.features.registration ?? true }
@@ -154,6 +160,7 @@ final class AppContainer {
         RegistrationFlowViewModel(
             event: event,
             repository: repositories.registration,
+            registrations: repositories.myRegistrations,
             session: session,
             changes: registrationChanges
         )

@@ -217,7 +217,8 @@ public extension MyRegistration {
                     sessionStartsAt: Sample.date("2026-12-19T00:00:00Z")
                 ),
                 TicketSummary(id: "t_2", kind: .pass, status: .active, code: "AMS1.k.r2.s", sessionStartsAt: nil),
-            ]
+            ],
+            attendees: [Attendee(personId: "p_1", isActive: true), Attendee(personId: "p_2", isActive: true)]
         ),
         MyRegistration(
             id: "r_2",
@@ -230,7 +231,9 @@ public extension MyRegistration {
                 endsOn: Sample.day("2027-01-17"),
                 cancelled: false
             ),
-            tickets: []
+            tickets: [],
+            payBy: Sample.date("2026-12-16T06:00:00Z"),
+            attendees: [Attendee(personId: "p_1", isActive: true), Attendee(personId: "p_2", isActive: true)]
         ),
     ]
 }
