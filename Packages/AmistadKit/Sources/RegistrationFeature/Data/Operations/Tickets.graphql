@@ -1,5 +1,5 @@
-query Tickets {
-  tickets {
+query Tickets($includePast: Boolean) {
+  tickets(includePast: $includePast) {
     id
     code
     kind
@@ -9,11 +9,14 @@ query Tickets {
     sessionStartsAt
     shared
     holders {
+      attendeeId
       name
       personId
     }
     checkins {
       id
+      attendeeId
+      mode
       scannedAt
       dayId
       sessionId

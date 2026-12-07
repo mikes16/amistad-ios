@@ -72,19 +72,30 @@ public final class TicketViewModel {
     }
 
     public var content: TicketContent {
-        TicketContent(ticket)
+        TicketContent(ticket, now: now())
     }
 
-    /// «Compartir»: solo un boleto activo de mi familia, de un evento que no ha terminado. Uno que me
-    /// compartieron no se vuelve a compartir.
+    /// El título de la pantalla: «Pase de Ana López», o solo «Boleto» si la sesión cambió (ya no se nombra a
+    /// nadie).
+    public var navigationTitle: String {
+        sessionChanged ? "Boleto" : content.kind
+    }
+
+    /// «Compartir»: solo un boleto activo de mi familia, de un evento que no se canceló ni ha terminado. Uno que
+    /// me compartieron no se vuelve a compartir.
     public var canShare: Bool {
-        !sessionChanged && ticket.status == .active && !ticket.shared && !ticket.eventEnded(now: now())
+        !sessionChanged && isUsable && !ticket.shared
     }
 
-    /// «Agregar a Apple Wallet»: con la billetera encendida y un boleto activo. Si el teléfono puede agregar pases
-    /// lo decide la pantalla.
+    /// «Agregar a Apple Wallet»: con la billetera encendida y un boleto activo de un evento que no se canceló ni
+    /// ha terminado. Si el teléfono puede agregar pases lo decide la pantalla.
     public var showsWallet: Bool {
-        !sessionChanged && isWalletEnabled() && ticket.status == .active && !ticket.eventEnded(now: now())
+        !sessionChanged && isWalletEnabled() && isUsable
+    }
+
+    /// Activo, de un evento que no se canceló ni terminó.
+    private var isUsable: Bool {
+        ticket.status == .active && !ticket.event.cancelled && !ticket.eventEnded(now: now())
     }
 
     /// Pregunta a la API cómo está el boleto. Sin respuesta, se queda lo que había.
@@ -137,9 +148,16 @@ public final class TicketViewModel {
         }
     }
 
+    /// Ya quedó en Apple Wallet (la hoja lo dijo al cerrarse).
+    public private(set) var isInWallet = false
+
     /// Se cerró la hoja de Apple Wallet: el pase se olvida.
-    public func walletClosed() {
+    /// - Parameter added: si el pase quedó en la billetera.
+    public func walletClosed(added: Bool = false) {
         walletPass = nil
+        if added {
+            isInWallet = true
+        }
     }
 
     /// El teléfono no pudo abrir el pase que llegó.
@@ -184,8 +202,14 @@ public struct TicketContent: Equatable, Sendable {
         case valid
         /// Se anuló (se canceló el registro, o la iglesia lo anuló).
         case void
-        /// Un boleto de una función que ya se usó para entrar.
+        /// Ya entraron todos donde cuenta ahora (el evento, la función o el día): el QR se ve atenuado.
         case used(String)
+        /// El evento se canceló.
+        case eventCancelled
+        /// El evento ya terminó (un boleto de un registro anterior).
+        case eventEnded
+        /// La API dio un estado que la app no conoce: ni válido ni anulado.
+        case unconfirmed
     }
 
     public let title: String
@@ -193,39 +217,67 @@ public struct TicketContent: Equatable, Sendable {
     public let kind: String
     /// «Sábado 12 de diciembre».
     public let date: String?
-    /// «Función de las 6:00 p.m.».
+    /// «Función del viernes 18 de diciembre, 6:00 p.m.».
     public let time: String?
     /// «Daniel, Ana, Mateo y Emma».
     public let holders: String?
     /// El código firmado: la pantalla lo dibuja como QR.
     public let code: String
     public let validity: Validity
-    /// Las entradas ya marcadas, de un pase de varios días: «Entró el viernes 23 de octubre, 6:42 p.m.».
+    /// Cuántos ya entraron, mientras falta alguien: «Ya entraron 1 de 3».
+    public let progress: String?
+    /// Las entradas ya marcadas, de un pase: «Entró el viernes 23 de octubre, 6:42 p.m.».
     public let entries: [String]
     /// «Compartido contigo».
     public let sharedNote: String?
 
-    init(_ ticket: Ticket) {
+    init(_ ticket: Ticket, now: Date) {
         title = ticket.event.title.localized
-        let row = TicketRow(ticket)
+        let row = TicketRow(ticket, now: now)
         kind = row.title
         date = Fmt.eventDays(ticket.event)
-        time = ticket.sessionStartsAt.map { "Función de las \(Fmt.time($0))" }
+        time = ticket.sessionStartsAt.map(Fmt.session)
         let names = ticket.holders.map(\.name)
         holders = names.isEmpty ? nil : Fmt.names(names)
         code = ticket.code
         sharedNote = ticket.shared ? "Compartido contigo" : nil
-        let checkins = ticket.checkins.sorted { $0.scannedAt < $1.scannedAt }
-        if ticket.status != .active {
-            validity = .void
-        } else if ticket.kind != .pass, let sessionId = ticket.sessionId,
-                  let used = checkins.last(where: { $0.sessionId == sessionId }) {
-            validity = .used(Fmt.sentence("Ya se usó para entrar el \(Fmt.dayAndTimeInSentence(used.scannedAt))"))
-        } else {
-            validity = .valid
-        }
+        let entry = ticket.entry(now: now)
+        validity = Self.validity(ticket, entry: entry, now: now)
+        progress = validity == .valid && entry.entered > 0 && !entry.everyone
+            ? Self.progress(entry)
+            : nil
         entries = ticket.kind == .pass
-            ? checkins.map { Fmt.sentence("Entró el \(Fmt.dayAndTimeInSentence($0.scannedAt))") }
+            ? ticket.checkins.sorted { $0.scannedAt < $1.scannedAt }.map { Fmt.sentence("Entró el \(Fmt.dayAndTimeInSentence($0.scannedAt))") }
             : []
+    }
+
+    private static func validity(_ ticket: Ticket, entry: TicketEntry, now: Date) -> Validity {
+        switch ticket.status {
+        case .void: return .void
+        case .unknown: return .unconfirmed
+        case .active: break
+        }
+        if ticket.event.cancelled { return .eventCancelled }
+        if ticket.eventEnded(now: now) { return .eventEnded }
+        guard entry.everyone, let last = entry.last else { return .valid }
+        let when = Fmt.dayAndTimeInSentence(last)
+        switch entry.scope {
+        case .event:
+            return .used(Fmt.sentence("Ya se usó para entrar el \(when)"))
+        case .session:
+            return .used(Fmt.sentence("Ya se usó para entrar a esta función el \(when)"))
+        case .today:
+            let who = entry.total == 1 ? "Hoy ya entró" : "Hoy ya entraron todos"
+            return .used(Fmt.sentence("\(who); la última entrada fue el \(when)"))
+        }
+    }
+
+    private static func progress(_ entry: TicketEntry) -> String {
+        let count = "\(entry.entered) de \(entry.total)"
+        switch entry.scope {
+        case .event: return "Ya entraron \(count)"
+        case .session: return "A esta función ya entraron \(count)"
+        case .today: return "Hoy ya entraron \(count)"
+        }
     }
 }

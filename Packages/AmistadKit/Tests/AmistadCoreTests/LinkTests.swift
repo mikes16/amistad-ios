@@ -55,6 +55,16 @@ struct LinkTests {
         #expect(target("/dar") == .web(URL(string: "https://somosamistad.org/dar")!))
     }
 
+    @Test func whereItOpens() {
+        // Lo que puede pedir «Iniciar sesión» y seguir solo, en la pila de Inicio (sin hoja de la raíz encima).
+        #expect(LinkTarget.event(id: "ev_1").placement == .home)
+        #expect(LinkTarget.registration(id: "r_1").placement == .home)
+        #expect(LinkTarget.sharedTicket(token: "tok_1").placement == .home)
+        // Un aviso, en su hoja; lo demás, en el navegador.
+        #expect(LinkTarget.announcement(id: "an_1").placement == .sheet)
+        #expect(LinkTarget.web(URL(string: "https://somosamistad.org/dar")!).placement == .browser)
+    }
+
     @Test func whatANotificationOpens() {
         func push(_ kind: PushDestination.Kind, _ link: String?) -> PushDestination {
             PushDestination(kind: kind, refId: "x_1", link: link.flatMap(URL.init(string:)))

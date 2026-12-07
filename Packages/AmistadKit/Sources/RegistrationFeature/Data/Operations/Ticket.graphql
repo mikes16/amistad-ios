@@ -9,11 +9,14 @@ query Ticket($id: ID!) {
     sessionStartsAt
     shared
     holders {
+      attendeeId
       name
       personId
     }
     checkins {
       id
+      attendeeId
+      mode
       scannedAt
       dayId
       sessionId

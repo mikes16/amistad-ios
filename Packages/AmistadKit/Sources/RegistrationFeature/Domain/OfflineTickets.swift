@@ -72,6 +72,30 @@ public final class OfflineTickets {
         await run { [store] in await store.save(SavedTickets(tickets: kept, savedAt: date, owner: owner)) }
     }
 
+    /// Pide mis boletos a la API y los guarda, sin que nadie abra «Mis boletos». La app lo llama al arrancar y al
+    /// volver al frente con sesión, y cada vez que cambian mis registros (un registro confirmado, un pago, una
+    /// oferta aceptada, un pase guardado). Sin respuesta, lo guardado se queda como estaba.
+    public func refresh(from repository: any TicketsRepository, now: @Sendable () -> Date) async {
+        await sync()
+        guard session.isSignedIn else { return }
+        let generation = session.generation
+        guard let tickets = try? await repository.tickets(includePast: false) else { return }
+        await save(tickets, at: now(), generation: generation)
+    }
+
+    /// Un boleto que acaba de llegar a mi cuenta (un pase guardado de un enlace), pedido con la sesión
+    /// `generation`: se agrega a lo guardado por esta cuenta (o lo empieza), si sirve para entrar.
+    public func add(_ ticket: Ticket, at date: Date, generation: Int) async {
+        await sync()
+        guard session.isSignedIn, session.generation == generation, let owner = session.accountKey,
+              ticket.status == .active, !ticket.eventEnded(now: date) else { return }
+        await run { [store] in
+            let current = await store.load().flatMap { $0.owner == owner ? $0 : nil }
+            let others = current?.tickets.filter { $0.id != ticket.id } ?? []
+            await store.save(SavedTickets(tickets: others + [ticket], savedAt: current?.savedAt ?? date, owner: owner))
+        }
+    }
+
     /// Un boleto como la API dice que está ahora, pedido con la sesión `generation`: si sigue activo se
     /// reemplaza en lo guardado; si se anuló, deja de estar guardado. Solo en lo guardado por esta cuenta.
     public func update(_ ticket: Ticket, generation: Int) async {

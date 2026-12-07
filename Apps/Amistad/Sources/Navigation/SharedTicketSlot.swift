@@ -6,7 +6,8 @@ import SwiftUI
 /// Un boleto compartido, con la hoja de «Iniciar sesión» que abre «Guardar en mis boletos» sin sesión.
 ///
 /// Ni Registro ni Cuenta saben uno del otro: aquí se unen. La hoja va con `gatedSheet`, para que «Completar
-/// perfil» espere a que se cierre; cuando la cuenta queda lista (`isAccountReady`), el boleto se guarda solo.
+/// perfil» espere a que se cierre; al cerrarse con sesión, el boleto se guarda solo (`signInClosed()`): guardar un
+/// pase no pide el perfil completo.
 struct SharedTicketSlot: View {
     @Environment(AppContainer.self) private var container
     @State private var model: SharedTicketViewModel
@@ -22,8 +23,10 @@ struct SharedTicketSlot: View {
             .gatedSheet(item: $model.sheet) { _ in
                 SignInScreen(model: container.makeSignIn())
             }
-            .onChange(of: container.profile.isAccountReady, initial: true) { _, isReady in
-                Task { await model.accountReadinessChanged(isReady) }
+            .onChange(of: model.sheet) { _, sheet in
+                if sheet == nil {
+                    Task { await model.signInClosed() }
+                }
             }
     }
 }

@@ -8,8 +8,8 @@ struct GraphQLTicketsRepository: TicketsRepository, WalletPassRepository, Waitli
 
     // MARK: - Boletos
 
-    func tickets() async throws -> [Ticket] {
-        try await api.perform(TicketOperations.tickets).tickets.map { $0.toDomain() }
+    func tickets(includePast: Bool) async throws -> [Ticket] {
+        try await api.perform(TicketOperations.tickets, variables: ["includePast": .bool(includePast)]).tickets.map { $0.toDomain() }
     }
 
     func ticket(id: Ticket.ID) async throws -> Ticket {

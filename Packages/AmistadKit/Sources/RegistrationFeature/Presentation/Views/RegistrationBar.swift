@@ -33,6 +33,16 @@ public struct RegistrationBar: View {
                 palette.border.frame(height: 1)
             }
             .task(id: model.reloadKey) { await model.load() }
+            // El reloj del lugar ofrecido: a su hora, la barra lo dice y vuelve a cargar.
+            .task(id: model.offerDeadline) {
+                guard let deadline = model.offerDeadline else { return }
+                let wait = deadline.timeIntervalSinceNow
+                if wait > 0 {
+                    try? await Task.sleep(for: .seconds(wait))
+                }
+                guard !Task.isCancelled else { return }
+                model.offerDeadlinePassed()
+            }
         }
     }
 
@@ -92,11 +102,16 @@ public struct RegistrationBar: View {
             case .offerExpired(let text):
                 waitlistLine(text, symbol: "clock.badge.xmark")
             }
-            if let notice = model.waitlistNotice {
-                Text(notice)
+            ForEach(model.otherWaitlistEntries, id: \.self) { other in
+                Text(other)
                     .textStyle(.caption)
-                    .foregroundStyle(palette.warningText)
+                    .foregroundStyle(palette.inkMuted)
             }
+        }
+        if let notice = model.waitlistNotice {
+            Text(notice)
+                .textStyle(.caption)
+                .foregroundStyle(palette.warningText)
         }
     }
 

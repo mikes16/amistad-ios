@@ -5,7 +5,7 @@ import SwiftUI
 /// Un boleto que alguien compartió, abierto desde su enlace: se ve sin cuenta y se guarda en mis boletos.
 ///
 /// No presenta hojas: «Guardar en mis boletos» sin sesión cambia `model.sheet` y la app abre «Iniciar sesión»
-/// (con `gatedSheet`, que respeta «Completar perfil»).
+/// (con `gatedSheet`, que respeta «Completar perfil») y avisa al cerrarla (`signInClosed()`).
 public struct SharedTicketScreen: View {
     @Environment(\.palette) private var palette
     private let model: SharedTicketViewModel
@@ -25,12 +25,14 @@ public struct SharedTicketScreen: View {
                     if let notice = model.notice {
                         Banner(notice, tone: .warning)
                     }
-                    if model.isSaved {
-                        Label("Guardado en tus boletos: abre sin internet.", systemImage: "checkmark.circle.fill")
+                    if let standing = model.standingText {
+                        Label(standing, systemImage: model.isSaved ? "checkmark.circle.fill" : "info.circle")
                             .textStyle(.bodyStrong)
                             .foregroundStyle(palette.ink)
-                        Button("Ver mis boletos", action: openTickets)
-                            .buttonStyle(.amistad(.primary, fullWidth: true))
+                        if model.isSaved || model.standing == .mine {
+                            Button("Ver mis boletos", action: openTickets)
+                                .buttonStyle(.amistad(.primary, fullWidth: true))
+                        }
                     } else if content.isActive {
                         Button {
                             Task { await model.save() }

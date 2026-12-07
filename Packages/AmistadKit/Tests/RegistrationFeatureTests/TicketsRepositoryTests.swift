@@ -26,12 +26,21 @@ struct TicketsMappingTests {
         #expect(try TicketOperations.joinWaitlist.document().hasPrefix("mutation JoinWaitlist("))
     }
 
+    @Test func checkinModesAreTheAPIsWords() {
+        #expect(CheckinMode(apiValue: "single_use") == .singleUse)
+        #expect(CheckinMode(apiValue: "per_session") == .perSession)
+        #expect(CheckinMode(apiValue: "per_day") == .perDay)
+        #expect(CheckinMode(apiValue: "per_week") == .unknown)
+    }
+
     @Test func ticketsMap() throws {
         let full = try response("Tickets.full", as: TicketsResponse.self).tickets.map { $0.toDomain() }
         let ticket = try #require(full.first)
         #expect(ticket.kind == .pass && ticket.status == .active)
-        #expect(ticket.holders == [Ticket.Holder(name: "TicketHolder.name", personId: "ticketholder_1")])
+        #expect(ticket.holders == [Ticket.Holder(attendeeId: "ticketholder_1", name: "TicketHolder.name", personId: "ticketholder_1")])
         #expect(ticket.checkins.first?.sessionId == "ticketcheckin_1")
+        #expect(ticket.checkins.first?.attendeeId == "ticketcheckin_1")
+        #expect(ticket.checkins.first?.mode == .perDay)
         #expect(ticket.shared)
         #expect(ticket.event.endsOn == CalendarDay(year: 2026, month: 12, day: 13))
 
@@ -104,10 +113,11 @@ struct TicketsMappingTests {
 struct TicketsRepositoryTests {
     @Test func ticketsAndOneTicket() async throws {
         let api = RecordingAPI(responding: try sample("Tickets.full"))
-        let tickets = try await RegistrationFeature.liveTicketsRepository(api: api.client).tickets()
+        let tickets = try await RegistrationFeature.liveTicketsRepository(api: api.client).tickets(includePast: false)
+        _ = try await RegistrationFeature.liveTicketsRepository(api: api.client).tickets(includePast: true)
 
         #expect(api.requests.first?.operationName == "Tickets")
-        #expect(api.requests.first?.variables.isEmpty == true)
+        #expect(api.requests.map(\.variables) == [["includePast": .bool(false)], ["includePast": .bool(true)]])
         #expect(tickets.count == 1)
 
         let single = RecordingAPI(responding: try sample("Ticket.full"))
@@ -316,11 +326,11 @@ struct FileTicketStoreTests {
         #expect(await RegistrationFeature.ticketStore(directory: directory).load() == nil)
         #expect(!FileManager.default.fileExists(atPath: file.path))
         // Lo mismo, con versión y dueño, sí se lee: lo que lo descarta es eso.
-        try Data(old.replacingOccurrences(of: #""version": 1,"#, with: #""version": 2, "owner": "cuenta-1","#).utf8).write(to: file)
+        try Data(old.replacingOccurrences(of: #""version": 1,"#, with: #""version": 3, "owner": "cuenta-1","#).utf8).write(to: file)
         #expect(await RegistrationFeature.ticketStore(directory: directory).load()?.tickets.map(\.id) == ["t_1"])
 
         // Ni uno de este formato sin dueño.
-        try Data(#"{"version": 2, "savedAt": 0, "tickets": []}"#.utf8).write(to: file)
+        try Data(#"{"version": 3, "savedAt": 0, "tickets": []}"#.utf8).write(to: file)
         #expect(await RegistrationFeature.ticketStore(directory: directory).load() == nil)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }

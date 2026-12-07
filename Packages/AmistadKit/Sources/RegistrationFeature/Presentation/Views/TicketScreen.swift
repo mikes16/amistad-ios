@@ -25,7 +25,7 @@ public struct TicketScreen: View {
             .padding(Space.s20)
         }
         .background(palette.bg)
-        .navigationTitle(model.content.kind)
+        .navigationTitle(model.navigationTitle)
         .navigationBarTitleDisplayMode(.inline)
         .background { FullBrightness().frame(width: 0, height: 0) }
         .task { await model.refresh() }
@@ -78,6 +78,20 @@ public struct TicketScreen: View {
                 QRCodeImage(code: content.code)
                     .opacity(0.4)
                 Banner(text, tone: .warning)
+            case .eventCancelled:
+                Banner("Este evento se canceló.", tone: .warning)
+            case .eventEnded:
+                Banner("Este evento ya terminó.", tone: .info)
+            case .unconfirmed:
+                // Ni válido ni anulado: el código se ve, atenuado, por si en la entrada sí lo reconocen.
+                QRCodeImage(code: content.code)
+                    .opacity(0.4)
+                Banner("No pudimos confirmar este boleto. Si tienes internet, vuelve a abrirlo.", tone: .warning)
+            }
+            if let progress = content.progress {
+                Text(progress)
+                    .textStyle(.callout)
+                    .foregroundStyle(palette.inkMuted)
             }
 
             if let holders = content.holders {
@@ -107,8 +121,14 @@ public struct TicketScreen: View {
     @ViewBuilder
     private var actions: some View {
         if model.showsWallet {
-            WalletPassButton(isWorking: model.isAddingToWallet) {
-                Task { await model.addToWallet() }
+            if model.isInWallet {
+                Label("Ya está en tu Apple Wallet", systemImage: "checkmark.circle.fill")
+                    .textStyle(.bodyStrong)
+                    .foregroundStyle(palette.ink)
+            } else {
+                WalletPassButton(isWorking: model.isAddingToWallet) {
+                    Task { await model.addToWallet() }
+                }
             }
         }
         if model.canShare {

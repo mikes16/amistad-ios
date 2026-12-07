@@ -175,7 +175,9 @@ struct WaitlistBarTests {
         let model = bar(waitlist: FakeTicketsRepository(entries: [entry()]))
         await model.load()
         session.switchAccount()
-        #expect(model.waitlistState == .canJoin, "La entrada de la cuenta anterior ya no se ve")
+        #expect(model.waitlistState == nil, "La entrada de la cuenta anterior ya no se ve, y las de esta todavía no se saben")
+        await model.load()
+        #expect(model.waitlistState == .waiting("Estás en la lista de espera · vas en el lugar 3"), "Las de esta cuenta, ya cargadas")
     }
 }
 

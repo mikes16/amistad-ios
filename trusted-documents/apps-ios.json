@@ -27,10 +27,10 @@
       "body": "query CancellationQuote($registrationId: ID!) {\n  cancellationQuote(registrationId: $registrationId) {\n    allowed\n    reason\n    refund\n    refundPercent\n  }\n}"
     },
     {
-      "id": "17c5aa1d15eb8fb64d18a4821a7992d82f8b614a8aadb9c1fbb2feb114754c62",
+      "id": "13a90b94f9ea197f8e71ea0424a05a65e6004e57c664b51530ed516e2e2359e7",
       "name": "ClaimSharedTicket",
       "type": "mutation",
-      "body": "mutation ClaimSharedTicket($token: String!) {\n  claimSharedTicket(token: $token) {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      name\n      personId\n    }\n    checkins {\n      id\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
+      "body": "mutation ClaimSharedTicket($token: String!) {\n  claimSharedTicket(token: $token) {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      attendeeId\n      name\n      personId\n    }\n    checkins {\n      id\n      attendeeId\n      mode\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
     },
     {
       "id": "79994ac54f14a0ee26f0e8f2c0b9dbbadd451b55113e23dfa400b97414480b58",
@@ -165,16 +165,16 @@
       "body": "query SharedTicket($token: String!) {\n  sharedTicket(token: $token) {\n    code\n    kind\n    status\n    holderNames\n    sessionStartsAt\n    expiresAt\n    claimed\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
     },
     {
-      "id": "c23654e59009108b7fc5e44e097f544f316689a5ddd8f8becf994483fc40f21e",
+      "id": "d93f400bba999abe837442db9e2946643ce93ccb4317b4e28c94681e6bb10b1c",
       "name": "Ticket",
       "type": "query",
-      "body": "query Ticket($id: ID!) {\n  ticket(id: $id) {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      name\n      personId\n    }\n    checkins {\n      id\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
+      "body": "query Ticket($id: ID!) {\n  ticket(id: $id) {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      attendeeId\n      name\n      personId\n    }\n    checkins {\n      id\n      attendeeId\n      mode\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
     },
     {
-      "id": "90f7e8feff71f5c823237deaaacbcf6e017b9c1c7bcf954173e2a827ccbee3f0",
+      "id": "5f175e7f905502451e40a81d5a63a38dc968b67ee3f751e8947c344df1ff2adb",
       "name": "Tickets",
       "type": "query",
-      "body": "query Tickets {\n  tickets {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      name\n      personId\n    }\n    checkins {\n      id\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
+      "body": "query Tickets($includePast: Boolean) {\n  tickets(includePast: $includePast) {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      attendeeId\n      name\n      personId\n    }\n    checkins {\n      id\n      attendeeId\n      mode\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
     },
     {
       "id": "5bb0af9822c0b4027dc326973ccbf5e0806a12e70ecaa779188e3c1ab39754b3",

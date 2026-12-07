@@ -9,11 +9,14 @@ mutation ClaimSharedTicket($token: String!) {
     sessionStartsAt
     shared
     holders {
+      attendeeId
       name
       personId
     }
     checkins {
       id
+      attendeeId
+      mode
       scannedAt
       dayId
       sessionId

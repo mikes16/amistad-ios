@@ -252,7 +252,25 @@ final class AppContainer {
 
     /// Un boleto compartido, abierto desde su enlace.
     func makeSharedTicket(token: String) -> SharedTicketViewModel {
-        SharedTicketViewModel(token: token, repository: repositories.tickets, session: session, changes: registrationChanges)
+        SharedTicketViewModel(
+            token: token,
+            repository: repositories.tickets,
+            offline: offlineTickets,
+            session: session,
+            changes: registrationChanges
+        )
+    }
+
+    /// Lo que, al cambiar, pide volver a guardar mis boletos para abrirlos sin señal: la sesión y mis registros.
+    /// La raíz lo vigila, junto con volver al frente.
+    var ticketsKey: [Int] {
+        [session.generation, registrationChanges.version]
+    }
+
+    /// Pide mis boletos y los guarda en el teléfono, en segundo plano (`OfflineTickets.refresh`): así abren sin
+    /// señal aunque no se haya abierto «Mis boletos».
+    func keepTicketsCurrent() async {
+        await offlineTickets.refresh(from: repositories.tickets, now: { Date() })
     }
 
     func makeMessages() -> MessagesViewModel {

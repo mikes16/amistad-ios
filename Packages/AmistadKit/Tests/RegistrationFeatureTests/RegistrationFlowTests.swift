@@ -548,7 +548,7 @@ struct RegistrationFlowTests {
             (.eventFull(waitlistAvailable: false), "Ya no quedan lugares para este evento."),
             (
                 .eventFull(waitlistAvailable: true),
-                "Ya no quedan lugares. El evento tiene lista de espera, pero todavía no puedes anotarte desde la app."
+                "Ya no quedan lugares. Puedes anotarte en la lista de espera: si se libera un lugar, te avisamos."
             ),
             (
                 .notOpen(opensAt: Sample.date("2026-12-20T18:00:00Z"), closesAt: nil, message: ""),
@@ -590,7 +590,10 @@ struct RegistrationFlowTests {
 
         await model.confirm()
 
-        #expect(model.problem == .init(message: "Solo queda 1 lugar para 2 personas. Elige a menos personas.", actions: [.changePeople]))
+        #expect(model.problem == .init(
+            message: "Solo queda 1 lugar para 2 personas. Elige a menos personas o anótense en la lista de espera.",
+            actions: [.changePeople, .joinWaitlist(sessionId: nil, partySize: 2)]
+        ))
         #expect(!model.isBlocked)
         model.changePeople()
         model.toggle("p_2")

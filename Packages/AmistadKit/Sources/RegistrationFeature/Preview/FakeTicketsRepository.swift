@@ -17,6 +17,8 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
     private var shares = 0
 
     public private(set) var ticketsRequests = 0
+    /// `includePast` de cada vez que se pidieron mis boletos.
+    public private(set) var includePastRequests: [Bool] = []
     public private(set) var ticketRequests: [Ticket.ID] = []
     public private(set) var shareRequests: [Ticket.ID] = []
     public private(set) var sharedRequests: [String] = []
@@ -73,10 +75,12 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
 
     // MARK: - TicketsRepository
 
-    public func tickets() async throws -> [Ticket] {
+    /// Sin `includePast`, como la API: sin los de eventos que ya terminaron (a la hora de `Sample.now`).
+    public func tickets(includePast: Bool) async throws -> [Ticket] {
         ticketsRequests += 1
+        includePastRequests.append(includePast)
         if let error { throw error }
-        return mine
+        return includePast ? mine : mine.filter { !$0.eventEnded(now: Sample.now) }
     }
 
     public func ticket(id: Ticket.ID) async throws -> Ticket {
@@ -107,13 +111,14 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
     public func claimSharedTicket(token: String) async throws -> Ticket {
         claimRequests.append(token)
         if let error { throw error }
-        guard let ticket = shared[token] else { throw AppError(.failed, code: "not_found") }
+        // Como la API: un enlace ya guardado en una cuenta no se vuelve a guardar.
+        guard let ticket = shared[token], !ticket.claimed else { throw AppError(.failed, code: "not_found") }
         let saved = Ticket(
             id: "t_shared_\(token)",
             code: ticket.code,
             kind: ticket.kind,
             status: ticket.status,
-            holders: ticket.holderNames.map { Ticket.Holder(name: $0, personId: nil) },
+            holders: ticket.holderNames.enumerated().map { Ticket.Holder(attendeeId: "a_shared_\($0.offset)", name: $0.element, personId: nil) },
             checkins: [],
             registrationId: "r_shared",
             sessionId: nil,
@@ -230,9 +235,9 @@ public extension Ticket {
             kind: .ticket,
             status: .active,
             holders: [
-                Holder(name: "Daniel López", personId: "p_3"),
-                Holder(name: "Ana López", personId: "p_1"),
-                Holder(name: "Mateo López", personId: "p_4"),
+                Holder(attendeeId: "a_3", name: "Daniel López", personId: "p_3"),
+                Holder(attendeeId: "a_1", name: "Ana López", personId: "p_1"),
+                Holder(attendeeId: "a_4", name: "Mateo López", personId: "p_4"),
             ],
             checkins: [],
             registrationId: "r_1",
@@ -246,8 +251,10 @@ public extension Ticket {
             code: "AMS1.k.r2.s",
             kind: .pass,
             status: .active,
-            holders: [Holder(name: "Ana López", personId: "p_1")],
-            checkins: [Checkin(id: "c_1", scannedAt: Sample.date("2026-12-12T15:42:00Z"), dayId: "d_1", sessionId: nil)],
+            holders: [Holder(attendeeId: "a_1", name: "Ana López", personId: "p_1")],
+            checkins: [
+                Checkin(id: "c_1", attendeeId: "a_1", mode: .perDay, scannedAt: Sample.date("2026-12-11T15:42:00Z"), dayId: "d_1", sessionId: nil),
+            ],
             registrationId: "r_1",
             sessionId: nil,
             sessionStartsAt: nil,
@@ -308,11 +315,14 @@ public extension TicketViewModel {
 public extension SharedTicketViewModel {
     /// Un boleto compartido de ejemplo, abierto sin sesión.
     static func preview() -> SharedTicketViewModel {
-        SharedTicketViewModel(
+        let session = FixedSession(isSignedIn: false)
+        return SharedTicketViewModel(
             token: "tok_1",
             repository: FakeTicketsRepository(),
-            session: FixedSession(isSignedIn: false),
-            changes: RegistrationChangeCounter()
+            offline: OfflineTickets(store: MemoryTicketStore(), session: session),
+            session: session,
+            changes: RegistrationChangeCounter(),
+            now: { Sample.now }
         )
     }
 }

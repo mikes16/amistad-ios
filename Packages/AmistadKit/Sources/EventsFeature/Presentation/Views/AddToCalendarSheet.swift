@@ -21,10 +21,12 @@ struct AddToCalendarSheet: UIViewControllerRepresentable {
         let event = EKEvent(eventStore: store)
         event.title = entry.title
         event.location = entry.location
-        event.startDate = entry.start
-        event.endDate = entry.end
+        // Las fechas las arma `CalendarEntry` (probado): días completos con el calendario del teléfono.
+        let dates = entry.eventDates(in: .current)
+        event.startDate = dates.start
+        event.endDate = dates.end
         event.isAllDay = entry.isAllDay
-        event.timeZone = entry.isAllDay ? nil : ChurchTime.timeZone
+        event.timeZone = dates.timeZone
         let controller = EKEventEditViewController()
         controller.eventStore = store
         controller.event = event

@@ -17,12 +17,15 @@ struct MyTicketDTO: Decodable, Sendable {
     let event: RegisteredEventDTO
 
     struct HolderDTO: Decodable, Sendable {
+        let attendeeId: String
         let name: String
         let personId: String?
     }
 
     struct CheckinDTO: Decodable, Sendable {
         let id: String
+        let attendeeId: String
+        let mode: String
         let scannedAt: Date
         let dayId: String?
         let sessionId: String?
@@ -34,9 +37,16 @@ struct MyTicketDTO: Decodable, Sendable {
             code: code,
             kind: TicketKind(apiValue: kind),
             status: TicketStatus(apiValue: status),
-            holders: holders.map { Ticket.Holder(name: $0.name, personId: $0.personId) },
+            holders: holders.map { Ticket.Holder(attendeeId: $0.attendeeId, name: $0.name, personId: $0.personId) },
             checkins: checkins.map {
-                Ticket.Checkin(id: $0.id, scannedAt: $0.scannedAt, dayId: $0.dayId, sessionId: $0.sessionId)
+                Ticket.Checkin(
+                    id: $0.id,
+                    attendeeId: $0.attendeeId,
+                    mode: CheckinMode(apiValue: $0.mode),
+                    scannedAt: $0.scannedAt,
+                    dayId: $0.dayId,
+                    sessionId: $0.sessionId
+                )
             },
             registrationId: registrationId,
             sessionId: sessionId,
@@ -110,9 +120,9 @@ struct SharedTicketResponse: Decodable, Sendable {
 
 /// Los boletos guardados en el teléfono, en el archivo de `FileTicketStore`. Es el formato del archivo, no de la
 /// API: si cambia, se sube `version` y lo guardado con la anterior se descarta (la siguiente carga con red lo
-/// vuelve a guardar). La versión 1 no llevaba dueño: se descarta.
+/// vuelve a guardar). La versión 1 no llevaba dueño y la 2 no llevaba quién entró: se descartan.
 struct StoredTicketsDTO: Codable, Sendable {
-    static let currentVersion = 2
+    static let currentVersion = 3
 
     let version: Int
     let savedAt: Date
@@ -144,12 +154,15 @@ struct StoredTicketsDTO: Codable, Sendable {
         let event: StoredEvent
 
         struct StoredHolder: Codable, Sendable {
+            let attendeeId: String
             let name: String
             let personId: String?
         }
 
         struct StoredCheckin: Codable, Sendable {
             let id: String
+            let attendeeId: String
+            let mode: String
             let scannedAt: Date
             let dayId: String?
             let sessionId: String?
@@ -179,9 +192,18 @@ struct StoredTicketsDTO: Codable, Sendable {
                 sessionId: ticket.sessionId,
                 sessionStartsAt: ticket.sessionStartsAt,
                 shared: ticket.shared,
-                holders: ticket.holders.map { StoredTicket.StoredHolder(name: $0.name, personId: $0.personId) },
+                holders: ticket.holders.map {
+                    StoredTicket.StoredHolder(attendeeId: $0.attendeeId, name: $0.name, personId: $0.personId)
+                },
                 checkins: ticket.checkins.map {
-                    StoredTicket.StoredCheckin(id: $0.id, scannedAt: $0.scannedAt, dayId: $0.dayId, sessionId: $0.sessionId)
+                    StoredTicket.StoredCheckin(
+                        id: $0.id,
+                        attendeeId: $0.attendeeId,
+                        mode: $0.mode.rawValue,
+                        scannedAt: $0.scannedAt,
+                        dayId: $0.dayId,
+                        sessionId: $0.sessionId
+                    )
                 },
                 event: StoredTicket.StoredEvent(
                     id: ticket.event.id,
@@ -207,9 +229,16 @@ struct StoredTicketsDTO: Codable, Sendable {
                 code: stored.code,
                 kind: TicketKind(apiValue: stored.kind),
                 status: TicketStatus(apiValue: stored.status),
-                holders: stored.holders.map { Ticket.Holder(name: $0.name, personId: $0.personId) },
+                holders: stored.holders.map { Ticket.Holder(attendeeId: $0.attendeeId, name: $0.name, personId: $0.personId) },
                 checkins: stored.checkins.map {
-                    Ticket.Checkin(id: $0.id, scannedAt: $0.scannedAt, dayId: $0.dayId, sessionId: $0.sessionId)
+                    Ticket.Checkin(
+                        id: $0.id,
+                        attendeeId: $0.attendeeId,
+                        mode: CheckinMode(apiValue: $0.mode),
+                        scannedAt: $0.scannedAt,
+                        dayId: $0.dayId,
+                        sessionId: $0.sessionId
+                    )
                 },
                 registrationId: stored.registrationId,
                 sessionId: stored.sessionId,

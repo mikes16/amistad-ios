@@ -21,6 +21,11 @@ public struct WaitlistJoinSheet: View {
                         .textStyle(.body)
                         .foregroundStyle(palette.ink)
 
+                    if let sessionText = model.sessionText {
+                        Text(sessionText)
+                            .textStyle(.bodyStrong)
+                            .foregroundStyle(palette.ink)
+                    }
                     if model.sessions.count > 1 {
                         SectionHeader("Función")
                         VStack(spacing: 0) {

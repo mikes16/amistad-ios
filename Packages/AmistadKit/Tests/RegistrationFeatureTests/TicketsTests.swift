@@ -13,6 +13,7 @@ func ticket(
     sessionId: String? = nil,
     checkins: [Ticket.Checkin] = [],
     shared: Bool = false,
+    holders: [Ticket.Holder] = [Ticket.Holder(attendeeId: "a_1", name: "Ana López", personId: "p_1"), Ticket.Holder(attendeeId: "a_2", name: "Luis Pérez", personId: "p_2")],
     event: RegisteredEvent = MyRegistration.samples[0].event
 ) -> Ticket {
     Ticket(
@@ -20,7 +21,7 @@ func ticket(
         code: "AMS1.k.\(id).s",
         kind: kind,
         status: status,
-        holders: [Ticket.Holder(name: "Ana López", personId: "p_1"), Ticket.Holder(name: "Luis Pérez", personId: "p_2")],
+        holders: holders,
         checkins: checkins,
         registrationId: registrationId,
         sessionId: sessionId,
@@ -29,6 +30,21 @@ func ticket(
         event: event
     )
 }
+
+/// Una entrada como la guarda el servicio (`staff-checkins.service.ts`): por persona; en `single_use` sin función
+/// ni día, en `per_session` con la función y en `per_day` con el día.
+func checkin(_ attendee: String, _ mode: CheckinMode, at iso: String, session: String? = nil, day: String? = nil) -> Ticket.Checkin {
+    Ticket.Checkin(id: "c_\(attendee)_\(iso)", attendeeId: attendee, mode: mode, scannedAt: Sample.date(iso), dayId: day, sessionId: session)
+}
+
+/// Un evento cancelado, por venir.
+let cancelledEvent = RegisteredEvent(
+    id: "ev_cancelled",
+    title: LocalizedText(es: "Concierto"),
+    startsOn: CalendarDay(year: 2026, month: 12, day: 18),
+    endsOn: CalendarDay(year: 2026, month: 12, day: 18),
+    cancelled: true
+)
 
 /// Un evento que ya terminó (antes de `Sample.now`).
 let endedEvent = RegisteredEvent(
@@ -40,14 +56,25 @@ let endedEvent = RegisteredEvent(
 )
 
 /// Mis boletos, pero cada respuesta la suelta la prueba.
-private struct GatedTicketsRepository: TicketsRepository {
+private struct HeldTicketsRepository: TicketsRepository, WalletPassRepository {
     let answers = Gate<[Ticket]>()
+    let fresh = Gate<Ticket>()
+    let shares = Gate<TicketShareLink>()
+    let claims = Gate<Ticket>()
+    let passes = Gate<Data>()
+    /// Mis boletos sin esperar; `nil`: los suelta la prueba (`answers`).
+    var mine: [Ticket]?
 
-    func tickets() async throws -> [Ticket] { try await answers.wait() }
-    func ticket(id: Ticket.ID) async throws -> Ticket { throw AppError(.failed) }
-    func share(ticketId: Ticket.ID) async throws -> TicketShareLink { throw AppError(.failed) }
-    func sharedTicket(token: String) async throws -> SharedTicket { throw AppError(.failed) }
-    func claimSharedTicket(token: String) async throws -> Ticket { throw AppError(.failed) }
+    func tickets(includePast: Bool) async throws -> [Ticket] {
+        if let mine { return mine }
+        return try await answers.wait()
+    }
+
+    func ticket(id: Ticket.ID) async throws -> Ticket { try await fresh.wait() }
+    func share(ticketId: Ticket.ID) async throws -> TicketShareLink { try await shares.wait() }
+    func sharedTicket(token: String) async throws -> SharedTicket { .sample }
+    func claimSharedTicket(token: String) async throws -> Ticket { try await claims.wait() }
+    func applePass(ticketId: Ticket.ID) async throws -> Data { try await passes.wait() }
 }
 
 /// Un almacén que se detiene al guardar hasta que la prueba lo suelta.
@@ -219,6 +246,81 @@ struct OfflineTicketsTests {
         #expect(await store.saved == nil, "El borrado espera al guardado que salió antes")
     }
 
+    // MARK: - Al día sin abrir «Mis boletos»
+
+    @Test func refreshingSavesWhatTheAPIGives() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1"), ticket("t_2", status: .void)])
+
+        await offline.refresh(from: repository, now: { Sample.now })
+
+        #expect(await store.saved?.tickets.map(\.id) == ["t_1"])
+        #expect(await store.saved?.owner == "cuenta-1")
+        #expect(await repository.includePastRequests == [false])
+
+        // Sin respuesta, se queda lo que había.
+        await repository.setFailure(AppError(.offline))
+        await offline.refresh(from: repository, now: { Sample.now })
+        #expect(await store.saved?.tickets.map(\.id) == ["t_1"])
+    }
+
+    @Test func refreshingWithoutASessionAsksNothing() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1")])
+        let store = MemoryTicketStore()
+        await OfflineTickets(store: store, session: FixedSession(isSignedIn: false)).refresh(from: repository, now: { Sample.now })
+        #expect(await repository.ticketsRequests == 0)
+        #expect(await store.saved == nil)
+    }
+
+    @Test func aRefreshThatEndsWithAnotherSessionIsNotSaved() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        let held = HeldTicketsRepository()
+
+        let refreshing = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        await held.answers.requested()
+        session.switchAccount()
+        await held.answers.answer([ticket("t_1")])
+        await refreshing.value
+
+        #expect(await store.saved == nil)
+    }
+
+    @Test func aSavedPassIsAddedToWhatIsSaved() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+
+        // Sin nada guardado, empieza lo guardado.
+        await offline.add(ticket("t_9", shared: true), at: Sample.now, generation: session.generation)
+        #expect(await store.saved?.tickets.map(\.id) == ["t_9"])
+        #expect(await store.saved?.owner == "cuenta-1")
+
+        await offline.save([ticket("t_1")], at: Sample.date("2026-12-12T10:00:00Z"), generation: session.generation)
+        await offline.add(ticket("t_9", shared: true), at: Sample.now, generation: session.generation)
+        #expect(await store.saved?.tickets.map(\.id) == ["t_1", "t_9"])
+        #expect(await store.saved?.savedAt == Sample.date("2026-12-12T10:00:00Z"), "Lo demás no se volvió a pedir")
+
+        // Otra vez el mismo: no se repite.
+        await offline.add(ticket("t_9", shared: true), at: Sample.now, generation: session.generation)
+        #expect(await store.saved?.tickets.map(\.id) == ["t_1", "t_9"])
+    }
+
+    @Test func onlyAUsablePassOfThisSessionIsAdded() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        await offline.add(ticket("t_void", status: .void), at: Sample.now, generation: session.generation)
+        await offline.add(ticket("t_old", event: endedEvent), at: Sample.now, generation: session.generation)
+        await offline.add(ticket("t_other"), at: Sample.now, generation: session.generation + 1)
+        #expect(await store.saved == nil)
+
+        // Lo de otra cuenta no se toma: se empieza de nuevo.
+        let other = MemoryTicketStore(saved: SavedTickets(tickets: [ticket("t_x")], savedAt: Sample.now, owner: "otra-cuenta"))
+        await OfflineTickets(store: other, session: session).add(ticket("t_9"), at: Sample.now, generation: session.generation)
+        #expect(await other.saved?.tickets.map(\.id) == ["t_9"])
+        #expect(await other.saved?.owner == "cuenta-1")
+    }
+
     // MARK: - De quién es lo guardado
 
     @Test func whatIsSavedCarriesTheAccountOfTheSessionThatAskedForIt() async {
@@ -356,7 +458,7 @@ struct TicketsListTests {
         #expect(model.state.value?.count == 1)
         #expect(group?.title == "Retiro de jóvenes")
         #expect(group?.tickets.map(\.title) == ["Pase de Ana López", "Boleto"])
-        #expect(group?.tickets.last?.detail == "Función de las 6:00 p.m. · Ana López y Luis Pérez")
+        #expect(group?.tickets.last?.detail == "Función del viernes 18 de diciembre, 6:00 p.m. · Ana López y Luis Pérez")
         #expect(model.savedNote == nil)
         #expect(await store.saved?.tickets.map(\.id) == ["t_1", "t_2"])
     }
@@ -430,7 +532,7 @@ struct TicketsListTests {
         older: Result<[Ticket], AppError>,
         store: MemoryTicketStore
     ) async -> TicketsViewModel {
-        let repository = GatedTicketsRepository()
+        let repository = HeldTicketsRepository()
         let model = TicketsViewModel(
             scope: .all,
             repository: repository,
@@ -480,6 +582,33 @@ struct TicketsListTests {
         }
     }
 
+    @Test func theTicketsOfAPastRegistrationAreStillSeen() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1", registrationId: "r_old", event: endedEvent), ticket("t_2", event: endedEvent)])
+        let model = list(repository, scope: .registration("r_old"))
+
+        await model.load()
+
+        #expect(model.state.value?.flatMap(\.tickets).map(\.id) == ["t_1"])
+        #expect(model.state.value?.first?.tickets.first?.detail == "El evento ya terminó · Ana López y Luis Pérez")
+        #expect(await repository.includePastRequests == [true])
+
+        // En «Mis boletos», no: solo los que sirven.
+        let all = list(repository)
+        await all.load()
+        #expect(all.state == .empty)
+        #expect(await repository.includePastRequests == [true, false])
+    }
+
+    @Test func voidedTicketsAreNotListed() async {
+        let model = list(FakeTicketsRepository(tickets: [ticket("t_1", status: .void), ticket("t_2")]))
+        await model.load()
+        #expect(model.state.value?.flatMap(\.tickets).map(\.id) == ["t_2"])
+
+        let ofRegistration = list(FakeTicketsRepository(tickets: [ticket("t_1", status: .void), ticket("t_2")]), scope: .registration("r_1"))
+        await ofRegistration.load()
+        #expect(ofRegistration.state.value?.flatMap(\.tickets).map(\.id) == ["t_2"])
+    }
+
     @Test func theTicketsOfARegistration() async {
         let repository = FakeTicketsRepository(tickets: [ticket("t_1"), ticket("t_2", registrationId: "r_2")])
         let model = list(repository, scope: .registration("r_2"))
@@ -505,7 +634,7 @@ struct TicketTests {
 
     private func open(
         _ ticket: Ticket,
-        repository: FakeTicketsRepository = FakeTicketsRepository(),
+        repository: any TicketsRepository & WalletPassRepository = FakeTicketsRepository(),
         passes: (any WalletPassRepository)? = nil,
         store: MemoryTicketStore = MemoryTicketStore(),
         wallet: Bool = true
@@ -526,25 +655,104 @@ struct TicketTests {
         #expect(content.title == "Retiro de jóvenes")
         #expect(content.kind == "Boleto")
         #expect(content.date == "Viernes 18 de diciembre al domingo 20 de diciembre")
-        #expect(content.time == "Función de las 6:00 p.m.")
+        #expect(content.time == "Función del viernes 18 de diciembre, 6:00 p.m.", "Con el día: dos funciones a la misma hora no se ven iguales")
         #expect(content.holders == "Ana López y Luis Pérez")
         #expect(content.code == "AMS1.k.t_1.s")
         #expect(content.validity == .valid)
+        #expect(content.progress == nil)
     }
 
-    @Test func aTicketAlreadyUsedForItsSessionSaysSo() {
-        let used = ticket("t_1", sessionId: "se_1", checkins: [Ticket.Checkin(id: "c_1", scannedAt: Sample.date("2026-12-19T00:05:00Z"), dayId: nil, sessionId: "se_1")])
-        #expect(open(used).content.validity == .used("Ya se usó para entrar el viernes 18 de diciembre, 6:05 p.m."))
+    @Test func singleUseCountsEachPersonOnce() {
+        // «Función con boleto»: el servicio guarda la entrada sin función ni día.
+        let one = ticket("t_1", sessionId: "se_1", checkins: [checkin("a_1", .singleUse, at: "2026-12-19T00:05:00Z")])
+        #expect(open(one).content.validity == .valid, "Falta Luis: el QR no se atenúa")
+        #expect(open(one).content.progress == "Ya entraron 1 de 2")
 
-        // Un pase de varios días sigue sirviendo: se ven sus entradas.
-        let pass = ticket("t_2", kind: .pass, checkins: [Ticket.Checkin(id: "c_2", scannedAt: Sample.date("2026-12-12T15:42:00Z"), dayId: "d_1", sessionId: nil)])
-        #expect(open(pass).content.validity == .valid)
-        #expect(open(pass).content.entries == ["Entró el sábado 12 de diciembre, 9:42 a.m."])
+        let both = ticket("t_1", sessionId: "se_1", checkins: [
+            checkin("a_1", .singleUse, at: "2026-12-19T00:05:00Z"),
+            checkin("a_2", .singleUse, at: "2026-12-19T00:09:00Z"),
+        ])
+        #expect(open(both).content.validity == .used("Ya se usó para entrar el viernes 18 de diciembre, 6:09 p.m."))
+        #expect(open(both).content.progress == nil)
 
-        // Aunque sea de una función: un pase es por persona y lleva la cuenta de sus entradas.
-        let sessionPass = ticket("t_3", kind: .pass, sessionId: "se_1", checkins: [Ticket.Checkin(id: "c_3", scannedAt: Sample.date("2026-12-19T00:05:00Z"), dayId: nil, sessionId: "se_1")])
-        #expect(open(sessionPass).content.validity == .valid)
-        #expect(open(sessionPass).content.entries.count == 1)
+        // Alguien que no es de este boleto no cuenta.
+        let stranger = ticket("t_1", checkins: [checkin("a_1", .singleUse, at: "2026-12-19T00:05:00Z"), checkin("a_9", .singleUse, at: "2026-12-19T00:06:00Z")])
+        #expect(open(stranger).content.validity == .valid)
+    }
+
+    @Test func perSessionCountsTheTicketsSession() {
+        let one = ticket("t_1", sessionId: "se_1", checkins: [checkin("a_1", .perSession, at: "2026-12-19T00:05:00Z", session: "se_1")])
+        #expect(open(one).content.validity == .valid)
+        #expect(open(one).content.progress == "A esta función ya entraron 1 de 2")
+
+        let both = ticket("t_1", sessionId: "se_1", checkins: [
+            checkin("a_1", .perSession, at: "2026-12-19T00:05:00Z", session: "se_1"),
+            checkin("a_2", .perSession, at: "2026-12-19T00:06:00Z", session: "se_1"),
+        ])
+        #expect(open(both).content.validity == .used("Ya se usó para entrar a esta función el viernes 18 de diciembre, 6:06 p.m."))
+
+        // Las de otra función no cuentan para esta.
+        let other = ticket("t_1", sessionId: "se_1", checkins: [
+            checkin("a_1", .perSession, at: "2026-12-12T00:05:00Z", session: "se_0"),
+            checkin("a_2", .perSession, at: "2026-12-12T00:06:00Z", session: "se_0"),
+        ])
+        #expect(open(other).content.validity == .valid)
+        #expect(open(other).content.progress == nil)
+
+        // Sin función en el boleto, cuentan las de hoy.
+        let today = ticket("t_1", checkins: [
+            checkin("a_1", .perSession, at: "2026-12-12T15:00:00Z", session: "se_3"),
+            checkin("a_2", .perSession, at: "2026-12-11T15:00:00Z", session: "se_2"),
+        ])
+        #expect(open(today).content.progress == "Hoy ya entraron 1 de 2")
+    }
+
+    @Test func perDayCountsToday() {
+        let ana = [Ticket.Holder(attendeeId: "a_1", name: "Ana López", personId: "p_1")]
+        // Un pase de congreso: lo de ayer no cuenta para hoy, y se ven sus entradas.
+        let yesterday = ticket("t_2", kind: .pass, checkins: [checkin("a_1", .perDay, at: "2026-12-11T15:42:00Z", day: "d_1")], holders: ana)
+        #expect(open(yesterday).content.validity == .valid)
+        #expect(open(yesterday).content.entries == ["Entró el viernes 11 de diciembre, 9:42 a.m."])
+
+        let today = ticket("t_2", kind: .pass, checkins: [checkin("a_1", .perDay, at: "2026-12-12T15:42:00Z", day: "d_2")], holders: ana)
+        #expect(open(today).content.validity == .used("Hoy ya entró; la última entrada fue el sábado 12 de diciembre, 9:42 a.m."))
+
+        let group = ticket("t_1", checkins: [checkin("a_2", .perDay, at: "2026-12-12T15:42:00Z", day: "d_2")])
+        #expect(open(group).content.validity == .valid)
+        #expect(open(group).content.progress == "Hoy ya entraron 1 de 2")
+        #expect(open(group).content.entries.isEmpty, "Las entradas una por una, solo en un pase")
+    }
+
+    @Test func anEntryOfAModeTheAppDoesNotKnowDoesNotCount() {
+        let unknown = ticket("t_1", checkins: [checkin("a_1", .unknown, at: "2026-12-12T15:00:00Z"), checkin("a_2", .unknown, at: "2026-12-12T15:00:00Z")])
+        #expect(open(unknown).content.validity == .valid)
+        #expect(open(unknown).content.progress == nil)
+    }
+
+    @Test func aStatusTheAppDoesNotKnowIsNeitherValidNorVoid() {
+        let model = open(ticket("t_1", status: .unknown))
+        #expect(model.content.validity == .unconfirmed)
+        #expect(!model.canShare)
+        #expect(!model.showsWallet)
+    }
+
+    @Test func aCancelledOrEndedEventSaysSo() {
+        let cancelled = open(ticket("t_1", event: cancelledEvent))
+        #expect(cancelled.content.validity == .eventCancelled)
+        #expect(!cancelled.canShare)
+        #expect(!cancelled.showsWallet)
+
+        let ended = open(ticket("t_1", event: endedEvent))
+        #expect(ended.content.validity == .eventEnded)
+        #expect(!ended.canShare)
+        #expect(!ended.showsWallet)
+    }
+
+    @Test func withAnotherSessionTheTitleNamesNobody() {
+        let model = open(ticket("t_1", kind: .pass))
+        #expect(model.navigationTitle == "Pase de Ana López")
+        session.switchAccount()
+        #expect(model.navigationTitle == "Boleto")
     }
 
     @Test func withSignalTheAPIDecides() async {
@@ -644,6 +852,80 @@ struct TicketTests {
         #expect(model.notice?.message == "El pase no se pudo abrir. Inténtalo de nuevo.")
     }
 
+    @Test func whatArrivesWithAnotherSessionIsNotShown() async {
+        let held = HeldTicketsRepository()
+        let store = MemoryTicketStore()
+        let model = open(ticket("t_1"), repository: held, store: store)
+        await OfflineTickets(store: store, session: session).save([ticket("t_1")], at: Sample.now, generation: session.generation)
+
+        // El enlace de compartir.
+        let sharing = Task { await model.share() }
+        await held.shares.requested()
+        session.switchAccount()
+        await held.shares.answer(TicketShareLink(url: URL(string: "https://somosamistad.org/boleto/tok")!, expiresAt: Sample.now))
+        await sharing.value
+        #expect(model.shareURL == nil)
+
+        // Su error, el pase de Wallet y el boleto al día, con otra sesión: nada se muestra ni se guarda.
+        let other = open(ticket("t_1"), repository: held, store: store)
+        let failing = Task { await other.share() }
+        await held.shares.requested()
+        session.switchAccount()
+        await held.shares.fail(AppError(.offline))
+        await failing.value
+        #expect(other.notice == nil)
+
+        let wallet = open(ticket("t_1"), repository: held)
+        let adding = Task { await wallet.addToWallet() }
+        await held.passes.requested()
+        session.switchAccount()
+        await held.passes.answer(Data("pkpass".utf8))
+        await adding.value
+        #expect(wallet.walletPass == nil)
+
+        let refreshed = open(ticket("t_1"), repository: held, store: store)
+        await OfflineTickets(store: store, session: session).save([ticket("t_1")], at: Sample.now, generation: session.generation)
+        let refreshing = Task { await refreshed.refresh() }
+        await held.fresh.requested()
+        session.switchAccount()
+        await held.fresh.answer(ticket("t_1", status: .void))
+        await refreshing.value
+        #expect(refreshed.ticket.status == .active, "No se muestra")
+    }
+
+    @Test func tappingWalletTwiceDownloadsOnePass() async {
+        let held = HeldTicketsRepository()
+        let model = open(ticket("t_1"), repository: held)
+        let one = Task { await model.addToWallet() }
+        let two = Task { await model.addToWallet() }
+        await held.passes.requested()
+        for _ in 0 ..< 50 { await Task.yield() }
+        await held.passes.answer(Data("pkpass".utf8))
+        await held.passes.answer(Data("pkpass".utf8))
+        await one.value
+        await two.value
+        let first = model.walletPass?.id
+        #expect(first != nil)
+
+        // Con la hoja abierta, otro toque no baja otro.
+        let again = Task { await model.addToWallet() }
+        for _ in 0 ..< 50 { await Task.yield() }
+        await held.passes.answer(Data("otro".utf8))
+        await again.value
+        #expect(model.walletPass?.id == first)
+    }
+
+    @Test func closingWalletRemembersIfItWasAdded() async {
+        let model = open(ticket("t_1"))
+        await model.addToWallet()
+        model.walletClosed(added: false)
+        #expect(!model.isInWallet)
+        await model.addToWallet()
+        model.walletClosed(added: true)
+        #expect(model.isInWallet)
+        #expect(model.walletPass == nil)
+    }
+
     @Test func whatIsNotAPassIsNotOpenedAndSaysSo() async {
         // La API (o algo en medio) contesta otra cosa: no se le entrega a Wallet.
         let api = RecordingAPI(respondFile: { _ in RecordedResponse(body: Data(#"{"ok": true}"#.utf8)) })
@@ -675,9 +957,35 @@ struct TicketTests {
 struct SharedTicketTests {
     private let session = FixedSession(isSignedIn: false)
     private let changes = RegistrationChangeCounter()
+    private let store = MemoryTicketStore()
 
-    private func open(_ repository: FakeTicketsRepository, token: String = "tok_1") -> SharedTicketViewModel {
-        SharedTicketViewModel(token: token, repository: repository, session: session, changes: changes)
+    private func open(_ repository: any TicketsRepository, token: String = "tok_1") -> SharedTicketViewModel {
+        SharedTicketViewModel(
+            token: token,
+            repository: repository,
+            offline: OfflineTickets(store: store, session: session),
+            session: session,
+            changes: changes,
+            now: { Sample.now }
+        )
+    }
+
+    /// El enlace de ejemplo, como otro estado.
+    private func shared(claimed: Bool = false, status: TicketStatus = .active, event: RegisteredEvent = SharedTicket.sample.event) -> SharedTicket {
+        let sample = SharedTicket.sample
+        return SharedTicket(
+            code: sample.code, kind: sample.kind, status: status, holderNames: sample.holderNames,
+            sessionStartsAt: sample.sessionStartsAt, event: event, expiresAt: sample.expiresAt, claimed: claimed
+        )
+    }
+
+    /// Uno de mis boletos con el código del enlace de ejemplo.
+    private func mine(shared: Bool) -> Ticket {
+        let base = ticket("t_mine", shared: shared)
+        return Ticket(
+            id: base.id, code: SharedTicket.sample.code, kind: base.kind, status: base.status, holders: base.holders,
+            checkins: [], registrationId: base.registrationId, sessionId: nil, sessionStartsAt: nil, shared: shared, event: base.event
+        )
     }
 
     @Test func itIsSeenWithoutAnAccount() async {
@@ -685,12 +993,14 @@ struct SharedTicketTests {
         await model.load()
         let content = try? #require(model.state.value)
         #expect(content?.title == "Retiro de jóvenes")
+        #expect(content?.time == "Función del viernes 18 de diciembre, 6:00 p.m.")
         #expect(content?.holders == "Luis Pérez y Sofía Pérez")
         #expect(content?.expires == "El enlace abre hasta el lunes 21 de diciembre, 12:00 a.m.")
         #expect(model.canSave)
+        #expect(model.standingText == nil)
     }
 
-    @Test func savingWithoutASessionSignsInFirstAndThenSaves() async {
+    @Test func savingWithoutASessionSignsInAndSavesWhenSignInCloses() async {
         let repository = FakeTicketsRepository()
         let model = open(repository)
         await model.load()
@@ -699,14 +1009,16 @@ struct SharedTicketTests {
         #expect(model.sheet == .signIn)
         #expect(await repository.claimRequests.isEmpty, "Sin cuenta no se guarda")
 
-        // Entra y se cierra «Iniciar sesión»; la cuenta queda lista.
+        // Entra y se cierra «Iniciar sesión»: se guarda ya, sin esperar el perfil.
         session.isSignedIn = true
         model.sheet = nil
-        await model.accountReadinessChanged(true)
+        await model.signInClosed()
 
         #expect(await repository.claimRequests == ["tok_1"])
         #expect(model.isSaved)
+        #expect(model.standingText == "Guardado en tus boletos: abre sin internet.")
         #expect(changes.version == 1)
+        #expect(await store.saved?.tickets.map(\.code) == [SharedTicket.sample.code], "Y abre sin internet")
     }
 
     @Test func closingSignInWithoutEnteringDoesNotSaveLater() async {
@@ -716,24 +1028,129 @@ struct SharedTicketTests {
         await model.save()
 
         model.sheet = nil
+        await model.signInClosed()
         session.isSignedIn = true
-        await model.accountReadinessChanged(true)
+        await model.signInClosed()
 
         #expect(await repository.claimRequests.isEmpty)
     }
 
-    @Test func anotherSessionBeforeTheAccountIsReadyDoesNotSave() async {
+    @Test func onlyAClosedSignInThatSaveOpenedSaves() async {
         let repository = FakeTicketsRepository()
         let model = open(repository)
         await model.load()
+        session.isSignedIn = true
+        await model.signInClosed()
+        #expect(await repository.claimRequests.isEmpty, "Nadie pidió guardar")
+
+        session.isSignedIn = false
         await model.save()
         session.isSignedIn = true
+        await model.signInClosed()
+        #expect(await repository.claimRequests.isEmpty, "La hoja sigue abierta")
         model.sheet = nil
+        await model.signInClosed()
+        #expect(await repository.claimRequests == ["tok_1"])
+    }
+
+    @Test func aLinkAlreadySavedInAnAccountSaysSoFromTheStart() async {
+        let model = open(FakeTicketsRepository(shared: ["tok_1": shared(claimed: true)]))
+        await model.load()
+
+        #expect(model.standing == .claimedElsewhere)
+        #expect(model.standingText == "Este boleto ya se guardó en otra cuenta: solo se puede guardar una vez.")
+        #expect(!model.canSave)
+    }
+
+    @Test func withASessionItKnowsItIsAlreadyInMyTickets() async {
+        session.isSignedIn = true
+        let repository = FakeTicketsRepository(tickets: [mine(shared: true)], shared: ["tok_1": shared(claimed: true)])
+        let model = open(repository)
+        await model.load()
+
+        #expect(model.standing == .inMyTickets)
+        #expect(model.isSaved)
+        #expect(!model.canSave)
+
+        // Con otra sesión, lo que se supo ya no cuenta.
+        session.switchAccount()
+        #expect(model.standing == .claimedElsewhere)
+    }
+
+    @Test func myOwnTicketIsNotOfferedToSave() async {
+        session.isSignedIn = true
+        let repository = FakeTicketsRepository(tickets: [mine(shared: false)])
+        let model = open(repository)
+        await model.load()
+
+        #expect(model.standing == .mine)
+        #expect(model.standingText == "Este pase es tuyo. Manda el enlace a quien lo va a usar.")
+        #expect(!model.canSave)
+        await model.save()
+        #expect(await repository.claimRequests.isEmpty, "Guardarlo le quitaría el enlace a quien lo va a usar")
+    }
+
+    @Test func afterSigningInItChecksBeforeSaving() async {
+        let repository = FakeTicketsRepository(tickets: [mine(shared: false)])
+        let model = open(repository)
+        await model.load()
+        await model.save()
+
+        session.isSignedIn = true
+        model.sheet = nil
+        await model.signInClosed()
+
+        #expect(model.standing == .mine)
+        #expect(await repository.claimRequests.isEmpty)
+    }
+
+    @Test func tappingSaveTwiceSavesOnce() async {
+        session.isSignedIn = true
+        let repository = FakeTicketsRepository()
+        let model = open(repository)
+        await model.load()
+
+        let one = Task { await model.save() }
+        let two = Task { await model.save() }
+        await one.value
+        await two.value
+
+        #expect(await repository.claimRequests.count == 1)
+        #expect(changes.version == 1)
+    }
+
+    @Test func aSaveThatEndsWithAnotherSessionDoesNothing() async {
+        session.isSignedIn = true
+        let held = HeldTicketsRepository(mine: [])
+        let model = open(held)
+        await model.load()
+
+        let saving = Task { await model.save() }
+        await held.claims.requested()
+        session.switchAccount()
+        await held.claims.answer(ticket("t_shared", shared: true))
+        await saving.value
+        #expect(!model.isSaved)
+        #expect(changes.version == 0)
+        #expect(await store.saved == nil)
+
+        let failing = Task { await model.save() }
+        await held.claims.requested()
+        session.switchAccount()
+        await held.claims.fail(AppError(.failed, code: "not_found"))
+        await failing.value
+        #expect(model.notice == nil, "El error de otra sesión no se dice")
+    }
+
+    @Test func whatWasSavedWithAnotherSessionDoesNotCount() async {
+        session.isSignedIn = true
+        let model = open(FakeTicketsRepository())
+        await model.load()
+        await model.save()
+        #expect(model.isSaved)
 
         session.switchAccount()
-        await model.accountReadinessChanged(true)
-
-        #expect(await repository.claimRequests.isEmpty)
+        #expect(!model.isSaved)
     }
 
     @Test func aLinkAlreadyUsedSaysSo() async {
@@ -754,6 +1171,18 @@ struct SharedTicketTests {
         let model = open(FakeTicketsRepository(), token: "tok_viejo")
         await model.load()
         #expect(model.errorText == "Este enlace ya no abre: venció, se canceló o el evento ya terminó.")
+    }
+
+    @Test func anUnknownStatusOrACancelledEventCannotBeSaved() async {
+        let unknown = open(FakeTicketsRepository(shared: ["tok_1": shared(status: .unknown)]))
+        await unknown.load()
+        #expect(unknown.state.value?.status == "No pudimos confirmar este boleto.")
+        #expect(!unknown.canSave)
+
+        let cancelled = open(FakeTicketsRepository(shared: ["tok_1": shared(event: cancelledEvent)]))
+        await cancelled.load()
+        #expect(cancelled.state.value?.status == "Este evento se canceló.")
+        #expect(!cancelled.canSave)
     }
 
     @Test func aVoidedTicketCannotBeSaved() async {

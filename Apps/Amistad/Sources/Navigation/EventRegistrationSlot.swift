@@ -39,6 +39,10 @@ struct EventRegistrationSlot: View {
                         openRegistration: { id in
                             model.sheet = nil
                             push(.registrationID(id))
+                        },
+                        // No alcanzan los lugares y el evento tiene lista: se cambia esta hoja por la de la lista.
+                        joinWaitlist: { sessionId, partySize in
+                            model.joinWaitlist(sessionId: sessionId, partySize: partySize)
                         }
                     )
                 case .acceptOffer:

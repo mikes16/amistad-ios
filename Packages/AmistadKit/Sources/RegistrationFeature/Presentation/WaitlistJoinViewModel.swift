@@ -8,8 +8,12 @@ import Observation
 @Observable
 public final class WaitlistJoinViewModel {
     public let eventTitle: String
-    /// Las funciones llenas a cuya lista se puede entrar. Vacía si el evento no tiene funciones.
+    /// Las funciones a cuya lista se puede entrar: las llenas, o todas las próximas si el evento ya está lleno por
+    /// su cupo total (la API calcula el lugar de cada función solo con el cupo de la función). Vacía si el evento
+    /// no tiene funciones.
     public let sessions: [SessionOption]
+    /// Con una sola función, cuál: «Función del viernes 18 de diciembre, 6:00 p.m.».
+    public let sessionText: String?
     public private(set) var sessionId: String?
     /// Cuántos lugares se piden.
     public private(set) var partySize = 1
@@ -31,14 +35,20 @@ public final class WaitlistJoinViewModel {
     /// Sin límite por registro, se pueden pedir hasta estos lugares.
     static let defaultMaximum = 10
 
-    /// - Parameter joined: entró a la lista (con su entrada), o ya estaba (`nil`): la barra se actualiza y la
-    ///   hoja se cierra.
+    /// - Parameters:
+    ///   - sessionId: la función, si ya se eligió (desde el registro, cuando no alcanzan los lugares); entonces es
+    ///     la única que se ofrece.
+    ///   - partySize: cuántos lugares pedir de entrada.
+    ///   - joined: entró a la lista (con su entrada), o ya estaba (`nil`): la barra se actualiza y la hoja se
+    ///     cierra.
     public init(
         event: Event,
         repository: any WaitlistRepository,
         session: any SessionStatus,
         changes: any RegistrationChanges,
         now: Date = Date(),
+        sessionId chosen: String? = nil,
+        partySize: Int = 1,
         joined: @escaping @MainActor (WaitlistEntry?) -> Void
     ) {
         self.event = event
@@ -49,9 +59,17 @@ public final class WaitlistJoinViewModel {
         generation = session.generation
         eventTitle = event.card.title.localized
         maxPartySize = max(1, event.rules.registration.maxPartySize ?? Self.defaultMaximum)
-        let full = event.upcomingSessions(now: now).filter { $0.availability == .full }
-        sessions = full.map(SessionOption.init)
-        sessionId = full.count == 1 ? full.first?.id : nil
+        let upcoming = event.upcomingSessions(now: now)
+        let eventFull = (event.rules.registration.available ?? 1) <= 0
+        let offered = if let chosen {
+            upcoming.filter { $0.id == chosen }
+        } else {
+            eventFull ? upcoming : upcoming.filter { $0.availability == .full }
+        }
+        sessions = offered.map(SessionOption.init)
+        sessionId = offered.count == 1 ? offered.first?.id : nil
+        sessionText = offered.count == 1 ? offered.first.map { Fmt.session($0.startsAt) } : nil
+        self.partySize = min(max(1, partySize), maxPartySize)
     }
 
     /// «Para 3 personas».

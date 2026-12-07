@@ -80,11 +80,12 @@ public final class TicketsViewModel {
         state.startLoading()
         loaded = (state, previous?.savedNote, generation)
         do {
-            let tickets = try await repository.tickets()
+            // Los de un registro también si su evento ya terminó (para verlos); la lista, solo los que sirven.
+            let tickets = try await repository.tickets(includePast: scope != .all)
             let date = now()
             // De otra sesión, o pedida antes de un cambio: ya viene lo nuevo. Ni se muestra ni se guarda.
             guard session.generation == generation, changes.version == version else { return }
-            loaded = (Self.state(of: shown(tickets, now: date)), nil, generation)
+            loaded = (Self.loadedState(of: shown(tickets, now: date), now: date), nil, generation)
             // Para abrirlos sin señal (`OfflineTickets` vuelve a revisar la sesión).
             await offline.save(tickets, at: date, generation: generation)
         } catch {
@@ -93,8 +94,8 @@ public final class TicketsViewModel {
             // Lo mismo con un error: si ya viene una carga más nueva, no dice «Sin conexión».
             guard session.generation == generation, changes.version == version else { return }
             if let saved {
-                let shown = shown(saved.tickets, now: now())
-                loaded = (Self.state(of: shown), Self.savedNote(saved.savedAt, failure: failure), generation)
+                let date = now()
+                loaded = (Self.loadedState(of: shown(saved.tickets, now: date), now: date), Self.savedNote(saved.savedAt, failure: failure), generation)
             } else {
                 state.fail(with: failure)
                 loaded = (state, nil, generation)
@@ -104,19 +105,20 @@ public final class TicketsViewModel {
 
     // MARK: - Privado
 
-    /// Los del alcance, activos y de eventos que no han terminado.
+    /// Los del alcance y activos. En «Mis boletos», de eventos que no han terminado; los de un registro, también
+    /// si ya terminó (se marcan).
     private func shown(_ tickets: [Ticket], now: Date) -> [Ticket] {
         tickets.filter { ticket in
-            guard ticket.status == .active, !ticket.eventEnded(now: now) else { return false }
+            guard ticket.status == .active else { return false }
             switch scope {
-            case .all: return true
+            case .all: return !ticket.eventEnded(now: now)
             case .registration(let id): return ticket.registrationId == id
             }
         }
     }
 
-    private static func state(of tickets: [Ticket]) -> ViewState<[TicketGroup]> {
-        let groups = TicketGroup.groups(tickets)
+    private static func loadedState(of tickets: [Ticket], now: Date) -> ViewState<[TicketGroup]> {
+        let groups = TicketGroup.groups(tickets, now: now)
         return groups.isEmpty ? .empty : .loaded(groups)
     }
 
@@ -137,7 +139,7 @@ public struct TicketGroup: Identifiable, Equatable, Sendable {
     public let tickets: [TicketRow]
 
     /// Por evento, en el orden en que empiezan; dentro de cada uno, por hora de la función.
-    static func groups(_ tickets: [Ticket]) -> [TicketGroup] {
+    static func groups(_ tickets: [Ticket], now: Date) -> [TicketGroup] {
         let byEvent = Dictionary(grouping: tickets, by: \.event.id)
         let events = byEvent.values.compactMap(\.first).map(\.event)
             .sorted { ($0.startsOn, $0.id) < ($1.startsOn, $1.id) }
@@ -149,7 +151,7 @@ public struct TicketGroup: Identifiable, Equatable, Sendable {
                 id: event.id,
                 title: event.title.localized,
                 date: Fmt.eventDays(event),
-                tickets: tickets.map(TicketRow.init)
+                tickets: tickets.map { TicketRow($0, now: now) }
             )
         }
     }
@@ -160,12 +162,12 @@ public struct TicketRow: Identifiable, Equatable, Sendable {
     public let ticket: Ticket
     /// «Boleto» o «Pase de Ana López».
     public let title: String
-    /// «Función de las 6:00 p.m. · Daniel, Ana y Mateo».
+    /// «Función del viernes 18 de diciembre, 6:00 p.m. · Daniel, Ana y Mateo».
     public let detail: String?
 
     public var id: Ticket.ID { ticket.id }
 
-    init(_ ticket: Ticket) {
+    init(_ ticket: Ticket, now: Date) {
         self.ticket = ticket
         let names = ticket.holders.map(\.name)
         switch ticket.kind {
@@ -175,8 +177,11 @@ public struct TicketRow: Identifiable, Equatable, Sendable {
             title = "Boleto"
         }
         var parts: [String] = []
+        if ticket.eventEnded(now: now) {
+            parts.append("El evento ya terminó")
+        }
         if let startsAt = ticket.sessionStartsAt {
-            parts.append("Función de las \(Fmt.time(startsAt))")
+            parts.append(Fmt.session(startsAt))
         }
         if ticket.kind != .pass, !names.isEmpty {
             parts.append(Fmt.names(names))

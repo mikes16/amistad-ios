@@ -5,27 +5,36 @@ import Foundation
 public struct Ticket: Identifiable, Hashable, Sendable {
     /// Quien entra con el boleto.
     public struct Holder: Hashable, Sendable {
+        /// La persona en el registro (las entradas se marcan por persona).
+        public let attendeeId: String
         public let name: String
         /// La persona de la familia; `nil` si no tiene.
         public let personId: String?
 
-        public init(name: String, personId: String?) {
+        public init(attendeeId: String, name: String, personId: String?) {
+            self.attendeeId = attendeeId
             self.name = name
             self.personId = personId
         }
     }
 
-    /// Una entrada ya marcada con el boleto.
+    /// Una entrada ya marcada con el boleto: una persona que entró.
     public struct Checkin: Identifiable, Hashable, Sendable {
         public let id: String
+        /// Quién entró (`Holder.attendeeId`).
+        public let attendeeId: String
+        /// Cómo cuenta la entrada en este evento.
+        public let mode: CheckinMode
         public let scannedAt: Date
-        /// El día del evento, si la entrada es por día (un congreso).
+        /// El día del evento, en modo `perDay`.
         public let dayId: String?
-        /// La función, si la entrada es por función.
+        /// La función, en modo `perSession`.
         public let sessionId: String?
 
-        public init(id: String, scannedAt: Date, dayId: String?, sessionId: String?) {
+        public init(id: String, attendeeId: String, mode: CheckinMode, scannedAt: Date, dayId: String?, sessionId: String?) {
             self.id = id
+            self.attendeeId = attendeeId
+            self.mode = mode
             self.scannedAt = scannedAt
             self.dayId = dayId
             self.sessionId = sessionId
@@ -76,6 +85,72 @@ public struct Ticket: Identifiable, Hashable, Sendable {
     /// El evento ya terminó (hora de la iglesia): un boleto guardado deja de servir.
     public func eventEnded(now: Date) -> Bool {
         event.endsOn < CalendarDay(now)
+    }
+
+    /// Quiénes del boleto ya entraron donde cuenta ahora, según el modo de entrada del evento (como lo cuenta
+    /// la API en `staff-checkins.service.ts`):
+    ///
+    /// - `singleUse` (una función con boleto): una entrada por persona en todo el evento, sin función ni día.
+    /// - `perSession`: por persona en cada función; cuenta la del boleto (sin función en el boleto, las de hoy).
+    /// - `perDay` (un congreso): por persona cada día; cuentan las de hoy, en hora de la iglesia.
+    ///
+    /// Una entrada de un modo que la app no conoce no cuenta: el boleto no se da por usado.
+    public func entry(now: Date) -> TicketEntry {
+        let today = CalendarDay(now)
+        let counted = checkins.filter { checkin in
+            switch checkin.mode {
+            case .singleUse: true
+            case .perSession: sessionId.map { checkin.sessionId == $0 } ?? (CalendarDay(checkin.scannedAt) == today)
+            case .perDay: CalendarDay(checkin.scannedAt) == today
+            case .unknown: false
+            }
+        }
+        let scope: TicketEntry.Scope = switch counted.first?.mode {
+        case .perSession where sessionId != nil: .session
+        case .perSession, .perDay: .today
+        default: .event
+        }
+        let holders = Set(self.holders.map(\.attendeeId))
+        let entered = Set(counted.map(\.attendeeId)).intersection(holders)
+        return TicketEntry(scope: scope, entered: entered.count, total: holders.count, last: counted.map(\.scannedAt).max())
+    }
+}
+
+/// Cómo cuenta una entrada en un evento (`CheckinMode` de la API).
+public enum CheckinMode: String, Hashable, Sendable {
+    case singleUse = "single_use"
+    case perSession = "per_session"
+    case perDay = "per_day"
+    case unknown
+
+    public init(apiValue: String) {
+        self = CheckinMode(rawValue: apiValue) ?? .unknown
+    }
+}
+
+/// Quiénes de un boleto ya entraron donde cuenta ahora (`Ticket.entry(now:)`).
+public struct TicketEntry: Equatable, Sendable {
+    /// Dónde cuentan las entradas.
+    public enum Scope: Equatable, Sendable {
+        /// Una sola vez en todo el evento.
+        case event
+        /// En la función del boleto.
+        case session
+        /// Hoy (cada día, o la función de hoy).
+        case today
+    }
+
+    public let scope: Scope
+    /// Cuántas personas del boleto ya entraron.
+    public let entered: Int
+    /// Cuántas entran con él.
+    public let total: Int
+    /// La última entrada que cuenta.
+    public let last: Date?
+
+    /// Ya entraron todos: no falta nadie por entrar.
+    public var everyone: Bool {
+        total > 0 && entered == total
     }
 }
 
@@ -142,8 +217,8 @@ public struct SavedTickets: Hashable, Sendable {
 /// Mis boletos en la API. Todo con sesión, salvo `sharedTicket`.
 public protocol TicketsRepository: Sendable {
     /// Mis boletos y pases activos (los de mi familia y los que guardé de un enlace), de eventos que no han
-    /// terminado.
-    func tickets() async throws -> [Ticket]
+    /// terminado; con `includePast`, también los de eventos que ya terminaron.
+    func tickets(includePast: Bool) async throws -> [Ticket]
     /// Un boleto mío, como está ahora (`not_found` si no es mío).
     func ticket(id: Ticket.ID) async throws -> Ticket
     /// Un enlace para mandar un boleto activo a alguien. La URL llega una sola vez.

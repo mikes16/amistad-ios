@@ -31,6 +31,12 @@ extension Fmt {
         return rest.isEmpty ? last : "\(rest.joined(separator: ", ")) y \(last)"
     }
 
+    /// «Función del viernes 18 de diciembre, 6:00 p.m.»: la función de un boleto, con su día (dos boletos de
+    /// funciones a la misma hora en días distintos no se ven iguales).
+    static func session(_ startsAt: Date) -> String {
+        "Función del \(dayAndTimeInSentence(startsAt))"
+    }
+
     /// «Sábado 12 de diciembre» o «Viernes 23 al domingo 25 de octubre»: los días de un evento.
     static func eventDays(_ event: RegisteredEvent) -> String? {
         guard let start = event.startsOn.date else { return nil }

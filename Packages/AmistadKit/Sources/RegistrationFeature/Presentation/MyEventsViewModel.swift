@@ -120,8 +120,10 @@ public final class MyEventsViewModel {
         }
         guard session.generation == generation, changes.version == version else { return }
         let now = now()
-        let rows = active.compactMap { entry in events[entry.eventId].map { WaitlistRow(entry, event: $0, now: now) } }
-        waiting = (rows.sorted { ($0.event.startsOn, $0.id) < ($1.event.startsOn, $1.id) }, generation)
+        // Si no llegó el evento de una entrada, se ve igual (sin su nombre): un lugar ofrecido no se esconde.
+        let rows = active.map { WaitlistRow($0, event: events[$0.eventId], now: now) }
+        let later = CalendarDay(year: 9999, month: 12, day: 31)
+        waiting = (rows.sorted { ($0.event?.startsOn ?? later, $0.id) < ($1.event?.startsOn ?? later, $1.id) }, generation)
     }
 }
 
@@ -129,21 +131,22 @@ public final class MyEventsViewModel {
 /// de la lista».
 public struct WaitlistRow: Identifiable, Equatable, Sendable {
     public let entry: WaitlistEntry
-    public let event: RegisteredEvent
+    /// `nil` si no se pudo traer: la fila se ve con lo que hay.
+    public let event: RegisteredEvent?
     public let month: String?
-    public let day: String
+    public let day: String?
     public let title: String
     /// «Vas en el lugar 3» o «Tienes 2 lugares apartados hasta el …».
     public let detail: String
 
     public var id: WaitlistEntry.ID { entry.id }
 
-    init(_ entry: WaitlistEntry, event: RegisteredEvent, now: Date) {
+    init(_ entry: WaitlistEntry, event: RegisteredEvent?, now: Date) {
         self.entry = entry
         self.event = event
-        month = event.startsOn.date.map(Fmt.shortMonth)
-        day = String(event.startsOn.day)
-        title = event.title.localized
+        month = event?.startsOn.date.map(Fmt.shortMonth)
+        day = event.map { String($0.startsOn.day) }
+        title = event?.title.localized ?? "Evento con lista de espera"
         detail = Self.detail(of: entry, at: now)
     }
 

@@ -70,8 +70,10 @@ private struct WalletPassSheet: ViewModifier {
                     set: { if $0 == nil { model.walletClosed() } }
                 )
             ) { pass in
-                AddPassesSheet(pass: pass.pass)
-                    .ignoresSafeArea()
+                AddPassesSheet(pass: pass.pass) { added in
+                    model.walletClosed(added: added)
+                }
+                .ignoresSafeArea()
             }
             .onChange(of: model.walletPass?.id) {
                 if let pass = model.walletPass, OpenPass(pass) == nil {
@@ -93,12 +95,39 @@ private struct OpenPass: Identifiable {
     }
 }
 
+/// La hoja del sistema que agrega el pase. Con delegado: según la documentación de
+/// `addPassesViewControllerDidFinish(_:)`, quien lo implementa cierra la hoja; aquí la cierra la app (con el
+/// estado de la pantalla), y de paso sabe si el pase quedó en la billetera.
 private struct AddPassesSheet: UIViewControllerRepresentable {
     let pass: PKPass
+    let finished: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(pass: pass, finished: finished)
+    }
 
     func makeUIViewController(context: Context) -> UIViewController {
-        PKAddPassesViewController(pass: pass) ?? UIViewController()
+        guard let controller = PKAddPassesViewController(pass: pass) else { return UIViewController() }
+        controller.delegate = context.coordinator
+        return controller
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+
+    @MainActor
+    final class Coordinator: NSObject, PKAddPassesViewControllerDelegate {
+        let pass: PKPass
+        let finished: (Bool) -> Void
+
+        init(pass: PKPass, finished: @escaping (Bool) -> Void) {
+            self.pass = pass
+            self.finished = finished
+        }
+
+        nonisolated func addPassesViewControllerDidFinish(_ controller: PKAddPassesViewController) {
+            MainActor.assumeIsolated {
+                finished(PKPassLibrary().containsPass(pass))
+            }
+        }
+    }
 }

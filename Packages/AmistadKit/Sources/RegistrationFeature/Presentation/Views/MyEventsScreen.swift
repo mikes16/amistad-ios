@@ -39,7 +39,7 @@ public struct MyEventsScreen: View {
 
                 ForEach(model.waitlistRows) { row in
                     Button {
-                        openEvent(row.event.id)
+                        openEvent(row.entry.eventId)
                     } label: {
                         waitlistRowView(row)
                     }
@@ -55,7 +55,8 @@ public struct MyEventsScreen: View {
                         }
                         .buttonStyle(.plain)
                     }
-                } else {
+                } else if model.state != .empty || model.waitlistRows.isEmpty {
+                    // Con lugares en listas de espera y sin registros, no se dice «Aún no tienes registros».
                     ListStatus(
                         isLoading: model.state.isLoading,
                         errorMessage: model.state.error?.message,
@@ -88,8 +89,8 @@ public struct MyEventsScreen: View {
 
     private func waitlistRowView(_ row: WaitlistRow) -> some View {
         HStack(spacing: Space.s12) {
-            if let month = row.month {
-                DateTile(month: month, day: row.day)
+            if let month = row.month, let day = row.day {
+                DateTile(month: month, day: day)
             }
             VStack(alignment: .leading, spacing: Space.s4) {
                 Text(row.title)

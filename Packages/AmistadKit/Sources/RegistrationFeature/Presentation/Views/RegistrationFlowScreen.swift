@@ -10,18 +10,23 @@ public struct RegistrationFlowScreen: View {
     @State private var confirmsCancel = false
     private let openRegistration: (MyRegistration.ID) -> Void
     private let addPerson: (() -> Void)?
+    private let joinWaitlist: ((String?, Int) -> Void)?
 
     /// - Parameters:
     ///   - openRegistration: «Ver mi registro»: la app cierra la hoja y abre el registro.
     ///   - addPerson: «Agregar a otra persona» a la familia. Sin él, no se ofrece.
+    ///   - joinWaitlist: «Anotarme en la lista de espera» (la función y los lugares): la app cierra esta hoja y
+    ///     abre la de la lista. Sin él, no se ofrece.
     public init(
         model: RegistrationFlowViewModel,
         openRegistration: @escaping (MyRegistration.ID) -> Void,
-        addPerson: (() -> Void)? = nil
+        addPerson: (() -> Void)? = nil,
+        joinWaitlist: ((String?, Int) -> Void)? = nil
     ) {
         _model = State(initialValue: model)
         self.openRegistration = openRegistration
         self.addPerson = addPerson
+        self.joinWaitlist = joinWaitlist
     }
 
     public var body: some View {
@@ -401,6 +406,11 @@ public struct RegistrationFlowScreen: View {
                     case .changePeople:
                         Button("Cambiar personas") { model.changePeople() }
                             .buttonStyle(.amistad(.outline, height: .medium))
+                    case .joinWaitlist(let sessionId, let partySize):
+                        if let joinWaitlist {
+                            Button("Anotarme en la lista de espera") { joinWaitlist(sessionId, partySize) }
+                                .buttonStyle(.amistad(.outline, height: .medium))
+                        }
                     }
                 }
             }
@@ -466,10 +476,15 @@ public struct RegistrationFlowScreen: View {
                     .buttonStyle(.amistad(.primary, fullWidth: true))
             }
         case .ended:
-            Button("Empezar de nuevo") {
-                Task { await model.startOver() }
+            if model.canStartOver {
+                Button("Empezar de nuevo") {
+                    Task { await model.startOver() }
+                }
+                .buttonStyle(.amistad(.primary, fullWidth: true))
+            } else {
+                Button("Listo") { dismiss() }
+                    .buttonStyle(.amistad(.primary, fullWidth: true))
             }
-            .buttonStyle(.amistad(.primary, fullWidth: true))
         case .cancelled:
             Button("Listo") { dismiss() }
                 .buttonStyle(.amistad(.primary, fullWidth: true))

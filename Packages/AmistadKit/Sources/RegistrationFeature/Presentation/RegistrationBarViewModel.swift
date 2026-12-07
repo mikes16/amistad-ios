@@ -70,8 +70,10 @@ public final class RegistrationBarViewModel {
     public private(set) var isLeavingWaitlist = false
 
     /// Mis registros próximos, mi familia y mis entradas en la lista de espera de este evento, y de qué sesión
-    /// son. La familia es `nil` si no se pudo traer.
-    private var loaded: (registrations: [MyRegistration], family: [FamilyMember]?, entries: [WaitlistEntry], generation: Int)?
+    /// son. La familia es `nil` si no se pudo traer; las entradas, `nil` si no se pudieron traer (no se sabe).
+    private var loaded: (registrations: [MyRegistration], family: [FamilyMember]?, entries: [WaitlistEntry]?, generation: Int)?
+    /// Vuelve a cargar por algo de la barra (venció el lugar ofrecido).
+    private var reloads = 0
     /// «Registrarme» sin sesión: lo que falta para seguir solo al registro.
     private var continuation: Continuation?
     /// La app dijo que la cuenta está lista (sesión, perfil completo, sin hojas encima).
@@ -134,7 +136,7 @@ public final class RegistrationBarViewModel {
     }
 
     /// Cambia al entrar o salir y cada vez que me registro o cancelo: la barra vuelve a cargar.
-    public var reloadKey: [Int] { [session.generation, changes.version] }
+    public var reloadKey: [Int] { [session.generation, changes.version, reloads] }
 
     /// «$250 por persona» o «Sin costo». `nil` si no hay un precio vigente.
     public var price: String? {
@@ -211,11 +213,11 @@ public final class RegistrationBarViewModel {
         continueIfReady()
     }
 
-    /// Mis entradas vigentes en la lista de espera de este evento. Si no se pudieron traer, ninguna: la barra no
-    /// ofrece anotarse sobre algo que no sabe.
-    private func waitlistEntries() async -> [WaitlistEntry] {
+    /// Mis entradas vigentes en la lista de espera de este evento. `nil` si no se pudieron traer: entonces no se
+    /// sabe si ya estoy en la lista (o si tengo un lugar ofrecido), y la barra no ofrece anotarse ni sigue sola.
+    private func waitlistEntries() async -> [WaitlistEntry]? {
         guard let waitlist, event.rules.registration.waitlist else { return [] }
-        return ((try? await waitlist.entries(eventId: event.id)) ?? []).filter { $0.eventId == event.id && $0.isActive }
+        return (try? await waitlist.entries(eventId: event.id))?.filter { $0.eventId == event.id && $0.isActive }
     }
 
     /// «Registrarme» o «Registrar a alguien más». Sin sesión, primero «Entrar».
@@ -237,21 +239,53 @@ public final class RegistrationBarViewModel {
     public var waitlistState: WaitlistState? {
         guard isVisible, event.rules.registration.waitlist, waitlist != nil else { return nil }
         if let entry = currentEntry {
+            let session = sessionName(entry)
             switch entry.status {
             case .offered:
                 guard let until = entry.offerExpiresAt, entry.offerIsOpen(at: now()) else {
-                    return .offerExpired("Venció el lugar que te apartamos de la lista de espera.")
+                    return .offerExpired(Fmt.sentence("Venció el lugar que te apartamos de la lista de espera\(session)"))
                 }
-                return .offered(Fmt.sentence("Tienes \(Self.places(entry.partySize)) apartados hasta el \(Fmt.dayAndTimeInSentence(until))"))
+                return .offered(Fmt.sentence("Tienes \(Self.places(entry.partySize, set: true))\(session) hasta el \(Fmt.dayAndTimeInSentence(until))"))
             case .waiting:
                 let place = entry.position.map { " · vas en el lugar \($0)" } ?? ""
-                return .waiting("Estás en la lista de espera\(place)")
+                return .waiting("Estás en la lista de espera\(session)\(place)")
             case .accepted, .expired, .left, .unknown:
                 return nil
             }
         }
-        guard myRegistration == nil, event.rules.registration.open, hasFullPlace else { return nil }
+        // Sin mis entradas no se sabe si ya estoy (o si me ofrecieron un lugar): no se ofrece anotarse.
+        guard !session.isSignedIn || current?.entries != nil, myRegistration == nil, event.rules.registration.open, hasFullPlace,
+              event.rules.inAppPaymentBlock(cardAvailable: cardAvailable, now: now()) == nil else { return nil }
         return .canJoin
+    }
+
+    /// Mis otras entradas en la lista de este evento (otra función), si hay: «También estás en la lista de la
+    /// función del sábado 19 de diciembre, 6:00 p.m.».
+    public var otherWaitlistEntries: [String] {
+        guard waitlistState != nil, let current = currentEntry else { return [] }
+        return (self.current?.entries ?? []).filter { $0.id != current.id && ($0.status == .offered || $0.status == .waiting) }.map { entry in
+            Fmt.sentence("También estás en la lista de espera\(sessionName(entry))")
+        }
+    }
+
+    /// « de la función del sábado 19 de diciembre, 6:00 p.m.», si la entrada es de una función que se conoce.
+    private func sessionName(_ entry: WaitlistEntry) -> String {
+        guard let id = entry.sessionId, let session = event.sessions.first(where: { $0.id == id }) else { return "" }
+        return " de la función del \(Fmt.dayAndTimeInSentence(session.startsAt))"
+    }
+
+    /// Cuándo vence el lugar ofrecido: la barra se vuelve a pintar a esa hora (`offerDeadlinePassed()`).
+    public var offerDeadline: Date? {
+        guard let entry = currentEntry, entry.status == .offered else { return nil }
+        return entry.offerExpiresAt
+    }
+
+    /// Pasó la hora del lugar ofrecido con la barra a la vista: se dice y se vuelve a cargar (la API ya lo pasó a
+    /// la siguiente familia).
+    public func offerDeadlinePassed() {
+        guard let deadline = offerDeadline, deadline <= now() else { return }
+        waitlistNotice = "Venció el lugar que te apartamos. Ya pasó a la siguiente familia de la lista."
+        reloads += 1
     }
 
     /// «Anotarme en la lista de espera». Sin sesión, primero «Entrar».
@@ -263,16 +297,31 @@ public final class RegistrationBarViewModel {
             return
         }
         continuation = nil
+        openJoin(waitlist, request: nil)
+    }
+
+    /// «Anotarme en la lista de espera» desde el registro, cuando quedan menos lugares que personas: para todo el
+    /// grupo, en la función elegida. Solo con sesión, con mis entradas conocidas y sin estar ya en la lista.
+    public func joinWaitlist(sessionId: String?, partySize: Int) {
+        guard let waitlist, session.isSignedIn, event.rules.registration.waitlist, current?.entries != nil,
+              currentEntry == nil, myRegistration == nil else { return }
+        continuation = nil
+        openJoin(waitlist, request: (sessionId, partySize))
+    }
+
+    private func openJoin(_ waitlist: any WaitlistRepository, request: (sessionId: String?, partySize: Int)?) {
         joinModel = WaitlistJoinViewModel(
             event: event,
             repository: waitlist,
             session: session,
             changes: changes,
-            now: now()
+            now: now(),
+            sessionId: request?.sessionId,
+            partySize: request?.partySize ?? 1
         ) { [weak self] entry in
             guard let self else { return }
             if let entry, let current = self.current {
-                self.loaded = (current.registrations, current.family, current.entries + [entry], current.generation)
+                self.loaded = (current.registrations, current.family, (current.entries ?? []) + [entry], current.generation)
             }
             self.sheet = nil
         }
@@ -285,9 +334,14 @@ public final class RegistrationBarViewModel {
         return WaitlistOffer(entry)
     }
 
-    /// «Registrarme ahora»: el registro, con los lugares y la función del lugar ofrecido.
+    /// «Registrarme ahora»: el registro, con los lugares y la función del lugar ofrecido. Si ya venció, lo dice y
+    /// vuelve a cargar.
     public func acceptOffer() {
-        guard session.isSignedIn, offer != nil else { return }
+        guard session.isSignedIn else { return }
+        guard offer != nil else {
+            offerDeadlinePassed()
+            return
+        }
         continuation = nil
         sheet = .acceptOffer
     }
@@ -303,7 +357,7 @@ public final class RegistrationBarViewModel {
             guard session.generation == generation else { return }
             waitlistNotice = nil
             if let current {
-                loaded = (current.registrations, current.family, current.entries.filter { $0.id != left.id }, current.generation)
+                loaded = (current.registrations, current.family, current.entries?.filter { $0.id != left.id }, current.generation)
             }
             changes.record()
         } catch {
@@ -324,9 +378,14 @@ public final class RegistrationBarViewModel {
         return event.upcomingSessions(now: now()).contains { $0.availability == .full }
     }
 
-    /// «1 lugar», «3 lugares».
-    private static func places(_ count: Int) -> String {
-        count == 1 ? "1 lugar" : "\(count) lugares"
+    /// «1 lugar», «3 lugares»; apartados: «1 lugar apartado», «3 lugares apartados».
+    private static func places(_ count: Int, set: Bool = false) -> String {
+        switch (count == 1, set) {
+        case (true, false): "1 lugar"
+        case (false, false): "\(count) lugares"
+        case (true, true): "1 lugar apartado"
+        case (false, true): "\(count) lugares apartados"
+        }
     }
 
     /// La app avisa si la cuenta está lista: con sesión, el perfil completo y ninguna hoja encima. Si
@@ -339,7 +398,7 @@ public final class RegistrationBarViewModel {
     // MARK: - Privado
 
     /// Lo cargado, si es de la sesión de ahora.
-    private var current: (registrations: [MyRegistration], family: [FamilyMember]?, entries: [WaitlistEntry], generation: Int)? {
+    private var current: (registrations: [MyRegistration], family: [FamilyMember]?, entries: [WaitlistEntry]?, generation: Int)? {
         guard session.isSignedIn, let loaded, loaded.generation == session.generation else { return nil }
         return loaded
     }

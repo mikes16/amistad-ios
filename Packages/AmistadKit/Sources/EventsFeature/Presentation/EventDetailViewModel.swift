@@ -45,12 +45,14 @@ public final class EventDetailViewModel {
 
     /// «Agendar»: lo que se agrega al calendario. Con funciones, una por cada función que todavía no empieza (la
     /// pantalla pregunta cuál si hay varias); sin funciones, el evento de su primer a su último día, en hora de
-    /// Saltillo. Vacía si el evento se canceló o ya pasó: no se ofrece.
+    /// Saltillo. Vacía si el evento se canceló o ya pasó: no se ofrece. Tampoco mientras no llega el evento
+    /// completo (o si falló): sin él no se sabe si tiene funciones, y se agendaría por días en vez de preguntar.
     public var calendarEntries: [CalendarEntry] {
-        guard let card = event?.card ?? card, card.status != .cancelled else { return [] }
+        guard let event, event.card.status != .cancelled else { return [] }
+        let card = event.card
         let now = now()
         let place = CalendarEntry.place(of: card)
-        if let event, !event.sessions.isEmpty {
+        if !event.sessions.isEmpty {
             return event.upcomingSessions(now: now).map { session in
                 let name = session.title?.localized.nonEmpty
                 let room = session.room?.localized.nonEmpty
@@ -60,8 +62,8 @@ public final class EventDetailViewModel {
                     choice: [name, Fmt.dayAndTime(session.startsAt)].compactMap { $0 }.joined(separator: " · "),
                     location: [place, room].compactMap { $0 }.joined(separator: " · ").nonEmpty,
                     start: session.startsAt,
-                    end: session.endsAt ?? session.startsAt.addingTimeInterval(CalendarEntry.defaultLength),
-                    isAllDay: false
+                    end: session.endsAt.flatMap { $0 > session.startsAt ? $0 : nil }
+                        ?? session.startsAt.addingTimeInterval(CalendarEntry.defaultLength)
                 )
             }
         }
@@ -304,33 +306,42 @@ public struct EventDetail: Equatable, Sendable {
     }
 }
 
-/// Un evento para agregar al calendario («Agendar»), ya con sus horas.
+/// Un evento para agregar al calendario («Agendar»), ya con sus horas o sus días.
 public struct CalendarEntry: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
     /// Cómo se nombra al elegir entre varias funciones: «Función de la tarde · Sábado 12 de diciembre, 6:00 p.m.».
     public let choice: String
     public let location: String?
+    /// Con horas: cuándo empieza. De días completos: la medianoche del primer día en Saltillo (para ordenar).
     public let start: Date
+    /// Con horas: cuándo termina. De días completos: la medianoche en Saltillo después del último día (cuándo ya
+    /// pasó). No es lo que va al calendario: eso lo da `eventDates(in:)`.
     public let end: Date
+    /// De días completos: del primero al último, sin hora.
+    public let days: ClosedRange<CalendarDay>?
+
     /// Sin hora: de un día a otro, completos.
-    public let isAllDay: Bool
+    public var isAllDay: Bool { days != nil }
 
     /// Lo que dura algo que no dice cuándo termina.
     static let defaultLength: TimeInterval = 2 * 60 * 60
 
-    init(id: String, title: String, choice: String, location: String?, start: Date, end: Date, isAllDay: Bool) {
+    /// Con horas.
+    init(id: String, title: String, choice: String, location: String?, start: Date, end: Date) {
         self.id = id
         self.title = title
         self.choice = choice
         self.location = location
         self.start = start
         self.end = end
-        self.isAllDay = isAllDay
+        days = nil
     }
 
-    /// El evento sin funciones: del primer día a la hora en que empieza al último a la hora en que termina (en
-    /// hora de la iglesia). Sin horas, días completos, del primero al último.
+    /// El evento sin funciones, por sus días (ordenados). Con horas solo si el primer y el último día las traen:
+    /// del primero a la hora en que empieza al último a la hora en que termina (en hora de la iglesia; sin hora de
+    /// fin, dos horas después de su último inicio). Si a alguno de los dos le falta la hora, días completos del
+    /// primero al último: así un evento de varios días nunca se agenda como unas horas del primero.
     init?(days card: EventCard, place: String?) {
         let days = card.days.sorted { $0.date < $1.date }
         let first = days.first?.date ?? card.startsOn
@@ -339,25 +350,40 @@ public struct CalendarEntry: Identifiable, Equatable, Sendable {
         choice = card.title.localized
         location = place
         id = card.id
-        if let firstDay = days.first, let start = Self.date(first, clock: firstDay.startTime) {
-            let lastDay = days.last ?? firstDay
+        if let firstDay = days.first, let lastDay = days.last,
+           let start = Self.date(first, clock: firstDay.startTime),
+           let lastStart = Self.date(last, clock: lastDay.secondStartTime ?? lastDay.startTime) {
             self.start = start
             if let end = Self.date(last, clock: lastDay.endTime), end > start {
                 self.end = end
-            } else if let lastStart = Self.date(last, clock: lastDay.secondStartTime ?? lastDay.startTime) {
-                self.end = max(lastStart, start).addingTimeInterval(Self.defaultLength)
             } else {
-                self.end = start.addingTimeInterval(Self.defaultLength)
+                self.end = max(lastStart, start).addingTimeInterval(Self.defaultLength)
             }
-            isAllDay = false
+            self.days = nil
         } else {
-            guard let start = Self.date(first, clock: "00:00"),
-                  let lastMidnight = Self.date(last, clock: "00:00"),
+            guard first <= last, let start = Self.date(first, clock: "00:00"), let lastMidnight = Self.date(last, clock: "00:00"),
                   let end = ChurchTime.calendar.date(byAdding: .day, value: 1, to: lastMidnight) else { return nil }
             self.start = start
             self.end = end
-            isAllDay = true
+            self.days = first ... last
         }
+    }
+
+    /// Las fechas que van a la hoja del calendario.
+    ///
+    /// - Con horas: los instantes, en la zona de Saltillo.
+    /// - De días completos: sin zona (un evento «flotante»: EventKit pide armar sus fechas con el calendario del
+    ///   teléfono, documentación de `EKCalendarItem.timeZone`), y el fin es el último día, no la medianoche
+    ///   siguiente: el fin de un evento de días completos incluye su día, y con la medianoche siguiente quedaría un
+    ///   día de más.
+    ///
+    /// - Parameter calendar: el del teléfono (`Calendar.current`); las pruebas usan otro en otra zona.
+    public func eventDates(in calendar: Calendar) -> (start: Date, end: Date, timeZone: TimeZone?) {
+        guard let days,
+              let start = calendar.date(from: DateComponents(year: days.lowerBound.year, month: days.lowerBound.month, day: days.lowerBound.day)),
+              let end = calendar.date(from: DateComponents(year: days.upperBound.year, month: days.upperBound.month, day: days.upperBound.day))
+        else { return (start, end, ChurchTime.timeZone) }
+        return (start, end, nil)
     }
 
     /// Un día a una hora `HH:MM`, en la hora de la iglesia.
