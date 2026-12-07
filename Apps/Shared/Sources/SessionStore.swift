@@ -1,6 +1,7 @@
 import AmistadAPI
-import Combine
+import AmistadCore
 import Foundation
+import Observation
 
 /// El token vigente, legible desde cualquier hilo: de aquí lo toma el cliente de la API.
 final class TokenBox: AccessTokenProviding, @unchecked Sendable {
@@ -24,16 +25,20 @@ final class TokenBox: AccessTokenProviding, @unchecked Sendable {
     }
 }
 
-/// La sesión de la persona.
+/// La sesión de la persona: el token guardado en el llavero.
 ///
 /// Hoy guarda un token ya emitido. El inicio de sesión real es con Supabase Auth (el mismo proyecto que
 /// valida la API): cuando estén su dirección y su llave pública, aquí entra su SDK, que también renueva
 /// el token. Mientras tanto, en desarrollo se entra con un token `dev:<uuid>` contra una API local.
+///
+/// Las funcionalidades no la ven: preguntan por `SessionStatus`, y entran o salen por `AccountSession`
+/// (`AppSession`, que además registra o da de baja el teléfono).
 @MainActor
-final class SessionStore: ObservableObject {
-    @Published private(set) var isSignedIn: Bool
+@Observable
+final class SessionStore: SessionStatus {
+    private(set) var isSignedIn: Bool
 
-    let tokens = TokenBox()
+    @ObservationIgnored let tokens = TokenBox()
 
     private static let account = "access-token"
 

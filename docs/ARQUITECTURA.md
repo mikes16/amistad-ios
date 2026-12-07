@@ -2,7 +2,7 @@
 
 Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
 
-Estado: **propuesta**. El código de hoy todavía no sigue esta estructura; el plan para pasarlo está al final.
+Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1».
 
 ## En una página
 
@@ -52,7 +52,7 @@ Así se cumplen los principios SOLID sin ceremonia:
 
 ## Módulos
 
-Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación.
+Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va; `RegistrationFeature` y `StaffFeature` llegan con los pasos 3 y 7 del plan.
 
 ```
 Packages/AmistadKit/Sources/
@@ -225,8 +225,8 @@ Apollo iOS es la librería de GraphQL más usada y genera los tipos de Swift a p
 
 Lo que se pierde es la revisión automática de tipos: si un DTO escrito a mano no coincide con la API, la app compila y falla al leer la respuesta. Se compensa con dos revisiones automáticas:
 
-- `scripts/check_operations.mjs` valida cada operación contra el schema de la API.
-- El mismo script genera dos respuestas de ejemplo por operación a partir del schema —una con todo lleno y otra con cada campo opcional vacío— y una prueba decodifica las dos con el DTO. Un campo mal escrito o un opcional mal declarado truena en la prueba, no en el teléfono.
+- `scripts/operations/check_operations.mjs` valida cada operación contra el schema de la API.
+- El mismo script genera dos respuestas de ejemplo por operación a partir del schema y una prueba decodifica las dos con el DTO. La llena trae cada opcional con valor y cada lista con un elemento. La mínima trae cada opcional en `null` (una lista opcional también) y cada lista no nula con un elemento que a su vez es mínimo, así que los opcionales de lo que viene en listas también se prueban en `null`. Un campo mal escrito o un opcional mal declarado, en cualquier nivel, truena en la prueba, no en el teléfono. El script falla si una respuesta trae una lista vacía.
 
 Lo que protege a las versiones ya instaladas no es Apollo: es que la API no rompa las operaciones registradas en `trusted-documents/`.
 
@@ -267,13 +267,14 @@ Límite a saber: YouTube no permite seguir reproduciendo el audio con la app en 
 
 | Qué | Cómo | Dónde corre |
 |---|---|---|
-| View models y casos de uso | Con repositorios falsos, sin red | Linux y macOS |
-| Mapeo de DTO a entidad | Decodificando las respuestas de ejemplo generadas del schema | Linux y macOS |
-| Cliente de GraphQL | Encabezados, errores e idempotencia | Linux y macOS |
-| Operaciones GraphQL | Validadas contra el schema de la API | Donde esté el schema |
+| View models y casos de uso | Con repositorios falsos, sin red | Linux y simulador de iOS |
+| Mapeo de DTO a entidad | Decodificando las respuestas de ejemplo generadas del schema | Linux y simulador de iOS |
+| Repositorios reales | Capturando la petición sin red (`AmistadTestSupport`): operación, documento, cada variable, `Idempotency-Key`, y la respuesta de ejemplo convertida en entidad | Linux y simulador de iOS |
+| Cliente de GraphQL | Encabezados, errores e idempotencia | Linux y simulador de iOS |
+| Operaciones GraphQL | Validadas contra el schema de la API (`node scripts/operations/check_operations.mjs --schema <ruta>`) | Donde esté el schema |
 | Pantallas y las dos apps | Compilan para el simulador | macOS (compilación automática) |
 
-Cada funcionalidad nueva llega con las pruebas de su view model y de su mapeo.
+Cada funcionalidad nueva llega con las pruebas de su view model, de su mapeo y de su repositorio real.
 
 ### Compilar y probar sin Mac
 
@@ -289,11 +290,12 @@ Cómo se logra:
 - En Linux, `Package.swift` deja fuera `AmistadDesign` y la carpeta `Presentation/Views/` de cada funcionalidad.
 - Donde Apple y Linux difieren se importa con condición: `CryptoKit` o `Crypto` (swift-crypto), y `FoundationNetworking` para `URLSession`.
 - Las pantallas, las vistas previas y las dos apps solo compilan en macOS; eso lo cubre la compilación automática de GitHub.
+- En una Mac el paquete se prueba en el simulador de iPhone (`xcodebuild test -scheme AmistadKit-Package`), no con `swift test`: este compila para macOS y las pantallas usan piezas que solo existen en iOS.
 
 ## Herramientas y versiones
 
 - **iOS mínimo: 17.** Es lo que pide `@Observable`.
-- **Xcode 27.** Desde abril de 2027 Apple solo acepta en el App Store apps compiladas con el SDK de iOS 27. La compilación automática pasa a correr con Xcode 27.
+- **Xcode 27.** Desde abril de 2027 Apple solo acepta en el App Store apps compiladas con el SDK de iOS 27. La compilación automática corre con Xcode 27 (imagen `xcode-27` de GitHub).
 - **Swift.** Modo de lenguaje 5 con las advertencias de concurrencia encendidas; cada módulo pasa a modo 6 cuando compile limpio.
 - **Proyecto.** Se sigue generando con XcodeGen a partir de `project.yml`.
 - **Idioma.** Código, tipos y nombres de archivo en inglés. Textos de la app, comentarios y documentación en español.
@@ -308,9 +310,58 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 - un archivo importa SwiftUI fuera de `AmistadDesign` o de una carpeta `Presentation/Views/`;
 - una librería externa se importa fuera de su archivo envoltorio.
 
+Además aplica la tabla de capas completa (lo que no está en la lista de una capa no se permite ahí), revisa que las pruebas no importen interfaz ni otra funcionalidad, que todo módulo importado sea conocido (uno nuevo pide decidir su regla en el script) y que cada funcionalidad tenga la misma forma: `Domain/`, `Data/Operations/`, `Presentation/Views/`, `Preview/`, `<Funcionalidad>.swift` y su carpeta de pruebas. Como interfaz cuentan SwiftUI, `AmistadDesign` y los marcos de Apple que no existen en Linux (UIKit, CoreImage, UserNotifications, Security, Combine…). Un `import` cuenta escrito de cualquier forma: con modificador de acceso (`private import`…), con atributos (`@testable`, `@preconcurrency`…, también en la línea de arriba) o junto a otro en la misma línea (`import A; import B`).
+
+Y cuatro revisiones por nombre (heurísticas; comentarios y texto entre comillas no cuentan):
+
+- nada en `Domain/` ni en `AmistadCore` menciona `Codable`, `Decodable` o `Encodable`: la decodificación vive en los DTO;
+- los tipos que declara el `Data/` de una funcionalidad (`struct`, `class`, `enum`, `actor`, `typealias`) no aparecen en su `Domain/` ni en su `Presentation/`, vistas incluidas. `<Funcionalidad>.swift` y `Preview/` sí pueden nombrarlos;
+- ningún archivo de `Presentation/Views/` nombra un tipo `…Repository`: la vista solo habla con su view model, y un `#Preview` usa la fábrica `.preview` del view model (con `PreviewScenario`: ejemplos, vacío o sin conexión);
+- la carpeta de pruebas de cada funcionalidad tiene al menos una prueba (`@Test` o `func test…`).
+
+El script trae su propia autoprueba (`python3 scripts/check_architecture.py --self-test`), que la compilación automática corre antes: arma un árbol de ejemplo en una carpeta temporal y revisa que cada forma de romper una regla se detecte y que lo permitido pase.
+
+## Cómo quedó el paso 1
+
+El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito arriba, o lo que el documento no decía, y por qué.
+
+**Módulos y capas**
+
+- `AmistadAPI` depende de `AmistadCore` por dos cosas: `APIError` sabe convertirse en `AppError` (`AppErrorConvertible`), y los formatos de la API que comparten los DTO de todas las funcionalidades (fechas, textos localizados, páginas) viven en `AmistadAPI/WireFormats.swift`. Sigue sin modelos de negocio.
+- «La capa de datos convierte los errores» se cumple sin código en cada repositorio: el repositorio deja pasar el `APIError` y el view model lo vuelve `AppError` con `AppError(error)` (lo hace `ViewState.fail(with:)`). La app decide por `reason`, que sale del `code`.
+- En `AmistadCore` también viven `Me`, `MyRegistration` y `RemoteConfig` (los usan dos funcionalidades), la lectura de notificaciones y enlaces (`PushDestination`, `SiteLink`), los protocolos que las funcionalidades le piden a la app (`SessionStatus`, `NotificationPermissions`) y, en `Preview/`, datos de ejemplo y versiones fijas de esos protocolos.
+- `RemoteConfig` en el dominio no trae `settings`: ninguna pantalla lo usa. El DTO sí lo decodifica y su prueba lo revisa.
+- «Mis eventos» y los boletos quedaron en `EventsFeature` hasta que exista `RegistrationFeature` (paso 3). La bienvenida de Servidores y la entrada a la cuenta viven en `AccountFeature` hasta `StaffFeature` (paso 7).
+- El registro del teléfono (`DeviceRegistry`) es de `AnnouncementsFeature` y lo usa `PushManager` en `Apps/Shared`, así que Servidores también enlaza esa funcionalidad.
+- Además de los repositorios reales de `<Funcionalidad>.swift`, son públicos los protocolos, los view models, las pantallas y los falsos de `Preview/`: la app y las vistas previas los usan.
+- El buzón devuelve `AnnouncementInbox` (la página más `unreadCount`), no `Page<Announcement>` como en el ejemplo de «Anatomía».
+
+**Apps y navegación**
+
+- `AppContainer` es `@Observable` aunque todo lo que guarda es constante: es lo que pide `.environment(_:)`. Arma los repositorios en su inicializador (`init(live:)` en la app, `preview` con los falsos) en vez de `lazy var`.
+- El view model de Inicio vive en el contenedor lo que vive la app: «Mis eventos» lee de ahí mis registros, como antes. La configuración remota que trae Inicio la guarda `RemoteConfigStore`; «Más» lee de ahí los textos legales.
+- «Más» usa filas `NavigationLink(value:)` con el valor de ruta que le da la app, en lugar de un closure: así conserva la fila nativa con su flecha. La pantalla sigue sin saber a dónde lleva.
+- Una notificación abre su pantalla en una hoja con «Cerrar» (una `AppRoute` presentada), como antes. `AppLinks` es el único lugar que hace esa conversión. `/e/<id>` sigue abriendo el sitio: la app no tiene registrada la operación que pide un evento por id; llega con el paso 3. Lo único nuevo: un enlace `/a/<id>` en una notificación que no es de aviso abre el aviso en la app y no en el sitio.
+- Servidores tiene una sola pantalla y todavía no tiene `AppRoute`; llega con sus pantallas en el paso 7.
+- Diferencia visible mínima: las listas empiezan con el indicador de carga en lugar de mostrar un instante el estado vacío. Al jalar para refrescar se queda como antes: sin datos en pantalla (vacía o con error) vuelve el indicador (`ViewState.startLoading()`); con datos, se quedan mientras llega lo nuevo.
+- Todavía sin caché: la app no la tenía y este paso no cambia comportamiento.
+- `NotificationPermission` tiene un caso `.unknown` para un estado de permiso que iOS agregue después: como antes, en Notificaciones no se muestra nada (ni «Abrir Ajustes» ni el texto de notificaciones apagadas), Servidores no ofrece activarlas y no se manda el token. Qué ofrecer lo decide el view model (`permissionAction`), así que tiene prueba.
+
+**Revisiones y pruebas**
+
+- El script de operaciones vive en `scripts/operations/`, junto a su `package.json` (graphql-js). Las respuestas de ejemplo quedan en `Tests/<Funcionalidad>Tests/Responses/`. Sin el schema, la compilación automática solo revisa que cada operación tenga sus dos respuestas, que tengan la forma de su selección y que ninguna traiga una lista vacía.
+- En una Mac el paquete se prueba en el simulador de iPhone, no con `swift test` (ver «Compilar y probar sin Mac»).
+- Las pruebas son las mismas en Linux y en el simulador: ninguna toca SwiftUI.
+- Las pruebas de los repositorios reales usan `AmistadTestSupport` (en `Tests/`, no es un producto): un `GraphQLClient` con su propia `URLSession` y un `URLProtocol` de prueba que guarda cada petición y la contesta con una respuesta de ejemplo. El cliente ya recibía la `URLSession` de fuera; no cambió. Ninguna de las mutaciones de hoy lleva `Idempotency-Key` (no crean registros, pagos, entradas ni ventas) y las pruebas lo revisan. Solo las pruebas pueden importar `AmistadTestSupport`; el script de reglas lo revisa.
+- **Xcode 27.** Los trabajos de macOS (el paquete en el simulador y las dos apps) corren en la imagen `xcode-27` de GitHub (arm64, macOS 27) con su Xcode por omisión, 27.1; el trabajo falla si el Xcode no es 27. La imagen trae también Xcode 27.0 y 27.2, y simuladores de iOS 27.0 a 27.2: se elige el iPhone del iOS más nuevo que soporta el Xcode en uso. La etiqueta `macos-27` no existe (por eso, en el primer intento, los trabajos se quedaban en cola) y `macos-26` solo trae Xcode 26.
+
+## Pendientes conocidos
+
+- `HomeViewModel.swift:78` (igual que en `main`): si `HomeMine` falla en un refresco, `mine` queda en `nil` y se borran el saludo y «Tu próximo evento» hasta el siguiente refresco que salga bien. Se arregla en el paso 2.
+
 ## Plan
 
-1. **Pasar el código actual a esta estructura**, sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27.
+1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
 2. **Sesión real** con Supabase, «Iniciar sesión con Apple» y Google, y completar el perfil.
 3. **Eventos completos:** detalle, registro, pago, boletos y billetera.
 4. **Mensajes:** reproductor y «Seguir viendo».
@@ -320,6 +371,6 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 
 ## Decisiones abiertas
 
-- **Copia del schema en este repositorio.** `scripts/check_operations.mjs` recibe la ruta del `schema.graphql` de la API y deja aquí solo las respuestas de ejemplo. Para que la compilación automática también valide las operaciones haría falta una copia del schema aquí; este repositorio es público, así que conviene agregarla cuando sea privado.
+- **Copia del schema en este repositorio.** `scripts/operations/check_operations.mjs` recibe la ruta del `schema.graphql` de la API y deja aquí solo las respuestas de ejemplo. Para que la compilación automática también valide las operaciones haría falta una copia del schema aquí; este repositorio es público, así que conviene agregarla cuando sea privado.
 - **Base local de Servidores:** SwiftData o GRDB. Se decide al llegar al paso 7.
 - **Inicio de sesión con Google:** por la hoja web del sistema (sin librería extra) o con el SDK de Google (más pulido, una dependencia más). Se decide en el paso 2.

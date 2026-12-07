@@ -1,0 +1,22 @@
+{
+  "data": {
+    "groups": {
+      "nodes": [
+        {
+          "id": "group_1",
+          "name": "Group.name",
+          "type": "class",
+          "zone": "Group.zone",
+          "weekday": 1,
+          "time": "Group.time",
+          "place": "Group.place",
+          "leaderName": "Group.leaderName"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "PageInfo.endCursor",
+        "hasNextPage": true
+      }
+    }
+  }
+}

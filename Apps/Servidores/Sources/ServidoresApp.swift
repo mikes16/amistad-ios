@@ -1,3 +1,4 @@
+import AccountFeature
 import AmistadDesign
 import SwiftUI
 
@@ -7,11 +8,30 @@ struct ServidoresApp: App {
 
     var body: some Scene {
         WindowGroup {
-            StaffRootView()
-                .environmentObject(appDelegate.environment)
-                .environmentObject(appDelegate.environment.session)
-                .environmentObject(appDelegate.environment.push)
+            RootView()
+                .environment(appDelegate.container)
                 .amistadTheme(.servidores, dark: true)
         }
     }
+}
+
+/// Servidores: la app de quienes reciben a la gente en la entrada.
+///
+/// Por ahora es una sola pantalla, sin rutas: la bienvenida con la sesión, el estado del acceso y el
+/// permiso de notificaciones. Las pantallas de la entrada (Hoy, escanear, taquilla) llegan en el paso 7
+/// del plan, y con ellas su `AppRoute`.
+struct RootView: View {
+    @Environment(AppContainer.self) private var container
+
+    var body: some View {
+        NavigationStack {
+            StaffWelcomeScreen(model: container.makeStaffWelcome(), makeSignIn: { container.makeSignIn() })
+        }
+    }
+}
+
+#Preview {
+    RootView()
+        .environment(AppContainer.preview)
+        .amistadTheme(.servidores, dark: true)
 }

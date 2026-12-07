@@ -1,0 +1,22 @@
+{
+  "data": {
+    "messages": {
+      "nodes": [
+        {
+          "id": "message_1",
+          "title": "Message.title",
+          "kind": "message",
+          "thumbnailUrl": "https://example.org/message/thumbnailUrl",
+          "durationSeconds": 1,
+          "publishedAt": "2026-12-13T11:00:00-06:00",
+          "url": "https://example.org/message/url",
+          "youtubeVideoId": "Message.youtubeVideoId"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "PageInfo.endCursor",
+        "hasNextPage": true
+      }
+    }
+  }
+}

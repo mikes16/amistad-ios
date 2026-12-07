@@ -1,0 +1,122 @@
+import AmistadCore
+import Foundation
+import Testing
+import XCTest
+@testable import AmistadAPI
+@testable import HomeFeature
+
+/// Una respuesta de ejemplo de `Responses/`, generada del schema con scripts/operations/check_operations.mjs.
+private func response<DTO: Decodable>(_ name: String, as type: DTO.Type) throws -> DTO {
+    let url = try #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Responses"))
+    return try GraphQLClient.decode(DTO.self, from: Data(contentsOf: url), status: 200)
+}
+
+@Suite("Inicio: operaciones y mapeo")
+struct HomeOperationTests {
+    @Test func operationsShipWithTheModule() throws {
+        #expect(GraphQLDocuments.names(in: Operations.home.bundle) == ["Home", "HomeMine"])
+        #expect(try Operations.home.document().hasPrefix("query Home("))
+        #expect(try Operations.homeMine.document().hasPrefix("query HomeMine {"))
+    }
+
+    @Test func fullHomeResponseMaps() throws {
+        let feed = try response("Home.full", as: HomeDTO.self).toDomain()
+        #expect(feed.live.nextGathering != nil)
+        #expect(feed.announcements.nodes.count == 1)
+        #expect(feed.announcements.nodes[0].categoryName != nil)
+        #expect(feed.messages.nodes.count == 1)
+        #expect(feed.events.nodes[0].location?.mapsUrl != nil)
+        #expect(feed.events.nodes[0].days.count == 1)
+        #expect(feed.events.nodes[0].startsOn == CalendarDay(year: 2026, month: 12, day: 13))
+        #expect(feed.groups.nodes.count == 1)
+        #expect(feed.config.update != nil)
+        #expect(feed.config.home.shortcuts.count == 1)
+    }
+
+    @Test func minimalHomeResponseMaps() throws {
+        let feed = try response("Home.minimal", as: HomeDTO.self).toDomain()
+        #expect(feed.live.nextGathering == nil)
+        #expect(feed.live.watchUrl == nil)
+        // Cada lista trae un elemento con todo lo opcional en null.
+        #expect(feed.announcements.nodes.count == 1)
+        #expect(feed.announcements.nodes.first?.categoryName == nil)
+        #expect(feed.announcements.unreadCount == nil)
+        #expect(feed.messages.nodes.count == 1)
+        #expect(feed.messages.nodes.first?.publishedAt == nil)
+        #expect(feed.seriesList.nodes.count == 1)
+        #expect(feed.seriesList.nodes.first?.coverUrl == nil)
+        #expect(feed.events.nodes.count == 1)
+        #expect(feed.events.nodes.first?.location == nil)
+        #expect(feed.events.nodes.first?.days.first?.startTime == nil)
+        #expect(feed.groups.nodes.count == 1)
+        #expect(feed.groups.nodes.first?.leaderName == nil)
+        #expect(feed.config.home.shortcuts.count == 1)
+        #expect(feed.config.home.shortcuts.first?.label.en == nil)
+        #expect(feed.config.update == nil)
+        #expect(feed.config.maintenance.message == nil)
+        #expect(feed.config.texts.privacyUrl == nil)
+    }
+
+    @Test func homeMineResponsesMap() throws {
+        let full = try response("HomeMine.full", as: HomeMineDTO.self).toDomain()
+        #expect(full.registrations.count == 1)
+        #expect(full.registrations[0].tickets.count == 1)
+        #expect(full.me.email != nil)
+
+        let minimal = try response("HomeMine.minimal", as: HomeMineDTO.self).toDomain()
+        #expect(minimal.registrations.count == 1)
+        #expect(minimal.registrations.first?.event.title.en == nil)
+        #expect(minimal.registrations.first?.tickets.first?.sessionStartsAt == nil)
+        #expect(minimal.me.email == nil)
+        #expect(minimal.nextRegistration == nil)
+    }
+}
+
+// Pasaron de AmistadAPITests: ahora Inicio decodifica a su DTO y lo convierte en entidades.
+final class DecodingTests: XCTestCase {
+    func testHomeFeedDecodes() throws {
+        let dto = try GraphQLClient.decode(HomeDTO.self, from: Data(Fixtures.home.utf8), status: 200)
+        let feed = dto.toDomain()
+
+        XCTAssertFalse(feed.live.isLive)
+        XCTAssertEqual(feed.live.nextGathering?.eventId, "ev_1")
+        XCTAssertEqual(feed.live.nextGathering?.startsAt, APIDate.parse("2026-12-13T17:00:00Z"))
+
+        XCTAssertNil(feed.announcements.unreadCount)
+        XCTAssertEqual(feed.announcements.nodes.first?.title.es, "Cambio de horario")
+        XCTAssertNil(feed.announcements.nodes.first?.read)
+
+        XCTAssertEqual(feed.messages.nodes.first?.kind, .message)
+        XCTAssertEqual(feed.messages.nodes.first?.durationSeconds, 2520)
+        XCTAssertEqual(feed.seriesList.nodes.first?.itemCount, 6)
+
+        let event = try XCTUnwrap(feed.events.nodes.first)
+        XCTAssertEqual(event.startsOn, CalendarDay(year: 2026, month: 12, day: 13))
+        XCTAssertEqual(event.status, .published)
+        XCTAssertEqual(event.type, .unknown, "Un tipo que esta versión no conoce no rompe la lista")
+        XCTAssertTrue(event.isGeneralMeeting)
+        XCTAssertEqual(event.location?.mapsUrl, "https://maps.example.org/amistad")
+
+        XCTAssertEqual(feed.groups.nodes.first?.type, .smallGroup)
+        XCTAssertEqual(feed.config.home.sections, ["announcement", "nextGathering"])
+        XCTAssertEqual(feed.config.update?.required, false)
+        // Los ajustes llegan con la operación pero la app todavía no los usa: se quedan en el DTO.
+        XCTAssertEqual(dto.config.settings.first { $0.key == "giving" }?.value["clabe"], .string("012345678901234567"))
+    }
+
+    func testHomeMinePicksNextConfirmedRegistration() throws {
+        let json = #"""
+        {"data":{"me":{"personId":"p1","name":"Ana Lucía Torres","email":null,"phone":null,"language":"es","hasStaffAccess":false,"hasPanelAccess":false},
+        "registrations":[
+          {"id":"r0","status":"pending_payment","balanceDue":5000,"event":{"id":"e0","startsOn":"2026-12-10","endsOn":"2026-12-10","cancelled":false,"title":{"es":"Cena","en":null}},"tickets":[]},
+          {"id":"r1","status":"confirmed","balanceDue":0,"event":{"id":"e1","startsOn":"2026-12-12","endsOn":"2026-12-12","cancelled":false,"title":{"es":"Noche de adoración","en":null}},
+           "tickets":[{"id":"t1","kind":"ticket","status":"active","code":"AMS1.k.r.s","sessionStartsAt":"2026-12-12T19:00:00-06:00"},{"id":"t2","kind":"pass","status":"void","code":"AMS1.k.r.x","sessionStartsAt":null}]}
+        ]}}
+        """#
+        let mine = try GraphQLClient.decode(HomeMineDTO.self, from: Data(json.utf8), status: 200).toDomain()
+        XCTAssertEqual(mine.me.firstName, "Ana")
+        XCTAssertEqual(mine.nextRegistration?.id, "r1")
+        XCTAssertEqual(mine.nextRegistration?.activeTickets.map(\.id), ["t1"])
+        XCTAssertEqual(mine.registrations.first?.status, .pendingPayment)
+    }
+}

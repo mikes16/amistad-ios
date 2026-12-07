@@ -2,8 +2,9 @@
 """Genera el manifiesto de operaciones registradas de las apps de iOS.
 
 La API en producción solo ejecuta operaciones registradas (TRUSTED_DOCUMENTS=enforce). Este script
-lee Packages/AmistadKit/Sources/AmistadAPI/Operations/*.graphql y escribe
-trusted-documents/apps-ios.json en el formato de manifiesto de Apollo que la API acepta. Ese archivo
+lee las operaciones de todas las funcionalidades, Packages/AmistadKit/Sources/*/Data/Operations/*.graphql,
+y escribe trusted-documents/apps-ios.json en el formato de manifiesto de Apollo que la API acepta,
+ordenadas por nombre de operación. Ese archivo
 se copia a la carpeta trusted-documents/ del repositorio amistad-api, y la API se despliega con él
 antes de publicar una versión de la app que cambie alguna operación.
 
@@ -17,20 +18,25 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-OPERATIONS = ROOT / "Packages" / "AmistadKit" / "Sources" / "AmistadAPI" / "Operations"
+SOURCES = ROOT / "Packages" / "AmistadKit" / "Sources"
 MANIFEST = ROOT / "trusted-documents" / "apps-ios.json"
 
 
 def build() -> str:
     operations = []
-    for path in sorted(OPERATIONS.glob("*.graphql")):
-        # El mismo recorte que hace GraphQLDocuments.text(named:) en Swift.
+    seen: dict[str, pathlib.Path] = {}
+    for path in SOURCES.glob("*/Data/Operations/*.graphql"):
+        where = path.relative_to(ROOT)
+        # El mismo recorte que hace GraphQLDocuments.text(named:in:) en Swift.
         body = path.read_text(encoding="utf-8").strip()
         if not body.isascii():
-            sys.exit(f"{path.name}: solo ASCII, para que el texto sea idéntico byte por byte")
+            sys.exit(f"{where}: solo ASCII, para que el texto sea idéntico byte por byte")
         match = re.match(r"(query|mutation)\s+(\w+)", body)
         if not match or match.group(2) != path.stem:
-            sys.exit(f"{path.name}: la operación debe llamarse {path.stem}")
+            sys.exit(f"{where}: la operación debe llamarse {path.stem}")
+        if path.stem in seen:
+            sys.exit(f"{where}: ya existe una operación {path.stem} en {seen[path.stem]}")
+        seen[path.stem] = where
         operations.append(
             {
                 "id": hashlib.sha256(body.encode("utf-8")).hexdigest(),
@@ -39,6 +45,7 @@ def build() -> str:
                 "body": body,
             }
         )
+    operations.sort(key=lambda operation: operation["name"])
     manifest = {"format": "apollo-persisted-query-manifest", "version": 1, "operations": operations}
     return json.dumps(manifest, indent=2, ensure_ascii=True) + "\n"
 

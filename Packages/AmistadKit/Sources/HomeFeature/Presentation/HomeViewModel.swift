@@ -1,0 +1,85 @@
+import AmistadCore
+import Foundation
+import Observation
+
+/// Inicio. Se arma con dos llamadas a la vez: lo público y, con sesión, lo mío.
+@MainActor
+@Observable
+public final class HomeViewModel {
+    /// Lo público de Inicio.
+    public private(set) var state: ViewState<HomeFeed> = .loading
+    /// Lo mío: el saludo y mis registros. `nil` sin sesión o si no se pudo cargar.
+    public private(set) var mine: HomeMine?
+
+    private let repository: any HomeRepository
+    private let session: any SessionStatus
+    private let onConfig: @MainActor (RemoteConfig) -> Void
+    private let now: @Sendable () -> Date
+
+    /// - Parameters:
+    ///   - inviteURL: lo que se comparte desde «Invita a alguien».
+    ///   - onConfig: recibe la configuración remota cada vez que llega; la app la guarda.
+    ///   - now: la hora de ahora; las pruebas la fijan.
+    public init(
+        repository: any HomeRepository,
+        session: any SessionStatus,
+        inviteURL: URL,
+        onConfig: @escaping @MainActor (RemoteConfig) -> Void = { _ in },
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.repository = repository
+        self.session = session
+        self.inviteURL = inviteURL
+        self.onConfig = onConfig
+        self.now = now
+    }
+
+    /// El sitio de la iglesia, para invitar a alguien.
+    public let inviteURL: URL
+
+    /// Si la persona tiene sesión. Inicio se vuelve a cargar cuando cambia.
+    public var isSignedIn: Bool { session.isSignedIn }
+
+    /// «Sábado 12 de diciembre».
+    public var today: String { Fmt.longDay(now()) }
+
+    /// «Hola» o «Hola, Ana».
+    public var greeting: String {
+        let name = mine?.me.firstName ?? ""
+        return name.isEmpty ? "Hola" : "Hola, \(name)"
+    }
+
+    /// El nombre para el avatar de «Mi cuenta»; `nil` muestra el ícono genérico.
+    public var accountName: String? {
+        guard let name = mine?.me.name, !name.isEmpty else { return nil }
+        return name
+    }
+
+    /// Las secciones de Inicio, ya decididas. `nil` mientras no ha llegado lo público.
+    public var content: HomeContent? {
+        state.value.map { HomeContent(feed: $0, mine: mine, now: now()) }
+    }
+
+    /// Mis registros próximos, para «Mis eventos».
+    public var registrations: [MyRegistration] {
+        mine?.registrations ?? []
+    }
+
+    public func load() async {
+        let signedIn = session.isSignedIn
+        async let personal = loadMine(signedIn: signedIn)
+        do {
+            let feed = try await repository.feed(from: CalendarDay(now()))
+            state = .loaded(feed)
+            onConfig(feed.config)
+        } catch {
+            state.fail(with: error)
+        }
+        mine = await personal
+    }
+
+    private func loadMine(signedIn: Bool) async -> HomeMine? {
+        guard signedIn else { return nil }
+        return try? await repository.mine()
+    }
+}

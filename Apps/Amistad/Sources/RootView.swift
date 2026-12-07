@@ -1,87 +1,133 @@
+import AccountFeature
+import AmistadCore
 import AmistadDesign
+import EventsFeature
+import GroupsFeature
+import HomeFeature
+import MessagesFeature
 import SwiftUI
 
-enum AppTab: Hashable {
-    case home, events, messages, groups, more
-}
-
-/// La barra inferior del sistema con las cinco áreas de la app.
+/// La barra inferior del sistema con las cinco áreas de la app. Cada pestaña tiene su pila de rutas.
 struct RootView: View {
-    @EnvironmentObject private var push: PushManager
-    @Environment(\.palette) private var palette
+    @Environment(AppContainer.self) private var container
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var tab: AppTab = .home
-    @State private var openedAnnouncement: OpenedAnnouncement?
+    @State private var homePath: [AppRoute] = []
+    @State private var eventsPath: [AppRoute] = []
+    @State private var messagesPath: [AppRoute] = []
+    @State private var groupsPath: [AppRoute] = []
+    @State private var morePath: [AppRoute] = []
+    /// Lo que abrió una notificación: va en una hoja, encima de la pestaña en la que esté la persona.
+    @State private var presented: AppRoute?
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack {
-                HomeView(selectTab: { tab = $0 })
+            RouteStack(path: $homePath) {
+                HomeScreen(model: container.home, navigate: navigate)
             }
             .tabItem { Label("Inicio", systemImage: "house") }
             .tag(AppTab.home)
 
-            NavigationStack {
-                EventsView()
+            RouteStack(path: $eventsPath) {
+                EventsScreen(model: container.makeEvents(), open: { eventsPath.append(.event($0)) })
             }
             .tabItem { Label("Eventos", systemImage: "calendar") }
             .tag(AppTab.events)
 
-            NavigationStack {
-                MessagesView()
+            RouteStack(path: $messagesPath) {
+                MessagesScreen(model: container.makeMessages())
             }
             .tabItem { Label("Mensajes", systemImage: "play.rectangle") }
             .tag(AppTab.messages)
 
-            NavigationStack {
-                GroupsView()
+            RouteStack(path: $groupsPath) {
+                GroupsScreen(model: container.makeGroups())
             }
             .tabItem { Label("Grupos", systemImage: "person.2") }
             .tag(AppTab.groups)
 
-            NavigationStack {
-                MoreView()
+            RouteStack(path: $morePath) {
+                MoreScreen(
+                    model: container.makeMore(),
+                    announcementsRoute: AppRoute.announcements,
+                    notificationsRoute: AppRoute.notificationSettings,
+                    makeSignIn: { container.makeSignIn() }
+                )
             }
             .tabItem { Label("Más", systemImage: "line.3.horizontal") }
             .tag(AppTab.more)
         }
-        .onChange(of: push.opened) { _, destination in
-            guard let destination else { return }
-            open(destination)
-            push.opened = nil
+        .onChange(of: container.notifications.opened) { _, push in
+            guard let push else { return }
+            if let destination = AppLinks.destination(for: push, site: container.siteURL) {
+                open(destination)
+            }
+            container.notifications.opened = nil
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                Task { await push.refreshAuthorization() }
+                Task { await container.notifications.refreshPermission() }
             }
         }
-        .sheet(item: $openedAnnouncement) { opened in
-            NavigationStack {
-                AnnouncementDetailView(id: opened.id, announcement: nil)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Cerrar") { openedAnnouncement = nil }
-                        }
-                    }
-            }
+        .sheet(item: $presented) { route in
+            RouteSheet(route: route, close: { presented = nil })
         }
     }
 
-    /// A dónde lleva cada notificación. Lo que todavía no tiene pantalla abre su página en el sitio.
-    private func open(_ destination: PushDestination) {
-        switch destination.kind {
-        case .announcement:
-            openedAnnouncement = OpenedAnnouncement(id: destination.refId)
-        case .eventReminder, .registrationUpdate, .eventChange, .family, .staff, .unknown:
-            if let link = destination.link {
-                openURL(link)
-            }
+    /// Lo que se tocó en Inicio: unas cosas se abren en su pila y otras llevan a otra pestaña.
+    private func navigate(_ destination: HomeDestination) {
+        switch destination {
+        case .announcements:
+            homePath.append(.announcements)
+        case .myEvents:
+            homePath.append(.myEvents)
+        case .tickets(let registration):
+            homePath.append(.tickets(registration))
+        case .event(let event):
+            homePath.append(.event(event))
+        case .allMessages:
+            tab = .messages
+        case .allEvents:
+            tab = .events
+        case .allGroups:
+            tab = .groups
+        case .account:
+            tab = .more
+        }
+    }
+
+    private func open(_ destination: AppLinks.Destination) {
+        switch destination {
+        case .route(let route):
+            presented = route
+        case .web(let url):
+            openURL(url)
         }
     }
 }
 
-private struct OpenedAnnouncement: Identifiable {
-    let id: String
+/// Una ruta abierta en hoja, con su propia pila y el botón «Cerrar».
+private struct RouteSheet: View {
+    let route: AppRoute
+    let close: () -> Void
+    @State private var path: [AppRoute] = []
+
+    var body: some View {
+        RouteStack(path: $path) {
+            AppRouteView(route: route, push: { path.append($0) })
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Cerrar", action: close)
+                    }
+                }
+        }
+    }
+}
+
+#Preview {
+    RootView()
+        .environment(AppContainer.preview)
+        .amistadTheme(.amistad)
 }

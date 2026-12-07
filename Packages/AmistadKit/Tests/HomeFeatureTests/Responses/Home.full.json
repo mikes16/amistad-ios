@@ -1,0 +1,209 @@
+{
+  "data": {
+    "live": {
+      "isLive": true,
+      "watchUrl": "https://example.org/live/watchUrl",
+      "youtubeVideoId": "Live.youtubeVideoId",
+      "nextGathering": {
+        "eventId": "nextgathering_1",
+        "startsAt": "2026-12-13T11:00:00-06:00",
+        "title": {
+          "es": "LocalizedText.es",
+          "en": "LocalizedText.en"
+        }
+      }
+    },
+    "announcements": {
+      "unreadCount": 1,
+      "nodes": [
+        {
+          "id": "announcement_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "body": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "categoryId": "announcement_1",
+          "categoryName": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "eventId": "announcement_1",
+          "link": "https://example.org/announcement/link",
+          "read": true,
+          "sentAt": "2026-12-13T11:00:00-06:00"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "PageInfo.endCursor",
+        "hasNextPage": true
+      }
+    },
+    "messages": {
+      "nodes": [
+        {
+          "id": "message_1",
+          "title": "Message.title",
+          "kind": "message",
+          "thumbnailUrl": "https://example.org/message/thumbnailUrl",
+          "durationSeconds": 1,
+          "publishedAt": "2026-12-13T11:00:00-06:00",
+          "url": "https://example.org/message/url",
+          "youtubeVideoId": "Message.youtubeVideoId"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "PageInfo.endCursor",
+        "hasNextPage": true
+      }
+    },
+    "seriesList": {
+      "nodes": [
+        {
+          "id": "series_1",
+          "title": "Series.title",
+          "coverUrl": "https://example.org/series/coverUrl",
+          "itemCount": 1,
+          "youtubePlaylistId": "Series.youtubePlaylistId"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "PageInfo.endCursor",
+        "hasNextPage": true
+      }
+    },
+    "events": {
+      "nodes": [
+        {
+          "id": "event_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "summary": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "imageUrl": "https://example.org/event/imageUrl",
+          "startsOn": "2026-12-13",
+          "endsOn": "2026-12-13",
+          "status": "cancelled",
+          "type": "conference",
+          "category": {
+            "id": "category_1",
+            "name": {
+              "es": "LocalizedText.es",
+              "en": "LocalizedText.en"
+            }
+          },
+          "location": {
+            "name": {
+              "es": "LocalizedText.es",
+              "en": "LocalizedText.en"
+            },
+            "room": {
+              "es": "LocalizedText.es",
+              "en": "LocalizedText.en"
+            },
+            "address": "EventLocation.address",
+            "mapsUrl": "https://example.org/eventlocation/mapsUrl"
+          },
+          "days": [
+            {
+              "id": "eventday_1",
+              "date": "2026-12-13",
+              "startTime": "EventDay.startTime",
+              "secondStartTime": "EventDay.secondStartTime",
+              "endTime": "EventDay.endTime",
+              "isGeneralMeeting": true
+            }
+          ]
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "PageInfo.endCursor",
+        "hasNextPage": true
+      }
+    },
+    "groups": {
+      "nodes": [
+        {
+          "id": "group_1",
+          "name": "Group.name",
+          "type": "class",
+          "zone": "Group.zone",
+          "weekday": 1,
+          "time": "Group.time",
+          "place": "Group.place",
+          "leaderName": "Group.leaderName"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "PageInfo.endCursor",
+        "hasNextPage": true
+      }
+    },
+    "config": {
+      "version": 1,
+      "maintenance": {
+        "active": true,
+        "message": {
+          "es": "LocalizedText.es",
+          "en": "LocalizedText.en"
+        }
+      },
+      "update": {
+        "required": true,
+        "recommended": true,
+        "minVersion": "AppUpdate.minVersion",
+        "recommendedVersion": "AppUpdate.recommendedVersion",
+        "latestVersion": "AppUpdate.latestVersion",
+        "remindAfterDays": 1,
+        "storeUrl": "https://example.org/appupdate/storeUrl",
+        "message": {
+          "es": "LocalizedText.es",
+          "en": "LocalizedText.en"
+        }
+      },
+      "features": {
+        "familySharing": true,
+        "giving": true,
+        "groups": true,
+        "guestRegistration": true,
+        "registration": true,
+        "wallet": true
+      },
+      "home": {
+        "sections": [
+          "HomeConfig.sections"
+        ],
+        "shortcuts": [
+          {
+            "icon": "HomeShortcut.icon",
+            "link": "https://example.org/homeshortcut/link",
+            "label": {
+              "es": "LocalizedText.es",
+              "en": "LocalizedText.en"
+            }
+          }
+        ]
+      },
+      "texts": {
+        "privacyUrl": "https://example.org/legaltexts/privacyUrl",
+        "termsUrl": "https://example.org/legaltexts/termsUrl",
+        "supportPhone": "LegalTexts.supportPhone"
+      },
+      "settings": [
+        {
+          "key": "AppSetting.key",
+          "value": {
+            "key": "value"
+          }
+        }
+      ]
+    }
+  }
+}

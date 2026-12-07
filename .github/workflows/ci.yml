@@ -10,29 +10,114 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  paquete:
-    name: Paquete (pruebas)
-    runs-on: macos-15
+  reglas:
+    name: Reglas y archivos generados
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scripts/operations/package-lock.json
+      # La autoprueba arma casos que deben fallar (y otros que no) y revisa que el script los vea.
+      - name: El script de reglas se prueba a sí mismo
+        run: python3 scripts/check_architecture.py --self-test
+      - name: Las reglas de arquitectura se cumplen
+        run: python3 scripts/check_architecture.py
       - name: Las operaciones registradas están al día
-        run: python3 scripts/trusted_documents.py --check
+        run: |
+          python3 scripts/trusted_documents.py --check
+          git diff --exit-code -- trusted-documents/
       - name: Los tokens generados están al día
         run: |
           python3 scripts/generate_tokens.py
           git diff --exit-code -- Packages/AmistadKit/Sources/AmistadDesign/Tokens.generated.swift
+      # Sin el schema de la API (este repositorio es público) no se validan las operaciones: solo que cada
+      # una tenga sus dos respuestas de ejemplo, que estas tengan la forma de su selección y que ninguna
+      # traiga una lista vacía.
+      - name: Las respuestas de ejemplo corresponden a las operaciones
+        run: |
+          npm ci --prefix scripts/operations
+          node scripts/operations/check_operations.mjs
+
+  linux:
+    name: Paquete en Linux
+    runs-on: ubuntu-24.04
+    container: swift:6.4.3-noble
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compilar AmistadKit (sin SwiftUI)
+        run: swift build --package-path Packages/AmistadKit
       - name: Pruebas de AmistadKit
         run: swift test --package-path Packages/AmistadKit
 
+  # Xcode 27 (imagen `xcode-27`, arm64, macOS 27): su Xcode por omisión es 27.1. Desde abril de 2027 el
+  # App Store solo acepta apps compiladas con el SDK de iOS 27.
+  paquete:
+    name: Paquete en el simulador
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versión de Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -version | grep -q '^Xcode 27\.' || { echo "Se esperaba Xcode 27."; exit 1; }
+      # Las pantallas usan piezas de iOS, así que en una Mac el paquete se prueba en el simulador de iPhone
+      # y no con `swift test` (que compila para macOS). Se elige el iPhone del iOS más nuevo que este Xcode
+      # soporta: la imagen trae también simuladores de un Xcode más nuevo.
+      - name: Elegir un iPhone del simulador
+        id: simulador
+        run: |
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          echo "SDK del simulador: iOS $sdk"
+          udid=$(xcrun simctl list devices available --json | SDK="$sdk" python3 -c '
+          import json, os, re, sys
+          devices = json.load(sys.stdin)["devices"]
+          sdk = [int(n) for n in os.environ["SDK"].split(".")]
+          def version(runtime):
+              return [int(n) for n in re.findall(r"\d+", runtime.rsplit("iOS", 1)[-1])]
+          phones = [
+              (version(runtime), device["name"], device["udid"])
+              for runtime, items in devices.items() if ".iOS-" in runtime and version(runtime) <= sdk
+              for device in items if device["name"].startswith("iPhone")
+          ]
+          if not phones:
+              sys.exit("No hay ningún iPhone en el simulador para este Xcode.")
+          runtime, name, udid = max(phones)
+          print("Simulador: " + name + ", iOS " + ".".join(map(str, runtime)), file=sys.stderr)
+          print(udid)
+          ')
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: Pruebas de AmistadKit
+        working-directory: Packages/AmistadKit
+        run: |
+          xcodebuild test \
+            -scheme AmistadKit-Package \
+            -destination "id=${{ steps.simulador.outputs.udid }}" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            -resultBundlePath "$RUNNER_TEMP/AmistadKit.xcresult" \
+            -quiet \
+            CODE_SIGNING_ALLOWED=NO
+      # Con -quiet no se ven las pruebas: el resumen dice cuántas corrieron y cuántas fallaron.
+      - name: Resumen de las pruebas
+        if: always()
+        run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/AmistadKit.xcresult"
+
   apps:
     name: App ${{ matrix.scheme }}
-    runs-on: macos-15
+    runs-on: xcode-27
     strategy:
       fail-fast: false
       matrix:
         scheme: [Amistad, Servidores]
     steps:
       - uses: actions/checkout@v4
+      - name: Versión de Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -version | grep -q '^Xcode 27\.' || { echo "Se esperaba Xcode 27."; exit 1; }
       - name: Instalar XcodeGen
         run: brew install xcodegen
       - name: Generar el proyecto

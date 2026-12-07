@@ -37,11 +37,19 @@ targetTemplates:
   App:
     type: application
     platform: iOS
+    # Lo que usan las dos apps. Las funcionalidades que solo usa una se agregan en su target
+    # (XcodeGen junta las listas del template y del target).
     dependencies:
       - package: AmistadKit
         product: AmistadDesign
       - package: AmistadKit
+        product: AmistadCore
+      - package: AmistadKit
         product: AmistadAPI
+      - package: AmistadKit
+        product: AccountFeature
+      - package: AmistadKit
+        product: AnnouncementsFeature
       - package: Firebase
         product: FirebaseCore
       - package: Firebase
@@ -56,6 +64,15 @@ targets:
       - Apps/Shared/Sources
       - Apps/Amistad/Sources
       - Apps/Amistad/Resources
+    dependencies:
+      - package: AmistadKit
+        product: HomeFeature
+      - package: AmistadKit
+        product: EventsFeature
+      - package: AmistadKit
+        product: MessagesFeature
+      - package: AmistadKit
+        product: GroupsFeature
     info:
       path: Apps/Amistad/Info.plist
       properties:

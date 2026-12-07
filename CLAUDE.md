@@ -2,7 +2,7 @@
 
 Antes de escribir código lee `docs/ARQUITECTURA.md`. Es la referencia; si un cambio la contradice, cambia el documento en el mismo PR y explica por qué.
 
-El código anterior a ese documento todavía no sigue la estructura: se pasa en el paso 1 de su plan. Todo código nuevo sí la sigue.
+Desde el paso 1 de su plan todo el código sigue esa estructura; lo que quedó distinto está en su sección «Cómo quedó el paso 1».
 
 ## Reglas que no se rompen
 
@@ -22,11 +22,20 @@ Código, tipos y nombres de archivo en inglés. Textos de la app, comentarios, c
 ## Cómo verificar
 
 ```sh
+python3 scripts/check_architecture.py --self-test && python3 scripts/check_architecture.py
 python3 scripts/trusted_documents.py --check
-swift test --package-path Packages/AmistadKit
+python3 scripts/generate_tokens.py && git diff --exit-code -- Packages/AmistadKit/Sources/AmistadDesign/Tokens.generated.swift
+npm ci --prefix scripts/operations && node scripts/operations/check_operations.mjs   # con --schema <ruta> si tienes el de amistad-api
+swift test --package-path Packages/AmistadKit                                        # en Linux
+```
+
+En una Mac, el paquete se prueba en el simulador (en `Packages/AmistadKit`) y las apps se compilan con el proyecto generado:
+
+```sh
+xcodebuild test -scheme AmistadKit-Package -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO
 xcodegen generate && xcodebuild build -project Amistad.xcodeproj -scheme Amistad \
   -destination 'generic/platform=iOS Simulator' \
   -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO
 ```
 
-Sin una Mac: `sudo bash scripts/install_swift_linux.sh` instala Swift en Linux, y `swift test` compila y prueba ahí todo lo que no es SwiftUI. Las pantallas y las dos apps solo las compila la compilación automática de GitHub (`.github/workflows/ci.yml`).
+Sin una Mac: `sudo bash scripts/install_swift_linux.sh` instala Swift en Linux, y `swift test` compila y prueba ahí todo lo que no es SwiftUI. Las pantallas y las dos apps solo las compila la compilación automática de GitHub (`.github/workflows/ci.yml`). Para los archivos que no compilan en Linux, `swiftc -frontend -parse <archivo>` al menos revisa la sintaxis.

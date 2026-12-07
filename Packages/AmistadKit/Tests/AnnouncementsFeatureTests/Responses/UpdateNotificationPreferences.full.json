@@ -1,0 +1,17 @@
+{
+  "data": {
+    "updateNotificationPreferences": {
+      "eventReminders": true,
+      "categories": [
+        {
+          "categoryId": "categorynotificationpreference_1",
+          "enabled": true,
+          "name": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          }
+        }
+      ]
+    }
+  }
+}
