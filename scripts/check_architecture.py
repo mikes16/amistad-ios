@@ -42,6 +42,8 @@ BASE_MODULES = {"AmistadCore", "AmistadAPI", "AmistadDesign"}
 WRAPPERS = {
     "FirebaseCore": "Apps/Shared/Sources/PushManager.swift",
     "FirebaseMessaging": "Apps/Shared/Sources/PushManager.swift",
+    # supabase-swift, solo su producto Auth: el inicio de sesión.
+    "Auth": "Apps/Shared/Sources/SupabaseAuthenticator.swift",
     # swift-crypto, solo en Linux: la huella de las operaciones registradas.
     "Crypto": "Packages/AmistadKit/Sources/AmistadAPI/GraphQLOperation.swift",
     # CryptoKit es de Apple, pero no existe en Linux: va en el mismo archivo que su reemplazo.
@@ -426,6 +428,7 @@ DOMAIN = f"{SOURCES}/DemoFeature/Domain/Thing.swift"
 CORE = f"{SOURCES}/AmistadCore/Day.swift"
 DEMO_TESTS = f"{TESTS}/DemoFeatureTests/ThingsTests.swift"
 APP = "Apps/Amistad/Sources/AmistadApp.swift"
+AUTHENTICATOR = "Apps/Shared/Sources/SupabaseAuthenticator.swift"
 
 
 def feature_tree(feature: str, thing: str) -> dict[str, str]:
@@ -491,6 +494,7 @@ def base_tree() -> dict[str, str]:
             "@testable import AmistadAPI\nimport XCTest\n\nfinal class ClientTests: XCTestCase {\n    func testNothing() {}\n}\n"
         ),
         "Apps/Shared/Sources/PushManager.swift": "import FirebaseCore\nimport FirebaseMessaging\nimport UserNotifications\n",
+        AUTHENTICATOR: "import Auth\nimport AuthenticationServices\nimport DemoFeature\n",
         APP: "import DemoFeature\nimport SwiftUI\n",
     }
     tree |= feature_tree("DemoFeature", "Thing")
@@ -539,6 +543,9 @@ CASES = [
     ("las pruebas importan interfaz", before(DEMO_TESTS, "@preconcurrency import SwiftUI\n"), "deben correr en Linux"),
     ("la app importa Firebase fuera del envoltorio", before(APP, "@preconcurrency import FirebaseMessaging\n"), "es una librería externa"),
     ("el paquete importa swift-crypto fuera del envoltorio", before(CORE, "internal import Crypto\n"), "es una librería externa"),
+    ("la app importa Supabase fuera del envoltorio", before(APP, "import Auth\n"), "solo se importa en Apps/Shared/Sources/SupabaseAuthenticator.swift"),
+    ("una funcionalidad importa Supabase", before(VIEW_MODEL, "import Auth\n"), "es una librería externa"),
+    ("las pruebas importan Supabase", before(DEMO_TESTS, "import Auth\n"), "las pruebas importan la librería externa Auth"),
     ("módulo desconocido", before(VIEW_MODEL, "@_implementationOnly import Alamofire\n"), "no está en scripts/check_architecture.py"),
     ("las pruebas usan la ayuda de pruebas", before(DEMO_TESTS, "import AmistadTestSupport\n"), None),
     ("el paquete importa la ayuda de pruebas", before(VIEW_MODEL, "import AmistadTestSupport\n"), "que es solo para las pruebas"),

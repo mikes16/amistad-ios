@@ -4,6 +4,7 @@ query Me {
     name
     email
     phone
+    birthDate
     language
     hasStaffAccess
     hasPanelAccess

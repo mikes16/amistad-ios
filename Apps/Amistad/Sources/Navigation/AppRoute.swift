@@ -26,6 +26,8 @@ enum AppRoute: Hashable, Identifiable {
     case tickets(MyRegistration)
     /// El detalle de un evento.
     case event(EventCard)
+    /// «Mi cuenta»: el perfil, cerrar sesión y borrar la cuenta.
+    case account
 
     var id: Self { self }
 }
@@ -59,6 +61,8 @@ struct AppRouteView: View {
             TicketsScreen(model: container.makeTickets(registration))
         case .event(let event):
             EventDetailScreen(model: container.makeEventDetail(event))
+        case .account:
+            AccountScreen(model: container.makeAccount())
         }
     }
 }

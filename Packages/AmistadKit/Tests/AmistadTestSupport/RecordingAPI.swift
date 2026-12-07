@@ -15,7 +15,14 @@ public final class RecordingAPI: @unchecked Sendable {
     private let lock = NSLock()
     private var recorded: [RecordedRequest] = []
 
-    public init(responding response: Data, app: ClientApp = .amistad, appVersion: String = "1.2.3") {
+    /// - Parameter tokenProvider: el token de la sesión, si la prueba lo necesita; sin él las llamadas van
+    ///   como públicas.
+    public init(
+        responding response: Data,
+        app: ClientApp = .amistad,
+        appVersion: String = "1.2.3",
+        tokenProvider: (any AccessTokenProviding)? = nil
+    ) {
         self.response = response
         let id = UUID().uuidString
         let configuration = URLSessionConfiguration.ephemeral
@@ -26,7 +33,8 @@ public final class RecordingAPI: @unchecked Sendable {
                 app: app,
                 appVersion: appVersion
             ),
-            session: URLSession(configuration: configuration)
+            session: URLSession(configuration: configuration),
+            tokenProvider: tokenProvider
         )
         RecordingURLProtocol.routes.add(self, id: id)
     }

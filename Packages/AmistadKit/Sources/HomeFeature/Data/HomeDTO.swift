@@ -336,7 +336,8 @@ struct MeDTO: Decodable, Sendable {
             name: name,
             email: email,
             phone: phone,
-            language: language,
+            // Inicio no pide la fecha de nacimiento; un idioma que la app no conoce cuenta como español.
+            language: Language(rawValue: language) ?? .es,
             hasStaffAccess: hasStaffAccess,
             hasPanelAccess: hasPanelAccess
         )

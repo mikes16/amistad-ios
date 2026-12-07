@@ -1,3 +1,4 @@
+import AccountFeature
 import AmistadCore
 import AnnouncementsFeature
 import Observation
@@ -20,12 +21,15 @@ protocol PushNotifications: NotificationPermissions {
 
 /// Notificaciones: permiso, token y registro del teléfono en la API.
 ///
+/// La sesión (`UserSession`) lo llama como `SessionDevice`: registra el teléfono al entrar y lo da de baja
+/// antes de salir.
+///
 /// La API envía por Firebase Cloud Messaging, así que el token que se registra es el de FCM, no el de APNs.
 /// Firebase se enciende solo si la app trae su `GoogleService-Info.plist`; sin él la app funciona igual y
 /// el teléfono queda registrado sin token. Es el único archivo que importa Firebase.
 @MainActor
 @Observable
-final class PushManager: NSObject, PushNotifications {
+final class PushManager: NSObject, PushNotifications, SessionDevice {
     private(set) var permission: NotificationPermission = .notDetermined
     var opened: PushDestination?
 

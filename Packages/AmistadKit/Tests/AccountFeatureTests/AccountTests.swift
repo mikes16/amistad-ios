@@ -12,30 +12,76 @@ private func response<DTO: Decodable>(_ name: String, as type: DTO.Type) throws 
 
 @Suite("Cuenta: operaciones y mapeo")
 struct AccountMappingTests {
-    @Test func operationShipsWithTheModule() throws {
-        #expect(GraphQLDocuments.names(in: Operations.me.bundle) == ["Me"])
+    @Test func operationsShipWithTheModule() throws {
+        #expect(GraphQLDocuments.names(in: Operations.me.bundle) == ["DeleteMe", "Me", "UpdateMe"])
         #expect(try Operations.me.document().hasPrefix("query Me {"))
+        #expect(try Operations.updateMe.document().hasPrefix("mutation UpdateMe($input: UpdateMeInput!) {"))
+        #expect(try Operations.deleteMe.document().hasPrefix("mutation DeleteMe {"))
     }
 
-    @Test func responsesMap() throws {
-        let full = try response("Me.full", as: MeResponse.self).me.toDomain()
-        #expect(full.email != nil)
+    @Test(arguments: ["Me", "UpdateMe"])
+    func meMaps(_ operation: String) throws {
+        func me(_ variant: String) throws -> Me {
+            if operation == "Me" {
+                return try response("Me.\(variant)", as: MeResponse.self).me.toDomain()
+            }
+            return try response("UpdateMe.\(variant)", as: UpdateMeResponse.self).updateMe.toDomain()
+        }
+        let full = try me("full")
+        #expect(full.personId == "me_1")
+        #expect(full.name == "Me.name")
+        #expect(full.email == "Me.email")
+        #expect(full.phone == "Me.phone")
+        #expect(full.birthDate == CalendarDay(year: 2026, month: 12, day: 13))
+        #expect(full.language == .en)
         #expect(full.hasStaffAccess)
+        #expect(full.hasPanelAccess)
 
-        let minimal = try response("Me.minimal", as: MeResponse.self).me.toDomain()
+        let minimal = try me("minimal")
         #expect(minimal.email == nil)
         #expect(minimal.phone == nil)
+        #expect(minimal.birthDate == nil)
+    }
+
+    @Test func anUnknownLanguageIsSpanish() throws {
+        let json = #"{"data":{"me":{"personId":"p","name":"","email":null,"phone":null,"birthDate":null,"language":"fr","hasStaffAccess":false,"hasPanelAccess":false}}}"#
+        let me = try GraphQLClient.decode(MeResponse.self, from: Data(json.utf8), status: 200).me.toDomain()
+        #expect(me.language == .es)
+        #expect(me.needsProfile)
+    }
+
+    @Test(arguments: ["full", "minimal"])
+    func deletionMaps(_ variant: String) throws {
+        let deleted = try response("DeleteMe.AccountDeleted.\(variant)", as: DeleteMeResponse.self).deleteMe
+        #expect(try deleted.toDomain() == .deleted)
+
+        let blocked = try response("DeleteMe.HasActiveRegistrations.\(variant)", as: DeleteMeResponse.self).deleteMe
+        #expect(try blocked.toDomain() == .blocked(registrations: 1, waitlistEntries: 1))
+    }
+
+    @Test func anUnknownDeletionResultIsAnError() throws {
+        let json = #"{"data":{"deleteMe":{"__typename":"SomethingNew"}}}"#
+        let result = try GraphQLClient.decode(DeleteMeResponse.self, from: Data(json.utf8), status: 200).deleteMe
+        #expect(throws: APIError.self) { try result.toDomain() }
     }
 }
 
 @MainActor
 @Suite("Cuenta: Más")
 struct MoreViewModelTests {
+    private func makeModel(
+        _ repository: FakeAccountRepository = FakeAccountRepository(),
+        session: FakeAccountSession = FakeAccountSession(isSignedIn: true),
+        legalTexts: LegalTexts? = RemoteConfig.sample.texts
+    ) -> MoreViewModel {
+        MoreViewModel(repository: repository, session: session, version: "1.2.3", legalTexts: { legalTexts })
+    }
+
     @Test func withSessionLoadsMyAccount() async {
         let repository = FakeAccountRepository()
         let session = FakeAccountSession(isSignedIn: true)
-        let model = MoreViewModel(repository: repository, session: session, version: "1.2.3", legalTexts: { RemoteConfig.sample.texts })
-        #expect(model.account == nil)
+        let model = makeModel(repository, session: session)
+        #expect(model.account?.title == "Mi cuenta")
 
         await model.load()
 
@@ -44,9 +90,9 @@ struct MoreViewModelTests {
         #expect(model.legal?.privacyURL?.absoluteString == "https://somosamistad.org/privacidad")
         #expect(model.version == "1.2.3")
 
-        await model.signOut()
-        #expect(session.signOutCount == 1)
+        await session.signOut()
         #expect(!model.isSignedIn)
+        #expect(model.account == nil)
         await model.load()
         #expect(model.account == nil)
         #expect(await repository.requests == 1)
@@ -54,37 +100,23 @@ struct MoreViewModelTests {
 
     @Test func withoutSessionOrConfig() async {
         let repository = FakeAccountRepository()
-        let model = MoreViewModel(
-            repository: repository,
-            session: FakeAccountSession(isSignedIn: false),
-            version: "1.2.3",
-            legalTexts: { nil }
-        )
+        let model = makeModel(repository, session: FakeAccountSession(isSignedIn: false), legalTexts: nil)
         await model.load()
         #expect(model.account == nil)
         #expect(model.legal == nil)
         #expect(await repository.requests == 0)
     }
 
-    @Test func aFailedLoadHidesTheRow() async {
-        let model = MoreViewModel(
-            repository: FakeAccountRepository(failing: true),
-            session: FakeAccountSession(isSignedIn: true),
-            version: "1.2.3",
-            legalTexts: { nil }
-        )
+    @Test func aFailedLoadStillLeadsToMyAccount() async {
+        let model = makeModel(FakeAccountRepository(failing: true))
         await model.load()
-        #expect(model.account == nil)
+        #expect(model.account?.title == "Mi cuenta")
+        #expect(model.account?.subtitle == nil)
     }
 
     @Test func nameless() async {
-        let me = Me(personId: "p", name: "", email: nil, phone: "8440000000", language: "es", hasStaffAccess: false, hasPanelAccess: false)
-        let model = MoreViewModel(
-            repository: FakeAccountRepository(me: me),
-            session: FakeAccountSession(isSignedIn: true),
-            version: "1.2.3",
-            legalTexts: { nil }
-        )
+        let me = Me(personId: "p", name: "", email: nil, phone: "8440000000", language: .es, hasStaffAccess: false, hasPanelAccess: false)
+        let model = makeModel(FakeAccountRepository(me: me))
         await model.load()
         #expect(model.account == AccountSummary(me))
         #expect(model.account?.title == "Mi cuenta")
@@ -94,40 +126,31 @@ struct MoreViewModelTests {
 }
 
 @MainActor
-@Suite("Cuenta: entrar")
-struct SignInViewModelTests {
-    @Test func signsInWithTheTrimmedToken() async {
-        let session = FakeAccountSession(isSignedIn: false)
-        let model = SignInViewModel(session: session, allowsDevToken: true)
-        #expect(!model.canSubmit)
-
-        model.token = "  dev:1234 \n"
-        #expect(model.canSubmit)
-        await model.submit()
-
-        #expect(session.signedInTokens == ["dev:1234"])
-        #expect(session.isSignedIn)
-    }
-}
-
-@MainActor
-@Suite("Cuenta: bienvenida de Servidores")
+@Suite("Cuenta: entrada de Servidores")
 struct StaffWelcomeViewModelTests {
-    @Test func showsAccessAndOffersNotifications() async {
+    private func makeModel(
+        me: Me = .sample,
+        signedIn: Bool = true,
+        failing: Bool = false,
+        permissions: FixedNotificationPermissions = FixedNotificationPermissions(.authorized)
+    ) -> (StaffWelcomeViewModel, FakeAccountRepository, FakeAccountSession) {
+        let repository = FakeAccountRepository(me: me, failing: failing)
+        let session = FakeAccountSession(isSignedIn: signedIn)
+        let model = StaffWelcomeViewModel(repository: repository, session: session, permissions: permissions, now: { Sample.now })
+        return (model, repository, session)
+    }
+
+    @Test func withAccessShowsTheScreenAndOffersNotifications() async {
         let permissions = FixedNotificationPermissions(.notDetermined)
-        let model = StaffWelcomeViewModel(
-            repository: FakeAccountRepository(),
-            session: FakeAccountSession(isSignedIn: true),
-            permissions: permissions,
-            now: { Sample.now }
-        )
+        let (model, _, _) = makeModel(permissions: permissions)
+        #expect(model.stage == .loading)
         #expect(model.greeting == "Hola")
         #expect(model.today == Fmt.longDay(Sample.now))
 
         await model.load()
 
+        #expect(model.stage == .ready(.sample))
         #expect(model.greeting == "Hola, Ana")
-        #expect(model.access == .active)
         #expect(model.offersNotifications)
 
         await model.requestNotifications()
@@ -136,47 +159,42 @@ struct StaffWelcomeViewModelTests {
     }
 
     @Test func aPermissionTheAppDoesNotKnowIsNotOffered() async {
-        let model = StaffWelcomeViewModel(
-            repository: FakeAccountRepository(),
-            session: FakeAccountSession(isSignedIn: true),
-            permissions: FixedNotificationPermissions(.unknown),
-            now: { Sample.now }
-        )
+        let (model, _, _) = makeModel(permissions: FixedNotificationPermissions(.unknown))
         await model.load()
         #expect(!model.offersNotifications)
     }
 
-    @Test func withoutAccessOrWithError() async {
-        let me = Me(personId: "p", name: "Luis", email: nil, phone: nil, language: "es", hasStaffAccess: false, hasPanelAccess: false)
-        let missing = StaffWelcomeViewModel(
-            repository: FakeAccountRepository(me: me),
-            session: FakeAccountSession(isSignedIn: true),
-            permissions: FixedNotificationPermissions(.authorized)
-        )
-        await missing.load()
-        #expect(missing.access == .missing)
-        #expect(missing.access?.message == "Todavía no tienes acceso a ningún evento. Pídelo a tu coordinador.")
-        #expect(!missing.offersNotifications)
-
-        let failing = StaffWelcomeViewModel(
-            repository: FakeAccountRepository(failing: true),
-            session: FakeAccountSession(isSignedIn: true),
-            permissions: FixedNotificationPermissions(.authorized)
-        )
-        await failing.load()
-        #expect(failing.state == .failed(AppError(.offline)))
-        #expect(failing.access == nil)
+    @Test func withoutSessionAsksToSignIn() async {
+        let (model, repository, _) = makeModel(signedIn: false)
+        await model.load()
+        #expect(model.stage == .signedOut)
+        #expect(await repository.requests == 0)
     }
 
-    @Test func withoutSessionDoesNotAsk() async {
-        let repository = FakeAccountRepository()
-        let model = StaffWelcomeViewModel(
-            repository: repository,
-            session: FakeAccountSession(isSignedIn: false),
-            permissions: FixedNotificationPermissions(.authorized)
-        )
+    @Test func withoutAccessExplainsAndRechecks() async {
+        let (model, repository, _) = makeModel(me: .notStaff)
         await model.load()
+        #expect(model.stage == .noAccess(.notStaff))
+
+        await model.recheck()
+        #expect(await repository.requests == 2)
+        #expect(!model.isRechecking)
+    }
+
+    @Test func signingOutFromNoAccessGoesBackToSignIn() async {
+        let (model, _, session) = makeModel(me: .notStaff)
+        await model.load()
+
+        await model.signOut()
+
+        #expect(session.calls == [.signOut])
+        #expect(model.stage == .signedOut)
         #expect(model.state == .loading)
-        #expect(await repository.requests == 0)
+    }
+
+    @Test func aFailedLoadShowsTheError() async {
+        let (model, _, _) = makeModel(failing: true)
+        await model.load()
+        #expect(model.stage == .failed(AppError(.offline)))
     }
 }

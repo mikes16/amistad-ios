@@ -51,6 +51,7 @@ struct RootView: View {
             RouteStack(path: $morePath) {
                 MoreScreen(
                     model: container.makeMore(),
+                    accountRoute: AppRoute.account,
                     announcementsRoute: AppRoute.announcements,
                     notificationsRoute: AppRoute.notificationSettings,
                     makeSignIn: { container.makeSignIn() }
@@ -74,6 +75,7 @@ struct RootView: View {
         .sheet(item: $presented) { route in
             RouteSheet(route: route, close: { presented = nil })
         }
+        .accountGate(container.profile)
     }
 
     /// Lo que se tocó en Inicio: unas cosas se abren en su pila y otras llevan a otra pestaña.

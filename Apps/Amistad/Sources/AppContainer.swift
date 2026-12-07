@@ -33,14 +33,18 @@ final class AppContainer {
     let siteURL: URL
     /// Inicio vive lo que vive la app: «Mis eventos» lee de aquí mis registros.
     let home: HomeViewModel
+    /// «Completar perfil» y los avisos de la sesión, encima de toda la app.
+    let profile: CompleteProfileViewModel
 
     private let repositories: Repositories
     private let remoteConfig: RemoteConfigStore
+    private let nonces: any AppleNonceProviding
     private let version: String
     private let allowsDevToken: Bool
 
     init(
         session: any AccountSession,
+        nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         repositories: Repositories,
         siteURL: URL,
@@ -49,12 +53,14 @@ final class AppContainer {
     ) {
         let remoteConfig = RemoteConfigStore()
         self.session = session
+        self.nonces = nonces
         self.notifications = notifications
         self.repositories = repositories
         self.remoteConfig = remoteConfig
         self.siteURL = siteURL
         self.version = version
         self.allowsDevToken = allowsDevToken
+        profile = CompleteProfileViewModel(repository: repositories.account, session: session)
         home = HomeViewModel(
             repository: repositories.home,
             session: session,
@@ -63,11 +69,12 @@ final class AppContainer {
         )
     }
 
-    /// La app de verdad: la API, el llavero y Firebase.
+    /// La app de verdad: la API, Supabase Auth y Firebase.
     convenience init(live services: LiveServices) {
         let api = services.api
         self.init(
             session: services.session,
+            nonces: services.nonces,
             notifications: services.push,
             repositories: Repositories(
                 home: HomeFeature.liveRepository(api: api),
@@ -88,6 +95,7 @@ final class AppContainer {
     static var preview: AppContainer {
         AppContainer(
             session: FakeAccountSession(isSignedIn: true),
+            nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(),
             repositories: Repositories(
                 home: FakeHomeRepository(),
@@ -161,7 +169,11 @@ final class AppContainer {
     }
 
     func makeSignIn() -> SignInViewModel {
-        SignInViewModel(session: session, allowsDevToken: allowsDevToken)
+        SignInViewModel(session: session, nonces: nonces, allowsDevToken: allowsDevToken)
+    }
+
+    func makeAccount() -> AccountViewModel {
+        AccountViewModel(repository: repositories.account, session: session)
     }
 }
 

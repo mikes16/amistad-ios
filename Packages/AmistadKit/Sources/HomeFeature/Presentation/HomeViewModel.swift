@@ -75,11 +75,29 @@ public final class HomeViewModel {
         } catch {
             state.fail(with: error)
         }
-        mine = await personal
+        switch await personal {
+        case .signedOut:
+            mine = nil
+        case .loaded(let loaded):
+            mine = loaded
+        case .failed:
+            // Un refresco que falla no borra el saludo ni «Tu próximo evento»: se quedan los de antes.
+            break
+        }
     }
 
-    private func loadMine(signedIn: Bool) async -> HomeMine? {
-        guard signedIn else { return nil }
-        return try? await repository.mine()
+    private enum Personal {
+        case signedOut
+        case loaded(HomeMine)
+        case failed
+    }
+
+    private func loadMine(signedIn: Bool) async -> Personal {
+        guard signedIn else { return .signedOut }
+        do {
+            return .loaded(try await repository.mine())
+        } catch {
+            return .failed
+        }
     }
 }

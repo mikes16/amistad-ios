@@ -5,7 +5,15 @@ import FoundationNetworking
 
 /// De dónde sale el token de la sesión. Sin sesión devuelve `nil` y la llamada va como pública.
 public protocol AccessTokenProviding: Sendable {
+    /// Se pide antes de cada llamada: debe ser vigente (quien lo da lo renueva si hace falta).
     func accessToken() async -> String?
+    /// La API contestó `unauthenticated` a una llamada que llevaba este token. El cliente no reintenta:
+    /// quien da el token decide qué hacer (la app cierra la sesión). Por omisión no hace nada.
+    func tokenRejected(_ token: String) async
+}
+
+public extension AccessTokenProviding {
+    func tokenRejected(_ token: String) async {}
 }
 
 /// App que llama. Viaja en el encabezado `X-App` y decide configuración, versión mínima y funciones.
@@ -62,7 +70,23 @@ public final class GraphQLClient: @unchecked Sendable {
         }
 
         let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 200
-        return try Self.decode(Response.self, from: result.0, status: status)
+        do {
+            return try Self.decode(Response.self, from: result.0, status: status)
+        } catch let error as APIError where error.isUnauthenticated {
+            // Se avisa una vez por llamada y el error sigue su camino: sin reintento, no hay ciclo.
+            if let token = Self.bearer(of: request) {
+                await tokenProvider?.tokenRejected(token)
+            }
+            throw error
+        }
+    }
+
+    /// El token que llevó una petición, si llevó uno.
+    static func bearer(of request: URLRequest) -> String? {
+        guard let value = request.value(forHTTPHeaderField: "Authorization"), value.hasPrefix("Bearer ") else {
+            return nil
+        }
+        return String(value.dropFirst("Bearer ".count))
     }
 
     func makeRequest<Response: Decodable>(

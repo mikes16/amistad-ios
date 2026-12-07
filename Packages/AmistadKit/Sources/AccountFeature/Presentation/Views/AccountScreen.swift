@@ -1,0 +1,188 @@
+import AmistadCore
+import AmistadDesign
+import SwiftUI
+
+/// «Mi cuenta»: mis datos, el idioma, cerrar sesión y borrar la cuenta. Se llega desde «Más» y, en
+/// Servidores, desde la entrada.
+public struct AccountScreen: View {
+    @Environment(\.palette) private var palette
+    @Environment(\.dismiss) private var dismiss
+    @State private var model: AccountViewModel
+    @State private var isConfirmingSignOut = false
+    @State private var isConfirmingDeletion = false
+
+    public init(model: AccountViewModel) {
+        _model = State(initialValue: model)
+    }
+
+    public var body: some View {
+        content
+            .background(palette.bg)
+            .navigationTitle("Mi cuenta")
+            .navigationBarTitleDisplayMode(.inline)
+            .task { await model.load() }
+            .onChange(of: model.isSignedIn) { _, signedIn in
+                // La sesión terminó (aquí o porque venció): no queda cuenta que mostrar.
+                if !signedIn { dismiss() }
+            }
+            .confirmationDialog("¿Cerrar sesión?", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {
+                Button("Cerrar sesión", role: .destructive) {
+                    Task { await model.signOut() }
+                }
+            } message: {
+                Text("Este teléfono deja de recibir tus avisos hasta que vuelvas a entrar.")
+            }
+            .confirmationDialog("¿Borrar tu cuenta?", isPresented: $isConfirmingDeletion, titleVisibility: .visible) {
+                Button("Borrar mi cuenta", role: .destructive) {
+                    Task { await model.deleteAccount() }
+                }
+            } message: {
+                Text("Se borran tu perfil y tus datos de contacto, y sales de tu familia. Tus registros pasados se quedan, sin tu nombre. No se puede deshacer.")
+            }
+            .alert(
+                DeletionBlocked.title,
+                isPresented: Binding(
+                    get: { model.deletionBlocked != nil },
+                    set: { isPresented in
+                        if !isPresented { model.deletionBlocked = nil }
+                    }
+                ),
+                presenting: model.deletionBlocked
+            ) { _ in
+                Button("Entendido", role: .cancel) {}
+            } message: { blocked in
+                Text(blocked.message)
+            }
+            .alert(
+                "No se pudo completar",
+                isPresented: Binding(
+                    get: { model.errorMessage != nil },
+                    set: { isPresented in
+                        if !isPresented { model.errorMessage = nil }
+                    }
+                ),
+                presenting: model.errorMessage
+            ) { _ in
+                Button("Entendido", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.state {
+        case .loading, .empty:
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let error):
+            VStack(spacing: Space.s14) {
+                Banner(error.message, tone: .warning)
+                Button("Reintentar") {
+                    Task { await model.load() }
+                }
+                .buttonStyle(.amistad(.outline, height: .medium))
+            }
+            .padding(Space.s20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        case .loaded(let me):
+            form(me)
+        }
+    }
+
+    private func form(_ me: Me) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.s20) {
+                HStack(spacing: Space.s12) {
+                    Avatar(name: me.name.isEmpty ? "A" : me.name)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(me.name.isEmpty ? "Mi cuenta" : me.name)
+                            .textStyle(.bodyStrong)
+                            .foregroundStyle(palette.ink)
+                        if let email = model.email {
+                            Text("Entras con \(email)")
+                                .textStyle(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                        }
+                    }
+                }
+
+                ProfileFields(form: $model.form, problems: model.problems)
+
+                FieldBox(title: "Idioma", problem: nil) {
+                    Picker("Idioma", selection: $model.form.language) {
+                        ForEach(Language.allCases, id: \.self) { language in
+                            Text(language.displayName).tag(language)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .tint(palette.ink)
+                }
+
+                VStack(spacing: Space.s8) {
+                    if model.didSave && !model.hasChanges {
+                        Banner("Guardamos tus datos.")
+                    }
+                    Button {
+                        Task { await model.save() }
+                    } label: {
+                        if model.isSaving {
+                            ProgressView()
+                                .tint(palette.onBrand)
+                        } else {
+                            Text("Guardar cambios")
+                        }
+                    }
+                    .buttonStyle(.amistad(.primary, fullWidth: true))
+                    .disabled(!model.canSave)
+                    if model.hasChanges {
+                        Button("Deshacer cambios") { model.discardChanges() }
+                            .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
+                    }
+                }
+
+                Rectangle()
+                    .fill(palette.border)
+                    .frame(height: 1)
+
+                Button("Cerrar sesión") { isConfirmingSignOut = true }
+                    .buttonStyle(.amistad(.outline, fullWidth: true))
+
+                VStack(alignment: .leading, spacing: Space.s6) {
+                    Button(role: .destructive) {
+                        isConfirmingDeletion = true
+                    } label: {
+                        HStack(spacing: Space.s8) {
+                            if model.isDeleting {
+                                ProgressView()
+                            }
+                            Text("Borrar mi cuenta")
+                                .textStyle(.label)
+                        }
+                        .foregroundStyle(palette.warningText)
+                        .frame(minHeight: Size.touchMin)
+                    }
+                    .disabled(model.isDeleting)
+                    Text("Se borran tu perfil y tus datos de contacto. No se puede mientras tengas lugares en eventos que no han terminado.")
+                        .textStyle(.caption)
+                        .foregroundStyle(palette.inkMuted)
+                }
+            }
+            .padding(Space.s20)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { await model.load() }
+    }
+}
+
+#Preview("Mi cuenta") {
+    NavigationStack {
+        AccountScreen(model: .preview())
+    }
+}
+
+#Preview("Con lugares en eventos") {
+    NavigationStack {
+        AccountScreen(model: .preview(deletion: .blocked(registrations: 2, waitlistEntries: 1)))
+    }
+}

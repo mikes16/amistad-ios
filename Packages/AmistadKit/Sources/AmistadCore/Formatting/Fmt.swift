@@ -33,6 +33,13 @@ public enum Fmt {
         clean(formatter("MMM").string(from: date))
     }
 
+    /// «12 mar 2017»: un día del calendario, corto y como se dice. Para la fecha de nacimiento.
+    public static func shortDate(_ day: CalendarDay) -> String {
+        guard let date = day.date else { return day.iso }
+        let month = formatter("MMM").string(from: date).replacingOccurrences(of: ".", with: "")
+        return "\(day.day) \(month) \(day.year)"
+    }
+
     /// «6:00 p.m.»
     public static func time(_ date: Date) -> String {
         formatter("h:mm a").string(from: date)

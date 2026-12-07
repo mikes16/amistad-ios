@@ -2,7 +2,7 @@
 
 Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
 
-Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1».
+Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1» y «Cómo quedó el paso 2».
 
 ## En una página
 
@@ -70,7 +70,8 @@ Packages/AmistadKit/Sources/
   AccountFeature/           Sesión, perfil y familia
   StaffFeature/             Servidores: hoy, escanear, taquilla
 Apps/
-  Shared/                   Lo que comparten las dos apps: arranque, notificaciones, llavero
+  Shared/                   Lo que comparten las dos apps: arranque, inicio de sesión (Supabase),
+                            notificaciones, llavero
   Amistad/                  AppContainer, rutas y barra inferior de Amistad
   Servidores/               AppContainer, rutas y barra inferior de Servidores
 ```
@@ -188,7 +189,7 @@ La inyección de dependencias es práctica normal en iOS. Lo que no es común es
 @MainActor
 final class AppContainer {
     let api: GraphQLClient
-    let session: SessionStore
+    let session: any AccountSession
 
     private(set) lazy var announcements: AnnouncementsRepository =
         AnnouncementsFeature.liveRepository(api: api)
@@ -355,14 +356,47 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - Las pruebas de los repositorios reales usan `AmistadTestSupport` (en `Tests/`, no es un producto): un `GraphQLClient` con su propia `URLSession` y un `URLProtocol` de prueba que guarda cada petición y la contesta con una respuesta de ejemplo. El cliente ya recibía la `URLSession` de fuera; no cambió. Ninguna de las mutaciones de hoy lleva `Idempotency-Key` (no crean registros, pagos, entradas ni ventas) y las pruebas lo revisan. Solo las pruebas pueden importar `AmistadTestSupport`; el script de reglas lo revisa.
 - **Xcode 27.** Los trabajos de macOS (el paquete en el simulador y las dos apps) corren en la imagen `xcode-27` de GitHub (arm64, macOS 27) con su Xcode por omisión, 27.1; el trabajo falla si el Xcode no es 27. La imagen trae también Xcode 27.0 y 27.2, y simuladores de iOS 27.0 a 27.2: se elige el iPhone del iOS más nuevo que soporta el Xcode en uso. La etiqueta `macos-27` no existe (por eso, en el primer intento, los trabajos se quedaban en cola) y `macos-26` solo trae Xcode 26.
 
-## Pendientes conocidos
+## Cómo quedó el paso 2
 
-- `HomeViewModel.swift:78` (igual que en `main`): si `HomeMine` falla en un refresco, `mine` queda en `nil` y se borran el saludo y «Tu próximo evento» hasta el siguiente refresco que salga bien. Se arregla en el paso 2.
+Sesión real con Supabase, «Completar perfil» y «Mi cuenta». Lo que se decidió aquí y lo que se hizo distinto, y por qué.
+
+**Una sola sesión**
+
+- La sesión es `UserSession` (en `AccountFeature/Presentation`, `@MainActor @Observable`): implementa `AccountSession`, que hereda `SessionStatus`. Las demás funcionalidades la siguen viendo como `SessionStatus`. Se borraron `SessionStore`, `TokenBox` y `AppSession` de `Apps/Shared`: ya no hay dos conceptos de sesión.
+- El dominio de Cuenta define `Authenticator`: con qué se puede entrar, si hay sesión guardada, el token vigente, entrar con Apple, con Google o con un token de desarrollo, pedir el token y salir. La app lo implementa con `SupabaseAuthenticator` (`Apps/Shared/Sources/`), el único archivo que importa `Auth` de `supabase-swift` (el script de reglas lo revisa). Las pruebas y las vistas previas usan uno falso. `UserSession` no sabe de Supabase y `SupabaseAuthenticator` no sabe del teléfono ni de la API.
+- Supabase guarda la sesión en el llavero y la restaura al arrancar (`hasSession`); `UserSession` empieza con sesión si la hay.
+- **El token.** `AccountFeature.tokenProvider(for:)` le da al `GraphQLClient` el token de la sesión antes de cada llamada; Supabase lo renueva si está por vencer. Si Supabase ya no puede renovarlo (la sesión se revocó), la sesión se cierra; si solo no hubo conexión, la llamada va sin token y la sesión sigue.
+- **`unauthenticated`.** `AccessTokenProviding` ganó `tokenRejected(_:)` (vacío por omisión). Si la API contesta `unauthenticated` a una llamada que llevó token, `GraphQLClient` lo avisa y vuelve a lanzar el error: no reintenta. La sesión se cierra solo si el token rechazado es el vigente (un rechazo de un token viejo, ya renovado, no cierra nada), una sola vez aunque fallen varias llamadas a la vez, y deja un aviso (`SessionNotice.expired`) que la app muestra una vez.
+- **El orden con el teléfono.** Al entrar: Supabase, luego `isSignedIn`, luego registrar el teléfono. Al salir: dar de baja el teléfono (con el token todavía vigente), luego `isSignedIn = false`, luego cerrar en Supabase. Al vencer la sesión o al borrar la cuenta no se da de baja: el token ya no sirve y, al borrar, la API borra los teléfonos con la cuenta. `PushManager` es el `SessionDevice` de la sesión; se conecta con `attach(device:)` al armar `LiveServices`, porque el registro necesita la API y la API necesita el token de la sesión. La sesión lo guarda débil.
+- Cerrar sesión es solo en este teléfono (`signOut(scope: .local)`): si Supabase no contesta, la sesión se olvida aquí igual, y los otros teléfonos de la persona siguen con la suya.
+- **Apple.** El botón nativo (`SignInWithAppleButton`). Cada intento lleva un nonce nuevo de 32 caracteres; Apple recibe su sha256 y Supabase el original. Antes de mandar el token a Supabase, la app confirma que trae la huella de este nonce. El nombre que Apple entrega la primera vez se usa para llenar «Completar perfil».
+- **Google.** Decisión abierta cerrada: por la hoja web del sistema (`ASWebAuthenticationSession`, flujo PKCE de Supabase), sin el SDK de Google. Vuelve por `<bundle id>://auth-callback`.
+- **Configuración.** `SUPABASE_URL` y `SUPABASE_ANON_KEY` son ajustes de `project.yml` que llegan al Info.plist, vacíos en el repositorio (ver «Sesión» en el README). Vacíos, `providers` queda vacío: no hay botones de Apple ni de Google y la app funciona sin sesión, como antes. En Debug un aviso dice que falta configurar y sigue la entrada con token `dev:<uuid>`, que `SupabaseAuthenticator` guarda en el llavero; entrar con Apple o Google la borra.
+- **Nuevas dependencias.** Solo `supabase-swift` (producto `Auth`), que trae a su vez `swift-crypto`, `swift-http-types`, `swift-concurrency-extras`, `swift-clocks` y `xctest-dynamic-overlay`.
+
+**Pantallas**
+
+- «Iniciar sesión» es una hoja con Apple y Google (`SignInScreen`); los botones (`SignInButtons`) son los mismos en la entrada de Servidores. Cancelar no es error.
+- «Completar perfil» se presenta a pantalla completa, sin poder cerrarse, mientras la cuenta no tenga nombre. Lo hace el modificador `.accountGate(_:)` en la raíz de cada app, que revisa al cambiar la sesión y al volver al frente, y que también muestra una vez el aviso de sesión vencida o cuenta borrada. Desde ahí se puede cerrar sesión.
+- El perfil se valida con las mismas reglas que la API (`ProfileForm`): nombre obligatorio de hasta 200 caracteres; celular opcional (`+`, dígitos, espacios, guiones y paréntesis, de 7 a 25); fecha opcional entre 1900 y hoy. `updateMe` recibe solo lo que cambió (`ProfileChanges`): lo que no se manda no cambia y un `null` borra el celular o la fecha.
+- «Mi cuenta» (`AccountScreen`) se abre desde la fila de la cuenta en «Más» (`AppRoute.account`) y, en Servidores, desde el botón de la barra. Cerrar sesión se movió de «Más» a «Mi cuenta». Borrar la cuenta pide confirmación; si la API contesta `HasActiveRegistrations`, se explica cuántos registros y lugares en lista de espera lo impiden y qué hacer.
+- Servidores tiene tres estados (`StaffWelcomeViewModel.stage`): sin sesión, la entrada; con sesión sin `hasStaffAccess`, la explicación con «Revisar de nuevo» y «Entrar con otra cuenta»; con acceso, la pantalla de hoy.
+
+**Datos y pruebas**
+
+- `Me` ahora pide `birthDate`; `Language` (`es`, `en`) vive en `AmistadCore` y un idioma desconocido se lee como español. Operaciones nuevas: `UpdateMe` y `DeleteMe` (sin `Idempotency-Key`: no crea nada). `DeleteMeResult` es una unión: el DTO decide por `__typename`.
+- `check_operations.mjs` ahora entiende uniones e interfaces: genera un par de respuestas por cada tipo posible (`DeleteMe.AccountDeleted.full.json`…) y pide `__typename` y un fragmento para cada tipo.
+- `AmistadAPITests` ahora depende de `AmistadCore` y `AmistadTestSupport`, para probar el aviso de token rechazado de punta a punta.
+- La generación y la revisión del nonce, el sha256 y todo lo de la sesión se prueban en Linux. Las pantallas y `SupabaseAuthenticator` solo compilan en macOS; el inicio de sesión real con Apple y Google necesita un teléfono con los proveedores configurados.
+
+**Inicio**
+
+- Si un refresco de Inicio falla, `mine` se queda (antes se borraba el saludo y «Tu próximo evento»); al cerrar sesión sí se borra. Era el único pendiente conocido.
 
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
-2. **Sesión real** con Supabase, «Iniciar sesión con Apple» y Google, y completar el perfil.
+2. **Sesión real** con Supabase, «Iniciar sesión con Apple» y Google, y completar el perfil (hecho; ver «Cómo quedó el paso 2»).
 3. **Eventos completos:** detalle, registro, pago, boletos y billetera.
 4. **Mensajes:** reproductor y «Seguir viendo».
 5. **Grupos:** detalle y «Quiero unirme».
@@ -373,4 +407,3 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 
 - **Copia del schema en este repositorio.** `scripts/operations/check_operations.mjs` recibe la ruta del `schema.graphql` de la API y deja aquí solo las respuestas de ejemplo. Para que la compilación automática también valide las operaciones haría falta una copia del schema aquí; este repositorio es público, así que conviene agregarla cuando sea privado.
 - **Base local de Servidores:** SwiftData o GRDB. Se decide al llegar al paso 7.
-- **Inicio de sesión con Google:** por la hoja web del sistema (sin librería extra) o con el SDK de Google (más pulido, una dependencia más). Se decide en el paso 2.

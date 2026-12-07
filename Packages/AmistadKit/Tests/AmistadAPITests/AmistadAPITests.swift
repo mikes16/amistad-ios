@@ -1,4 +1,5 @@
 import AmistadCore
+import AmistadTestSupport
 import XCTest
 @testable import AmistadAPI
 
@@ -33,6 +34,13 @@ final class OperationDocumentTests: XCTestCase {
             GraphQLDocuments.id(of: "abc"),
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         )
+    }
+
+    func testSha256HexVectors() {
+        XCTAssertEqual(Hashing.sha256Hex(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        XCTAssertEqual(Hashing.sha256Hex("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        // UTF-8, no UTF-16.
+        XCTAssertEqual(Hashing.sha256Hex("ñ"), "024bb90888ca89a15a19e9bdd8c712bfb070465fce1ef25e43c170ea44fc5e5f")
     }
 
     func testMissingDocumentThrows() {
@@ -87,6 +95,79 @@ final class RequestTests: XCTestCase {
         )
         XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
         XCTAssertNil(request.value(forHTTPHeaderField: "Idempotency-Key"))
+    }
+}
+
+/// Cuando la API rechaza el token de la sesión, el cliente avisa una vez y no reintenta.
+final class TokenRejectionTests: XCTestCase {
+    private final class RecordingTokens: AccessTokenProviding, @unchecked Sendable {
+        let token: String?
+        private let lock = NSLock()
+        private var recorded: [String] = []
+
+        init(token: String?) {
+            self.token = token
+        }
+
+        var rejected: [String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return recorded
+        }
+
+        func accessToken() async -> String? { token }
+
+        func tokenRejected(_ token: String) async {
+            record(token)
+        }
+
+        private func record(_ token: String) {
+            lock.lock()
+            recorded.append(token)
+            lock.unlock()
+        }
+    }
+
+    private func failure(_ code: String) -> Data {
+        Data(#"{"errors":[{"message":"x","extensions":{"code":"\#(code)"}}]}"#.utf8)
+    }
+
+    func testUnauthenticatedReportsTheTokenOnceWithoutRetrying() async throws {
+        let tokens = RecordingTokens(token: "abc")
+        let api = RecordingAPI(responding: failure("unauthenticated"), tokenProvider: tokens)
+
+        do {
+            _ = try await api.client.perform(ping)
+            XCTFail("debió fallar")
+        } catch let error as APIError {
+            XCTAssertTrue(error.isUnauthenticated)
+        }
+
+        XCTAssertEqual(tokens.rejected, ["abc"])
+        XCTAssertEqual(api.requests.count, 1)
+    }
+
+    func testWithoutTokenNothingIsReported() async throws {
+        let tokens = RecordingTokens(token: nil)
+        let api = RecordingAPI(responding: failure("unauthenticated"), tokenProvider: tokens)
+        _ = try? await api.client.perform(ping)
+        XCTAssertEqual(tokens.rejected, [])
+        XCTAssertNil(api.requests.first?.header("Authorization"))
+    }
+
+    func testOtherErrorsAreNotReported() async throws {
+        let tokens = RecordingTokens(token: "abc")
+        let api = RecordingAPI(responding: failure("forbidden"), tokenProvider: tokens)
+        _ = try? await api.client.perform(ping)
+        XCTAssertEqual(tokens.rejected, [])
+        XCTAssertEqual(api.requests.count, 1)
+    }
+
+    func testTheDefaultIgnoresRejections() async {
+        struct Silent: AccessTokenProviding {
+            func accessToken() async -> String? { "abc" }
+        }
+        await Silent().tokenRejected("abc")
     }
 }
 

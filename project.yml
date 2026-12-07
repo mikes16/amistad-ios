@@ -25,6 +25,11 @@ settings:
     # Direcciones de producción. Para apuntar a una API local, cámbialas en el esquema o aquí.
     AMISTAD_API_URL: https://api.somosamistad.org/graphql
     AMISTAD_SITE_URL: https://somosamistad.org
+    # Supabase Auth, el mismo proyecto que valida la API (ver «Sesión» en el README). Vacías, la app no
+    # ofrece Apple ni Google y funciona sin sesión; en Debug se entra con un token de desarrollo. La llave
+    # es la pública (`anon`): nunca la de servicio.
+    SUPABASE_URL: ""
+    SUPABASE_ANON_KEY: ""
 
 packages:
   AmistadKit:
@@ -32,6 +37,10 @@ packages:
   Firebase:
     url: https://github.com/firebase/firebase-ios-sdk
     from: "12.0.0"
+  # Solo se usa su producto `Auth`, y solo en Apps/Shared/Sources/SupabaseAuthenticator.swift.
+  Supabase:
+    url: https://github.com/supabase/supabase-swift
+    from: "2.55.8"
 
 targetTemplates:
   App:
@@ -54,6 +63,8 @@ targetTemplates:
         product: FirebaseCore
       - package: Firebase
         product: FirebaseMessaging
+      - package: Supabase
+        product: Auth
     scheme:
       gatherCoverageData: false
 
@@ -90,10 +101,18 @@ targets:
         AmistadApp: amistad
         AmistadAPIURL: $(AMISTAD_API_URL)
         AmistadSiteURL: $(AMISTAD_SITE_URL)
+        SupabaseURL: $(SUPABASE_URL)
+        SupabaseAnonKey: $(SUPABASE_ANON_KEY)
+        # A donde vuelve la hoja web de Google: org.somosamistad.amistad://auth-callback
+        AmistadAuthCallback: $(PRODUCT_BUNDLE_IDENTIFIER)://auth-callback
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).auth
+            CFBundleURLSchemes: [$(PRODUCT_BUNDLE_IDENTIFIER)]
     entitlements:
       path: Apps/Amistad/Amistad.entitlements
       properties:
         aps-environment: development
+        com.apple.developer.applesignin: [Default]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.somosamistad.amistad
@@ -121,10 +140,18 @@ targets:
         AmistadApp: servidores
         AmistadAPIURL: $(AMISTAD_API_URL)
         AmistadSiteURL: $(AMISTAD_SITE_URL)
+        SupabaseURL: $(SUPABASE_URL)
+        SupabaseAnonKey: $(SUPABASE_ANON_KEY)
+        # A donde vuelve la hoja web de Google: org.somosamistad.servidores://auth-callback
+        AmistadAuthCallback: $(PRODUCT_BUNDLE_IDENTIFIER)://auth-callback
+        CFBundleURLTypes:
+          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).auth
+            CFBundleURLSchemes: [$(PRODUCT_BUNDLE_IDENTIFIER)]
     entitlements:
       path: Apps/Servidores/Servidores.entitlements
       properties:
         aps-environment: development
+        com.apple.developer.applesignin: [Default]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.somosamistad.servidores

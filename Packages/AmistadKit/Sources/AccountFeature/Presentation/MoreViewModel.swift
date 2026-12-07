@@ -6,7 +6,7 @@ import Observation
 @MainActor
 @Observable
 public final class MoreViewModel {
-    /// Mi cuenta, si hay sesión y ya llegó. Si no se pudo cargar, la fila no se muestra.
+    /// Mi cuenta, si hay sesión y ya llegó. Si no se pudo cargar, la fila dice «Mi cuenta».
     public private(set) var me: Me?
     /// La versión de la app, como la pide la API.
     public let version: String
@@ -30,9 +30,10 @@ public final class MoreViewModel {
 
     public var isSignedIn: Bool { session.isSignedIn }
 
-    /// La fila de mi cuenta.
+    /// La fila de mi cuenta, con sesión. Lleva a «Mi cuenta».
     public var account: AccountSummary? {
-        me.map(AccountSummary.init)
+        guard session.isSignedIn else { return nil }
+        return me.map(AccountSummary.init) ?? .placeholder
     }
 
     /// Aviso de privacidad y términos. `nil` mientras no llega la configuración.
@@ -43,14 +44,12 @@ public final class MoreViewModel {
     /// Se llama al abrir la pantalla y cada vez que cambia la sesión.
     public func load() async {
         if session.isSignedIn {
-            me = try? await repository.me()
+            if let loaded = try? await repository.me() {
+                me = loaded
+            }
         } else {
             me = nil
         }
-    }
-
-    public func signOut() async {
-        await session.signOut()
     }
 }
 
@@ -66,6 +65,15 @@ public struct AccountSummary: Equatable, Sendable {
         subtitle = me.email ?? me.phone
         avatarName = me.name.isEmpty ? "A" : me.name
     }
+
+    private init(title: String, subtitle: String?, avatarName: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.avatarName = avatarName
+    }
+
+    /// Mientras llegan mis datos, o si no se pudieron cargar.
+    static let placeholder = AccountSummary(title: "Mi cuenta", subtitle: nil, avatarName: "A")
 }
 
 /// Las ligas legales que manda la configuración remota.

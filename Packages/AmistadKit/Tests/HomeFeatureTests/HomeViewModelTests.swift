@@ -71,6 +71,41 @@ struct HomeViewModelTests {
         #expect(configs.isEmpty)
     }
 
+    @Test func aFailedRefreshKeepsMine() async {
+        let repository = FakeHomeRepository()
+        let model = makeModel(repository)
+        await model.load()
+        #expect(model.mine == .sample)
+
+        await repository.setFailure(AppError(.offline))
+        await model.load()
+
+        #expect(model.mine == .sample)
+        #expect(model.greeting == "Hola, Ana")
+        #expect(model.content?.nextEvent != nil)
+        #expect(model.state == .loaded(.sample))
+        #expect(await repository.mineRequests == 2)
+    }
+
+    @Test func signingOutClearsMine() async {
+        let repository = FakeHomeRepository()
+        let session = FixedSession(isSignedIn: true)
+        let model = HomeViewModel(
+            repository: repository,
+            session: session,
+            inviteURL: URL(string: "https://somosamistad.org")!,
+            now: { Sample.now }
+        )
+        await model.load()
+        #expect(model.mine == .sample)
+
+        session.isSignedIn = false
+        await model.load()
+
+        #expect(model.mine == nil)
+        #expect(model.greeting == "Hola")
+    }
+
     @Test func emptyWeekShowsOnlyWhatAlwaysIsThere() async throws {
         let model = makeModel(FakeHomeRepository(feed: .empty), signedIn: false)
 
