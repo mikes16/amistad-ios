@@ -27,16 +27,31 @@ struct StripeSettings: Equatable {
 /// cobrar, cuándo y qué pasó con el cobro lo decide `RegistrationFeature` (`CardCheckout`), preguntándole a la API.
 ///
 /// La hoja se presenta con el modificador de SwiftUI de Stripe, desde la raíz (`stripeCardSheet(_:)`): así,
-/// cerrarla desde fuera (la sesión terminó) la cierra como si la persona la deslizara, y contesta `canceled`.
+/// cerrarla desde fuera (la sesión terminó) la cierra como si la persona la deslizara.
+///
+/// `present` siempre regresa: con el resultado de Stripe, con `canceled` si se cerró desde fuera, o con
+/// `failed` si Stripe apagó la presentación sin abrir la hoja (ver `presentationTurnedOff`).
+///
+/// Los dos resultados (`PaymentSheetResult` de Stripe y `CardSheetResult` del dominio) tienen casos con el mismo
+/// nombre: aquí se escriben siempre con su tipo, y las funciones que reciben uno u otro tienen nombres distintos.
 @MainActor
 @Observable
 final class StripeCardSheet: CardPaymentSheet {
-    /// La hoja de este cobro, mientras dura.
-    fileprivate private(set) var paymentSheet: PaymentSheet?
-    /// Si está presentada; el modificador la abre y la cierra con esto.
-    fileprivate var isPresented = false
+    /// Una presentación de la hoja: su número y la hoja de Stripe. Lo que llegue tarde de una presentación (el
+    /// resultado, o que se apagó) no toca a la siguiente.
+    fileprivate struct Presentation {
+        let id: Int
+        let paymentSheet: PaymentSheet
+    }
+
+    /// La presentación en curso, mientras la hoja está (o va a estar) en pantalla.
+    fileprivate private(set) var presentation: Presentation?
+    /// Si la hoja debe estar presentada; el modificador de Stripe la abre y la cierra con esto.
+    private var isPresented = false
+    /// El presentador ya se armó (cerrado) y falta abrirlo cuando aparezca.
     private var waitingToPresent = false
-    private var continuation: CheckedContinuation<CardSheetResult, Never>?
+    @ObservationIgnored private var continuation: CheckedContinuation<CardSheetResult, Never>?
+    @ObservationIgnored private var presentations = 0
     private let settings: () -> StripeSettings
 
     init(settings: @escaping () -> StripeSettings = { .fromInfoPlist }) {
@@ -48,61 +63,124 @@ final class StripeCardSheet: CardPaymentSheet {
     }
 
     func present(clientSecret: String) async -> CardSheetResult {
-        guard isAvailable, let configuration = configuration() else {
-            return .failed(message: "El pago con tarjeta todavía no está disponible.")
+        guard let configuration = configuration() else {
+            return CardSheetResult.failed(message: "El pago con tarjeta todavía no está disponible.")
         }
         guard continuation == nil else {
-            return .failed(message: "Ya hay un pago abierto.")
+            return CardSheetResult.failed(message: "Ya hay un pago abierto.")
         }
+        presentations += 1
+        let id = presentations
         return await withCheckedContinuation { continuation in
             self.continuation = continuation
-            // Primero se arma el presentador (cerrado) y, cuando aparece, se abre: el de Stripe solo presenta
-            // al cambiar de cerrado a abierto.
+            // Primero se arma el presentador (cerrado) y, cuando aparece, se abre: el de Stripe solo presenta al
+            // cambiar de cerrado a abierto.
             waitingToPresent = true
-            paymentSheet = PaymentSheet(paymentIntentClientSecret: clientSecret, configuration: configuration)
+            isPresented = false
+            presentation = Presentation(
+                id: id,
+                paymentSheet: PaymentSheet(paymentIntentClientSecret: clientSecret, configuration: configuration)
+            )
         }
     }
 
+    /// Se llama al terminar la sesión. Quien cobraba ya no muestra el resultado (`CardCheckout` contesta
+    /// `sessionChanged`), así que se le contesta `canceled` sin esperar a Stripe; la API sigue siendo la verdad
+    /// del cobro. La hoja se cierra si está en pantalla: Stripe la cierra como si la persona la deslizara (con un
+    /// cobro en curso, espera a que termine). Lo que Stripe conteste después ya no encuentra a nadie esperando.
     func dismiss() {
-        if isPresented {
-            isPresented = false
-        } else if waitingToPresent {
-            finish(.canceled)
+        if waitingToPresent {
+            // Todavía no se le pidió a Stripe que la abriera: no hay nada en pantalla.
+            waitingToPresent = false
+            presentation = nil
         }
+        isPresented = false
+        resume(with: CardSheetResult.canceled)
     }
 
     /// Una dirección que regresa a la app después de autenticar con el banco: si es de Stripe, la atiende.
     static func handle(_ url: URL) {
-        _ = StripeAPI.handleURLCallback(with: url)
+        StripeAPI.handleURLCallback(with: url)
     }
 
     // MARK: - Para el modificador
 
-    fileprivate func presenterAppeared() {
-        guard waitingToPresent else { return }
+    /// El binding de la presentación `id`: abierto solo si es la presentación en curso.
+    fileprivate func isPresented(_ id: Int) -> Bool {
+        presentation?.id == id && isPresented
+    }
+
+    fileprivate func presenterAppeared(_ id: Int) {
+        guard presentation?.id == id, waitingToPresent else { return }
         waitingToPresent = false
         isPresented = true
     }
 
-    fileprivate func finish(_ result: PaymentSheetResult) {
-        let value: CardSheetResult
-        switch result {
-        case .completed:
-            value = .completed
-        case .canceled:
-            value = .canceled
-        case .failed(let error):
-            value = .failed(message: error.localizedDescription)
+    /// Stripe cambió el binding de la presentación `id`. Stripe solo lo apaga, y en dos lugares de
+    /// `PaymentSheet+SwiftUI.swift` (stripe-ios 27.0.0):
+    ///
+    /// 1. Al terminar la hoja (líneas 302-307): dentro de un solo `Task { @MainActor in … }`, primero
+    ///    `self.parent.presented = false` y en seguida `self.parent.onCompletion(result)`, sin nada que espere
+    ///    entre los dos.
+    /// 2. Si no encuentra desde dónde presentar (líneas 280-283): solo `parent.presented = false`, y nunca llama
+    ///    `onCompletion`. Tampoco lo llama si se cierra una hoja que no llegó a presentarse (286-289).
+    ///
+    /// Por eso aquí no se decide nada en el momento: se pone en cola una revisión en el hilo principal, que solo
+    /// puede correr cuando termine lo que corre ahora. En el caso 1, para entonces `onCompletion` ya entregó el
+    /// resultado real (`completeWithStripeResult`), la presentación ya terminó y la revisión no hace nada: no se
+    /// adelanta al resultado ni lo cambia, y un pago completado nunca se reporta como otra cosa. En el caso 2 la
+    /// presentación sigue pendiente y no va a llegar nada: se termina con `failed`. La hoja no se abrió, así que
+    /// no hubo cobro; aun así, como cualquier `failed`, `CardCheckout` le pregunta a la API antes de decir que no
+    /// se pagó, y la persona ve por qué no se abrió en lugar de nada.
+    fileprivate func presentationTurned(_ value: Bool, for id: Int) {
+        guard presentation?.id == id else { return }
+        isPresented = value
+        guard !value else { return }
+        Task { @MainActor [weak self] in
+            self?.presentationTurnedOff(id)
         }
-        finish(value)
     }
 
-    private func finish(_ result: CardSheetResult) {
-        waitingToPresent = false
+    /// Stripe trajo el resultado de la presentación `id`.
+    fileprivate func completeWithStripeResult(_ result: PaymentSheetResult, for id: Int) {
+        // De una presentación anterior (se cerró al terminar la sesión): ya se contestó.
+        guard presentation?.id == id else { return }
+        endPresentation()
+        resume(with: Self.cardSheetResult(result))
+    }
+
+    // MARK: - Privado
+
+    /// La revisión que se puso en cola al apagarse el binding: si la presentación sigue pendiente, Stripe no la
+    /// abrió y no va a contestar.
+    private func presentationTurnedOff(_ id: Int) {
+        guard presentation?.id == id, continuation != nil else { return }
+        endPresentation()
+        resume(with: CardSheetResult.failed(message: "No pudimos abrir el pago con tarjeta. Inténtalo de nuevo."))
+    }
+
+    private func endPresentation() {
+        presentation = nil
         isPresented = false
-        paymentSheet = nil
-        continuation?.resume(returning: result)
-        continuation = nil
+        waitingToPresent = false
+    }
+
+    /// Contesta a quien espera en `present`, una sola vez.
+    private func resume(with result: CardSheetResult) {
+        guard let continuation else { return }
+        self.continuation = nil
+        continuation.resume(returning: result)
+    }
+
+    private static func cardSheetResult(_ result: PaymentSheetResult) -> CardSheetResult {
+        switch result {
+        case PaymentSheetResult.completed:
+            return CardSheetResult.completed
+        case PaymentSheetResult.canceled:
+            return CardSheetResult.canceled
+        case PaymentSheetResult.failed(let error):
+            return CardSheetResult.failed(message: error.localizedDescription)
+        }
     }
 
     private func configuration() -> PaymentSheet.Configuration? {
@@ -115,7 +193,7 @@ final class StripeCardSheet: CardPaymentSheet {
         configuration.allowsDelayedPaymentMethods = false
         configuration.returnURL = settings.returnURL
         if let merchantID = settings.applePayMerchantID, !merchantID.isEmpty {
-            configuration.applePay = .init(merchantId: merchantID, merchantCountryCode: "MX")
+            configuration.applePay = PaymentSheet.ApplePayConfiguration(merchantId: merchantID, merchantCountryCode: "MX")
         }
         return configuration
     }
@@ -136,8 +214,11 @@ private struct StripeCardSheetPresenter: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background {
-                if let sheet, let paymentSheet = sheet.paymentSheet {
-                    StripeSheetAnchor(sheet: sheet, paymentSheet: paymentSheet)
+                if let sheet, let presentation = sheet.presentation {
+                    // Un ancla nueva por presentación: aparece cerrada (y entonces se abre), con su propio
+                    // presentador de Stripe.
+                    StripeSheetAnchor(sheet: sheet, presentation: presentation)
+                        .id(presentation.id)
                 }
             }
             .onChange(of: sessionGeneration) {
@@ -151,14 +232,25 @@ private struct StripeCardSheetPresenter: ViewModifier {
 
 /// Un ancla invisible desde donde Stripe presenta su hoja (encima de lo que esté arriba).
 private struct StripeSheetAnchor: View {
-    @Bindable var sheet: StripeCardSheet
-    let paymentSheet: PaymentSheet
+    let sheet: StripeCardSheet
+    let presentation: StripeCardSheet.Presentation
 
     var body: some View {
+        let id = presentation.id
+        // Se lee aquí para que el ancla dependa de esto: cada vez que se abre o se cierra, se vuelve a dibujar y
+        // el presentador de Stripe ve el cambio.
+        let isPresented = sheet.isPresented(id)
         Color.clear
-            .paymentSheet(isPresented: $sheet.isPresented, paymentSheet: paymentSheet) { result in
-                sheet.finish(result)
-            }
-            .onAppear { sheet.presenterAppeared() }
+            .paymentSheet(
+                isPresented: Binding(
+                    get: { isPresented },
+                    set: { sheet.presentationTurned($0, for: id) }
+                ),
+                paymentSheet: presentation.paymentSheet,
+                onCompletion: { result in
+                    sheet.completeWithStripeResult(result, for: id)
+                }
+            )
+            .onAppear { sheet.presenterAppeared(id) }
     }
 }

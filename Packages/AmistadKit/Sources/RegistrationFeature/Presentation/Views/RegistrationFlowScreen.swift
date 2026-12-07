@@ -88,7 +88,7 @@ public struct RegistrationFlowScreen: View {
         case .people: return "¿Quién va?"
         case .summary: return "Resumen"
         case .payment: return "Pago"
-        case .done: return "¡Listo!"
+        case .done: return model.result?.title ?? "¡Listo!"
         }
     }
 
@@ -321,7 +321,7 @@ public struct RegistrationFlowScreen: View {
                     .foregroundStyle(palette.ink)
             case .processing:
                 Banner("Estamos confirmando tu pago. Tu registro ya está en «Mis eventos» y se actualiza solo.", tone: .info)
-            case .expired(let message):
+            case .ended(let message):
                 Banner(message, tone: .warning)
             case .cancelled:
                 Banner("Cancelamos tu registro. Los lugares quedaron libres.", tone: .info)
@@ -336,13 +336,19 @@ public struct RegistrationFlowScreen: View {
     private var doneStep: some View {
         if let result = model.result {
             VStack(alignment: .leading, spacing: Space.s14) {
-                Label {
-                    Text(result.message)
-                        .textStyle(.bodyStrong)
-                        .foregroundStyle(palette.ink)
-                } icon: {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(palette.success)
+                if result.isDone {
+                    Label {
+                        Text(result.message)
+                            .textStyle(.bodyStrong)
+                            .foregroundStyle(palette.ink)
+                    } icon: {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(palette.success)
+                    }
+                } else {
+                    // No quedó lo que se pidió (lista de espera, o un estado que esta versión no conoce): se dice
+                    // cómo quedó, sin palomita.
+                    Banner(result.message, tone: .warning)
                 }
                 VStack(spacing: 0) {
                     ForEach(result.people, id: \.self) { name in
@@ -420,7 +426,7 @@ public struct RegistrationFlowScreen: View {
         case .payment:
             paymentAction
         case .done:
-            Button("Listo") { dismiss() }
+            Button(model.result?.isDone == false ? "Cerrar" : "Listo") { dismiss() }
                 .buttonStyle(.amistad(.primary, fullWidth: true))
         }
     }
@@ -448,7 +454,7 @@ public struct RegistrationFlowScreen: View {
                 Button("Listo") { dismiss() }
                     .buttonStyle(.amistad(.primary, fullWidth: true))
             }
-        case .expired:
+        case .ended:
             Button("Empezar de nuevo") {
                 Task { await model.startOver() }
             }

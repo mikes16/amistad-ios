@@ -561,16 +561,19 @@ Pago con tarjeta, solo en Amistad. Lo que se decidió aquí y lo que se hizo dis
 **Dónde vive cada cosa**
 
 - Stripe vive en un solo archivo: `Apps/Amistad/Sources/Payments/StripeCardSheet.swift`. Es el único que importa `StripePaymentSheet` (el script de reglas lo revisa, con su caso en la autoprueba). Va en `Apps/Amistad` y no en `Apps/Shared` porque lo de `Shared` compila también en Servidores, y Servidores no cobra con tarjeta (taquilla es el paso 7).
-- Ese archivo implementa `CardPaymentSheet`, un protocolo del dominio de Registro: presenta la hoja para un `clientSecret`, contesta `completed`, `canceled` o `failed(mensaje)` y la cierra si se le pide. No decide nada.
+- Ese archivo implementa `CardPaymentSheet`, un protocolo del dominio de Registro: presenta la hoja para un `clientSecret`, contesta `completed`, `canceled` o `failed(mensaje)` y la cierra si se le pide. No decide nada. `present` siempre regresa: Stripe (27.0.0) apaga el binding sin contestar si no encuentra desde dónde presentar, y tampoco contesta si se cierra una hoja que no llegó a presentarse; el archivo lo detecta sin adelantarse al resultado real (el porqué, con las líneas de Stripe, está en un comentario del archivo) y contesta `failed` con un texto. Cada presentación lleva su número: lo que Stripe conteste tarde de una no toca a la siguiente.
+- Los resultados de Stripe (`PaymentSheetResult`) y del dominio (`CardSheetResult`) tienen casos con el mismo nombre (`.canceled`…): en ese archivo se escriben siempre con su tipo, y las funciones que reciben uno u otro se llaman distinto. En Linux, el arnés de tipos revisa ese archivo contra stubs con las firmas de la 27.0.0.
 - La orquestación es de `RegistrationFeature` y se prueba en Linux: `CardCheckout` (dominio) espera el `clientSecret`, abre la hoja y, si termina, le pregunta a la API (`registration(id)`) hasta que el registro cambie. El resultado de la hoja nunca se toma como «pagado»: la verdad es el estado del registro, que la API cambia cuando Stripe le avisa (webhook). `CardPayments` (`registerAndPay`) se quitó: el 3a no queda con dos caminos.
-- Las esperas (cada 2 s; el `clientSecret` hasta 10 s, la confirmación hasta 30 s), el reloj y el sueño se inyectan; las pruebas no esperan.
+- Las esperas (cada 2 s; el `clientSecret` hasta 10 s, la confirmación hasta 30 s y, si la hoja falla, 4 s), el reloj y el sueño se inyectan; las pruebas no esperan. Si se cancela una espera (nadie espera ya la respuesta) con la misma sesión, no se toma por cambio de sesión: antes de abrir la hoja no se pagó; después de que la hoja terminó, se está confirmando.
 
 **Registrarse y pagar**
 
 - Con tarjeta, `createRegistration` deja el registro en `pending_payment`, apartado unos minutos (`holdExpiresAt`), con su pago abierto. El registro sigue al paso de pago: el monto, el reloj del apartado («Tu lugar está apartado hasta las 6:42 p.m. · quedan 12 min») y la hoja de Stripe. Al apartar ya se avisa el cambio (`RegistrationChanges`): el registro existe.
 - El `clientSecret` puede llegar `null` un momento (la API crea el cobro en Stripe después de guardar): se vuelve a pedir el registro hasta tenerlo.
 - La hoja termina → se pregunta a la API. Confirmado → «¡Listo!» como el gratuito. Un anticipo pagado deja el registro apartado con su fecha límite: «Apartamos tus lugares. Paga $X en la iglesia antes del …». Si pasa el tope sin confirmarse → «Estamos confirmando tu pago»: el registro ya está en «Mis eventos» y su detalle se actualiza solo. Mientras la API no confirme un pago que la hoja dio por terminado, no se ofrece pagar otra vez (`SubmittedCardPayments`, uno para toda la app).
-- La persona cierra la hoja → el registro sigue apartado: hasta cuándo, «Pagar ahora» (`payRegistration`: el mismo pago, la misma hoja) y «Cancelar registro» (suelta los lugares). Si la hoja falla, lo mismo con su texto.
+- La persona cierra la hoja → el registro sigue apartado: hasta cuándo, «Pagar ahora» (`payRegistration`: el mismo pago, la misma hoja) y «Cancelar registro» (suelta los lugares).
+- La hoja falla → antes de decir que no se pagó se le pregunta a la API un par de veces: el cobro pudo salir antes de que fallara (se cayó la red al volver), o la hoja se abrió sobre un pago que otra hoja ya terminó (tras reabrir la app, la lista de pagos «confirmándose» se vacía). Si el registro o ese pago ya cambiaron, se dice eso (pagado, vencido…); si no, el registro sigue apartado, con el texto de la hoja.
+- Con la misma llave, la API contesta el registro como está ahora, no como quedó la primera vez (guarda la referencia, no una copia). Al confirmar otra vez después de perder la respuesta, el registro puede llegar vencido, cancelado o ya pagado: «¡Listo!» solo con lo que de verdad quedó (confirmado, o apartado para pagar en la iglesia, con su anticipo pagado si lo pedía); vencido o cancelado se dice así y se ofrece «Empezar de nuevo»; lista de espera o un estado que esta versión no conoce, con su texto y sin palomita. `DoneContent` tiene un texto por estado, sin un «todo lo demás está confirmado». Lo mismo con `payRegistration`: `CardCheckout` no abre la hoja para un registro que ya no es un apartado.
 - El apartado vence (antes de abrir la hoja, con la hoja abierta o mientras se confirma): no se abre la hoja con un apartado vencido; se dice que venció y se ofrece «Empezar de nuevo» (si la API todavía guarda el apartado, se cancela para soltar los lugares). Si vence después de que la hoja terminó, se dice lo que hace la API: si el cobro entra y todavía hay lugar, el registro se confirma; si no, se devuelve completo.
 - Pagar lo que falta desde el detalle de mi registro, si las reglas con que se hizo aceptan tarjeta: el saldo de un apartado, el anticipo pendiente o el mismo pago otra vez. `payRegistration` con `expectedBalanceDue` = el saldo que se vio; cada rama tiene su texto (`HoldExpired`, `PaymentFailed`, `PaymentMethodNotAllowed`, `PriceChanged`, el registro). Con `PriceChanged` se muestra el saldo nuevo y se pide confirmar otra vez.
 - `payRegistration` lleva su propia llave (`PayRegistration`, con `RetryKey`): el mismo registro con el mismo saldo esperado repite la llave tras un fallo sin respuesta; una respuesta la gasta; otro saldo lleva otra. Tocar dos veces «Pagar» no abre dos hojas ni manda dos llamadas.
@@ -578,7 +581,8 @@ Pago con tarjeta, solo en Amistad. Lo que se decidió aquí y lo que se hizo dis
 
 **El reloj del apartado**
 
-- Se ve mientras falta pagar: en el paso de pago, en «Mis eventos» («Termina tu pago · quedan 12 min»), en el detalle del registro y en «Tu próximo evento» de Inicio. Un apartado de tarjeta no tiene `payBy`: se distingue del apartado para pagar en la iglesia («Apartado · paga antes del …») con `holdExpiresAt`, que Inicio y «Mis eventos» ahora piden. Las pantallas lo vuelven a pintar cada 15 o 30 segundos (`TimelineView`); `MyRegistration.paymentDue(at:)` decide qué decir.
+- Se ve mientras falta pagar: en el paso de pago, en «Mis eventos» («Termina tu pago · quedan 12 min»), en el detalle del registro y en «Tu próximo evento» de Inicio. Un apartado de tarjeta no tiene `payBy`: se distingue del apartado para pagar en la iglesia («Apartado · paga antes del …») con `holdExpiresAt`, que Inicio y «Mis eventos» ahora piden. Las pantallas lo vuelven a pintar con `TimelineView` (cada 15 o 30 segundos en las listas; cada segundo en el detalle); `MyRegistration.paymentDue(at:)` decide qué decir.
+- En el detalle, el botón «Pagar» sigue al mismo reloj: el view model decide con la hora que le pasa la pantalla (`payTitle(at:)`) y, al vencer el apartado o el plazo, el botón desaparece junto con el aviso. Tocarlo justo al vencer no cobra.
 
 **La llave y Apple Pay**
 
@@ -589,23 +593,32 @@ Pago con tarjeta, solo en Amistad. Lo que se decidió aquí y lo que se hizo dis
 **Lo que la API hace (leído en el backend)**
 
 - `payRegistration` sobre un apartado de tarjeta sin `payBy` contesta `HoldExpired` en cuanto pasa `holdExpiresAt`. Reusa el pago abierto si cobra el saldo (o el anticipo que falta): mismo `clientSecret`. Un registro ya confirmado contesta el registro.
-- `PriceChanged` trae el total nuevo, no el saldo: la app calcula el saldo (total nuevo menos lo pagado). El nuevo precio no se guarda (la API lo descarta al rechazar), así que el registro sigue mostrando el saldo anterior hasta que se paga.
+- `PriceChanged` trae el total nuevo, no el saldo: la app calcula el saldo (total nuevo menos lo pagado, que la API ya da neto de reembolsos pendientes, igual que lo compara). El nuevo precio no se guarda (la API lo descarta al rechazar), así que el registro y su pago abierto siguen mostrando el monto anterior hasta que se paga; el botón muestra el saldo nuevo.
+- `expectedBalanceDue` solo se revisa cuando el precio cambió; si no cambió, la API cobra el saldo que tenga, sin compararlo.
 - La API vence los apartados cada minuto, y nunca mientras Stripe tiene el cobro en proceso. Un cobro que entra con el registro ya vencido lo vuelve a confirmar si el evento sigue abierto y hay lugar; si no, se devuelve completo.
 
 **Pendientes conocidos**
 
-Solo se pueden comprobar en un teléfono:
+Solo se pueden comprobar en un teléfono (Linux revisa los tipos de `StripeCardSheet.swift` contra stubs, no su comportamiento):
 
-- Que la hoja de Stripe se presente encima de la hoja del registro (o del detalle) desde el ancla de la raíz, y que se cierre al terminar la sesión.
-- 3-D Secure con una tarjeta de prueba que lo pida: que el banco regrese a la app por `stripe-redirect` y que registrar el esquema no estorbe al regreso de Google.
+- La hoja real de Stripe con la llave de prueba: que se abra, cobre y conteste.
+- Que la hoja de Stripe se presente encima de la hoja del registro (o del detalle) desde el ancla de la raíz.
+- Que se cierre al terminar la sesión (y, con un cobro en curso, que Stripe lo termine antes de cerrarla).
+- Que `present` regrese si Stripe no logra presentar: el arreglo se apoya en el orden en que Stripe apaga el binding y entrega el resultado, leído en su código.
+- 3-D Secure con una tarjeta de prueba que lo pida: que el banco regrese a la app por `returnURL` (`stripe-redirect`) y que registrar el esquema no estorbe al regreso de Google.
 - Apple Pay, una vez configurado.
-- Que los relojes avancen solos en «Mis eventos», el detalle e Inicio.
+- Que los relojes (y el botón «Pagar» del detalle) avancen solos en «Mis eventos», el detalle e Inicio.
 
 Lo que le falta a la API:
 
-- La llave publicable de Stripe: va en la app.
-- `Payment.status` no distingue un cobro en proceso en Stripe de uno sin intentar: los dos son `pending`. La app recuerda los que su hoja terminó, pero solo mientras está abierta; al reabrirla, el detalle podría ofrecer pagar un cobro que Stripe todavía procesa (Stripe no cobra dos veces el mismo `PaymentIntent`).
+- La llave publicable de Stripe no viaja en `config`: va en la app, como ajuste de compilación.
+- `PriceChanged.newTotal` es el total, no el saldo: la app hace la resta.
+- `expectedBalanceDue` solo se revisa si el precio cambió: no protege contra pagar un saldo distinto del que se vio por otra razón.
+- Una llave repetida contesta el registro como está ahora, no como estaba: la app no puede saber qué contestó la primera vez y decide por el estado.
+- `Payment.status` no distingue un cobro en proceso en Stripe de uno sin intentar: los dos son `pending`. La app recuerda los que su hoja terminó, pero solo mientras está abierta; al reabrirla, el detalle puede ofrecer pagar un cobro que Stripe todavía procesa. Stripe no cobra dos veces el mismo `PaymentIntent`: la hoja falla y la app le pregunta a la API antes de decir que no se pagó.
 - No hay aviso a la app cuando el webhook confirma: la app pregunta.
+
+En la compilación automática, «Compilar Amistad» pasó de unos 7 a unos 14 minutos con Stripe; el trabajo «Apps» tiene un tope de 40. Cabe, pero si crece (otra biblioteca grande, Xcode más lento) conviene guardar en caché los paquetes resueltos antes de subir el tope.
 
 ## Plan
 

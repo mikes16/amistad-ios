@@ -34,9 +34,10 @@ public final class RegistrationFlowViewModel {
         case notPaid(message: String?)
         /// La hoja terminó y la API todavía no lo confirma: se avisará solo. No se ofrece pagar otra vez.
         case processing
-        /// El apartado venció: «Empezar de nuevo».
-        case expired(message: String)
-        /// Se canceló el apartado y los lugares quedaron libres.
+        /// El registro ya no está activo: venció el apartado, o se canceló fuera de este paso (la API lo contestó
+        /// así al repetir la llave). El texto dice cuál; «Empezar de nuevo».
+        case ended(message: String)
+        /// La persona canceló el apartado aquí y los lugares quedaron libres.
         case cancelled
     }
 
@@ -365,9 +366,13 @@ public final class RegistrationFlowViewModel {
 
     // MARK: - Pago con tarjeta
 
-    /// «Pagar $500» o «Pagar anticipo de $100»: lo que cobra el pago abierto.
+    /// «Pagar $500» o «Pagar anticipo de $100»: lo que cobra el pago abierto, o el saldo nuevo si cambió el precio
+    /// (la API deshace el cambio hasta que se confirma, así que el pago abierto todavía trae el monto viejo).
     public var payTitle: String {
         guard let hold else { return "Pagar" }
+        if let repricedBalance, hold.payment?.isDeposit != true {
+            return "Pagar \(Fmt.money(repricedBalance))"
+        }
         if let payment = hold.payment, payment.status == .pending || payment.status == .failed {
             return payment.isDeposit ? "Pagar anticipo de \(Fmt.money(payment.amount))" : "Pagar \(Fmt.money(payment.amount))"
         }
@@ -409,7 +414,7 @@ public final class RegistrationFlowViewModel {
                 await runCheckout(registration)
             case .holdExpired(let message):
                 changes.record()
-                checkoutState = .expired(message: Fmt.sentence(message))
+                checkoutState = .ended(message: Fmt.sentence(message))
             case .paymentFailed(_, let message):
                 checkoutState = .notPaid(message: Fmt.sentence(message))
             case .paymentMethodNotAllowed:
@@ -447,10 +452,10 @@ public final class RegistrationFlowViewModel {
         }
     }
 
-    /// «Empezar de nuevo» después de que venció: suelta el apartado si la API todavía lo guarda y regresa a
-    /// elegir quién va.
+    /// «Empezar de nuevo» después de que venció (o se canceló): suelta el apartado si la API todavía lo guarda y
+    /// regresa a elegir quién va.
     public func startOver() async {
-        guard case .expired = checkoutState, let hold else { return }
+        guard case .ended = checkoutState, let hold else { return }
         if hold.status == .pendingPayment {
             // La API vence los apartados cada minuto: mientras, las personas todavía ocupan su lugar.
             _ = try? await cancelRegistration(hold.id)
@@ -515,15 +520,7 @@ public final class RegistrationFlowViewModel {
         switch outcome {
         case .registered(let registration):
             changes.record()
-            // Con tarjeta queda apartado unos minutos, con su pago abierto: se cobra en el paso de pago.
-            if registration.status == .pendingPayment, registration.payment != nil, checkout != nil {
-                hold = registration
-                step = .payment
-                await runCheckout(registration)
-            } else {
-                result = DoneContent(registration)
-                step = .done
-            }
+            await show(registration)
         case .alreadyRegistered(let personId, let registrationId):
             // Mis registros cambiaron (o no los tenía al día): lo que los muestra vuelve a cargar.
             changes.record()
@@ -587,6 +584,27 @@ public final class RegistrationFlowViewModel {
         }
     }
 
+    /// Lo que quedó al registrarse. Con la misma llave (un reintento después de perder la respuesta), la API
+    /// contesta el registro como está ahora, no como quedó: puede llegar vencido, cancelado o ya pagado. «Listo»
+    /// solo con lo que de verdad quedó: confirmado, o apartado para pagar en la iglesia.
+    private func show(_ registration: RegistrationDetails) async {
+        switch registration.status {
+        case .pendingPayment where registration.payment != nil && checkout != nil:
+            // Con tarjeta queda apartado unos minutos, con su pago abierto: se cobra en el paso de pago. Si el
+            // anticipo ya se pagó, `CardCheckout` lo dice sin abrir la hoja.
+            hold = registration
+            step = .payment
+            await runCheckout(registration)
+        case .expired, .cancelled:
+            hold = registration
+            step = .payment
+            checkoutState = .ended(message: Self.endedText(registration, afterPaying: false))
+        case .confirmed, .pendingPayment, .waitlisted, .unknown:
+            result = DoneContent(registration)
+            step = .done
+        }
+    }
+
     /// Cobra el pago abierto del registro apartado y dice cómo quedó.
     private func runCheckout(_ registration: RegistrationDetails) async {
         guard let checkout else { return }
@@ -609,15 +627,34 @@ public final class RegistrationFlowViewModel {
         case .notPaid(let pending, let reason):
             hold = pending
             checkoutState = .notPaid(message: Self.text(for: reason))
-        case .expired(let expired, let afterPaying):
-            hold = expired
+        case .expired(let ended, let afterPaying):
+            hold = ended
             changes.record()
-            checkoutState = .expired(message: afterPaying
-                ? "Venció el apartado mientras se confirmaba tu pago. Si el cobro entra y todavía hay lugar, tu registro "
-                    + "se confirma; si no, se te devuelve completo."
-                : "Venció el apartado antes de que se pagara. Los lugares quedaron libres; puedes empezar de nuevo.")
+            checkoutState = .ended(message: Self.endedText(ended, afterPaying: afterPaying))
+        case .notPayable(let registration):
+            hold = nil
+            changes.record()
+            checkoutState = nil
+            result = DoneContent(registration)
+            step = .done
         case .sessionChanged:
             return
+        }
+    }
+
+    /// Por qué el registro ya no está activo, y qué pasa con un cobro que entre tarde (la API lo toma si todavía
+    /// hay lugar y el apartado solo venció; si no, lo devuelve completo).
+    static func endedText(_ registration: RegistrationDetails, afterPaying: Bool) -> String {
+        switch (registration.status, afterPaying) {
+        case (.cancelled, true):
+            return "Tu registro se canceló mientras se confirmaba tu pago. Si el cobro entra, se te devuelve completo."
+        case (.cancelled, false):
+            return "Este registro se canceló y los lugares quedaron libres. Puedes empezar de nuevo."
+        case (_, true):
+            return "Venció el apartado mientras se confirmaba tu pago. Si el cobro entra y todavía hay lugar, tu registro "
+                + "se confirma; si no, se te devuelve completo."
+        case (_, false):
+            return "Venció el apartado antes de que se pagara. Los lugares quedaron libres; puedes empezar de nuevo."
         }
     }
 
@@ -822,11 +859,16 @@ public struct QuoteContent: Equatable, Sendable {
     }
 }
 
-/// Lo que se muestra al terminar.
+/// Lo que se muestra al terminar, según cómo quedó el registro. Cada estado tiene su texto; «¡Listo!» solo si
+/// quedó lo que se pidió.
 public struct DoneContent: Equatable, Sendable {
     public let registrationId: MyRegistration.ID
+    /// «¡Listo!», o lo que pasó si no quedó lo que se pidió.
+    public let title: String
     /// «Tu registro está confirmado.» o lo que falta pagar y hasta cuándo.
     public let message: String
+    /// Quedó lo que se pidió (confirmado, o apartado para pagar en la iglesia): la pantalla lo marca como hecho.
+    public let isDone: Bool
     public let people: [String]
     /// «$500», «Sin costo».
     public let total: String
@@ -834,13 +876,34 @@ public struct DoneContent: Equatable, Sendable {
     init(_ registration: RegistrationDetails) {
         registrationId = registration.id
         switch registration.status {
+        case .confirmed:
+            (title, message, isDone) = ("¡Listo!", "Tu registro está confirmado.", true)
+        case .pendingPayment where registration.holdExpiresAt != nil:
+            // Apartado unos minutos para pagar con tarjeta, sin pagar todavía.
+            (title, message, isDone) = (
+                "Falta pagar",
+                "Tus lugares están apartados unos minutos. Termina tu pago desde «Mis eventos».",
+                false
+            )
         case .pendingPayment:
             let payBy = registration.payBy.map { " antes del \(Fmt.dayAndTimeInSentence($0))" } ?? ""
-            message = Fmt.sentence("Apartamos tus lugares. Paga \(Fmt.money(registration.balanceDue)) en la iglesia\(payBy)")
+            (title, message, isDone) = (
+                "¡Listo!",
+                Fmt.sentence("Apartamos tus lugares. Paga \(Fmt.money(registration.balanceDue)) en la iglesia\(payBy)"),
+                true
+            )
         case .waitlisted:
-            message = "Quedaste en la lista de espera."
-        default:
-            message = "Tu registro está confirmado."
+            (title, message, isDone) = ("Lista de espera", "Quedaste en la lista de espera.", false)
+        case .expired:
+            (title, message, isDone) = ("Venció el apartado", "Venció el apartado y los lugares quedaron libres.", false)
+        case .cancelled:
+            (title, message, isDone) = ("Registro cancelado", "Este registro se canceló y los lugares quedaron libres.", false)
+        case .unknown:
+            (title, message, isDone) = (
+                "Revisa tu registro",
+                "No sabemos cómo quedó tu registro. Revísalo en «Mis eventos».",
+                false
+            )
         }
         people = registration.attendees.filter(\.isActive).map(\.name)
         total = registration.total == 0 ? "Sin costo" : Fmt.money(registration.total)

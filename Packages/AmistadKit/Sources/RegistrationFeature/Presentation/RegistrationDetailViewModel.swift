@@ -154,16 +154,17 @@ public final class RegistrationDetailViewModel {
 
     // MARK: - Pagar con tarjeta
 
-    /// «Pagar $250 con tarjeta» o «Pagar anticipo de $100»: lo que falta, si se puede pagar desde la app. `nil` si
-    /// no: ya pagado, las reglas no aceptan tarjeta, la app no cobra con tarjeta, venció, o se está confirmando un
-    /// pago que la hoja ya terminó.
-    public var payTitle: String? {
+    /// «Pagar $250 con tarjeta» o «Pagar anticipo de $100» a la hora `now`: lo que falta, si se puede pagar
+    /// desde la app. `nil` si no: ya pagado, las reglas no aceptan tarjeta, la app no cobra con tarjeta, venció
+    /// el apartado o el plazo, o se está confirmando un pago que la hoja ya terminó. La pantalla lo pide con su
+    /// reloj: el botón desaparece cuando vence.
+    public func payTitle(at now: Date) -> String? {
         guard let content = state.value, let checkout, checkout.isAvailable else { return nil }
         let details = content.details
         guard details.status == .pendingPayment, details.balanceDue > 0, details.terms.paymentMethods.contains(.card),
               !checkout.isConfirming(details.payment) else { return nil }
-        if let holdExpiresAt = details.holdExpiresAt, holdExpiresAt <= now() { return nil }
-        if let payBy = details.payBy, details.holdExpiresAt == nil, payBy <= now() { return nil }
+        if let holdExpiresAt = details.holdExpiresAt, holdExpiresAt <= now { return nil }
+        if let payBy = details.payBy, details.holdExpiresAt == nil, payBy <= now { return nil }
         if let payment = details.payment, payment.isDeposit, payment.status == .pending || payment.status == .failed {
             return "Pagar anticipo de \(Fmt.money(payment.amount))"
         }
@@ -179,7 +180,7 @@ public final class RegistrationDetailViewModel {
     /// Paga con tarjeta lo que falta: `payRegistration` abre (o reabre) el pago y `CardCheckout` cobra. Tocar dos
     /// veces no abre dos hojas.
     public func payByCard() async {
-        guard payTitle != nil, !isPaying, let content = state.value, let checkout else { return }
+        guard payTitle(at: now()) != nil, !isPaying, let content = state.value, let checkout else { return }
         let generation = session.generation
         isPaying = true
         defer { isPaying = false }
@@ -249,12 +250,23 @@ public final class RegistrationDetailViewModel {
         case .expired(let registration, let afterPaying):
             loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
             changes.record()
-            dialog = .notice(
-                title: "Venció el apartado",
-                message: afterPaying
-                    ? "Si el cobro entra y todavía hay lugar, tu registro se confirma; si no, se te devuelve completo."
-                    : "Los lugares quedaron libres. Puedes registrarte de nuevo."
-            )
+            switch (registration.status, afterPaying) {
+            case (.cancelled, true):
+                dialog = .notice(title: "Se canceló el registro", message: "Si el cobro entra, se te devuelve completo.")
+            case (.cancelled, false):
+                dialog = .notice(title: "Se canceló el registro", message: "Los lugares quedaron libres.")
+            case (_, true):
+                dialog = .notice(
+                    title: "Venció el apartado",
+                    message: "Si el cobro entra y todavía hay lugar, tu registro se confirma; si no, se te devuelve completo."
+                )
+            case (_, false):
+                dialog = .notice(title: "Venció el apartado", message: "Los lugares quedaron libres. Puedes registrarte de nuevo.")
+            }
+        case .notPayable(let registration):
+            // Ya no es un apartado (lista de espera, o un estado que esta versión no conoce): se muestra como está.
+            loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
+            changes.record()
         case .sessionChanged:
             return
         }

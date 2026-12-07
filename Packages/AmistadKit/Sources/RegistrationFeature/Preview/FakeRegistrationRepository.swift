@@ -88,7 +88,7 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
     private var scheduled: [MyRegistration.ID: [(reads: Int, change: Change)]] = [:]
 
     private enum Change {
-        case revealSecret, confirm, decline(String, retryable: Bool), expire
+        case revealSecret, confirm, decline(String, retryable: Bool), expire, replace(RegistrationDetails)
     }
 
     /// Lo que se pidió, en orden.
@@ -176,6 +176,16 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
     /// El apartado vence después de `reads` lecturas más: el registro queda `expired`.
     public func expireHold(_ id: MyRegistration.ID, afterReads reads: Int = 0) {
         schedule(.expire, for: id, afterReads: reads)
+    }
+
+    /// Guarda este registro tal cual: para lo que el falso no arma solo (otras reglas, otro estado, otro pago).
+    public func put(_ registration: RegistrationDetails) {
+        store(registration)
+    }
+
+    /// Después de `reads` lecturas más, el registro queda tal cual se da.
+    public func replace(_ registration: RegistrationDetails, afterReads reads: Int) {
+        schedule(.replace(registration), for: registration.id, afterReads: reads)
     }
 
     /// Lo que contesta `cancellationQuote`, y si `cancel` se niega.
@@ -426,6 +436,8 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
                 id: payment.id, status: .failed, amount: payment.amount, isDeposit: payment.isDeposit,
                 clientSecret: retryable ? payment.clientSecret : nil, failureReason: reason
             )))
+        case .replace(let replacement):
+            store(replacement)
         case .expire:
             store(registration.replacing(
                 status: .expired,
@@ -453,7 +465,8 @@ extension RegistrationDetails {
         balanceDue: Int? = nil,
         holdExpiresAt: Date?? = nil,
         paymentMethod: PaymentMethod?? = nil,
-        payment: Payment?? = nil
+        payment: Payment?? = nil,
+        terms: Terms? = nil
     ) -> RegistrationDetails {
         RegistrationDetails(
             id: id,
@@ -466,7 +479,7 @@ extension RegistrationDetails {
             paymentMethod: paymentMethod ?? self.paymentMethod,
             payment: payment ?? self.payment,
             attendees: attendees,
-            terms: terms,
+            terms: terms ?? self.terms,
             tickets: tickets,
             event: event,
             sessionId: sessionId,

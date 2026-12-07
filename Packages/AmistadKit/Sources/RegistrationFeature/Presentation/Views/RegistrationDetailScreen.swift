@@ -101,8 +101,9 @@ public struct RegistrationDetailScreen: View {
 
             if model.isConfirmingPayment {
                 Banner("Estamos confirmando tu pago. Esta pantalla se actualiza sola.", tone: .info)
-            } else {
-                TimelineView(.periodic(from: .now, by: 15)) { context in
+            } else if registration.holdExpiresAt != nil {
+                // Cada segundo, como el botón de pagar: los dos cambian juntos cuando vence.
+                TimelineView(.periodic(from: .now, by: 1)) { context in
                     if let hold = registration.holdText(at: context.date) {
                         Banner(hold, tone: .warning)
                     }
@@ -157,21 +158,28 @@ public struct RegistrationDetailScreen: View {
                 .amistadCard(padding: Space.s14)
             }
 
-            if let payTitle = model.payTitle {
-                Button {
-                    Task { await model.payByCard() }
-                } label: {
-                    if model.isPaying {
-                        ProgressView()
-                    } else {
-                        Text(payTitle)
+            // El botón sigue al reloj: cuando vence el apartado (o el plazo), desaparece.
+            if registration.balance != nil {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if let payTitle = model.payTitle(at: context.date) {
+                        VStack(alignment: .leading, spacing: Space.s14) {
+                            Button {
+                                Task { await model.payByCard() }
+                            } label: {
+                                if model.isPaying {
+                                    ProgressView()
+                                } else {
+                                    Text(payTitle)
+                                }
+                            }
+                            .buttonStyle(.amistad(.primary, fullWidth: true))
+                            .disabled(model.isPaying)
+                            Label("Amistad no guarda los datos de tu tarjeta.", systemImage: "lock")
+                                .textStyle(.caption)
+                                .foregroundStyle(palette.inkMuted)
+                        }
                     }
                 }
-                .buttonStyle(.amistad(.primary, fullWidth: true))
-                .disabled(model.isPaying)
-                Label("Amistad no guarda los datos de tu tarjeta.", systemImage: "lock")
-                    .textStyle(.caption)
-                    .foregroundStyle(palette.inkMuted)
             }
 
             if registration.ticketCount > 0 {
