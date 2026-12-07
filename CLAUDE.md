@@ -7,6 +7,7 @@ El código anterior a ese documento todavía no sigue la estructura: se pasa en 
 ## Reglas que no se rompen
 
 - SwiftUI y MVVM: una vista y un view model `@Observable` por pantalla. La vista no llama a repositorios ni a la API.
+- Solo `AmistadDesign` y las carpetas `Presentation/Views/` importan SwiftUI. Los view models no: así compilan y se prueban en Linux.
 - Tres capas por funcionalidad: `Domain/`, `Data/`, `Presentation/`. El dominio solo importa `Foundation` y `AmistadCore`; la presentación nunca importa `AmistadAPI`.
 - Una funcionalidad no importa a otra. Lo compartido vive en `AmistadCore` (dominio) o `AmistadDesign` (interfaz).
 - Dependencias por inicializador, como protocolos, armadas en `AppContainer`. Sin singletons y sin librería de inyección.
@@ -28,4 +29,4 @@ xcodegen generate && xcodebuild build -project Amistad.xcodeproj -scheme Amistad
   -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO
 ```
 
-Sin una Mac a la mano, la compilación automática de GitHub (`.github/workflows/ci.yml`) es la que compila y corre las pruebas.
+Sin una Mac: `sudo bash scripts/install_swift_linux.sh` instala Swift en Linux, y `swift test` compila y prueba ahí todo lo que no es SwiftUI. Las pantallas y las dos apps solo las compila la compilación automática de GitHub (`.github/workflows/ci.yml`).

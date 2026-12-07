@@ -94,8 +94,9 @@ AnnouncementsFeature/
     AnnouncementDTO.swift                  Decodable, interno
     GraphQLAnnouncementsRepository.swift   implementación real
   Presentation/
-    AnnouncementsScreen.swift              vista
     AnnouncementsViewModel.swift           estado y acciones
+    Views/
+      AnnouncementsScreen.swift            vista: lo único que importa SwiftUI
   Preview/
     FakeAnnouncementsRepository.swift      datos de ejemplo para vistas previas y pruebas
   AnnouncementsFeature.swift               lo único público hacia la app
@@ -171,6 +172,7 @@ Reglas de la presentación:
 
 - La vista no llama a repositorios ni a la API. Solo lee `model.state` y llama métodos del view model.
 - El view model no importa SwiftUI. Expone datos ya listos para pintar: textos, fechas con formato, qué botones se ven.
+- Las vistas viven en `Presentation/Views/`. Es la única carpeta de una funcionalidad que importa SwiftUI.
 - Un solo `ViewState` por pantalla: cargando, con datos, vacío o con error. Nada de tres banderas sueltas.
 - Colores, tamaños y componentes salen de `AmistadDesign`. Ninguna pantalla escribe un color a mano.
 
@@ -221,7 +223,12 @@ No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son b
 
 Apollo iOS es la librería de GraphQL más usada y genera los tipos de Swift a partir del schema. No se adopta por ahora por tres razones: su generador de código solo corre en macOS, así que cada cambio de operación pediría un paso en una Mac; trae una caché normalizada que esta app no necesita; y el cliente propio ya manda las operaciones registradas como la API las espera.
 
-Lo que se pierde es la revisión automática de tipos. Se compensa así: cada operación se valida contra el schema en la compilación automática, y cada DTO tiene una prueba que decodifica una respuesta real guardada.
+Lo que se pierde es la revisión automática de tipos: si un DTO escrito a mano no coincide con la API, la app compila y falla al leer la respuesta. Se compensa con dos revisiones automáticas:
+
+- `scripts/check_operations.mjs` valida cada operación contra el schema de la API.
+- El mismo script genera dos respuestas de ejemplo por operación a partir del schema —una con todo lleno y otra con cada campo opcional vacío— y una prueba decodifica las dos con el DTO. Un campo mal escrito o un opcional mal declarado truena en la prueba, no en el teléfono.
+
+Lo que protege a las versiones ya instaladas no es Apollo: es que la API no rompa las operaciones registradas en `trusted-documents/`.
 
 Como el cliente queda detrás de los repositorios, cambiar a Apollo más adelante toca solo la capa de datos.
 
@@ -260,13 +267,28 @@ Límite a saber: YouTube no permite seguir reproduciendo el audio con la app en 
 
 | Qué | Cómo | Dónde corre |
 |---|---|---|
-| View models y casos de uso | Con repositorios falsos, sin red | `swift test` |
-| Mapeo de DTO a entidad | Decodificando respuestas reales guardadas como archivo | `swift test` |
-| Operaciones GraphQL | Validadas contra una copia del schema de la API | Compilación automática |
-| Cliente de GraphQL | Encabezados, errores e idempotencia | `swift test` |
-| Las dos apps | Compilan para el simulador | Compilación automática |
+| View models y casos de uso | Con repositorios falsos, sin red | Linux y macOS |
+| Mapeo de DTO a entidad | Decodificando las respuestas de ejemplo generadas del schema | Linux y macOS |
+| Cliente de GraphQL | Encabezados, errores e idempotencia | Linux y macOS |
+| Operaciones GraphQL | Validadas contra el schema de la API | Donde esté el schema |
+| Pantallas y las dos apps | Compilan para el simulador | macOS (compilación automática) |
 
 Cada funcionalidad nueva llega con las pruebas de su view model y de su mapeo.
+
+### Compilar y probar sin Mac
+
+Todo lo que no es SwiftUI compila y se prueba en Linux: `AmistadCore`, `AmistadAPI` y, de cada funcionalidad, el dominio, los datos y los view models. Eso es posible justo porque los view models no importan SwiftUI.
+
+```sh
+sudo bash scripts/install_swift_linux.sh
+swift test --package-path Packages/AmistadKit
+```
+
+Cómo se logra:
+
+- En Linux, `Package.swift` deja fuera `AmistadDesign` y la carpeta `Presentation/Views/` de cada funcionalidad.
+- Donde Apple y Linux difieren se importa con condición: `CryptoKit` o `Crypto` (swift-crypto), y `FoundationNetworking` para `URLSession`.
+- Las pantallas, las vistas previas y las dos apps solo compilan en macOS; eso lo cubre la compilación automática de GitHub.
 
 ## Herramientas y versiones
 
@@ -283,6 +305,7 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 - un archivo de `Domain/` importa algo que no sea `Foundation` o `AmistadCore`;
 - un archivo de `Presentation/` importa `AmistadAPI`;
 - una funcionalidad importa a otra;
+- un archivo importa SwiftUI fuera de `AmistadDesign` o de una carpeta `Presentation/Views/`;
 - una librería externa se importa fuera de su archivo envoltorio.
 
 ## Plan
@@ -297,6 +320,6 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 
 ## Decisiones abiertas
 
-- **Copia del schema en este repositorio.** Validar las operaciones en la compilación automática pide tener aquí el `schema.graphql` de la API. Este repositorio es público; conviene agregar la copia cuando sea privado.
+- **Copia del schema en este repositorio.** `scripts/check_operations.mjs` recibe la ruta del `schema.graphql` de la API y deja aquí solo las respuestas de ejemplo. Para que la compilación automática también valide las operaciones haría falta una copia del schema aquí; este repositorio es público, así que conviene agregarla cuando sea privado.
 - **Base local de Servidores:** SwiftData o GRDB. Se decide al llegar al paso 7.
 - **Inicio de sesión con Google:** por la hoja web del sistema (sin librería extra) o con el SDK de Google (más pulido, una dependencia más). Se decide en el paso 2.
