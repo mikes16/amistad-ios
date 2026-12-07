@@ -50,10 +50,10 @@ jobs:
 
   paquete:
     name: Paquete en el simulador
-    runs-on: macos-26
+    runs-on: macos-27
     steps:
       - uses: actions/checkout@v4
-      # Xcode 27 en la imagen de macOS 26. Se elige por su carpeta para no depender del Xcode por omisión.
+      # Xcode 27 en la imagen de macOS 27. Se elige por su carpeta para no depender del Xcode por omisión.
       - name: Elegir Xcode 27
         run: |
           xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v -i beta | sort -V | tail -n 1)
@@ -102,14 +102,14 @@ jobs:
 
   apps:
     name: App ${{ matrix.scheme }}
-    runs-on: macos-26
+    runs-on: macos-27
     strategy:
       fail-fast: false
       matrix:
         scheme: [Amistad, Servidores]
     steps:
       - uses: actions/checkout@v4
-      # Xcode 27 en la imagen de macOS 26. Se elige por su carpeta para no depender del Xcode por omisión.
+      # Xcode 27 en la imagen de macOS 27. Se elige por su carpeta para no depender del Xcode por omisión.
       - name: Elegir Xcode 27
         run: |
           xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | grep -v -i beta | sort -V | tail -n 1)
