@@ -1,0 +1,32 @@
+query Ticket($id: ID!) {
+  ticket(id: $id) {
+    id
+    code
+    kind
+    status
+    registrationId
+    sessionId
+    sessionStartsAt
+    shared
+    holders {
+      name
+      personId
+    }
+    checkins {
+      id
+      scannedAt
+      dayId
+      sessionId
+    }
+    event {
+      id
+      startsOn
+      endsOn
+      cancelled
+      title {
+        es
+        en
+      }
+    }
+  }
+}

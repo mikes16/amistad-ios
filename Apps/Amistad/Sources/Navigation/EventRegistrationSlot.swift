@@ -3,7 +3,8 @@ import AmistadCore
 import RegistrationFeature
 import SwiftUI
 
-/// La barra de registro al pie del detalle de un evento, con las hojas que abre.
+/// La barra de registro al pie del detalle de un evento, con las hojas que abre: «Entrar», el registro (también
+/// para aceptar un lugar ofrecido de la lista de espera) y «Anotarme en la lista de espera».
 ///
 /// Ni Eventos ni Registro saben de «Entrar» ni de las rutas: aquí se unen. Sin sesión, «Registrarme» abre
 /// «Entrar»; la barra sigue sola al registro cuando la cuenta queda lista (`isAccountReady`: sesión, perfil
@@ -40,6 +41,19 @@ struct EventRegistrationSlot: View {
                             push(.registrationID(id))
                         }
                     )
+                case .acceptOffer:
+                    // El lugar ofrecido de la lista de espera: la función y los lugares son los de la oferta.
+                    RegistrationFlowScreen(
+                        model: container.makeRegistrationFlow(model.event, offer: model.offer),
+                        openRegistration: { id in
+                            model.sheet = nil
+                            push(.registrationID(id))
+                        }
+                    )
+                case .joinWaitlist:
+                    if let join = model.joinModel {
+                        WaitlistJoinSheet(model: join)
+                    }
                 }
             }
             .onChange(of: container.profile.isAccountReady, initial: true) { _, isReady in

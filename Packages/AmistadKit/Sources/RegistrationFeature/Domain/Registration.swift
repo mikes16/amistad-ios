@@ -222,11 +222,14 @@ public struct RegistrationRequest: Hashable, Sendable {
     /// El total que vio la persona, en centavos. Si ya no es ese, la API contesta `priceChanged`.
     public let expectedTotal: Int
     public let payment: RegistrationPayment
+    /// La entrada de la lista de espera cuyo lugar ofrecido se acepta: usa los lugares apartados por la oferta.
+    public let waitlistEntryId: WaitlistEntry.ID?
 
-    public init(quote: QuoteRequest, expectedTotal: Int, payment: RegistrationPayment) {
+    public init(quote: QuoteRequest, expectedTotal: Int, payment: RegistrationPayment, waitlistEntryId: WaitlistEntry.ID? = nil) {
         self.quote = quote
         self.expectedTotal = expectedTotal
         self.payment = payment
+        self.waitlistEntryId = waitlistEntryId
     }
 }
 

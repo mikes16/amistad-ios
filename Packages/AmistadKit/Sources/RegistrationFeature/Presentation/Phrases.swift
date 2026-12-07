@@ -23,6 +23,22 @@ extension Fmt {
     }
 }
 
+extension Fmt {
+    /// «Daniel», «Daniel y Ana», «Daniel, Ana, Mateo y Emma».
+    static func names(_ names: [String]) -> String {
+        guard let last = names.last else { return "" }
+        let rest = names.dropLast()
+        return rest.isEmpty ? last : "\(rest.joined(separator: ", ")) y \(last)"
+    }
+
+    /// «Sábado 12 de diciembre» o «Viernes 23 al domingo 25 de octubre»: los días de un evento.
+    static func eventDays(_ event: RegisteredEvent) -> String? {
+        guard let start = event.startsOn.date else { return nil }
+        guard event.endsOn != event.startsOn, let end = event.endsOn.date else { return longDay(start) }
+        return "\(longDay(start)) al \(longDayInSentence(end))"
+    }
+}
+
 extension String {
     /// «Quedan 2 lugares» a media frase: «quedan 2 lugares».
     var lowercasedFirst: String {

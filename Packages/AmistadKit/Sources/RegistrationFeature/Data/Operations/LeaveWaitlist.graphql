@@ -1,0 +1,11 @@
+mutation LeaveWaitlist($waitlistEntryId: ID!) {
+  leaveWaitlist(waitlistEntryId: $waitlistEntryId) {
+    id
+    eventId
+    sessionId
+    partySize
+    status
+    position
+    offerExpiresAt
+  }
+}

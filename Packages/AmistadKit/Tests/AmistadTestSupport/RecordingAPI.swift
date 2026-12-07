@@ -12,7 +12,7 @@ import FoundationNetworking
 /// las pruebas en paralelo no se mezclan.
 public final class RecordingAPI: @unchecked Sendable {
     public let client: GraphQLClient
-    private let respond: @Sendable (RecordedRequest) -> Data
+    private let respond: @Sendable (RecordedRequest) -> (status: Int, body: Data)
     private let lock = NSLock()
     private var recorded: [RecordedRequest] = []
 
@@ -29,13 +29,24 @@ public final class RecordingAPI: @unchecked Sendable {
 
     /// - Parameter respond: la respuesta a cada petición, ya guardada en `requests`. Corre en el hilo de la
     ///   red, que comparten todas las pruebas: no debe detenerse ahí.
-    public init(
+    public convenience init(
         app: ClientApp = .amistad,
         appVersion: String = "1.2.3",
         tokenProvider: (any AccessTokenProviding)? = nil,
         respond: @escaping @Sendable (RecordedRequest) -> Data
     ) {
-        self.respond = respond
+        self.init(app: app, appVersion: appVersion, tokenProvider: tokenProvider, respondHTTP: { (200, respond($0)) })
+    }
+
+    /// - Parameter respondHTTP: el estado HTTP y el cuerpo de cada respuesta (p. ej. un archivo, o un error
+    ///   con su estado).
+    public init(
+        app: ClientApp = .amistad,
+        appVersion: String = "1.2.3",
+        tokenProvider: (any AccessTokenProviding)? = nil,
+        respondHTTP: @escaping @Sendable (RecordedRequest) -> (status: Int, body: Data)
+    ) {
+        self.respond = respondHTTP
         let id = UUID().uuidString
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RecordingURLProtocol.self]
@@ -58,7 +69,7 @@ public final class RecordingAPI: @unchecked Sendable {
         return recorded
     }
 
-    fileprivate func answer(_ request: URLRequest) throws -> Data {
+    fileprivate func answer(_ request: URLRequest) throws -> (status: Int, body: Data) {
         let recordedRequest = try RecordedRequest(request)
         lock.lock()
         recorded.append(recordedRequest)
@@ -67,8 +78,12 @@ public final class RecordingAPI: @unchecked Sendable {
     }
 }
 
-/// Una petición a la API, ya leída: la operación, sus variables y los encabezados.
+/// Una petición a la API, ya leída: la operación, sus variables y los encabezados. Una petición que no es de
+/// GraphQL (la bajada de un archivo) queda con la operación vacía.
 public struct RecordedRequest: Sendable {
+    /// `GET`, `POST`.
+    public let method: String
+    public let url: URL?
     public let operationName: String
     public let query: String
     public let variables: [String: JSONValue]
@@ -89,8 +104,16 @@ public struct RecordedRequest: Sendable {
     }
 
     init(_ request: URLRequest) throws {
+        method = request.httpMethod ?? "GET"
+        url = request.url
         headers = request.allHTTPHeaderFields ?? [:]
         body = Self.body(of: request)
+        if method == "GET" {
+            operationName = ""
+            query = ""
+            variables = [:]
+            return
+        }
         let decoded = try JSONDecoder().decode(Body.self, from: body)
         operationName = decoded.operationName
         query = decoded.query
@@ -156,10 +179,10 @@ final class RecordingURLProtocol: URLProtocol {
             guard let api = Self.routes.api(for: request.url), let url = request.url else {
                 throw URLError(.unsupportedURL)
             }
-            let data = try api.answer(request)
+            let (status, data) = try api.answer(request)
             let response = HTTPURLResponse(
                 url: url,
-                statusCode: 200,
+                statusCode: status,
                 httpVersion: "HTTP/1.1",
                 headerFields: ["Content-Type": "application/json"]
             )!

@@ -1,0 +1,11 @@
+query WaitlistEntries($eventId: ID) {
+  waitlistEntries(eventId: $eventId) {
+    id
+    eventId
+    sessionId
+    partySize
+    status
+    position
+    offerExpiresAt
+  }
+}

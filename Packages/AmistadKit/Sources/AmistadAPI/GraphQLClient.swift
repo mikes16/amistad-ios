@@ -88,10 +88,35 @@ public final class GraphQLClient: @unchecked Sendable {
         variables: [String: JSONValue] = [:],
         idempotencyKey: UUID? = nil
     ) async throws -> Response {
+        try await withSession(
+            makeRequest: { try makeRequest(operation, variables: variables, idempotencyKey: idempotencyKey, token: $0) },
+            send: { try await send($0, as: Response.self) }
+        )
+    }
+
+    /// Baja un archivo de la API (las rutas de `/files`, p. ej. el pase de Apple Wallet de un boleto) con el
+    /// token de la sesión, los mismos encabezados de la app y el mismo trato a un token rechazado que
+    /// `perform`. Los errores llegan con la misma forma que los de GraphQL.
+    ///
+    /// - Parameter path: la ruta desde la raíz de la API, sin `/` al inicio (`files/tickets/<id>/pass.pkpass`).
+    public func file(at path: String) async throws -> Data {
+        try await withSession(
+            makeRequest: { try makeFileRequest(path: path, token: $0) },
+            send: { try await sendFile($0) }
+        )
+    }
+
+    /// Pide el token, arma la petición y la manda. Si la API contesta `unauthenticated` a una llamada que llevó
+    /// token, le pregunta a la sesión qué hacer (`tokenRejected`) y, si la sesión se renovó, repite la misma
+    /// petición una sola vez con el token nuevo.
+    private func withSession<Result>(
+        makeRequest: (AccessToken) throws -> URLRequest,
+        send: (URLRequest) async throws -> Result
+    ) async throws -> Result {
         let token = await tokenProvider?.accessToken() ?? .signedOut
-        var request = try makeRequest(operation, variables: variables, idempotencyKey: idempotencyKey, token: token)
+        var request = try makeRequest(token)
         do {
-            return try await send(request, as: Response.self)
+            return try await send(request)
         } catch let error as APIError where error.isUnauthenticated {
             switch token {
             case .signedOut:
@@ -108,7 +133,7 @@ public final class GraphQLClient: @unchecked Sendable {
                 case .retry(let renewed):
                     request.setValue("Bearer \(renewed)", forHTTPHeaderField: "Authorization")
                     do {
-                        return try await send(request, as: Response.self)
+                        return try await send(request)
                     } catch let error as APIError where error.isUnauthenticated {
                         // Un solo reintento: el token recién renovado tampoco pasó. La sesión sigue.
                         throw APIError.sessionUnverified
@@ -129,6 +154,30 @@ public final class GraphQLClient: @unchecked Sendable {
         return try Self.decode(Response.self, from: result.0, status: status)
     }
 
+    private func sendFile(_ request: URLRequest) async throws -> Data {
+        let result: (Data, URLResponse)
+        do {
+            result = try await session.data(for: request)
+        } catch let error as URLError {
+            throw APIError.transport(error)
+        }
+        let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 200
+        if (200..<300).contains(status) {
+            return result.0
+        }
+        if let failure = try? JSONDecoder().decode(ErrorEnvelope.self, from: result.0), let errors = failure.errors, !errors.isEmpty {
+            throw APIError.server(errors)
+        }
+        throw APIError.http(status: status)
+    }
+
+    func makeFileRequest(path: String, token: AccessToken) throws -> URLRequest {
+        var request = URLRequest(url: configuration.endpoint.deletingLastPathComponent().appendingPathComponent(path))
+        request.httpMethod = "GET"
+        setAppHeaders(on: &request, token: token)
+        return request
+    }
+
     func makeRequest<Response: Decodable>(
         _ operation: GraphQLOperation<Response>,
         variables: [String: JSONValue],
@@ -139,18 +188,23 @@ public final class GraphQLClient: @unchecked Sendable {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue(configuration.app.rawValue, forHTTPHeaderField: "X-App")
-        request.setValue("ios", forHTTPHeaderField: "X-Platform")
-        request.setValue(configuration.appVersion, forHTTPHeaderField: "X-App-Version")
-        if case .bearer(let token) = token, !token.isEmpty {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
+        setAppHeaders(on: &request, token: token)
         if let idempotencyKey {
             request.setValue(idempotencyKey.uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key")
         }
         let body = RequestBody(query: try operation.document(), operationName: operation.name, variables: variables)
         request.httpBody = try JSONEncoder().encode(body)
         return request
+    }
+
+    /// La app que llama, su versión y el token: lo que lleva toda petición a la API.
+    private func setAppHeaders(on request: inout URLRequest, token: AccessToken) {
+        request.setValue(configuration.app.rawValue, forHTTPHeaderField: "X-App")
+        request.setValue("ios", forHTTPHeaderField: "X-Platform")
+        request.setValue(configuration.appVersion, forHTTPHeaderField: "X-App-Version")
+        if case .bearer(let token) = token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
     }
 
     static func decode<Response: Decodable>(_ type: Response.Type, from data: Data, status: Int) throws -> Response {

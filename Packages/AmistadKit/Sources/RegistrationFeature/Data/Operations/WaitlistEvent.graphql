@@ -1,0 +1,12 @@
+query WaitlistEvent($id: ID!) {
+  event(id: $id) {
+    id
+    startsOn
+    endsOn
+    status
+    title {
+      es
+      en
+    }
+  }
+}

@@ -2,45 +2,188 @@ import AmistadCore
 import Foundation
 import Observation
 
-/// Los boletos de un registro, cada uno con su código QR para la entrada.
+/// Mis boletos, por evento: todos, o los de un registro. Abren sin señal.
+///
+/// Con red, la API manda: lo que llega se muestra y se guarda en el teléfono (`OfflineTickets`), y un boleto
+/// anulado deja de estar. Si la API no contesta, se muestra lo guardado con esta sesión, solo de eventos que no
+/// han terminado, con «Guardados el …» a la vista. Lo de otra sesión no se muestra.
 @MainActor
 @Observable
 public final class TicketsViewModel {
-    /// «Boleto» o «Boletos».
-    public let navigationTitle: String
-    public let eventTitle: String
-    /// La fecha larga del evento.
-    public let date: String?
-    /// Los boletos activos, o vacía si el registro todavía no tiene.
-    public let state: ViewState<[TicketCard]>
+    /// Qué boletos se ven.
+    public enum Scope: Hashable, Sendable {
+        /// Todos los míos.
+        case all
+        /// Los de un registro.
+        case registration(MyRegistration.ID)
+    }
 
-    public init(registration: MyRegistration) {
-        let tickets = registration.activeTickets
-        navigationTitle = tickets.count == 1 ? "Boleto" : "Boletos"
-        eventTitle = registration.event.title.localized
-        date = registration.event.startsOn.date.map(Fmt.longDay)
-        let cards = tickets.enumerated().map { index, ticket in
-            TicketCard(ticket, index: index, total: tickets.count)
+    /// «Mis boletos», «Boletos».
+    public let navigationTitle: String
+
+    /// Lo que se ve, de qué sesión es y si es lo guardado.
+    private var loaded: (state: ViewState<[TicketGroup]>, savedNote: String?, generation: Int)?
+    private let scope: Scope
+    private let repository: any TicketsRepository
+    private let offline: OfflineTickets
+    private let session: any SessionStatus
+    private let changes: any RegistrationChanges
+    private let now: @Sendable () -> Date
+
+    /// - Parameter now: la hora de ahora; las pruebas la fijan.
+    public init(
+        scope: Scope,
+        repository: any TicketsRepository,
+        offline: OfflineTickets,
+        session: any SessionStatus,
+        changes: any RegistrationChanges,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.scope = scope
+        self.repository = repository
+        self.offline = offline
+        self.session = session
+        self.changes = changes
+        self.now = now
+        switch scope {
+        case .all: navigationTitle = "Mis boletos"
+        case .registration: navigationTitle = "Boletos"
         }
-        state = cards.isEmpty ? .empty : .loaded(cards)
+    }
+
+    /// Cambia al entrar o salir y cada vez que cambian mis registros (también al guardar un pase compartido).
+    public var reloadKey: [Int] { [session.generation, changes.version] }
+
+    /// Los boletos por evento. Sin sesión, pide entrar; lo de otra sesión no se ve.
+    public var state: ViewState<[TicketGroup]> {
+        guard session.isSignedIn else { return .failed(AppError(.unauthenticated)) }
+        guard let loaded, loaded.generation == session.generation else { return .loading }
+        return loaded.state
+    }
+
+    /// «Sin conexión. Son los boletos guardados el sábado 12 de diciembre, 9:12 a.m.» si lo que se ve es lo
+    /// guardado en el teléfono; `nil` con lo de la API.
+    public var savedNote: String? {
+        guard session.isSignedIn, let loaded, loaded.generation == session.generation else { return nil }
+        return loaded.savedNote
+    }
+
+    public func load() async {
+        guard session.isSignedIn else {
+            loaded = nil
+            return
+        }
+        let generation = session.generation
+        let version = changes.version
+        let previous = loaded.flatMap { $0.generation == generation ? $0 : nil }
+        var state = previous?.state ?? .loading
+        state.startLoading()
+        loaded = (state, previous?.savedNote, generation)
+        do {
+            let tickets = try await repository.tickets()
+            let date = now()
+            // Lo pedido con otra sesión no se guarda (lo revisa `OfflineTickets`) ni se muestra (abajo).
+            await offline.save(tickets, at: date, generation: generation)
+            // De otra sesión, o pedida antes de un cambio: ya viene lo nuevo.
+            guard session.generation == generation, changes.version == version else { return }
+            loaded = (Self.state(of: shown(tickets, now: date)), nil, generation)
+        } catch {
+            guard session.generation == generation else { return }
+            let failure = AppError(error)
+            let saved = await offline.saved()
+            guard session.generation == generation, changes.version == version else { return }
+            if let saved {
+                let shown = shown(saved.tickets, now: now())
+                loaded = (Self.state(of: shown), Self.savedNote(saved.savedAt, failure: failure), generation)
+            } else {
+                state.fail(with: failure)
+                loaded = (state, nil, generation)
+            }
+        }
+    }
+
+    // MARK: - Privado
+
+    /// Los del alcance, activos y de eventos que no han terminado.
+    private func shown(_ tickets: [Ticket], now: Date) -> [Ticket] {
+        tickets.filter { ticket in
+            guard ticket.status == .active, !ticket.eventEnded(now: now) else { return false }
+            switch scope {
+            case .all: return true
+            case .registration(let id): return ticket.registrationId == id
+            }
+        }
+    }
+
+    private static func state(of tickets: [Ticket]) -> ViewState<[TicketGroup]> {
+        let groups = TicketGroup.groups(tickets)
+        return groups.isEmpty ? .empty : .loaded(groups)
+    }
+
+    static func savedNote(_ savedAt: Date, failure: AppError) -> String {
+        let when = Fmt.dayAndTimeInSentence(savedAt)
+        return failure.reason == .offline
+            ? Fmt.sentence("Sin conexión. Son los boletos guardados el \(when)")
+            : Fmt.sentence("No pudimos actualizar tus boletos. Son los guardados el \(when)")
     }
 }
 
-/// Un boleto con lo que se pinta junto a su QR.
-public struct TicketCard: Identifiable, Equatable, Sendable {
+/// Los boletos de un evento.
+public struct TicketGroup: Identifiable, Equatable, Sendable {
     public let id: String
-    /// «Boleto», «Pase 2 de 3».
-    public let label: String
-    /// El código firmado que va en el QR.
-    public let code: String
-    /// La hora de su sesión, si tiene.
-    public let time: String?
+    public let title: String
+    /// «Sábado 12 de diciembre».
+    public let date: String?
+    public let tickets: [TicketRow]
 
-    init(_ ticket: TicketSummary, index: Int, total: Int) {
-        id = ticket.id
-        let name = ticket.kind == .pass ? "Pase" : "Boleto"
-        label = total > 1 ? "\(name) \(index + 1) de \(total)" : name
-        code = ticket.code
-        time = ticket.sessionStartsAt.map(Fmt.time)
+    /// Por evento, en el orden en que empiezan; dentro de cada uno, por hora de la función.
+    static func groups(_ tickets: [Ticket]) -> [TicketGroup] {
+        let byEvent = Dictionary(grouping: tickets, by: \.event.id)
+        let events = byEvent.values.compactMap(\.first).map(\.event)
+            .sorted { ($0.startsOn, $0.id) < ($1.startsOn, $1.id) }
+        return events.map { event in
+            let tickets = (byEvent[event.id] ?? []).sorted {
+                ($0.sessionStartsAt ?? .distantPast, $0.id) < ($1.sessionStartsAt ?? .distantPast, $1.id)
+            }
+            return TicketGroup(
+                id: event.id,
+                title: event.title.localized,
+                date: Fmt.eventDays(event),
+                tickets: tickets.map(TicketRow.init)
+            )
+        }
+    }
+}
+
+/// Un boleto en la lista.
+public struct TicketRow: Identifiable, Equatable, Sendable {
+    public let ticket: Ticket
+    /// «Boleto» o «Pase de Ana López».
+    public let title: String
+    /// «Función de las 6:00 p.m. · Daniel, Ana y Mateo».
+    public let detail: String?
+
+    public var id: Ticket.ID { ticket.id }
+
+    init(_ ticket: Ticket) {
+        self.ticket = ticket
+        let names = ticket.holders.map(\.name)
+        switch ticket.kind {
+        case .pass:
+            title = names.first.map { "Pase de \($0)" } ?? "Pase"
+        case .ticket, .unknown:
+            title = "Boleto"
+        }
+        var parts: [String] = []
+        if let startsAt = ticket.sessionStartsAt {
+            parts.append("Función de las \(Fmt.time(startsAt))")
+        }
+        if ticket.kind != .pass, !names.isEmpty {
+            parts.append(Fmt.names(names))
+        }
+        if ticket.shared {
+            parts.append("Compartido contigo")
+        }
+        detail = parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }

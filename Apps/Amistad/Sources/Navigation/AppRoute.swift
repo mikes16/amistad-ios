@@ -29,6 +29,12 @@ enum AppRoute: Hashable, Identifiable {
     case registrationID(MyRegistration.ID)
     /// Los boletos de un registro.
     case tickets(MyRegistration)
+    /// Mis boletos, de todos mis eventos.
+    case myTickets
+    /// Un boleto a pantalla completa.
+    case ticket(Ticket)
+    /// Un boleto que alguien compartió: llega de un enlace (`/boleto/<token>`).
+    case sharedTicket(token: String)
     /// El detalle de un evento.
     case event(EventCard)
     /// Un evento del que solo se sabe el id: llega de una notificación o de un enlace del sitio.
@@ -63,7 +69,12 @@ struct AppRouteView: View {
         case .notificationSettings:
             NotificationSettingsScreen(model: container.makeNotificationSettings())
         case .myEvents:
-            MyEventsScreen(model: container.makeMyEvents(), open: { push(.registration($0)) })
+            MyEventsScreen(
+                model: container.makeMyEvents(),
+                open: { push(.registration($0)) },
+                openEvent: { push(.eventID($0)) },
+                openTickets: { push(.myTickets) }
+            )
         case .registration(let registration):
             RegistrationDetailScreen(
                 model: container.makeRegistrationDetail(id: registration.id, registration: registration),
@@ -75,7 +86,13 @@ struct AppRouteView: View {
                 openTickets: { push(.tickets($0)) }
             )
         case .tickets(let registration):
-            TicketsScreen(model: container.makeTickets(registration))
+            TicketsScreen(model: container.makeTickets(.registration(registration.id)), open: { push(.ticket($0)) })
+        case .myTickets:
+            TicketsScreen(model: container.makeTickets(.all), open: { push(.ticket($0)) })
+        case .ticket(let ticket):
+            TicketScreen(model: container.makeTicket(ticket))
+        case .sharedTicket(let token):
+            SharedTicketSlot(model: container.makeSharedTicket(token: token), openTickets: { push(.myTickets) })
         case .event(let event):
             // Eventos deja el hueco de registro al pie; lo llena Registro.
             EventDetailScreen(model: container.makeEventDetail(event)) { loaded in

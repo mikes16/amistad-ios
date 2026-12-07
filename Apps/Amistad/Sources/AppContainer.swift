@@ -25,6 +25,9 @@ final class AppContainer {
         var events: any EventsRepository
         var registration: any RegistrationRepository
         var myRegistrations: any MyRegistrationsRepository
+        var tickets: any TicketsRepository
+        var walletPasses: any WalletPassRepository
+        var waitlist: any WaitlistRepository
         var messages: any MessagesRepository
         var groups: any GroupsRepository
         var account: any AccountRepository
@@ -40,6 +43,8 @@ final class AppContainer {
     let profile: CompleteProfileViewModel
     /// La hoja de pago con tarjeta (Stripe). La raíz la presenta (`stripeCardSheet(_:)`).
     let cardSheet: any CardPaymentSheet
+    /// Mis boletos guardados en el teléfono, para abrirlos sin señal. La raíz avisa cada cambio de sesión.
+    let offlineTickets: OfflineTickets
 
     private let repositories: Repositories
     private let remoteConfig: RemoteConfigStore
@@ -55,6 +60,7 @@ final class AppContainer {
     init(
         session: any AccountSession,
         cardSheet: any CardPaymentSheet,
+        ticketStore: any TicketStore,
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         repositories: Repositories,
@@ -71,6 +77,7 @@ final class AppContainer {
         self.remoteConfig = remoteConfig
         self.registrationChanges = registrationChanges
         self.cardSheet = cardSheet
+        offlineTickets = OfflineTickets(store: ticketStore, session: session)
         cardCheckout = CardCheckout(
             registrations: repositories.myRegistrations,
             sheet: cardSheet,
@@ -93,9 +100,12 @@ final class AppContainer {
     /// La app de verdad: la API, Supabase Auth y Firebase.
     convenience init(live services: LiveServices) {
         let api = services.api
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
         self.init(
             session: services.session,
             cardSheet: StripeCardSheet(),
+            ticketStore: RegistrationFeature.ticketStore(directory: support.appendingPathComponent("Tickets", isDirectory: true)),
             nonces: services.nonces,
             notifications: services.push,
             repositories: Repositories(
@@ -105,6 +115,9 @@ final class AppContainer {
                 events: EventsFeature.liveRepository(api: api),
                 registration: RegistrationFeature.liveRepository(api: api),
                 myRegistrations: RegistrationFeature.liveMyRegistrationsRepository(api: api),
+                tickets: RegistrationFeature.liveTicketsRepository(api: api),
+                walletPasses: RegistrationFeature.liveWalletPassRepository(api: api),
+                waitlist: RegistrationFeature.liveWaitlistRepository(api: api),
                 messages: MessagesFeature.liveRepository(api: api),
                 groups: GroupsFeature.liveRepository(api: api),
                 account: AccountFeature.liveRepository(api: api)
@@ -113,14 +126,20 @@ final class AppContainer {
             version: AppInfo.version,
             allowsDevToken: AppInfo.allowsDevToken
         )
+        // Lo guardado sin sesión era de una sesión que ya terminó (salvo antes del primer desbloqueo).
+        let offlineTickets = offlineTickets
+        let protectedData = services.isProtectedDataAvailable
+        Task { await offlineTickets.launched(protectedDataAvailable: protectedData) }
     }
 
     /// Sin red: los repositorios falsos de cada funcionalidad, con sesión. Para vistas previas.
     static var preview: AppContainer {
         let registrations = FakeRegistrationRepository()
+        let tickets = FakeTicketsRepository()
         return AppContainer(
             session: FakeAccountSession(isSignedIn: true),
             cardSheet: PreviewCardSheet(),
+            ticketStore: MemoryTicketStore(),
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(),
             repositories: Repositories(
@@ -130,6 +149,9 @@ final class AppContainer {
                 events: FakeEventsRepository(),
                 registration: registrations,
                 myRegistrations: registrations,
+                tickets: tickets,
+                walletPasses: tickets,
+                waitlist: tickets,
                 messages: FakeMessagesRepository(),
                 groups: FakeGroupsRepository(),
                 account: FakeAccountRepository()
@@ -164,26 +186,34 @@ final class AppContainer {
             family: repositories.registration,
             session: session,
             changes: registrationChanges,
+            waitlist: repositories.waitlist,
             isEnabled: { [remoteConfig] in remoteConfig.value?.features.registration ?? true },
             cardAvailable: cardCheckout.isAvailable
         )
     }
 
     /// Registrarse a un evento. Lo que se paga con tarjeta va por `cardCheckout`; sin llave publicable, la tarjeta
-    /// se ve sin poder elegirse.
-    func makeRegistrationFlow(_ event: Event) -> RegistrationFlowViewModel {
+    /// se ve sin poder elegirse. Con `offer`, para aceptar un lugar ofrecido de la lista de espera.
+    func makeRegistrationFlow(_ event: Event, offer: WaitlistOffer? = nil) -> RegistrationFlowViewModel {
         RegistrationFlowViewModel(
             event: event,
             repository: repositories.registration,
             registrations: repositories.myRegistrations,
             session: session,
             changes: registrationChanges,
-            checkout: cardCheckout
+            checkout: cardCheckout,
+            offer: offer
         )
     }
 
     func makeMyEvents() -> MyEventsViewModel {
-        MyEventsViewModel(repository: repositories.myRegistrations, session: session, changes: registrationChanges)
+        MyEventsViewModel(
+            repository: repositories.myRegistrations,
+            waitlist: repositories.waitlist,
+            session: session,
+            changes: registrationChanges,
+            isWaitlistEnabled: { [remoteConfig] in remoteConfig.value?.features.registration ?? true }
+        )
     }
 
     func makeRegistrationDetail(id: MyRegistration.ID, registration: MyRegistration?) -> RegistrationDetailViewModel {
@@ -197,8 +227,32 @@ final class AppContainer {
         )
     }
 
-    func makeTickets(_ registration: MyRegistration) -> TicketsViewModel {
-        TicketsViewModel(registration: registration)
+    /// Mis boletos, o los de un registro.
+    func makeTickets(_ scope: TicketsViewModel.Scope) -> TicketsViewModel {
+        TicketsViewModel(
+            scope: scope,
+            repository: repositories.tickets,
+            offline: offlineTickets,
+            session: session,
+            changes: registrationChanges
+        )
+    }
+
+    /// Un boleto a pantalla completa. Apple Wallet solo con `features.wallet` encendido en la configuración remota.
+    func makeTicket(_ ticket: Ticket) -> TicketViewModel {
+        TicketViewModel(
+            ticket: ticket,
+            repository: repositories.tickets,
+            passes: repositories.walletPasses,
+            offline: offlineTickets,
+            session: session,
+            isWalletEnabled: { [remoteConfig] in remoteConfig.value?.features.wallet ?? false }
+        )
+    }
+
+    /// Un boleto compartido, abierto desde su enlace.
+    func makeSharedTicket(token: String) -> SharedTicketViewModel {
+        SharedTicketViewModel(token: token, repository: repositories.tickets, session: session, changes: registrationChanges)
     }
 
     func makeMessages() -> MessagesViewModel {

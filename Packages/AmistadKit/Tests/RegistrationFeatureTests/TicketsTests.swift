@@ -1,0 +1,583 @@
+import AmistadCore
+import AmistadTestSupport
+import Foundation
+import Testing
+@testable import RegistrationFeature
+
+/// Un boleto de ejemplo con otro estado, de otro evento o con otras entradas.
+func ticket(
+    _ id: String,
+    status: TicketStatus = .active,
+    kind: TicketKind = .ticket,
+    registrationId: String = "r_1",
+    sessionId: String? = nil,
+    checkins: [Ticket.Checkin] = [],
+    shared: Bool = false,
+    event: RegisteredEvent = MyRegistration.samples[0].event
+) -> Ticket {
+    Ticket(
+        id: id,
+        code: "AMS1.k.\(id).s",
+        kind: kind,
+        status: status,
+        holders: [Ticket.Holder(name: "Ana López", personId: "p_1"), Ticket.Holder(name: "Luis Pérez", personId: "p_2")],
+        checkins: checkins,
+        registrationId: registrationId,
+        sessionId: sessionId,
+        sessionStartsAt: sessionId == nil ? nil : Sample.date("2026-12-19T00:00:00Z"),
+        shared: shared,
+        event: event
+    )
+}
+
+/// Un evento que ya terminó (antes de `Sample.now`).
+let endedEvent = RegisteredEvent(
+    id: "ev_old",
+    title: LocalizedText(es: "Noche de alabanza"),
+    startsOn: CalendarDay(year: 2026, month: 12, day: 5),
+    endsOn: CalendarDay(year: 2026, month: 12, day: 6),
+    cancelled: false
+)
+
+/// Un almacén que se detiene al guardar hasta que la prueba lo suelta.
+private actor GatedStore: TicketStore {
+    let saves = Gate<Void>()
+    private(set) var saved: SavedTickets?
+    private(set) var clears = 0
+
+    func load() async -> SavedTickets? { saved }
+
+    func save(_ saved: SavedTickets) async {
+        try? await saves.wait()
+        self.saved = saved
+    }
+
+    func clear() async {
+        clears += 1
+        saved = nil
+    }
+}
+
+/// Un almacén que se detiene al leer hasta que la prueba lo suelta.
+private actor GatedLoadStore: TicketStore {
+    let loads = Gate<Void>()
+    let saved: SavedTickets?
+
+    init(saved: SavedTickets?) {
+        self.saved = saved
+    }
+
+    func load() async -> SavedTickets? {
+        try? await loads.wait()
+        return saved
+    }
+
+    func save(_ saved: SavedTickets) async {}
+    func clear() async {}
+}
+
+@MainActor
+@Suite("Boletos: lo guardado en el teléfono")
+struct OfflineTicketsTests {
+    private let session = FixedSession(isSignedIn: true)
+
+    @Test func keepsOnlyActiveTicketsOfEventsThatHaveNotEnded() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+
+        await offline.save([ticket("t_1"), ticket("t_2", status: .void), ticket("t_3", event: endedEvent)], at: Sample.now, generation: session.generation)
+
+        #expect(await offline.saved()?.tickets.map(\.id) == ["t_1"])
+        #expect(await offline.saved()?.savedAt == Sample.now)
+    }
+
+    @Test func whatWasAskedWithAnotherSessionIsNotSaved() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        let old = session.generation
+        session.switchAccount()
+
+        await offline.save([ticket("t_1")], at: Sample.now, generation: old)
+
+        #expect(await store.saved == nil)
+        #expect(await offline.saved() == nil)
+    }
+
+    @Test func signingOutClearsAndAnotherAccountNeverSeesThem() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        await offline.save([ticket("t_1")], at: Sample.now, generation: session.generation)
+
+        session.isSignedIn = false
+        #expect(await offline.saved() == nil, "Sin sesión no se muestra nada")
+        session.isSignedIn = true
+
+        // Aunque el aviso de la app no haya llegado, la lectura revisa la sesión y borra.
+        #expect(await offline.saved() == nil, "Lo de la cuenta anterior no se muestra")
+        #expect(await store.saved == nil, "Se borró del teléfono")
+    }
+
+    @Test func switchingAccountsClears() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        await offline.save([ticket("t_1")], at: Sample.now, generation: session.generation)
+
+        session.switchAccount()
+        await offline.sessionChanged()
+
+        #expect(await store.saved == nil)
+        #expect(await offline.saved() == nil)
+    }
+
+    @Test func openingTheSessionAfterLaunchingWithoutItKeepsThem() async {
+        // La app arrancó antes del primer desbloqueo: el llavero no se leyó y no hay sesión todavía.
+        let signedOut = FixedSession(isSignedIn: false)
+        let store = MemoryTicketStore(saved: SavedTickets(tickets: [ticket("t_1")], savedAt: Sample.now))
+        let offline = OfflineTickets(store: store, session: signedOut)
+        await offline.launched(protectedDataAvailable: false)
+        #expect(await store.clears == 0, "Antes del primer desbloqueo no se toca")
+        #expect(await offline.saved() == nil, "Pero sin sesión no se muestra")
+
+        // Al volver al frente se abre la misma sesión.
+        signedOut.isSignedIn = true
+        await offline.sessionChanged()
+
+        #expect(await offline.saved()?.tickets.map(\.id) == ["t_1"])
+    }
+
+    @Test func launchingWithoutASessionClears() async {
+        let store = MemoryTicketStore(saved: SavedTickets(tickets: [ticket("t_1")], savedAt: Sample.now))
+        let offline = OfflineTickets(store: store, session: FixedSession(isSignedIn: false))
+
+        await offline.launched(protectedDataAvailable: true)
+
+        #expect(await store.saved == nil, "La sesión que los guardó ya no está")
+    }
+
+    @Test func launchingWithTheSessionKeepsThem() async {
+        let store = MemoryTicketStore(saved: SavedTickets(tickets: [ticket("t_1")], savedAt: Sample.now))
+        let offline = OfflineTickets(store: store, session: session)
+
+        await offline.launched(protectedDataAvailable: true)
+
+        #expect(await offline.saved()?.tickets.map(\.id) == ["t_1"])
+    }
+
+    @Test func aVoidedTicketStopsBeingSaved() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        await offline.save([ticket("t_1"), ticket("t_2")], at: Sample.now, generation: session.generation)
+
+        await offline.update(ticket("t_1", status: .void), generation: session.generation)
+        await offline.update(ticket("t_2", kind: .pass), generation: session.generation)
+
+        #expect(await store.saved?.tickets.map(\.id) == ["t_2"])
+        #expect(await store.saved?.tickets.first?.kind == .pass, "El que sigue activo se reemplaza")
+    }
+
+    @Test func aReadThatEndsWithAnotherSessionShowsNothing() async {
+        let store = GatedLoadStore(saved: SavedTickets(tickets: [ticket("t_1")], savedAt: Sample.now))
+        let offline = OfflineTickets(store: store, session: session)
+
+        let reading = Task { await offline.saved() }
+        await store.loads.requested()
+        session.switchAccount()
+        await store.loads.answer(())
+
+        #expect(await reading.value == nil, "Lo que se leyó para la sesión anterior no se muestra")
+    }
+
+    @Test func aSaveThatWasOnItsWayDoesNotOutliveTheSignOut() async {
+        let store = GatedStore()
+        let offline = OfflineTickets(store: store, session: session)
+
+        let saving = Task { await offline.save([ticket("t_1")], at: Sample.now, generation: session.generation) }
+        await store.saves.requested()
+        session.isSignedIn = false
+        let clearing = Task { await offline.sessionChanged() }
+        // El borrado no se adelanta: mientras el guardado espera, no llega al almacén.
+        for _ in 0 ..< 200 where await store.clears == 0 {
+            await Task.yield()
+        }
+        #expect(await store.clears == 0)
+        await store.saves.answer(())
+        await saving.value
+        await clearing.value
+
+        #expect(await store.saved == nil, "El borrado espera al guardado que salió antes")
+    }
+}
+
+@MainActor
+@Suite("Boletos: mis boletos")
+struct TicketsListTests {
+    private let session = FixedSession(isSignedIn: true)
+    private let changes = RegistrationChangeCounter()
+
+    private func list(
+        _ repository: FakeTicketsRepository,
+        store: MemoryTicketStore = MemoryTicketStore(),
+        scope: TicketsViewModel.Scope = .all
+    ) -> TicketsViewModel {
+        TicketsViewModel(
+            scope: scope,
+            repository: repository,
+            offline: OfflineTickets(store: store, session: session),
+            session: session,
+            changes: changes,
+            now: { Sample.now }
+        )
+    }
+
+    @Test func withSignalTheyComeFromTheAPIAndAreSaved() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1", sessionId: "se_1"), ticket("t_2", kind: .pass)])
+        let store = MemoryTicketStore()
+        let model = list(repository, store: store)
+
+        await model.load()
+
+        let group = try? #require(model.state.value?.first)
+        #expect(model.state.value?.count == 1)
+        #expect(group?.title == "Retiro de jóvenes")
+        #expect(group?.tickets.map(\.title) == ["Pase de Ana López", "Boleto"])
+        #expect(group?.tickets.last?.detail == "Función de las 6:00 p.m. · Ana López y Luis Pérez")
+        #expect(model.savedNote == nil)
+        #expect(await store.saved?.tickets.map(\.id) == ["t_1", "t_2"])
+    }
+
+    @Test func withoutSignalTheSavedOnesShowWithTheirDate() async {
+        let repository = FakeTicketsRepository(tickets: [], failing: true)
+        let store = MemoryTicketStore(saved: SavedTickets(tickets: [ticket("t_1"), ticket("t_9", event: endedEvent)], savedAt: Sample.date("2026-12-12T15:12:00Z")))
+        let model = list(repository, store: store)
+
+        await model.load()
+
+        #expect(model.state.value?.flatMap(\.tickets).map(\.id) == ["t_1"], "Los de eventos que ya terminaron no")
+        #expect(model.savedNote == "Sin conexión. Son los boletos guardados el sábado 12 de diciembre, 9:12 a.m.")
+    }
+
+    @Test func anotherFailureAlsoShowsTheSavedOnes() async {
+        let repository = FakeTicketsRepository(tickets: [])
+        await repository.setFailure(AppError(.failed))
+        let store = MemoryTicketStore(saved: SavedTickets(tickets: [ticket("t_1")], savedAt: Sample.date("2026-12-12T15:12:00Z")))
+        let model = list(repository, store: store)
+
+        await model.load()
+
+        #expect(model.state.value?.isEmpty == false)
+        #expect(model.savedNote == "No pudimos actualizar tus boletos. Son los guardados el sábado 12 de diciembre, 9:12 a.m.")
+    }
+
+    @Test func withoutSignalAndNothingSavedItSaysSo() async {
+        let model = list(FakeTicketsRepository(tickets: [], failing: true))
+
+        await model.load()
+
+        #expect(model.state.error?.reason == .offline)
+    }
+
+    @Test func aTicketVoidedMeanwhileStopsShowingWhenTheSignalReturns() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1"), ticket("t_2")])
+        let store = MemoryTicketStore()
+        let model = list(repository, store: store)
+        await model.load()
+        #expect(model.state.value?.first?.tickets.count == 2)
+
+        // La API ya no lo da: se anuló.
+        await repository.setTickets([ticket("t_2")])
+        await model.load()
+
+        #expect(model.state.value?.first?.tickets.map(\.id) == ["t_2"])
+        #expect(await store.saved?.tickets.map(\.id) == ["t_2"], "Lo guardado también")
+    }
+
+    @Test func theTicketsOfAnotherAccountAreNeverShown() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1")])
+        let store = MemoryTicketStore()
+        let model = list(repository, store: store)
+        await model.load()
+
+        session.switchAccount()
+        #expect(model.state == .loading, "Sin volver a cargar, lo de la cuenta anterior ya no se ve")
+        await repository.setFailure(AppError(.offline))
+        await model.load()
+
+        #expect(model.state.error?.reason == .offline, "Sin señal, la otra cuenta no ve lo guardado de la anterior")
+        #expect(await store.saved == nil)
+    }
+
+    @Test func theTicketsOfARegistration() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1"), ticket("t_2", registrationId: "r_2")])
+        let model = list(repository, scope: .registration("r_2"))
+
+        await model.load()
+
+        #expect(model.navigationTitle == "Boletos")
+        #expect(model.state.value?.flatMap(\.tickets).map(\.id) == ["t_2"])
+    }
+
+    @Test func withoutASessionItAsksToSignIn() async {
+        session.isSignedIn = false
+        let model = list(FakeTicketsRepository())
+        await model.load()
+        #expect(model.state.error?.reason == .unauthenticated)
+    }
+}
+
+@MainActor
+@Suite("Boletos: un boleto")
+struct TicketTests {
+    private let session = FixedSession(isSignedIn: true)
+
+    private func open(
+        _ ticket: Ticket,
+        repository: FakeTicketsRepository = FakeTicketsRepository(),
+        store: MemoryTicketStore = MemoryTicketStore(),
+        wallet: Bool = true
+    ) -> TicketViewModel {
+        TicketViewModel(
+            ticket: ticket,
+            repository: repository,
+            passes: repository,
+            offline: OfflineTickets(store: store, session: session),
+            session: session,
+            isWalletEnabled: { wallet },
+            now: { Sample.now }
+        )
+    }
+
+    @Test func showsWhoGoesInAndWhen() {
+        let content = open(ticket("t_1", sessionId: "se_1")).content
+        #expect(content.title == "Retiro de jóvenes")
+        #expect(content.kind == "Boleto")
+        #expect(content.date == "Viernes 18 de diciembre al domingo 20 de diciembre")
+        #expect(content.time == "Función de las 6:00 p.m.")
+        #expect(content.holders == "Ana López y Luis Pérez")
+        #expect(content.code == "AMS1.k.t_1.s")
+        #expect(content.validity == .valid)
+    }
+
+    @Test func aTicketAlreadyUsedForItsSessionSaysSo() {
+        let used = ticket("t_1", sessionId: "se_1", checkins: [Ticket.Checkin(id: "c_1", scannedAt: Sample.date("2026-12-19T00:05:00Z"), dayId: nil, sessionId: "se_1")])
+        #expect(open(used).content.validity == .used("Ya se usó para entrar el viernes 18 de diciembre, 6:05 p.m."))
+
+        // Un pase de varios días sigue sirviendo: se ven sus entradas.
+        let pass = ticket("t_2", kind: .pass, checkins: [Ticket.Checkin(id: "c_2", scannedAt: Sample.date("2026-12-12T15:42:00Z"), dayId: "d_1", sessionId: nil)])
+        #expect(open(pass).content.validity == .valid)
+        #expect(open(pass).content.entries == ["Entró el sábado 12 de diciembre, 9:42 a.m."])
+
+        // Aunque sea de una función: un pase es por persona y lleva la cuenta de sus entradas.
+        let sessionPass = ticket("t_3", kind: .pass, sessionId: "se_1", checkins: [Ticket.Checkin(id: "c_3", scannedAt: Sample.date("2026-12-19T00:05:00Z"), dayId: nil, sessionId: "se_1")])
+        #expect(open(sessionPass).content.validity == .valid)
+        #expect(open(sessionPass).content.entries.count == 1)
+    }
+
+    @Test func withSignalTheAPIDecides() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1", status: .void)])
+        let store = MemoryTicketStore(saved: SavedTickets(tickets: [ticket("t_1")], savedAt: Sample.now))
+        let model = open(ticket("t_1"), repository: repository, store: store)
+        #expect(model.content.validity == .valid)
+
+        await model.refresh()
+
+        #expect(model.content.validity == .void, "Un boleto anulado deja de verse como válido")
+        #expect(!model.canShare)
+        #expect(!model.showsWallet)
+        #expect(await store.saved?.tickets.isEmpty == true, "Y deja de estar guardado")
+    }
+
+    @Test func withoutSignalItStaysAsItWas() async {
+        let model = open(ticket("t_1"), repository: FakeTicketsRepository(failing: true))
+        await model.refresh()
+        #expect(model.isOffline)
+        #expect(model.content.validity == .valid)
+    }
+
+    @Test func sharingShowsTheLinkOnceAndForgetsIt() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1")])
+        let store = MemoryTicketStore()
+        let model = open(ticket("t_1"), repository: repository, store: store)
+        #expect(model.canShare)
+
+        await model.share()
+        #expect(model.shareURL?.absoluteString == "https://somosamistad.org/boleto/tok_share_1")
+
+        model.shareClosed()
+        #expect(model.shareURL == nil, "La dirección no se guarda: al cerrar la hoja se olvida")
+        #expect(await store.saves == 0, "Nada se guarda en el teléfono")
+        #expect(await repository.shareRequests == ["t_1"])
+    }
+
+    @Test func onlyActiveTicketsOfMyFamilyAreShared() async {
+        #expect(!open(ticket("t_1", shared: true)).canShare, "Uno que me compartieron no se vuelve a compartir")
+        #expect(!open(ticket("t_1", status: .void)).canShare)
+        #expect(!open(ticket("t_1", event: endedEvent)).canShare)
+
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1")])
+        let model = open(ticket("t_1"), repository: repository)
+        let first = Task { await model.share() }
+        let second = Task { await model.share() }
+        await first.value
+        await second.value
+        #expect(await repository.shareRequests.count == 1, "Tocar dos veces no pide dos enlaces")
+    }
+
+    @Test func aShareThatFailsSaysWhy() async {
+        let offline = open(ticket("t_1"), repository: FakeTicketsRepository(failing: true))
+        await offline.share()
+        #expect(offline.notice?.message == "Sin conexión. Para compartir el boleto necesitas internet.")
+        #expect(offline.shareURL == nil)
+
+        // La API no deja compartirlo (no es de mi familia).
+        let notMine = open(ticket("t_x"), repository: FakeTicketsRepository(tickets: []))
+        await notMine.share()
+        #expect(notMine.notice?.message == "Este boleto no se puede compartir desde tu cuenta: solo los adultos de la familia que lo registró.")
+    }
+
+    @Test func appleWalletOnlyWithTheFlag() async {
+        #expect(!open(ticket("t_1"), wallet: false).showsWallet)
+        let repository = FakeTicketsRepository()
+        let off = open(ticket("t_1"), repository: repository, wallet: false)
+        await off.addToWallet()
+        #expect(await repository.passRequests.isEmpty)
+
+        let on = open(ticket("t_1"), repository: repository)
+        #expect(on.showsWallet)
+        await on.addToWallet()
+        #expect(on.walletPass?.data == Data("pkpass:t_1".utf8))
+        on.walletClosed()
+        #expect(on.walletPass == nil)
+    }
+
+    @Test func appleWalletErrorsHaveTheirText() async {
+        let repository = FakeTicketsRepository()
+        let model = open(ticket("t_1"), repository: repository)
+
+        await repository.setPassFailure(AppError(.failed, code: "not_configured"))
+        await model.addToWallet()
+        #expect(model.notice?.message == "Apple Wallet todavía no está disponible para los boletos de Amistad.")
+
+        await repository.setPassFailure(AppError(.failed, code: "not_found"))
+        await model.addToWallet()
+        #expect(model.notice?.message == "Este boleto ya no está en tu cuenta.")
+
+        await repository.setPassFailure(AppError(.offline))
+        await model.addToWallet()
+        #expect(model.notice?.message == "Sin conexión. El pase se baja de internet; tu boleto sigue abriendo aquí sin señal.")
+
+        model.walletFailed()
+        #expect(model.notice?.message == "El pase no se pudo abrir. Inténtalo de nuevo.")
+    }
+
+    @Test func anotherSessionDoesNotSeeTheTicket() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1")])
+        let model = open(ticket("t_1"), repository: repository)
+        session.switchAccount()
+
+        #expect(model.sessionChanged)
+        #expect(!model.canShare)
+        #expect(!model.showsWallet)
+        await model.share()
+        await model.refresh()
+        #expect(await repository.shareRequests.isEmpty)
+        #expect(await repository.ticketRequests.isEmpty)
+    }
+}
+
+@MainActor
+@Suite("Boletos: un boleto compartido")
+struct SharedTicketTests {
+    private let session = FixedSession(isSignedIn: false)
+    private let changes = RegistrationChangeCounter()
+
+    private func open(_ repository: FakeTicketsRepository, token: String = "tok_1") -> SharedTicketViewModel {
+        SharedTicketViewModel(token: token, repository: repository, session: session, changes: changes)
+    }
+
+    @Test func itIsSeenWithoutAnAccount() async {
+        let model = open(FakeTicketsRepository())
+        await model.load()
+        let content = try? #require(model.state.value)
+        #expect(content?.title == "Retiro de jóvenes")
+        #expect(content?.holders == "Luis Pérez y Sofía Pérez")
+        #expect(content?.expires == "El enlace abre hasta el lunes 21 de diciembre, 12:00 a.m.")
+        #expect(model.canSave)
+    }
+
+    @Test func savingWithoutASessionSignsInFirstAndThenSaves() async {
+        let repository = FakeTicketsRepository()
+        let model = open(repository)
+        await model.load()
+
+        await model.save()
+        #expect(model.sheet == .signIn)
+        #expect(await repository.claimRequests.isEmpty, "Sin cuenta no se guarda")
+
+        // Entra y se cierra «Iniciar sesión»; la cuenta queda lista.
+        session.isSignedIn = true
+        model.sheet = nil
+        await model.accountReadinessChanged(true)
+
+        #expect(await repository.claimRequests == ["tok_1"])
+        #expect(model.isSaved)
+        #expect(changes.version == 1)
+    }
+
+    @Test func closingSignInWithoutEnteringDoesNotSaveLater() async {
+        let repository = FakeTicketsRepository()
+        let model = open(repository)
+        await model.load()
+        await model.save()
+
+        model.sheet = nil
+        session.isSignedIn = true
+        await model.accountReadinessChanged(true)
+
+        #expect(await repository.claimRequests.isEmpty)
+    }
+
+    @Test func anotherSessionBeforeTheAccountIsReadyDoesNotSave() async {
+        let repository = FakeTicketsRepository()
+        let model = open(repository)
+        await model.load()
+        await model.save()
+        session.isSignedIn = true
+        model.sheet = nil
+
+        session.switchAccount()
+        await model.accountReadinessChanged(true)
+
+        #expect(await repository.claimRequests.isEmpty)
+    }
+
+    @Test func aLinkAlreadyUsedSaysSo() async {
+        session.isSignedIn = true
+        let repository = FakeTicketsRepository()
+        let model = open(repository)
+        await model.load()
+        await repository.setFailure(AppError(.failed, code: "not_found"))
+
+        await model.save()
+
+        #expect(model.notice == "Este boleto ya se guardó en otra cuenta, o el enlace ya no abre.")
+        #expect(!model.isSaved)
+        #expect(changes.version == 0)
+    }
+
+    @Test func aLinkThatNoLongerOpensSaysSo() async {
+        let model = open(FakeTicketsRepository(), token: "tok_viejo")
+        await model.load()
+        #expect(model.errorText == "Este enlace ya no abre: venció, se canceló o el evento ya terminó.")
+    }
+
+    @Test func aVoidedTicketCannotBeSaved() async {
+        let voided = SharedTicket(
+            code: "c", kind: .ticket, status: .void, holderNames: [], sessionStartsAt: nil,
+            event: MyRegistration.samples[0].event, expiresAt: Sample.now, claimed: false
+        )
+        let model = open(FakeTicketsRepository(shared: ["tok_1": voided]))
+        await model.load()
+        #expect(model.state.value?.status == "Este boleto se anuló: ya no sirve para entrar.")
+        #expect(!model.canSave)
+    }
+}

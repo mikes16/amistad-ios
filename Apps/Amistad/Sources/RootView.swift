@@ -87,6 +87,17 @@ struct RootView: View {
                 Task { await container.notifications.refreshPermission() }
             }
         }
+        // Cada entrada y cada salida: los boletos guardados de una sesión que terminó se borran.
+        .onChange(of: container.session.generation) {
+            Task { await container.offlineTickets.sessionChanged() }
+        }
+        // Un enlace del sitio que abre la app (enlace universal, con el dominio asociado configurado): lo que tiene
+        // pantalla en la app se abre en una hoja; lo demás no es de aquí (el regreso del banco lo atiende Stripe).
+        .onOpenURL { url in
+            if let route = AppLinks.appDestination(for: url, site: container.siteURL, isSignedIn: container.session.isSignedIn) {
+                open(.route(route))
+            }
+        }
         // «Completar perfil» espera a que esta hoja termine de cerrarse.
         .gatedSheet(item: $presented) { route in
             RouteSheet(route: route, close: { presented = nil })

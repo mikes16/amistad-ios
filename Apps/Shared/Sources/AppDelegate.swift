@@ -33,6 +33,11 @@ struct LiveServices {
         self.session = session
         nonces = AccountFeature.liveNonces()
     }
+
+    /// Los datos protegidos del teléfono ya se pueden leer (pasó el primer desbloqueo).
+    var isProtectedDataAvailable: Bool {
+        UIApplication.shared.isProtectedDataAvailable
+    }
 }
 
 /// Recibe de iOS lo que SwiftUI no entrega: el arranque y el token de notificaciones.

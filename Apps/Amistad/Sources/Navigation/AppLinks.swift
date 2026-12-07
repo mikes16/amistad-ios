@@ -19,10 +19,18 @@ enum AppLinks {
         LinkTarget(push: push, site: site, isSignedIn: isSignedIn).map(destination)
     }
 
-    /// A dónde lleva un enlace: `/a/<id>` abre el aviso, `/eventos/<id>` el evento y `/registros/<id>` mi
-    /// registro (con sesión); lo demás, el sitio.
+    /// A dónde lleva un enlace: `/a/<id>` abre el aviso, `/eventos/<id>` el evento, `/registros/<id>` mi
+    /// registro (con sesión) y `/boleto/<token>` un boleto compartido; lo demás, el sitio.
     static func destination(for url: URL, site: URL, isSignedIn: Bool) -> Destination {
         destination(LinkTarget(url: url, site: site, isSignedIn: isSignedIn))
+    }
+
+    /// Un enlace del sitio que llegó a la app (enlace universal): lo que abre en la app. `nil` si no es del sitio
+    /// o no tiene pantalla en la app; esos los atiende quien sí los conoce (p. ej. el regreso del banco de Stripe).
+    static func appDestination(for url: URL, site: URL, isSignedIn: Bool) -> AppRoute? {
+        guard url.scheme == "https", SiteLink(url, site: site) != nil,
+              case .route(let route) = destination(for: url, site: site, isSignedIn: isSignedIn) else { return nil }
+        return route
     }
 
     private static func destination(_ target: LinkTarget) -> Destination {
@@ -33,6 +41,8 @@ enum AppLinks {
             return .route(.eventID(id))
         case .registration(let id):
             return .route(.registrationID(id))
+        case .sharedTicket(let token):
+            return .route(.sharedTicket(token: token))
         case .web(let url):
             return .web(url)
         }

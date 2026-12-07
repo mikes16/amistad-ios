@@ -2,7 +2,8 @@ import AmistadCore
 import Foundation
 import Observation
 
-/// «Mis eventos»: mis registros y los de mi familia, de los eventos que vienen o de los que ya pasaron.
+/// «Mis eventos»: mis registros y los de mi familia, de los eventos que vienen o de los que ya pasaron; y, con
+/// los próximos, mis lugares en listas de espera (en la fila o con un lugar ofrecido).
 @MainActor
 @Observable
 public final class MyEventsViewModel {
@@ -11,19 +12,31 @@ public final class MyEventsViewModel {
 
     /// Cada lista, con la sesión con que se pidió.
     private var lists: [RegistrationScope: (state: ViewState<[MyEventRow]>, generation: Int)] = [:]
+    /// Mis lugares en listas de espera, con la sesión con que se pidieron.
+    private var waiting: (rows: [WaitlistRow], generation: Int)?
     private let repository: any MyRegistrationsRepository
+    private let waitlist: (any WaitlistRepository)?
+    private let isWaitlistEnabled: @MainActor () -> Bool
     private let session: any SessionStatus
     private let changes: any RegistrationChanges
     private let now: @Sendable () -> Date
 
-    /// - Parameter now: la hora de ahora; las pruebas la fijan.
+    /// - Parameters:
+    ///   - waitlist: mis lugares en listas de espera; sin ella, no se muestran.
+    ///   - isWaitlistEnabled: si el registro está encendido en la configuración remota (`features.registration`):
+    ///     apagado, no hay listas de espera.
+    ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
         repository: any MyRegistrationsRepository,
+        waitlist: (any WaitlistRepository)? = nil,
         session: any SessionStatus,
         changes: any RegistrationChanges,
+        isWaitlistEnabled: @escaping @MainActor () -> Bool = { true },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.repository = repository
+        self.waitlist = waitlist
+        self.isWaitlistEnabled = isWaitlistEnabled
         self.session = session
         self.changes = changes
         self.now = now
@@ -41,13 +54,31 @@ public final class MyEventsViewModel {
         return list.state
     }
 
+    /// Mis lugares en listas de espera, con los próximos. Lo de otra sesión no se ve.
+    public var waitlistRows: [WaitlistRow] {
+        guard scope == .upcoming, session.isSignedIn, isWaitlistEnabled(), let waiting,
+              waiting.generation == session.generation else { return [] }
+        return waiting.rows
+    }
+
     /// Carga la lista que se ve.
     public func load() async {
         let scope = scope
         guard session.isSignedIn else {
             lists = [:]
+            waiting = nil
             return
         }
+        if scope == .upcoming {
+            async let rows: Void = loadWaitlist()
+            await loadList(scope)
+            await rows
+        } else {
+            await loadList(scope)
+        }
+    }
+
+    private func loadList(_ scope: RegistrationScope) async {
         let generation = session.generation
         let version = changes.version
         var list = lists[scope].flatMap { $0.generation == generation ? $0.state : nil } ?? .loading
@@ -64,6 +95,73 @@ public final class MyEventsViewModel {
             guard session.generation == generation, changes.version == version else { return }
             list.fail(with: error)
             lists[scope] = (list, generation)
+        }
+    }
+
+    /// Mis entradas vigentes, con su evento. Si falla, se queda lo que había: la lista de registros no depende
+    /// de esto.
+    private func loadWaitlist() async {
+        guard let waitlist, isWaitlistEnabled() else {
+            waiting = nil
+            return
+        }
+        let generation = session.generation
+        let version = changes.version
+        guard let entries = try? await waitlist.entries(eventId: nil) else { return }
+        let active = entries.filter(\.isActive)
+        var events: [String: RegisteredEvent] = [:]
+        await withTaskGroup(of: (String, RegisteredEvent?).self) { group in
+            for id in Set(active.map(\.eventId)) {
+                group.addTask { (id, try? await waitlist.event(id: id)) }
+            }
+            for await (id, event) in group {
+                events[id] = event
+            }
+        }
+        guard session.generation == generation, changes.version == version else { return }
+        let now = now()
+        let rows = active.compactMap { entry in events[entry.eventId].map { WaitlistRow(entry, event: $0, now: now) } }
+        waiting = (rows.sorted { ($0.event.startsOn, $0.id) < ($1.event.startsOn, $1.id) }, generation)
+    }
+}
+
+/// Un lugar en una lista de espera, en «Mis eventos». Lleva al evento, donde están «Registrarme ahora» y «Salir
+/// de la lista».
+public struct WaitlistRow: Identifiable, Equatable, Sendable {
+    public let entry: WaitlistEntry
+    public let event: RegisteredEvent
+    public let month: String?
+    public let day: String
+    public let title: String
+    /// «Vas en el lugar 3» o «Tienes 2 lugares apartados hasta el …».
+    public let detail: String
+
+    public var id: WaitlistEntry.ID { entry.id }
+
+    init(_ entry: WaitlistEntry, event: RegisteredEvent, now: Date) {
+        self.entry = entry
+        self.event = event
+        month = event.startsOn.date.map(Fmt.shortMonth)
+        day = String(event.startsOn.day)
+        title = event.title.localized
+        detail = Self.detail(of: entry, at: now)
+    }
+
+    /// Lo que pasa con el lugar a la hora `now`: el lugar ofrecido tiene reloj.
+    public func detail(at now: Date) -> String {
+        Self.detail(of: entry, at: now)
+    }
+
+    static func detail(of entry: WaitlistEntry, at now: Date) -> String {
+        switch entry.status {
+        case .offered:
+            guard let until = entry.offerExpiresAt, entry.offerIsOpen(at: now) else {
+                return "Venció el lugar que te apartamos"
+            }
+            let places = entry.partySize == 1 ? "1 lugar apartado" : "\(entry.partySize) lugares apartados"
+            return "Tienes \(places) hasta el \(Fmt.dayAndTimeInSentence(until))"
+        default:
+            return entry.position.map { "Lista de espera · vas en el lugar \($0)" } ?? "Lista de espera"
         }
     }
 }

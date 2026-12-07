@@ -1,0 +1,33 @@
+mutation JoinWaitlist($input: JoinWaitlistInput!) {
+  joinWaitlist(input: $input) {
+    __typename
+    ... on WaitlistEntry {
+      id
+      eventId
+      sessionId
+      partySize
+      status
+      position
+      offerExpiresAt
+    }
+    ... on AlreadyOnWaitlist {
+      code
+      message
+      waitlistEntryId
+    }
+    ... on EventNotOpen {
+      code
+      message
+    }
+    ... on PartyTooLarge {
+      code
+      message
+      maxPartySize
+    }
+    ... on WaitlistNotAvailable {
+      code
+      message
+      reason
+    }
+  }
+}

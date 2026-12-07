@@ -160,6 +160,9 @@ public struct RegistrationFlowScreen: View {
                     // Nadie más que elegir: se dice en lugar de una lista apagada.
                     Banner(text, tone: .info)
                 } else {
+                    if let offer = model.offerNote {
+                        Banner(offer, tone: .info)
+                    }
                     if let note = model.peopleNote {
                         Text(note)
                             .textStyle(.caption)

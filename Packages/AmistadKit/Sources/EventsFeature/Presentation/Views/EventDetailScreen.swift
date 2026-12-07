@@ -10,6 +10,10 @@ public struct EventDetailScreen<Registration: View>: View {
     @Environment(\.palette) private var palette
     @Environment(\.openURL) private var openURL
     @State private var model: EventDetailViewModel
+    /// Lo que se está agregando al calendario.
+    @State private var calendarEntry: CalendarEntry?
+    /// «Agendar» con varias funciones: se pregunta cuál.
+    @State private var choosesFunction = false
     private let registration: (Event) -> Registration
 
     /// - Parameter registration: la barra de registro del evento, al pie; la arma la app.
@@ -26,6 +30,15 @@ public struct EventDetailScreen<Registration: View>: View {
             .safeAreaInset(edge: .bottom) {
                 if let event = model.event {
                     registration(event)
+                }
+            }
+            .sheet(item: $calendarEntry) { entry in
+                AddToCalendarSheet(entry: entry, done: { calendarEntry = nil })
+                    .ignoresSafeArea()
+            }
+            .confirmationDialog("¿Qué función agendas?", isPresented: $choosesFunction, titleVisibility: .visible) {
+                ForEach(model.calendarEntries) { entry in
+                    Button(entry.choice) { calendarEntry = entry }
                 }
             }
     }
@@ -114,6 +127,19 @@ public struct EventDetailScreen<Registration: View>: View {
                     EmptyView()
                 }
                 .padding(.vertical, Space.s6)
+            }
+            if !model.calendarEntries.isEmpty {
+                Button {
+                    let entries = model.calendarEntries
+                    if entries.count == 1 {
+                        calendarEntry = entries.first
+                    } else {
+                        choosesFunction = true
+                    }
+                } label: {
+                    LinkLabel("Agendar")
+                }
+                .padding(.bottom, Space.s6)
             }
             if let place = detail.place {
                 ListRow(title: place.title, subtitle: place.subtitle) {

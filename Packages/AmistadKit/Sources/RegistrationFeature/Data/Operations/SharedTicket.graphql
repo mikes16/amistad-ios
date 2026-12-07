@@ -1,0 +1,21 @@
+query SharedTicket($token: String!) {
+  sharedTicket(token: $token) {
+    code
+    kind
+    status
+    holderNames
+    sessionStartsAt
+    expiresAt
+    claimed
+    event {
+      id
+      startsOn
+      endsOn
+      cancelled
+      title {
+        es
+        en
+      }
+    }
+  }
+}

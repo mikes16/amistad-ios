@@ -1,0 +1,165 @@
+import AmistadCore
+import Foundation
+
+/// Un boleto o pase mío: el código que se dibuja como QR en la entrada, quién entra con él y su estado.
+public struct Ticket: Identifiable, Hashable, Sendable {
+    /// Quien entra con el boleto.
+    public struct Holder: Hashable, Sendable {
+        public let name: String
+        /// La persona de la familia; `nil` si no tiene.
+        public let personId: String?
+
+        public init(name: String, personId: String?) {
+            self.name = name
+            self.personId = personId
+        }
+    }
+
+    /// Una entrada ya marcada con el boleto.
+    public struct Checkin: Identifiable, Hashable, Sendable {
+        public let id: String
+        public let scannedAt: Date
+        /// El día del evento, si la entrada es por día (un congreso).
+        public let dayId: String?
+        /// La función, si la entrada es por función.
+        public let sessionId: String?
+
+        public init(id: String, scannedAt: Date, dayId: String?, sessionId: String?) {
+            self.id = id
+            self.scannedAt = scannedAt
+            self.dayId = dayId
+            self.sessionId = sessionId
+        }
+    }
+
+    public let id: String
+    /// Código firmado (`AMS1.<llave>.<aleatorio>.<firma>`): va en el QR.
+    public let code: String
+    /// Boleto por registro o pase por persona.
+    public let kind: TicketKind
+    public let status: TicketStatus
+    public let holders: [Holder]
+    public let checkins: [Checkin]
+    public let registrationId: String
+    public let sessionId: String?
+    public let sessionStartsAt: Date?
+    /// Llegó a mi cuenta por un enlace compartido (no es de mi familia).
+    public let shared: Bool
+    public let event: RegisteredEvent
+
+    public init(
+        id: String,
+        code: String,
+        kind: TicketKind,
+        status: TicketStatus,
+        holders: [Holder],
+        checkins: [Checkin],
+        registrationId: String,
+        sessionId: String?,
+        sessionStartsAt: Date?,
+        shared: Bool,
+        event: RegisteredEvent
+    ) {
+        self.id = id
+        self.code = code
+        self.kind = kind
+        self.status = status
+        self.holders = holders
+        self.checkins = checkins
+        self.registrationId = registrationId
+        self.sessionId = sessionId
+        self.sessionStartsAt = sessionStartsAt
+        self.shared = shared
+        self.event = event
+    }
+
+    /// El evento ya terminó (hora de la iglesia): un boleto guardado deja de servir.
+    public func eventEnded(now: Date) -> Bool {
+        event.endsOn < CalendarDay(now)
+    }
+}
+
+/// Un boleto que alguien compartió, como lo ve quien abre el enlace (sin cuenta).
+public struct SharedTicket: Hashable, Sendable {
+    public let code: String
+    public let kind: TicketKind
+    public let status: TicketStatus
+    public let holderNames: [String]
+    public let sessionStartsAt: Date?
+    public let event: RegisteredEvent
+    /// Hasta cuándo abre el enlace.
+    public let expiresAt: Date
+    /// Ya se guardó en una cuenta.
+    public let claimed: Bool
+
+    public init(
+        code: String,
+        kind: TicketKind,
+        status: TicketStatus,
+        holderNames: [String],
+        sessionStartsAt: Date?,
+        event: RegisteredEvent,
+        expiresAt: Date,
+        claimed: Bool
+    ) {
+        self.code = code
+        self.kind = kind
+        self.status = status
+        self.holderNames = holderNames
+        self.sessionStartsAt = sessionStartsAt
+        self.event = event
+        self.expiresAt = expiresAt
+        self.claimed = claimed
+    }
+}
+
+/// El enlace para compartir un boleto. La API lo da una sola vez: la app lo pasa a la hoja de compartir y no lo
+/// guarda.
+public struct TicketShareLink: Hashable, Sendable {
+    public let url: URL
+    public let expiresAt: Date
+
+    public init(url: URL, expiresAt: Date) {
+        self.url = url
+        self.expiresAt = expiresAt
+    }
+}
+
+/// Los boletos guardados en el teléfono, y cuándo se guardaron.
+public struct SavedTickets: Hashable, Sendable {
+    public let tickets: [Ticket]
+    public let savedAt: Date
+
+    public init(tickets: [Ticket], savedAt: Date) {
+        self.tickets = tickets
+        self.savedAt = savedAt
+    }
+}
+
+/// Mis boletos en la API. Todo con sesión, salvo `sharedTicket`.
+public protocol TicketsRepository: Sendable {
+    /// Mis boletos y pases activos (los de mi familia y los que guardé de un enlace), de eventos que no han
+    /// terminado.
+    func tickets() async throws -> [Ticket]
+    /// Un boleto mío, como está ahora (`not_found` si no es mío).
+    func ticket(id: Ticket.ID) async throws -> Ticket
+    /// Un enlace para mandar un boleto activo a alguien. La URL llega una sola vez.
+    func share(ticketId: Ticket.ID) async throws -> TicketShareLink
+    /// Público: el boleto de un enlace compartido (`not_found` si el enlace no existe o venció).
+    func sharedTicket(token: String) async throws -> SharedTicket
+    /// Guarda en mi cuenta el boleto de un enlace (un enlace, una cuenta).
+    func claimSharedTicket(token: String) async throws -> Ticket
+}
+
+/// El pase de Apple Wallet de un boleto (`.pkpass`, firmado por la API), bajado con la sesión.
+public protocol WalletPassRepository: Sendable {
+    func applePass(ticketId: Ticket.ID) async throws -> Data
+}
+
+/// Donde se guardan los boletos para abrirlos sin señal. No sabe de sesiones: las reglas de qué se guarda, qué
+/// se muestra y cuándo se borra son de `OfflineTickets`.
+public protocol TicketStore: Sendable {
+    func load() async -> SavedTickets?
+    func save(_ saved: SavedTickets) async
+    func clear() async
+}

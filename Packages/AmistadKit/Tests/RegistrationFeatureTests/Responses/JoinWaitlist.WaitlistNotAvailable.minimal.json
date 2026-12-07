@@ -1,0 +1,10 @@
+{
+  "data": {
+    "joinWaitlist": {
+      "__typename": "WaitlistNotAvailable",
+      "code": "WaitlistNotAvailable.code",
+      "message": "WaitlistNotAvailable.message",
+      "reason": "WaitlistNotAvailable.reason"
+    }
+  }
+}

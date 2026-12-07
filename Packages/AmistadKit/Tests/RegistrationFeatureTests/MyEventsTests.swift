@@ -153,17 +153,4 @@ struct MyEventsTests {
         session.switchAccount()
         #expect(model.state == .loading, "Sin volver a cargar, la lista de la cuenta anterior ya no se ve")
     }
-
-    @Test func ticketsAreNumbered() {
-        let model = TicketsViewModel(registration: MyRegistration.samples[0])
-        #expect(model.navigationTitle == "Boletos")
-        #expect(model.eventTitle == "Retiro de jóvenes")
-        #expect(model.state.value?.map(\.label) == ["Boleto 1 de 2", "Pase 2 de 2"])
-        #expect(model.state.value?.first?.time != nil)
-        #expect(model.state.value?.last?.time == nil)
-
-        let none = TicketsViewModel(registration: MyRegistration.samples[1])
-        #expect(none.state == .empty)
-        #expect(none.navigationTitle == "Boletos")
-    }
 }

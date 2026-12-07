@@ -28,6 +28,9 @@ struct GraphQLRegistrationRepository: RegistrationRepository, MyRegistrationsRep
             input["payLater"] = .bool(false)
             input["paymentMethod"] = .string(PaymentMethod.card.rawValue)
         }
+        if let waitlistEntryId = request.waitlistEntryId {
+            input["waitlistEntryId"] = .string(waitlistEntryId)
+        }
         let response = try await api.perform(
             Operations.createRegistration,
             variables: ["input": .object(input)],

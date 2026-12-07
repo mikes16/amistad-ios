@@ -1,0 +1,13 @@
+{
+  "data": {
+    "leaveWaitlist": {
+      "id": "waitlistentry_1",
+      "eventId": "waitlistentry_1",
+      "sessionId": "waitlistentry_1",
+      "partySize": 1,
+      "status": "accepted",
+      "position": 1,
+      "offerExpiresAt": "2026-12-13T11:00:00-06:00"
+    }
+  }
+}

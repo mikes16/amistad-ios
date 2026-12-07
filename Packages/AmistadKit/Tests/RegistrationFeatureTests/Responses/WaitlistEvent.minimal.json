@@ -1,0 +1,14 @@
+{
+  "data": {
+    "event": {
+      "id": "event_1",
+      "startsOn": "2026-12-13",
+      "endsOn": "2026-12-13",
+      "status": "cancelled",
+      "title": {
+        "es": "LocalizedText.es",
+        "en": null
+      }
+    }
+  }
+}
