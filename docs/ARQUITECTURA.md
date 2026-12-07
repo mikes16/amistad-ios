@@ -269,11 +269,12 @@ Límite a saber: YouTube no permite seguir reproduciendo el audio con la app en 
 |---|---|---|
 | View models y casos de uso | Con repositorios falsos, sin red | Linux y simulador de iOS |
 | Mapeo de DTO a entidad | Decodificando las respuestas de ejemplo generadas del schema | Linux y simulador de iOS |
+| Repositorios reales | Capturando la petición sin red (`AmistadTestSupport`): operación, documento, cada variable, `Idempotency-Key`, y la respuesta de ejemplo convertida en entidad | Linux y simulador de iOS |
 | Cliente de GraphQL | Encabezados, errores e idempotencia | Linux y simulador de iOS |
 | Operaciones GraphQL | Validadas contra el schema de la API (`node scripts/operations/check_operations.mjs --schema <ruta>`) | Donde esté el schema |
 | Pantallas y las dos apps | Compilan para el simulador | macOS (compilación automática) |
 
-Cada funcionalidad nueva llega con las pruebas de su view model y de su mapeo.
+Cada funcionalidad nueva llega con las pruebas de su view model, de su mapeo y de su repositorio real.
 
 ### Compilar y probar sin Mac
 
@@ -350,6 +351,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - El script de operaciones vive en `scripts/operations/`, junto a su `package.json` (graphql-js). Las respuestas de ejemplo quedan en `Tests/<Funcionalidad>Tests/Responses/`. Sin el schema, la compilación automática solo revisa que cada operación tenga sus dos respuestas, que tengan la forma de su selección y que ninguna traiga una lista vacía.
 - En una Mac el paquete se prueba en el simulador de iPhone, no con `swift test` (ver «Compilar y probar sin Mac»).
 - Las pruebas son las mismas en Linux y en el simulador: ninguna toca SwiftUI.
+- Las pruebas de los repositorios reales usan `AmistadTestSupport` (en `Tests/`, no es un producto): un `GraphQLClient` con su propia `URLSession` y un `URLProtocol` de prueba que guarda cada petición y la contesta con una respuesta de ejemplo. El cliente ya recibía la `URLSession` de fuera; no cambió. Ninguna de las mutaciones de hoy lleva `Idempotency-Key` (no crean registros, pagos, entradas ni ventas) y las pruebas lo revisan. Solo las pruebas pueden importar `AmistadTestSupport`; el script de reglas lo revisa.
 - **Xcode 27, pendiente.** La compilación automática de macOS sigue en la imagen `macos-15` con su Xcode por omisión (16.4). Se probó pasarla a Xcode 27 y se revirtió: la imagen `macos-26` (20261130) solo trae Xcode 26.0 a 26.6, y con la etiqueta `macos-27` los trabajos se quedaron más de 8 minutos en cola sin runner. Como GitHub avisaba en esas horas de falta de capacidad en sus Mac arm64, no quedó claro si esa etiqueta no existe o solo no había máquinas. Falta confirmar en el aviso de GitHub qué etiqueta trae Xcode 27; el cambio en `ci.yml` es elegir esa imagen y `/Applications/Xcode_27*.app`.
 
 ## Plan

@@ -47,6 +47,7 @@ Packages/AmistadKit/
     Preview/                       Repositorios falsos para vistas previas y pruebas
     <Funcionalidad>Feature.swift   Los repositorios reales que arma la app
   Tests/                           Pruebas por módulo; Responses/ trae las respuestas de ejemplo
+  Tests/AmistadTestSupport/        Cliente de la API sin red para probar los repositorios reales
 Design/tokens.json                 Copia de los tokens del design system
 scripts/generate_tokens.py         tokens.json → Tokens.generated.swift
 scripts/trusted_documents.py       Data/Operations/*.graphql → trusted-documents/apps-ios.json

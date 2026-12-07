@@ -71,6 +71,9 @@ INTERFACE = {
 
 TESTING = {"Testing", "XCTest"}
 
+# Ayuda para las pruebas (un cliente de la API sin red), en Packages/AmistadKit/Tests/: solo la importan las pruebas.
+TEST_SUPPORT = {"AmistadTestSupport"}
+
 ATTRIBUTE = r"@\w+(?:\([^)]*\))?"
 MODIFIER = r"(?:public|package|internal|fileprivate|private|open)"
 # Una línea que solo trae atributos o modificadores: se junta con la siguiente.
@@ -263,6 +266,9 @@ def check_package(layout: Layout, all_features: list[str], problems: list[str]) 
                     who = module if module in all_features else f"{module}, que es base,"
                     problems.append(f"{where}: {who} importa {name}: una funcionalidad no depende de otra")
                 continue
+            if name in TEST_SUPPORT:
+                problems.append(f"{where}: importa {name}, que es solo para las pruebas")
+                continue
             if rule is None:
                 continue
             layer, allowed = rule
@@ -290,11 +296,13 @@ def check_apps(layout: Layout, problems: list[str]) -> None:
                 problems.append(
                     f"{layout.name(path)}:{number}: {name} es una librería externa; solo se importa en {WRAPPERS[name]}"
                 )
+            elif name in TEST_SUPPORT:
+                problems.append(f"{layout.name(path)}:{number}: importa {name}, que es solo para las pruebas")
 
 
 def check_known_modules(layout: Layout, all_features: list[str], problems: list[str]) -> None:
     """Un módulo que el script no conoce es una dependencia nueva: hay que decidir su regla aquí."""
-    known = BASE_MODULES | set(all_features) | PORTABLE | INTERFACE | TESTING | set(WRAPPERS)
+    known = BASE_MODULES | set(all_features) | PORTABLE | INTERFACE | TESTING | TEST_SUPPORT | set(WRAPPERS)
     for folder in (layout.sources, layout.tests, layout.apps):
         for path in layout.swift(folder):
             for number, name in imports(path):
@@ -476,6 +484,9 @@ def base_tree() -> dict[str, str]:
         f"{SOURCES}/AmistadAPI/GraphQLClient.swift": "import AmistadCore\nimport Foundation\n\npublic struct GraphQLClient {}\n",
         f"{SOURCES}/AmistadAPI/GraphQLOperation.swift": "#if canImport(CryptoKit)\nimport CryptoKit\n#else\nimport Crypto\n#endif\n",
         f"{SOURCES}/AmistadDesign/Theme.swift": "import SwiftUI\n",
+        f"{TESTS}/AmistadTestSupport/RecordingAPI.swift": (
+            "import AmistadAPI\nimport Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n"
+        ),
         f"{TESTS}/AmistadAPITests/ClientTests.swift": (
             "@testable import AmistadAPI\nimport XCTest\n\nfinal class ClientTests: XCTestCase {\n    func testNothing() {}\n}\n"
         ),
@@ -529,6 +540,9 @@ CASES = [
     ("la app importa Firebase fuera del envoltorio", before(APP, "@preconcurrency import FirebaseMessaging\n"), "es una librería externa"),
     ("el paquete importa swift-crypto fuera del envoltorio", before(CORE, "internal import Crypto\n"), "es una librería externa"),
     ("módulo desconocido", before(VIEW_MODEL, "@_implementationOnly import Alamofire\n"), "no está en scripts/check_architecture.py"),
+    ("las pruebas usan la ayuda de pruebas", before(DEMO_TESTS, "import AmistadTestSupport\n"), None),
+    ("el paquete importa la ayuda de pruebas", before(VIEW_MODEL, "import AmistadTestSupport\n"), "que es solo para las pruebas"),
+    ("la app importa la ayuda de pruebas", before(APP, "@testable import AmistadTestSupport\n"), "que es solo para las pruebas"),
     # Punto 3: Codable fuera del dominio.
     ("AmistadCore declara Codable", after(CORE, "extension Day: Codable {}\n"), "Codable en el dominio"),
     ("el dominio declara Decodable en varias líneas", after(

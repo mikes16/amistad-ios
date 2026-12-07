@@ -49,6 +49,14 @@ var targets: [Target] = [
         resources: [.process("Operations")],
         swiftSettings: swiftSettings
     ),
+    // Un cliente de la API sin red, para probar los repositorios reales. Solo lo usan las pruebas: no es
+    // un producto y vive junto a ellas.
+    .target(
+        name: "AmistadTestSupport",
+        dependencies: ["AmistadAPI"],
+        path: "Tests/AmistadTestSupport",
+        swiftSettings: swiftSettings
+    ),
 ]
 
 if withUI {
@@ -67,7 +75,7 @@ for feature in features {
     ))
     targets.append(.testTarget(
         name: "\(feature)Tests",
-        dependencies: [.target(name: feature), "AmistadCore", "AmistadAPI"],
+        dependencies: [.target(name: feature), "AmistadCore", "AmistadAPI", "AmistadTestSupport"],
         // Respuestas de ejemplo de cada operación, generadas del schema de la API con
         // scripts/operations/check_operations.mjs.
         resources: [.copy("Responses")],
