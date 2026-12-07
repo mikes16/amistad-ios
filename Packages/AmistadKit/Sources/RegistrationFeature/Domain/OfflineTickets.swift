@@ -31,6 +31,8 @@ public final class OfflineTickets {
     private var changes = 0
     /// El refresco en camino: uno solo a la vez.
     private var refreshing: Task<Void, Never>?
+    /// Se pidió otro refresco mientras uno iba en camino: al terminar ese, se pide una vez más.
+    private var refreshAgain = false
 
     public init(store: any TicketStore, session: any SessionAccount) {
         self.store = store
@@ -81,17 +83,30 @@ public final class OfflineTickets {
     /// volver al frente con sesión, y cada vez que cambian mis registros (un registro confirmado, un pago, una
     /// oferta aceptada, un pase guardado). Sin respuesta, lo guardado se queda como estaba.
     ///
-    /// Uno solo a la vez: si ya hay uno en camino, se espera a ese. Y si mientras tanto se guardó otra cosa (un
-    /// pase que llegó, una lista más nueva), su respuesta, más vieja, no lo pisa.
+    /// Uno solo a la vez. Si se pide otro mientras uno va en camino, el que va pudo salir antes del cambio que lo
+    /// motivó (un pago que se confirmó, un pase que se guardó): al terminar se pide una vez más, y quien lo pidió
+    /// espera a que termine ese último. Varios pedidos mientras tanto dan una sola petición más, sin ciclos. Y si
+    /// mientras tanto se guardó otra cosa (un pase que llegó, una lista más nueva), la respuesta, más vieja, no la
+    /// pisa.
+    ///
+    /// Las peticiones van en una tarea propia: cancelar la tarea de quien lo pidió (la de la raíz, al cambiar lo que
+    /// la pidió) no deja el pendiente sin correr ni dos corriendo.
     public func refresh(from repository: any TicketsRepository, now: @escaping @Sendable () -> Date) async {
         if let refreshing {
+            refreshAgain = true
             await refreshing.value
             return
         }
-        let task = Task { await self.refreshOnce(from: repository, now: now) }
+        let task = Task {
+            repeat {
+                refreshAgain = false
+                await refreshOnce(from: repository, now: now)
+            } while refreshAgain
+            // En el mismo turno en que se decide no repetir: quien pida después empieza uno nuevo.
+            refreshing = nil
+        }
         refreshing = task
         await task.value
-        refreshing = nil
     }
 
     private func refreshOnce(from repository: any TicketsRepository, now: @Sendable () -> Date) async {

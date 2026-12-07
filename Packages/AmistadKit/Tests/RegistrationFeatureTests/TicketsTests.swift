@@ -314,7 +314,62 @@ struct OfflineTicketsTests {
         #expect(await store.saved?.tickets.map(\.id) == ["t_9"], "La respuesta vieja no lo quita")
     }
 
-    @Test func oneRefreshAtATime() async {
+    @Test func aRefreshAskedWhileAnotherGoesRunsOnceMoreAfterIt() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        let held = HeldTicketsRepository()
+
+        // A sale con la red lenta; mientras, se confirma un pago y se pide B.
+        let first = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        await held.answers.requested()
+        let second = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        for _ in 0 ..< 50 { await Task.yield() }
+        #expect(await held.calls.value == 1, "Uno a la vez")
+
+        // A contesta la lista de antes del pago; después corre B y trae el boleto nuevo.
+        await held.answers.answer([ticket("t_1")])
+        await held.answers.requested()
+        await held.answers.answer([ticket("t_1"), ticket("t_pagado")])
+        await first.value
+        await second.value
+
+        #expect(await held.calls.value == 2)
+        #expect(await store.saved?.tickets.map(\.id) == ["t_1", "t_pagado"])
+    }
+
+    @Test func manyAsksWhileOneGoesAreOneMore() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        let held = HeldTicketsRepository()
+
+        let first = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        await held.answers.requested()
+        let others = (0 ..< 3).map { _ in Task { await offline.refresh(from: held, now: { Sample.now }) } }
+        for _ in 0 ..< 50 { await Task.yield() }
+        await held.answers.answer([ticket("t_1")])
+        await held.answers.requested()
+        await held.answers.answer([ticket("t_2")])
+        // Si saliera otra más, también se contesta: la prueba falla abajo en lugar de quedarse colgada.
+        for _ in 0 ..< 50 { await Task.yield() }
+        await held.answers.answer([ticket("t_3")])
+        await first.value
+        for other in others {
+            await other.value
+        }
+
+        #expect(await held.calls.value == 2, "Una sola petición más")
+        #expect(await store.saved?.tickets.map(\.id) == ["t_2"])
+
+        // Y ya sin nada en camino, el siguiente pedido es uno nuevo.
+        let next = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        await held.answers.requested()
+        await held.answers.answer([ticket("t_4")])
+        await next.value
+        #expect(await held.calls.value == 3)
+        #expect(await store.saved?.tickets.map(\.id) == ["t_4"])
+    }
+
+    @Test func withoutSignalOnTheSecondWhatWasSavedStays() async {
         let store = MemoryTicketStore()
         let offline = OfflineTickets(store: store, session: session)
         let held = HeldTicketsRepository()
@@ -323,15 +378,34 @@ struct OfflineTicketsTests {
         await held.answers.requested()
         let second = Task { await offline.refresh(from: held, now: { Sample.now }) }
         for _ in 0 ..< 50 { await Task.yield() }
-        #expect(await held.calls.value == 1, "El segundo espera al que ya va")
         await held.answers.answer([ticket("t_1")])
-        // Si hubiera salido otra petición, también se contesta: la prueba falla arriba en lugar de quedarse colgada.
-        await held.answers.answer([ticket("t_1")])
+        await held.answers.requested()
+        await held.answers.fail(AppError(.offline))
         await first.value
         await second.value
 
-        #expect(await held.calls.value == 1)
         #expect(await store.saved?.tickets.map(\.id) == ["t_1"])
+    }
+
+    @Test func aSessionChangeBetweenThemSavesNothingOfTheOldOne() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        let held = HeldTicketsRepository()
+
+        let first = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        await held.answers.requested()
+        session.switchAccount()
+        let second = Task { await offline.refresh(from: held, now: { Sample.now }) }
+        for _ in 0 ..< 50 { await Task.yield() }
+        await held.answers.answer([ticket("t_anterior")])
+        await held.answers.requested()
+        #expect(await store.saved == nil, "La respuesta de la sesión anterior no se guarda")
+        await held.answers.answer([ticket("t_nueva")])
+        await first.value
+        await second.value
+
+        #expect(await store.saved?.tickets.map(\.id) == ["t_nueva"])
+        #expect(await store.saved?.owner == session.accountKey)
     }
 
     @Test func aSavedPassIsAddedToWhatIsSaved() async {
