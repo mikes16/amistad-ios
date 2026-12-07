@@ -48,9 +48,9 @@ public final class OfflineTickets {
     /// Lo guardado, si hay sesión y es de ella.
     public func saved() async -> SavedTickets? {
         await sync()
-        guard session.isSignedIn else { return nil }
         let generation = session.generation
         let saved = await value { [store] in await store.load() }
+        // Sin sesión no se muestra nada; y lo que se leyó para otra sesión, tampoco.
         guard session.isSignedIn, session.generation == generation else { return nil }
         return saved
     }

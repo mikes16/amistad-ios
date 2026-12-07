@@ -400,17 +400,28 @@ struct WaitlistMyEventsTests {
     }
 
     @Test func withRegistrationOffThereAreNoLists() async {
+        final class Flag: @unchecked Sendable {
+            var on = false
+        }
+        let flag = Flag()
         let model = MyEventsViewModel(
             repository: FakeRegistrationRepository(),
             waitlist: FakeTicketsRepository(entries: [entry()]),
             session: session,
             changes: changes,
-            isWaitlistEnabled: { false },
+            isWaitlistEnabled: { flag.on },
             now: { Sample.now }
         )
         await model.load()
         #expect(model.waitlistRows.isEmpty)
         #expect(model.state.value?.count == 2, "Los registros sí")
+
+        // Encendido, se ven; si la configuración lo apaga después, dejan de verse sin volver a cargar.
+        flag.on = true
+        await model.load()
+        #expect(model.waitlistRows.count == 1)
+        flag.on = false
+        #expect(model.waitlistRows.isEmpty)
     }
 
     @Test func aListThatFailsDoesNotBreakMyEvents() async {
