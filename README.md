@@ -9,7 +9,7 @@ Las dos hablan con la misma API de GraphQL (`amistad-api`) y comparten los compo
 
 ## Cómo abrirlo
 
-Necesitas Xcode 16 o más nuevo. El proyecto de Xcode no se commitea: se genera con [XcodeGen](https://github.com/yonaskolb/XcodeGen) a partir de `project.yml`.
+Necesitas Xcode 27: desde abril de 2027 el App Store solo acepta apps compiladas con el SDK de iOS 27, y la compilación automática usa Xcode 27.1. El proyecto de Xcode no se commitea: se genera con [XcodeGen](https://github.com/yonaskolb/XcodeGen) a partir de `project.yml`.
 
 ```sh
 brew install xcodegen
@@ -122,8 +122,8 @@ Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 
 - **Reglas y archivos generados** (Linux): `check_architecture.py` (antes, su autoprueba), que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
 - **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI.
-- **Paquete en el simulador** (macOS): las mismas pruebas, más las pantallas, en un iPhone del simulador.
-- **App Amistad** y **App Servidores** (macOS): compilan para el simulador.
+- **Paquete en el simulador** (macOS, Xcode 27): las mismas pruebas, más las pantallas, en un iPhone del simulador.
+- **App Amistad** y **App Servidores** (macOS, Xcode 27): compilan para el simulador.
 
 Lo mismo a mano:
 

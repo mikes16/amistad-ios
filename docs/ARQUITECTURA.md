@@ -295,7 +295,7 @@ Cómo se logra:
 ## Herramientas y versiones
 
 - **iOS mínimo: 17.** Es lo que pide `@Observable`.
-- **Xcode 27.** Desde abril de 2027 Apple solo acepta en el App Store apps compiladas con el SDK de iOS 27. La compilación automática pasa a correr con Xcode 27.
+- **Xcode 27.** Desde abril de 2027 Apple solo acepta en el App Store apps compiladas con el SDK de iOS 27. La compilación automática corre con Xcode 27 (imagen `xcode-27` de GitHub).
 - **Swift.** Modo de lenguaje 5 con las advertencias de concurrencia encendidas; cada módulo pasa a modo 6 cuando compile limpio.
 - **Proyecto.** Se sigue generando con XcodeGen a partir de `project.yml`.
 - **Idioma.** Código, tipos y nombres de archivo en inglés. Textos de la app, comentarios y documentación en español.
@@ -353,7 +353,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - En una Mac el paquete se prueba en el simulador de iPhone, no con `swift test` (ver «Compilar y probar sin Mac»).
 - Las pruebas son las mismas en Linux y en el simulador: ninguna toca SwiftUI.
 - Las pruebas de los repositorios reales usan `AmistadTestSupport` (en `Tests/`, no es un producto): un `GraphQLClient` con su propia `URLSession` y un `URLProtocol` de prueba que guarda cada petición y la contesta con una respuesta de ejemplo. El cliente ya recibía la `URLSession` de fuera; no cambió. Ninguna de las mutaciones de hoy lleva `Idempotency-Key` (no crean registros, pagos, entradas ni ventas) y las pruebas lo revisan. Solo las pruebas pueden importar `AmistadTestSupport`; el script de reglas lo revisa.
-- **Xcode 27, pendiente.** La compilación automática de macOS sigue en la imagen `macos-15` con su Xcode por omisión (16.4). Se probó pasarla a Xcode 27 y se revirtió: la imagen `macos-26` (20261130) solo trae Xcode 26.0 a 26.6, y con la etiqueta `macos-27` los trabajos se quedaron más de 8 minutos en cola sin runner. Como GitHub avisaba en esas horas de falta de capacidad en sus Mac arm64, no quedó claro si esa etiqueta no existe o solo no había máquinas. Falta confirmar en el aviso de GitHub qué etiqueta trae Xcode 27; el cambio en `ci.yml` es elegir esa imagen y `/Applications/Xcode_27*.app`.
+- **Xcode 27.** Los trabajos de macOS (el paquete en el simulador y las dos apps) corren en la imagen `xcode-27` de GitHub (arm64, macOS 27) con su Xcode por omisión, 27.1; el trabajo falla si el Xcode no es 27. La imagen trae también Xcode 27.0 y 27.2, y simuladores de iOS 27.0 a 27.2: se elige el iPhone del iOS más nuevo que soporta el Xcode en uso. La etiqueta `macos-27` no existe (por eso, en el primer intento, los trabajos se quedaban en cola) y `macos-26` solo trae Xcode 26.
 
 ## Pendientes conocidos
 
@@ -361,7 +361,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 
 ## Plan
 
-1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (pendiente: ver «Cómo quedó el paso 1»).
+1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
 2. **Sesión real** con Supabase, «Iniciar sesión con Apple» y Google, y completar el perfil.
 3. **Eventos completos:** detalle, registro, pago, boletos y billetera.
 4. **Mensajes:** reproductor y «Seguir viendo».
