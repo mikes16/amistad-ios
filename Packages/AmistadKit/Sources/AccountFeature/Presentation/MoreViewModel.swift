@@ -6,11 +6,16 @@ import Observation
 @MainActor
 @Observable
 public final class MoreViewModel {
-    /// Mi cuenta, si hay sesión y ya llegó. Si no se pudo cargar, la fila no se muestra.
-    public private(set) var me: Me?
+    /// Mi cuenta, si hay sesión y ya llegó. Si no se pudo cargar, la fila dice «Mi cuenta».
+    public var me: Me? {
+        guard session.isSignedIn, let loaded, loaded.generation == session.generation else { return nil }
+        return loaded.me
+    }
     /// La versión de la app, como la pide la API.
     public let version: String
 
+    /// La cuenta, y de qué sesión es: la de otra sesión no se muestra.
+    private var loaded: (me: Me, generation: Int)?
     private let repository: any AccountRepository
     private let session: any AccountSession
     private let legalTexts: @MainActor () -> LegalTexts?
@@ -30,9 +35,13 @@ public final class MoreViewModel {
 
     public var isSignedIn: Bool { session.isSignedIn }
 
-    /// La fila de mi cuenta.
+    /// Cambia con cada entrada y cada salida: la pantalla vuelve a cargar.
+    public var sessionGeneration: Int { session.generation }
+
+    /// La fila de mi cuenta, con sesión. Lleva a «Mi cuenta».
     public var account: AccountSummary? {
-        me.map(AccountSummary.init)
+        guard session.isSignedIn else { return nil }
+        return me.map(AccountSummary.init) ?? .placeholder
     }
 
     /// Aviso de privacidad y términos. `nil` mientras no llega la configuración.
@@ -42,15 +51,15 @@ public final class MoreViewModel {
 
     /// Se llama al abrir la pantalla y cada vez que cambia la sesión.
     public func load() async {
-        if session.isSignedIn {
-            me = try? await repository.me()
-        } else {
-            me = nil
+        guard session.isSignedIn else {
+            loaded = nil
+            return
         }
-    }
-
-    public func signOut() async {
-        await session.signOut()
+        let generation = session.generation
+        // Si falla se queda lo de antes; si llega cuando ya es otra sesión, se descarta.
+        if let me = try? await repository.me(), session.isSignedIn, session.generation == generation {
+            loaded = (me, generation)
+        }
     }
 }
 
@@ -66,6 +75,15 @@ public struct AccountSummary: Equatable, Sendable {
         subtitle = me.email ?? me.phone
         avatarName = me.name.isEmpty ? "A" : me.name
     }
+
+    private init(title: String, subtitle: String?, avatarName: String) {
+        self.title = title
+        self.subtitle = subtitle
+        self.avatarName = avatarName
+    }
+
+    /// Mientras llegan mis datos, o si no se pudieron cargar.
+    static let placeholder = AccountSummary(title: "Mi cuenta", subtitle: nil, avatarName: "A")
 }
 
 /// Las ligas legales que manda la configuración remota.

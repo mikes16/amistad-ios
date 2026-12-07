@@ -44,7 +44,7 @@ var targets: [Target] = [
     .testTarget(name: "AmistadCoreTests", dependencies: ["AmistadCore"], swiftSettings: swiftSettings),
     .testTarget(
         name: "AmistadAPITests",
-        dependencies: ["AmistadAPI", "AmistadCore"],
+        dependencies: ["AmistadAPI", "AmistadCore", "AmistadTestSupport"],
         // Una operación de prueba para el cliente; las de la app viven en cada funcionalidad.
         resources: [.process("Operations")],
         swiftSettings: swiftSettings

@@ -7,16 +7,35 @@ import FoundationNetworking
 /// Un `GraphQLClient` que no sale a la red, para probar los repositorios reales.
 ///
 /// Guarda cada petición tal como saldría (encabezados y cuerpo) y la contesta con `response`, p. ej. una
-/// respuesta de ejemplo de `Responses/`. El cliente usa una `URLSession` propia con un `URLProtocol` de
-/// prueba, así que corre igual en Linux y en el simulador, y las pruebas en paralelo no se mezclan.
+/// respuesta de ejemplo de `Responses/`, o con lo que decida `respond` para cada una. El cliente usa una
+/// `URLSession` propia con un `URLProtocol` de prueba, así que corre igual en Linux y en el simulador, y
+/// las pruebas en paralelo no se mezclan.
 public final class RecordingAPI: @unchecked Sendable {
     public let client: GraphQLClient
-    private let response: Data
+    private let respond: @Sendable (RecordedRequest) -> Data
     private let lock = NSLock()
     private var recorded: [RecordedRequest] = []
 
-    public init(responding response: Data, app: ClientApp = .amistad, appVersion: String = "1.2.3") {
-        self.response = response
+    /// - Parameter tokenProvider: el token de la sesión, si la prueba lo necesita; sin él las llamadas van
+    ///   como públicas.
+    public convenience init(
+        responding response: Data,
+        app: ClientApp = .amistad,
+        appVersion: String = "1.2.3",
+        tokenProvider: (any AccessTokenProviding)? = nil
+    ) {
+        self.init(app: app, appVersion: appVersion, tokenProvider: tokenProvider) { _ in response }
+    }
+
+    /// - Parameter respond: la respuesta a cada petición, ya guardada en `requests`. Corre en el hilo de la
+    ///   red, que comparten todas las pruebas: no debe detenerse ahí.
+    public init(
+        app: ClientApp = .amistad,
+        appVersion: String = "1.2.3",
+        tokenProvider: (any AccessTokenProviding)? = nil,
+        respond: @escaping @Sendable (RecordedRequest) -> Data
+    ) {
+        self.respond = respond
         let id = UUID().uuidString
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RecordingURLProtocol.self]
@@ -26,7 +45,8 @@ public final class RecordingAPI: @unchecked Sendable {
                 app: app,
                 appVersion: appVersion
             ),
-            session: URLSession(configuration: configuration)
+            session: URLSession(configuration: configuration),
+            tokenProvider: tokenProvider
         )
         RecordingURLProtocol.routes.add(self, id: id)
     }
@@ -43,7 +63,7 @@ public final class RecordingAPI: @unchecked Sendable {
         lock.lock()
         recorded.append(recordedRequest)
         lock.unlock()
-        return response
+        return respond(recordedRequest)
     }
 }
 
@@ -52,19 +72,29 @@ public struct RecordedRequest: Sendable {
     public let operationName: String
     public let query: String
     public let variables: [String: JSONValue]
-    private let headers: [String: String]
+    /// Los encabezados como salieron.
+    public let headers: [String: String]
+    /// El cuerpo, byte por byte.
+    public let body: Data
 
     /// Un encabezado, sin importar mayúsculas.
     public func header(_ name: String) -> String? {
         headers.first { $0.key.caseInsensitiveCompare(name) == .orderedSame }?.value
     }
 
+    /// Los encabezados sin estos (sin importar mayúsculas).
+    public func headers(without names: Set<String>) -> [String: String] {
+        let excluded = Set(names.map { $0.lowercased() })
+        return headers.filter { !excluded.contains($0.key.lowercased()) }
+    }
+
     init(_ request: URLRequest) throws {
         headers = request.allHTTPHeaderFields ?? [:]
-        let body = try JSONDecoder().decode(Body.self, from: Self.body(of: request))
-        operationName = body.operationName
-        query = body.query
-        variables = body.variables
+        body = Self.body(of: request)
+        let decoded = try JSONDecoder().decode(Body.self, from: body)
+        operationName = decoded.operationName
+        query = decoded.query
+        variables = decoded.variables
     }
 
     private struct Body: Decodable {

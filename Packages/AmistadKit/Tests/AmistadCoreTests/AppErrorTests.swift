@@ -20,6 +20,7 @@ struct AppErrorTests {
     @Test func eachReasonHasItsMessage() {
         #expect(AppError(.offline).message == "No hay conexión. Revisa tu internet e inténtalo de nuevo.")
         #expect(AppError(.unauthenticated).message == "Tu sesión terminó. Inicia sesión de nuevo.")
+        #expect(AppError(.sessionUnverified).message == "No pudimos verificar tu sesión. Inténtalo de nuevo en un momento.")
         #expect(AppError(.maintenance).message == "Estamos haciendo ajustes. Vuelve en unos minutos.")
         #expect(AppError(.updateRequired).message == "Actualiza la app para continuar.")
         #expect(AppError(.failed).message == "No pudimos cargar esto. Inténtalo de nuevo.")

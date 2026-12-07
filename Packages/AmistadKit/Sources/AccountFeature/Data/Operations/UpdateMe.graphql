@@ -1,0 +1,12 @@
+mutation UpdateMe($input: UpdateMeInput!) {
+  updateMe(input: $input) {
+    personId
+    name
+    email
+    phone
+    birthDate
+    language
+    hasStaffAccess
+    hasPanelAccess
+  }
+}

@@ -1,25 +1,37 @@
+import AccountFeature
 import AmistadAPI
 import AnnouncementsFeature
 import UIKit
 
-/// Las piezas reales que comparten las dos apps y que no son de ninguna funcionalidad: la sesión guardada,
-/// el cliente de la API y las notificaciones. Se arman una vez, al arrancar.
+/// Las piezas reales que comparten las dos apps y que no son de ninguna funcionalidad: la sesión, el
+/// cliente de la API y las notificaciones. Se arman una vez, al arrancar, y la sesión guardada se restaura
+/// aquí.
 @MainActor
 struct LiveServices {
     let api: GraphQLClient
     let push: PushManager
-    let session: AppSession
+    let session: UserSession
+    let nonces: any AppleNonceProviding
 
     init() {
-        let store = SessionStore()
+        let authenticator = SupabaseAuthenticator(
+            url: AppInfo.supabaseURL,
+            anonKey: AppInfo.supabaseAnonKey,
+            callbackURL: AppInfo.authCallbackURL,
+            allowsDevToken: AppInfo.allowsDevToken
+        )
+        let session = UserSession(authenticator: authenticator)
         let api = GraphQLClient(
             configuration: APIConfiguration(endpoint: AppInfo.apiURL, app: AppInfo.app, appVersion: AppInfo.version),
-            tokenProvider: store.tokens
+            tokenProvider: AccountFeature.tokenProvider(for: session)
         )
-        let push = PushManager(devices: AnnouncementsFeature.liveDeviceRegistry(api: api), session: store)
+        let push = PushManager(devices: AnnouncementsFeature.liveDeviceRegistry(api: api), session: session)
+        // El registro del teléfono necesita la API, y la API necesita el token de la sesión: se conectan al final.
+        session.attach(device: push)
         self.api = api
         self.push = push
-        session = AppSession(store: store, push: push)
+        self.session = session
+        nonces = AccountFeature.liveNonces()
     }
 }
 

@@ -1,0 +1,14 @@
+{
+  "data": {
+    "updateMe": {
+      "personId": "me_1",
+      "name": "Me.name",
+      "email": null,
+      "phone": null,
+      "birthDate": null,
+      "language": "en",
+      "hasStaffAccess": true,
+      "hasPanelAccess": true
+    }
+  }
+}

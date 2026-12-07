@@ -14,11 +14,17 @@ public enum PermissionAction: Equatable, Sendable {
 @MainActor
 @Observable
 public final class NotificationSettingsViewModel {
-    /// Mis preferencias. Nunca queda vacío: aunque no haya áreas, está el recordatorio de eventos.
-    public private(set) var state: ViewState<NotificationChoices> = .loading
+    /// Mis preferencias. Nunca queda vacío: aunque no haya áreas, está el recordatorio de eventos. Las de
+    /// otra sesión no se muestran: cuenta como cargando.
+    public var state: ViewState<NotificationChoices> {
+        loadedGeneration == session.generation ? loadedState : .loading
+    }
     /// Lo último que falló con las preferencias ya en pantalla: guardar un cambio o volver a cargarlas.
     public private(set) var problem: AppError?
 
+    private var loadedState: ViewState<NotificationChoices> = .loading
+    /// De qué sesión es `loadedState`.
+    private var loadedGeneration: Int?
     private let repository: any NotificationPreferencesRepository
     private let session: any SessionStatus
     private let permissions: any NotificationPermissions
@@ -34,6 +40,9 @@ public final class NotificationSettingsViewModel {
     }
 
     public var isSignedIn: Bool { session.isSignedIn }
+
+    /// Cambia con cada entrada y cada salida: la pantalla vuelve a cargar.
+    public var sessionGeneration: Int { session.generation }
 
     /// El permiso del teléfono.
     public var permission: NotificationPermission { permissions.permission }
@@ -71,12 +80,16 @@ public final class NotificationSettingsViewModel {
     /// Cambia en pantalla de inmediato; si la API no lo guarda, regresa a como estaba.
     public func setEventReminders(_ value: Bool) async {
         guard let previous = state.value else { return }
-        state = .loaded(previous.with(eventReminders: value))
+        let generation = session.generation
+        loadedState = .loaded(previous.with(eventReminders: value))
         do {
-            apply(try await repository.update(eventReminders: value, categories: [:]))
+            let saved = try await repository.update(eventReminders: value, categories: [:])
+            guard session.generation == generation else { return }
+            apply(saved)
         } catch {
-            if let current = state.value {
-                state = .loaded(current.with(eventReminders: previous.eventReminders))
+            guard session.generation == generation else { return }
+            if let current = loadedState.value {
+                loadedState = .loaded(current.with(eventReminders: previous.eventReminders))
             }
             problem = AppError(error)
         }
@@ -84,23 +97,37 @@ public final class NotificationSettingsViewModel {
 
     public func setCategory(_ id: String, enabled value: Bool) async {
         guard let previous = state.value else { return }
-        state = .loaded(previous.with(category: id, enabled: value))
+        let generation = session.generation
+        loadedState = .loaded(previous.with(category: id, enabled: value))
         do {
-            apply(try await repository.update(eventReminders: nil, categories: [id: value]))
+            let saved = try await repository.update(eventReminders: nil, categories: [id: value])
+            guard session.generation == generation else { return }
+            apply(saved)
         } catch {
-            if let current = state.value {
-                state = .loaded(current.with(category: id, enabled: previous.isEnabled(id)))
+            guard session.generation == generation else { return }
+            if let current = loadedState.value {
+                loadedState = .loaded(current.with(category: id, enabled: previous.isEnabled(id)))
             }
             problem = AppError(error)
         }
     }
 
     private func load() async {
+        let generation = session.generation
+        if loadedGeneration != generation {
+            loadedState = .loading
+            loadedGeneration = generation
+            problem = nil
+        }
         do {
-            apply(try await repository.preferences())
+            let preferences = try await repository.preferences()
+            // Las preferencias son de cada cuenta: las pedidas con otra sesión se descartan.
+            guard session.generation == generation else { return }
+            apply(preferences)
         } catch {
-            if state.value == nil {
-                state.fail(with: error)
+            guard session.generation == generation else { return }
+            if loadedState.value == nil {
+                loadedState.fail(with: error)
             } else {
                 problem = AppError(error)
             }
@@ -108,7 +135,7 @@ public final class NotificationSettingsViewModel {
     }
 
     private func apply(_ preferences: NotificationPreferences) {
-        state = .loaded(NotificationChoices(preferences))
+        loadedState = .loaded(NotificationChoices(preferences))
         problem = nil
     }
 }

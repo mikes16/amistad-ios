@@ -2,7 +2,7 @@
 
 Antes de escribir código lee `docs/ARQUITECTURA.md`. Es la referencia; si un cambio la contradice, cambia el documento en el mismo PR y explica por qué.
 
-Desde el paso 1 de su plan todo el código sigue esa estructura; lo que quedó distinto está en su sección «Cómo quedó el paso 1».
+Desde el paso 1 de su plan todo el código sigue esa estructura; lo que quedó distinto está en sus secciones «Cómo quedó el paso 1» y «Cómo quedó el paso 2».
 
 ## Reglas que no se rompen
 

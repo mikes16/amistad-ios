@@ -4,23 +4,27 @@ import SwiftUI
 
 /// «Más»: mi cuenta, avisos y notificaciones, y los textos legales.
 ///
-/// «Avisos» y «Notificaciones» son filas de navegación del sistema. La pantalla no sabe a dónde llevan:
-/// la app le da el valor de ruta de cada una (`Route`) y su `NavigationStack` decide qué abrir.
+/// «Mi cuenta», «Avisos» y «Notificaciones» son filas de navegación del sistema. La pantalla no sabe a dónde
+/// llevan: la app le da el valor de ruta de cada una (`Route`) y su `NavigationStack` decide qué abrir.
+/// Sin sesión, la fila de la cuenta abre «Iniciar sesión».
 public struct MoreScreen<Route: Hashable>: View {
     @Environment(\.palette) private var palette
     @State private var model: MoreViewModel
     @State private var isSigningIn = false
+    private let accountRoute: Route
     private let announcementsRoute: Route
     private let notificationsRoute: Route
     private let makeSignIn: () -> SignInViewModel
 
     public init(
         model: MoreViewModel,
+        accountRoute: Route,
         announcementsRoute: Route,
         notificationsRoute: Route,
         makeSignIn: @escaping () -> SignInViewModel
     ) {
         _model = State(initialValue: model)
+        self.accountRoute = accountRoute
         self.announcementsRoute = announcementsRoute
         self.notificationsRoute = notificationsRoute
         self.makeSignIn = makeSignIn
@@ -29,16 +33,13 @@ public struct MoreScreen<Route: Hashable>: View {
     public var body: some View {
         List {
             Section {
-                if model.isSignedIn {
-                    if let account = model.account {
+                if let account = model.account {
+                    NavigationLink(value: accountRoute) {
                         ListRow(title: account.title, subtitle: account.subtitle) {
                             Avatar(name: account.avatarName)
                         } trailing: {
                             EmptyView()
                         }
-                    }
-                    Button("Cerrar sesión", role: .destructive) {
-                        Task { await model.signOut() }
                     }
                 } else {
                     Button("Iniciar sesión") {
@@ -71,21 +72,26 @@ public struct MoreScreen<Route: Hashable>: View {
         .scrollContentBackground(.hidden)
         .background(palette.bg)
         .navigationTitle("Más")
-        .sheet(isPresented: $isSigningIn) {
+        // «Completar perfil» espera a que esta hoja termine de cerrarse.
+        .gatedSheet(isPresented: $isSigningIn) {
             SignInScreen(model: makeSignIn())
         }
-        .task(id: model.isSignedIn) { await model.load() }
+        // Al volver de «Mi cuenta» la fila muestra lo que se acaba de guardar.
+        .onAppear { Task { await model.load() } }
+        .onChange(of: model.sessionGeneration) { _, _ in
+            Task { await model.load() }
+        }
     }
 }
 
 #Preview("Con sesión") {
     NavigationStack {
-        MoreScreen(model: .preview(), announcementsRoute: 1, notificationsRoute: 2, makeSignIn: { .preview() })
+        MoreScreen(model: .preview(), accountRoute: 0, announcementsRoute: 1, notificationsRoute: 2, makeSignIn: { .preview() })
     }
 }
 
 #Preview("Sin sesión") {
     NavigationStack {
-        MoreScreen(model: .preview(signedIn: false), announcementsRoute: 1, notificationsRoute: 2, makeSignIn: { .preview() })
+        MoreScreen(model: .preview(signedIn: false), accountRoute: 0, announcementsRoute: 1, notificationsRoute: 2, makeSignIn: { .preview() })
     }
 }

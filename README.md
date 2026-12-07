@@ -3,7 +3,7 @@
 Las dos apps de Amistad Saltillo para iPhone, en SwiftUI:
 
 - **Amistad**, para toda la iglesia: Inicio, eventos, mensajes, grupos, avisos y boletos.
-- **Servidores**, para quienes reciben a la gente en la entrada. Hoy es la base (tema oscuro, sesión y notificaciones); sus pantallas se construyen sobre ella.
+- **Servidores**, para quienes reciben a la gente en la entrada. Hoy es la base (tema oscuro, sesión, acceso solo para cuentas con permiso y notificaciones); sus pantallas se construyen sobre ella.
 
 Las dos hablan con la misma API de GraphQL (`amistad-api`) y comparten los componentes del design system «Amistad SLW».
 
@@ -28,8 +28,9 @@ La arquitectura (capas, módulos por funcionalidad, inyección de dependencias, 
 ```
 project.yml                        Las dos apps, sus Info.plist y sus dependencias
 Apps/
-  Shared/Sources/                  Lo que comparten las dos: arranque (AppDelegate), sesión y llavero,
-                                   notificaciones (PushManager, el único archivo que importa Firebase)
+  Shared/Sources/                  Lo que comparten las dos: arranque (AppDelegate), inicio de sesión
+                                   (SupabaseAuthenticator, el único archivo que importa Supabase),
+                                   llavero y notificaciones (PushManager, el único que importa Firebase)
   Amistad/Sources/                 AppContainer, rutas (AppRoute), enlaces (AppLinks) y barra inferior
   Servidores/Sources/              AppContainer y su pantalla de entrada
 Packages/AmistadKit/
@@ -94,9 +95,22 @@ La compilación automática falla si el manifiesto no está al día.
 
 ### Sesión
 
-El inicio de sesión es con Supabase Auth, el mismo proyecto que valida la API. **Todavía no está conectado:** faltan la dirección del proyecto de Supabase y su llave pública. `SessionStore` ya guarda el token en el llavero y lo entrega al cliente; ahí entra el SDK de Supabase.
+Se entra con Apple o con Google, por Supabase Auth: el mismo proyecto que valida la API. `SupabaseAuthenticator` (en `Apps/Shared/Sources/`) es el único archivo que importa su SDK (`supabase-swift`, solo el producto `Auth`); Supabase guarda la sesión en el llavero, la restaura al abrir la app y renueva el token antes de cada llamada. La API nunca cierra la sesión: si rechaza el token, la app le pide a Supabase una renovación y solo cierra si Supabase dice que la sesión ya no existe. Todo lo demás (esa regla completa, el orden con el registro del teléfono, «Completar perfil», «Mi cuenta») vive en `AccountFeature` y está explicado en «Sesión», en `docs/ARQUITECTURA.md`.
 
-Mientras tanto, en compilaciones de desarrollo se entra con un token `dev:<uuid>` contra una API local que tenga `AUTH_DEV_TOKENS=true`: desde «Más → Iniciar sesión», o con la variable de entorno `AMISTAD_DEV_TOKEN` en el esquema.
+- **Apple:** el botón nativo de «Iniciar sesión con Apple». La app pide el token con un nonce y se lo pasa a Supabase.
+- **Google:** la hoja web del sistema (`ASWebAuthenticationSession`), sin el SDK de Google; Google siempre deja escoger la cuenta. Vuelve a la app por `org.somosamistad.amistad://auth-callback` o `org.somosamistad.servidores://auth-callback`, que recibe la hoja misma: la app no registra ese esquema en su Info.plist.
+
+Una instalación nueva empieza sin sesión: en la primera apertura (con el teléfono ya desbloqueado) la app borra lo que haya quedado en el llavero de una instalación anterior.
+
+Sin `SUPABASE_URL` y `SUPABASE_ANON_KEY` la app no ofrece Apple ni Google y funciona sin sesión, como antes. En compilaciones de desarrollo se sigue pudiendo entrar con un token `dev:<uuid>` contra una API local que tenga `AUTH_DEV_TOKENS=true`: desde «Más → Iniciar sesión» (o la entrada de Servidores), o con la variable de entorno `AMISTAD_DEV_TOKEN` en el esquema.
+
+Para encenderla hace falta, una sola vez:
+
+1. **Supabase → Authentication → Providers → Apple:** activarlo y poner en *Client IDs* los dos identificadores, `org.somosamistad.amistad,org.somosamistad.servidores`. La app usa el inicio nativo, así que no hacen falta *Services ID* ni llave secreta.
+2. **Google Cloud → APIs y servicios → Credenciales:** crear un cliente OAuth de tipo *Aplicación web* con la URI de redirección autorizada `https://<proyecto>.supabase.co/auth/v1/callback`. Su *Client ID* y su *Client Secret* van en **Supabase → Authentication → Providers → Google**.
+3. **Supabase → Authentication → URL Configuration → Redirect URLs:** agregar `org.somosamistad.amistad://auth-callback` y `org.somosamistad.servidores://auth-callback`.
+4. **Cuenta de Apple → Certificates, Identifiers & Profiles → Identifiers:** activar *Sign in with Apple* en `org.somosamistad.amistad` y en `org.somosamistad.servidores` (cada uno como App ID principal) y volver a generar sus perfiles. Los permisos ya los declara `project.yml`.
+5. **`project.yml` → `settings.base`:** poner `SUPABASE_URL` (`https://<proyecto>.supabase.co`) y `SUPABASE_ANON_KEY` (la llave pública `anon` del proyecto; nunca la de servicio) y correr `xcodegen generate`. La llave `anon` es pública: viaja dentro de la app. Si prefieres no commitearlas, pásalas al compilar (`xcodebuild … SUPABASE_URL=… SUPABASE_ANON_KEY=…`).
 
 ### Notificaciones
 
@@ -123,7 +137,7 @@ Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 - **Reglas y archivos generados** (Linux): `check_architecture.py` (antes, su autoprueba), que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
 - **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI.
 - **Paquete en el simulador** (macOS, Xcode 27): las mismas pruebas, más las pantallas, en un iPhone del simulador.
-- **App Amistad** y **App Servidores** (macOS, Xcode 27): compilan para el simulador.
+- **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner. Servidores se compila aunque Amistad falle, para ver los dos resultados.
 
 Lo mismo a mano:
 
@@ -135,7 +149,6 @@ swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, c
 
 ## Lo que falta
 
-- Inicio de sesión con Supabase y completar el perfil.
 - Registro a eventos y pago; detalle de grupo y «Quiero unirme»; familia.
 - Reproductor de mensajes dentro de la app, con «Seguir viendo».
 - Las pantallas de Servidores: Hoy, escanear, taquilla.

@@ -5,7 +5,7 @@ import Foundation
 public actor FakeHomeRepository: HomeRepository {
     private let homeFeed: HomeFeed
     private let homeMine: HomeMine
-    private let error: AppError?
+    private var error: AppError?
 
     /// Cuántas veces se pidió cada parte.
     public private(set) var feedRequests: [CalendarDay] = []
@@ -16,6 +16,11 @@ public actor FakeHomeRepository: HomeRepository {
         homeFeed = feed
         homeMine = mine
         error = failing ? AppError(.offline) : nil
+    }
+
+    /// Desde ahora las dos llamadas fallan con esto (`nil`: ya no fallan).
+    public func setFailure(_ error: AppError?) {
+        self.error = error
     }
 
     public func feed(from day: CalendarDay) async throws -> HomeFeed {

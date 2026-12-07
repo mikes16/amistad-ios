@@ -2,7 +2,8 @@ import AmistadCore
 import AmistadDesign
 import SwiftUI
 
-/// Entrada a la cuenta. Se presenta en hoja inferior.
+/// «Iniciar sesión», en hoja inferior: Apple y Google. Se cierra sola al entrar; cerrar la hoja de Apple o
+/// de Google no es un error.
 public struct SignInScreen: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
@@ -14,41 +15,26 @@ public struct SignInScreen: View {
 
     public var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: Space.s14) {
-                Text("Inicia sesión")
-                    .textStyle(.titleMd)
-                    .foregroundStyle(palette.ink)
-                Text("Con tu cuenta ves tus boletos, tu familia y recibes las notificaciones de la iglesia.")
-                    .textStyle(.body)
-                    .foregroundStyle(palette.inkMuted)
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.s14) {
+                    Text("Inicia sesión")
+                        .textStyle(.titleMd)
+                        .foregroundStyle(palette.ink)
+                    Text("Con tu cuenta te registras a eventos, ves tus boletos y recibes los avisos de la iglesia.")
+                        .textStyle(.body)
+                        .foregroundStyle(palette.inkMuted)
 
-                if model.allowsDevToken {
-                    TextField("Token de desarrollo (dev:…)", text: $model.token)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .padding(.horizontal, Space.s14)
-                        .frame(minHeight: Size.fieldHeight)
-                        .background(palette.surface, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                                .strokeBorder(palette.borderStrong, lineWidth: 1)
-                        }
-                    Button("Entrar") {
-                        Task {
-                            await model.submit()
-                            dismiss()
-                        }
-                    }
-                    .buttonStyle(.amistad(.primary, fullWidth: true))
-                    .disabled(!model.canSubmit)
-                } else {
-                    Banner("El inicio de sesión estará disponible en la próxima versión.")
+                    SignInButtons(model: model)
+                        .padding(.top, Space.s8)
+
+                    Text("Al continuar aceptas el aviso de privacidad.")
+                        .textStyle(.footnote)
+                        .foregroundStyle(palette.inkMuted)
+                        .frame(maxWidth: .infinity)
+                        .multilineTextAlignment(.center)
                 }
-
-                Spacer(minLength: 0)
+                .padding(Space.s20)
             }
-            .padding(Space.s20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(palette.bg)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -56,13 +42,21 @@ public struct SignInScreen: View {
                 }
             }
         }
+        .presentationDetents([.medium, .large])
+        .onChange(of: model.didSignIn) { _, signedIn in
+            if signedIn { dismiss() }
+        }
     }
 }
 
-#Preview("Desarrollo") {
-    SignInScreen(model: .preview())
+#Preview("Apple y Google") {
+    SignInScreen(model: .preview(allowsDevToken: false))
 }
 
-#Preview("Publicada") {
-    SignInScreen(model: .preview(allowsDevToken: false))
+#Preview("Sin configurar, en desarrollo") {
+    SignInScreen(model: .preview(providers: [], allowsDevToken: true))
+}
+
+#Preview("Sin configurar, publicada") {
+    SignInScreen(model: .preview(providers: [], allowsDevToken: false))
 }

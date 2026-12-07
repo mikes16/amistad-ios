@@ -57,6 +57,8 @@ jobs:
   paquete:
     name: Paquete en el simulador
     runs-on: xcode-27
+    # Suele tardar entre 5 y 7 minutos.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Versión de Xcode
@@ -105,13 +107,14 @@ jobs:
         if: always()
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/AmistadKit.xcresult"
 
+  # Las dos apps en un solo trabajo: cada cambio pedía tres runners `xcode-27` a la vez (el paquete y una
+  # por app) y alguno no llegaba. El proyecto se genera una vez y Servidores aprovecha los paquetes ya
+  # resueltos y lo que Amistad ya compiló (comparten DerivedData).
   apps:
-    name: App ${{ matrix.scheme }}
+    name: Apps
     runs-on: xcode-27
-    strategy:
-      fail-fast: false
-      matrix:
-        scheme: [Amistad, Servidores]
+    # Cada app suele tardar unos 5 minutos.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Versión de Xcode
@@ -121,12 +124,25 @@ jobs:
       - name: Instalar XcodeGen
         run: brew install xcodegen
       - name: Generar el proyecto
+        id: proyecto
         run: xcodegen generate
-      - name: Compilar para el simulador
+      - name: Compilar Amistad para el simulador
         run: |
           xcodebuild build \
             -project Amistad.xcodeproj \
-            -scheme "${{ matrix.scheme }}" \
+            -scheme Amistad \
+            -destination 'generic/platform=iOS Simulator' \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            -quiet \
+            CODE_SIGNING_ALLOWED=NO
+      # Corre aunque Amistad falle, para ver los dos resultados (pero no sin proyecto).
+      - name: Compilar Servidores para el simulador
+        if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
+        run: |
+          xcodebuild build \
+            -project Amistad.xcodeproj \
+            -scheme Servidores \
             -destination 'generic/platform=iOS Simulator' \
             -skipPackagePluginValidation \
             -skipMacroValidation \

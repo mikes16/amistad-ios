@@ -188,7 +188,8 @@ public extension Me {
         name: "Ana Lucía Torres",
         email: "ana@example.org",
         phone: nil,
-        language: "es",
+        birthDate: CalendarDay(year: 1990, month: 5, day: 14),
+        language: .es,
         hasStaffAccess: true,
         hasPanelAccess: false
     )

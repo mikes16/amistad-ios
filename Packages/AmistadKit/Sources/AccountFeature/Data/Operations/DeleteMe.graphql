@@ -1,0 +1,14 @@
+mutation DeleteMe {
+  deleteMe {
+    __typename
+    ... on AccountDeleted {
+      deletedAt
+    }
+    ... on HasActiveRegistrations {
+      code
+      message
+      registrationIds
+      waitlistEntryIds
+    }
+  }
+}

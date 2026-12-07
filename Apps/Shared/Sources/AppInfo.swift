@@ -35,6 +35,23 @@ enum AppInfo {
         #endif
     }
 
+    /// El proyecto de Supabase Auth (`SUPABASE_URL` en `project.yml`). `nil` mientras no se configure: sin
+    /// él la app no ofrece Apple ni Google.
+    static var supabaseURL: URL? {
+        url(forKey: "SupabaseURL")
+    }
+
+    /// La llave pública (`anon`) de ese proyecto (`SUPABASE_ANON_KEY` en `project.yml`). Vacía si falta.
+    static var supabaseAnonKey: String {
+        (Bundle.main.object(forInfoDictionaryKey: "SupabaseAnonKey") as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A dónde vuelve la hoja web de Google al terminar: `<bundle id>://auth-callback`.
+    static var authCallbackURL: URL? {
+        url(forKey: "AmistadAuthCallback")
+    }
+
     private static func url(forKey key: String) -> URL? {
         guard let text = Bundle.main.object(forInfoDictionaryKey: key) as? String,
               let url = URL(string: text), url.scheme != nil else {

@@ -15,6 +15,12 @@
       "body": "query Announcements($first: Int!, $after: String) {\n  announcements(first: $first, after: $after) {\n    unreadCount\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      body {\n        es\n        en\n      }\n      categoryId\n      categoryName {\n        es\n        en\n      }\n      eventId\n      link\n      read\n      sentAt\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
     },
     {
+      "id": "bb3b3b2c6cf3f0ad6695524f27077f9bde26d3843a51befc06b2b5cc41099d83",
+      "name": "DeleteMe",
+      "type": "mutation",
+      "body": "mutation DeleteMe {\n  deleteMe {\n    __typename\n    ... on AccountDeleted {\n      deletedAt\n    }\n    ... on HasActiveRegistrations {\n      code\n      message\n      registrationIds\n      waitlistEntryIds\n    }\n  }\n}"
+    },
+    {
       "id": "3af0747af387c7bca59cac723b7d66264cde98a15aa0be1c76eb7e3da5632d44",
       "name": "Events",
       "type": "query",
@@ -51,10 +57,10 @@
       "body": "mutation MarkAnnouncementsRead($upToId: ID) {\n  markAnnouncementsRead(upToId: $upToId) {\n    lastReadAt\n    unreadCount\n  }\n}"
     },
     {
-      "id": "52af0131436ba650d1f2c485695e798b40196f499b96330d77e539c8721afcc6",
+      "id": "79e2d3da6b1debeb3ef97589aecc79e0aa4de7f1856a06ad927a7d3b2d025a90",
       "name": "Me",
       "type": "query",
-      "body": "query Me {\n  me {\n    personId\n    name\n    email\n    phone\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n}"
+      "body": "query Me {\n  me {\n    personId\n    name\n    email\n    phone\n    birthDate\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n}"
     },
     {
       "id": "6962455b6acb353877c61e70002b6a2f9d2dafc22236b19b30933bc0d99544dc",
@@ -79,6 +85,12 @@
       "name": "UnregisterDevice",
       "type": "mutation",
       "body": "mutation UnregisterDevice($installationId: String!) {\n  unregisterDevice(installationId: $installationId)\n}"
+    },
+    {
+      "id": "8a1d2f389152f3b46ff6cebecdf1ab53200927355b26928153013ab2299ff96d",
+      "name": "UpdateMe",
+      "type": "mutation",
+      "body": "mutation UpdateMe($input: UpdateMeInput!) {\n  updateMe(input: $input) {\n    personId\n    name\n    email\n    phone\n    birthDate\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n}"
     },
     {
       "id": "920be54eabc5943c98c76ef9436ffd14cae2129f6fc8a41efd25557ab661ddde",

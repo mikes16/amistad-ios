@@ -3,9 +3,39 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// De dónde sale el token de la sesión. Sin sesión devuelve `nil` y la llamada va como pública.
+/// El token para una llamada.
+public enum AccessToken: Hashable, Sendable {
+    /// Vigente: va en `Authorization: Bearer`.
+    case bearer(String)
+    /// Hay sesión, pero ahora no hay token (sin conexión, el servicio falló o tardó demasiado). La llamada
+    /// va sin token; si la API pide sesión, falla con `sessionUnverified` y la sesión sigue.
+    case unavailable
+    /// No hay sesión: la llamada va como pública.
+    case signedOut
+}
+
+/// Qué hacer con una llamada cuyo token rechazó la API (`unauthenticated`).
+public enum TokenRejection: Hashable, Sendable {
+    /// La sesión se renovó: la llamada se repite una vez, igual, con este token.
+    case retry(with: String)
+    /// La sesión ya no existe: la llamada falla con el `unauthenticated` de la API.
+    case sessionEnded
+    /// No se pudo confirmar la sesión: la llamada falla con `sessionUnverified` y la sesión sigue.
+    case unverified
+}
+
+/// De dónde sale el token de la sesión. Lo implementa la sesión de la app.
 public protocol AccessTokenProviding: Sendable {
-    func accessToken() async -> String?
+    /// Se pide antes de cada llamada: debe ser vigente (quien lo da lo renueva si hace falta).
+    func accessToken() async -> AccessToken
+    /// La API contestó `unauthenticated` a una llamada que llevaba este token. Quien da el token decide:
+    /// renovarlo para un solo reintento, dar la sesión por terminada o dejar la llamada como no verificada.
+    /// Por omisión, la llamada falla con el error de la API.
+    func tokenRejected(_ token: String) async -> TokenRejection
+}
+
+public extension AccessTokenProviding {
+    func tokenRejected(_ token: String) async -> TokenRejection { .sessionEnded }
 }
 
 /// App que llama. Viaja en el encabezado `X-App` y decide configuración, versión mínima y funciones.
@@ -45,6 +75,12 @@ public final class GraphQLClient: @unchecked Sendable {
     }
 
     /// Ejecuta una operación.
+    ///
+    /// Si la API contesta `unauthenticated` a una llamada que llevó token, le pregunta a la sesión qué hacer
+    /// (`tokenRejected`) y, si la sesión se renovó, repite la misma petición una sola vez con el token nuevo:
+    /// el rechazo pasa antes de ejecutar, así que también es seguro en mutaciones (la `Idempotency-Key` se
+    /// repite). Si el token renovado también se rechaza, o no se pudo renovar, falla con `sessionUnverified`.
+    ///
     /// - Parameter idempotencyKey: obligatorio en las mutaciones que crean registros, pagos, entradas o ventas
     ///   de taquilla. Un reintento de la misma acción manda la misma llave.
     public func perform<Response: Decodable>(
@@ -52,15 +88,43 @@ public final class GraphQLClient: @unchecked Sendable {
         variables: [String: JSONValue] = [:],
         idempotencyKey: UUID? = nil
     ) async throws -> Response {
-        let request = try await makeRequest(operation, variables: variables, idempotencyKey: idempotencyKey)
+        let token = await tokenProvider?.accessToken() ?? .signedOut
+        var request = try makeRequest(operation, variables: variables, idempotencyKey: idempotencyKey, token: token)
+        do {
+            return try await send(request, as: Response.self)
+        } catch let error as APIError where error.isUnauthenticated {
+            switch token {
+            case .signedOut:
+                throw error
+            case .unavailable:
+                // Había sesión pero no token: la API no pudo saber quién llama. La sesión no se toca.
+                throw APIError.sessionUnverified
+            case .bearer(let rejected):
+                switch await tokenProvider?.tokenRejected(rejected) ?? .sessionEnded {
+                case .sessionEnded:
+                    throw error
+                case .unverified:
+                    throw APIError.sessionUnverified
+                case .retry(let renewed):
+                    request.setValue("Bearer \(renewed)", forHTTPHeaderField: "Authorization")
+                    do {
+                        return try await send(request, as: Response.self)
+                    } catch let error as APIError where error.isUnauthenticated {
+                        // Un solo reintento: el token recién renovado tampoco pasó. La sesión sigue.
+                        throw APIError.sessionUnverified
+                    }
+                }
+            }
+        }
+    }
 
+    private func send<Response: Decodable>(_ request: URLRequest, as type: Response.Type) async throws -> Response {
         let result: (Data, URLResponse)
         do {
             result = try await session.data(for: request)
         } catch let error as URLError {
             throw APIError.transport(error)
         }
-
         let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 200
         return try Self.decode(Response.self, from: result.0, status: status)
     }
@@ -68,8 +132,9 @@ public final class GraphQLClient: @unchecked Sendable {
     func makeRequest<Response: Decodable>(
         _ operation: GraphQLOperation<Response>,
         variables: [String: JSONValue],
-        idempotencyKey: UUID?
-    ) async throws -> URLRequest {
+        idempotencyKey: UUID?,
+        token: AccessToken
+    ) throws -> URLRequest {
         var request = URLRequest(url: configuration.endpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -77,7 +142,7 @@ public final class GraphQLClient: @unchecked Sendable {
         request.setValue(configuration.app.rawValue, forHTTPHeaderField: "X-App")
         request.setValue("ios", forHTTPHeaderField: "X-Platform")
         request.setValue(configuration.appVersion, forHTTPHeaderField: "X-App-Version")
-        if let token = await tokenProvider?.accessToken(), !token.isEmpty {
+        if case .bearer(let token) = token, !token.isEmpty {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         if let idempotencyKey {
