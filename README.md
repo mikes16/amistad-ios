@@ -98,7 +98,7 @@ La compilación automática falla si el manifiesto no está al día.
 Se entra con Apple o con Google, por Supabase Auth: el mismo proyecto que valida la API. `SupabaseAuthenticator` (en `Apps/Shared/Sources/`) es el único archivo que importa su SDK (`supabase-swift`, solo el producto `Auth`); Supabase guarda la sesión en el llavero, la restaura al abrir la app y renueva el token antes de cada llamada. La API nunca cierra la sesión: si rechaza el token, la app le pide a Supabase una renovación y solo cierra si Supabase dice que la sesión ya no existe. Todo lo demás (esa regla completa, el orden con el registro del teléfono, «Completar perfil», «Mi cuenta») vive en `AccountFeature` y está explicado en «Sesión», en `docs/ARQUITECTURA.md`.
 
 - **Apple:** el botón nativo de «Iniciar sesión con Apple». La app pide el token con un nonce y se lo pasa a Supabase.
-- **Google:** la hoja web del sistema (`ASWebAuthenticationSession`), sin el SDK de Google; Google siempre deja escoger la cuenta. Vuelve a la app por `org.somosamistad.amistad://auth-callback` o `org.somosamistad.servidores://auth-callback`, que recibe la hoja misma: la app no registra ese esquema en su Info.plist.
+- **Google:** la hoja web del sistema (`ASWebAuthenticationSession`), sin el SDK de Google; Google siempre deja escoger la cuenta. Vuelve a la app por `org.somosamistad.amistad://auth-callback` o `org.somosamistad.servidores://auth-callback`, que recibe la hoja misma. (Amistad sí registra su esquema en el Info.plist, pero para el regreso del banco en un pago con tarjeta: ver «Pago con tarjeta».)
 
 Una instalación nueva empieza sin sesión: en la primera apertura (con el teléfono ya desbloqueado) la app borra lo que haya quedado en el llavero de una instalación anterior.
 
@@ -130,6 +130,29 @@ Para encenderlas hace falta, una sola vez:
 
 Sin el `GoogleService-Info.plist` la app funciona igual; solo no recibe notificaciones.
 
+### Pago con tarjeta
+
+Solo Amistad cobra (Servidores cobra en taquilla en el paso 7). La hoja de pago es la de Stripe (`stripe-ios`, solo el producto `StripePaymentSheet`), y `Apps/Amistad/Sources/Payments/StripeCardSheet.swift` es el único archivo que la importa. Lo demás vive en `RegistrationFeature`: crear el registro (que queda apartado unos minutos), abrir la hoja con el `clientSecret` que da la API y, al cerrarse, preguntarle a la API hasta que el registro cambie. La hoja nunca decide si se pagó: lo decide el registro, que la API cambia cuando Stripe le avisa. Detalle en «Cómo quedó el paso 3b», en `docs/ARQUITECTURA.md`.
+
+Sin `STRIPE_PUBLISHABLE_KEY` la app funciona como antes: la tarjeta se ve sin poder elegirse («El pago con tarjeta todavía no está disponible») y se puede apartar para pagar en la iglesia. La API no entrega la llave publicable: va en la app.
+
+Para encenderlo hace falta:
+
+1. **Stripe → Desarrolladores → Claves de API:** copiar la llave **publicable** (`pk_live_…`, o `pk_test_…` para probar) de la misma cuenta que usa la API. Nunca la secreta (`sk_…`): esa solo la tiene la API.
+2. **`project.yml` → `settings.base`:** poner `STRIPE_PUBLISHABLE_KEY` y correr `xcodegen generate`. La llave publicable viaja dentro de la app; si prefieres no commitearla, pásala al compilar (`xcodebuild … STRIPE_PUBLISHABLE_KEY=pk_…`).
+3. **Stripe → Configuración → Métodos de pago:** dejar tarjeta (y Apple Pay, si se usa). La app no ofrece métodos que se pagan después (OXXO y similares): el apartado dura minutos.
+
+El regreso del banco después de autenticar un pago (3-D Secure) es `org.somosamistad.amistad://stripe-redirect`: Amistad registra su esquema (`CFBundleURLTypes`) y Stripe lo atiende. No hay que configurarlo en Stripe.
+
+**Apple Pay**, preparado y apagado. Para encenderlo:
+
+1. **Cuenta de Apple → Certificates, Identifiers & Profiles → Identifiers → Merchant IDs:** crear uno (por ejemplo `merchant.org.somosamistad`).
+2. **Stripe → Configuración → Métodos de pago → Apple Pay → certificados de iOS:** crear el certificado con ese Merchant ID (Stripe da el CSR) y subirlo a la cuenta de Apple.
+3. **Cuenta de Apple → Identifiers → `org.somosamistad.amistad`:** activar la capacidad *Apple Pay Payment Processing* con ese Merchant ID y volver a generar el perfil.
+4. **`project.yml`:** poner `APPLE_PAY_MERCHANT_ID` y agregar a los permisos de Amistad `com.apple.developer.in-app-payments: [<el Merchant ID>]` (todavía no está: con el ajuste vacío rompería la firma). Correr `xcodegen generate`.
+
+Con el ajuste vacío la hoja de Stripe no ofrece Apple Pay.
+
 ## Compilación automática
 
 Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
@@ -149,7 +172,7 @@ swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, c
 
 ## Lo que falta
 
-- Registro a eventos y pago; detalle de grupo y «Quiero unirme»; familia.
+- Boletos sin señal, billetera y lista de espera (paso 3c); detalle de grupo y «Quiero unirme»; familia.
 - Reproductor de mensajes dentro de la app, con «Seguir viendo».
 - Las pantallas de Servidores: Hoy, escanear, taquilla.
 - Fuentes de la marca e icono de cada app.

@@ -1,0 +1,80 @@
+mutation PayRegistration($input: PayRegistrationInput!) {
+  payRegistration(input: $input) {
+    __typename
+    ... on Registration {
+      id
+      status
+      total
+      amountPaid
+      balanceDue
+      payBy
+      holdExpiresAt
+      paymentMethod
+      payment {
+        id
+        status
+        amount
+        isDeposit
+        clientSecret
+        failureReason
+      }
+      attendees {
+        id
+        name
+        amount
+        active
+        personId
+      }
+      terms {
+        cancelByAttendee
+        cancellationSteps {
+          untilHoursBefore
+          refundPercent
+        }
+        paymentMethods
+        payLaterEnabled
+        payBy
+        depositRefundable
+        keepsPrice
+      }
+      tickets {
+        id
+        kind
+        status
+        code
+        sessionStartsAt
+      }
+      event {
+        id
+        startsOn
+        endsOn
+        cancelled
+        title {
+          es
+          en
+        }
+      }
+      sessionId
+      createdAt
+      cancelledAt
+    }
+    ... on HoldExpired {
+      code
+      message
+    }
+    ... on PaymentFailed {
+      code
+      message
+      declineCode
+    }
+    ... on PaymentMethodNotAllowed {
+      code
+      allowedMethods
+      payLaterAllowed
+    }
+    ... on PriceChanged {
+      code
+      newTotal
+    }
+  }
+}

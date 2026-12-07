@@ -7,7 +7,16 @@
       "amountPaid": 1,
       "balanceDue": 1,
       "payBy": "2026-12-13T11:00:00-06:00",
+      "holdExpiresAt": "2026-12-13T11:00:00-06:00",
       "paymentMethod": "card",
+      "payment": {
+        "id": "payment_1",
+        "status": "cancelled",
+        "amount": 1,
+        "isDeposit": true,
+        "clientSecret": "Payment.clientSecret",
+        "failureReason": "Payment.failureReason"
+      },
       "attendees": [
         {
           "id": "registrationattendee_1",

@@ -8,7 +8,16 @@ mutation CreateRegistration($input: CreateRegistrationInput!) {
       amountPaid
       balanceDue
       payBy
+      holdExpiresAt
       paymentMethod
+      payment {
+        id
+        status
+        amount
+        isDeposit
+        clientSecret
+        failureReason
+      }
       attendees {
         id
         name

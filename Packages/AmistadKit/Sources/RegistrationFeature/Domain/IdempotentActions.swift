@@ -76,3 +76,24 @@ public final class CancelRegistration {
         return outcome
     }
 }
+
+/// Pagar con tarjeta lo que falta de un registro sin abrir dos pagos. Ver `RetryKey`: el mismo registro con el
+/// mismo saldo esperado repite la llave tras un fallo sin respuesta; otro saldo lleva otra.
+@MainActor
+public final class PayRegistration {
+    private let repository: any MyRegistrationsRepository
+    private var keys: RetryKey<PayRequest>
+
+    /// - Parameter makeKey: cómo se crea cada llave; las pruebas pueden fijarlas.
+    public init(repository: any MyRegistrationsRepository, makeKey: @escaping () -> UUID = { UUID() }) {
+        self.repository = repository
+        keys = RetryKey(makeKey: makeKey)
+    }
+
+    public func callAsFunction(_ request: PayRequest) async throws -> PayOutcome {
+        let key = keys.key(for: request)
+        let outcome = try await repository.pay(request, idempotencyKey: key)
+        keys.answered(request)
+        return outcome
+    }
+}

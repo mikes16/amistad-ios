@@ -44,6 +44,14 @@ WRAPPERS = {
     "FirebaseMessaging": "Apps/Shared/Sources/PushManager.swift",
     # supabase-swift, solo su producto Auth: el inicio de sesión.
     "Auth": "Apps/Shared/Sources/SupabaseAuthenticator.swift",
+    # stripe-ios, solo su producto StripePaymentSheet (y lo que exporta): el pago con tarjeta, solo en Amistad.
+    "StripePaymentSheet": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
+    "StripeCore": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
+    "StripePayments": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
+    "StripePaymentsUI": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
+    "StripeApplePay": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
+    "StripeUICore": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
+    "Stripe": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
     # swift-crypto, solo en Linux: la huella de las operaciones registradas.
     "Crypto": "Packages/AmistadKit/Sources/AmistadAPI/GraphQLOperation.swift",
     # CryptoKit es de Apple, pero no existe en Linux: va en el mismo archivo que su reemplazo.
@@ -429,6 +437,7 @@ CORE = f"{SOURCES}/AmistadCore/Day.swift"
 DEMO_TESTS = f"{TESTS}/DemoFeatureTests/ThingsTests.swift"
 APP = "Apps/Amistad/Sources/AmistadApp.swift"
 AUTHENTICATOR = "Apps/Shared/Sources/SupabaseAuthenticator.swift"
+CARD_SHEET = "Apps/Amistad/Sources/Payments/StripeCardSheet.swift"
 
 
 def feature_tree(feature: str, thing: str) -> dict[str, str]:
@@ -495,6 +504,7 @@ def base_tree() -> dict[str, str]:
         ),
         "Apps/Shared/Sources/PushManager.swift": "import FirebaseCore\nimport FirebaseMessaging\nimport UserNotifications\n",
         AUTHENTICATOR: "import Auth\nimport AuthenticationServices\nimport DemoFeature\n",
+        CARD_SHEET: "import Observation\nimport DemoFeature\nimport StripePaymentSheet\nimport SwiftUI\n",
         APP: "import DemoFeature\nimport SwiftUI\n",
     }
     tree |= feature_tree("DemoFeature", "Thing")
@@ -546,6 +556,14 @@ CASES = [
     ("la app importa Supabase fuera del envoltorio", before(APP, "import Auth\n"), "solo se importa en Apps/Shared/Sources/SupabaseAuthenticator.swift"),
     ("una funcionalidad importa Supabase", before(VIEW_MODEL, "import Auth\n"), "es una librería externa"),
     ("las pruebas importan Supabase", before(DEMO_TESTS, "import Auth\n"), "las pruebas importan la librería externa Auth"),
+    ("la app importa Stripe fuera del envoltorio", before(APP, "import StripePaymentSheet\n"),
+     "solo se importa en Apps/Amistad/Sources/Payments/StripeCardSheet.swift"),
+    ("la app importa una pieza de Stripe fuera del envoltorio", before(APP, "@_spi(STP) import StripeCore\n"),
+     "solo se importa en Apps/Amistad/Sources/Payments/StripeCardSheet.swift"),
+    ("una funcionalidad importa Stripe", before(VIEW_MODEL, "import StripePaymentSheet\n"), "es una librería externa"),
+    ("las pruebas importan Stripe", before(DEMO_TESTS, "import StripePaymentSheet\n"), "las pruebas importan la librería externa StripePaymentSheet"),
+    ("Servidores importa Stripe", replace("Apps/Servidores/Sources/ServidoresApp.swift", "import StripePaymentSheet\nimport SwiftUI\n"),
+     "solo se importa en Apps/Amistad/Sources/Payments/StripeCardSheet.swift"),
     ("módulo desconocido", before(VIEW_MODEL, "@_implementationOnly import Alamofire\n"), "no está en scripts/check_architecture.py"),
     ("las pruebas usan la ayuda de pruebas", before(DEMO_TESTS, "import AmistadTestSupport\n"), None),
     ("el paquete importa la ayuda de pruebas", before(VIEW_MODEL, "import AmistadTestSupport\n"), "que es solo para las pruebas"),

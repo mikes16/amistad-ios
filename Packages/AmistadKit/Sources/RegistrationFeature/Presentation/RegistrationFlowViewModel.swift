@@ -7,8 +7,12 @@ import Observation
 ///
 /// Precios, cupo y formas de pago los calcula la API (`registrationQuote`); al confirmar se manda el total
 /// que vio la persona y, si cambió, la API lo dice (`priceChanged`) y se vuelve a cotizar. Cada respuesta de
-/// la API tiene su texto. Lo que se paga con tarjeta pasa por `CardPayments` (paso 3b); sin él, se explica
-/// que esta versión todavía no cobra con tarjeta.
+/// la API tiene su texto.
+///
+/// Lo que se paga con tarjeta (el total o el anticipo) crea el registro apartado unos minutos y sigue al paso de
+/// pago: `CardCheckout` abre la hoja y, si termina, le pregunta a la API hasta que el registro cambie. Si la
+/// persona cierra la hoja, el registro sigue apartado: «Pagar ahora» (el mismo pago) o «Cancelar registro».
+/// Sin cobro con tarjeta (sin llave publicable), se explica que todavía no está disponible.
 ///
 /// Quien ya tiene lugar en el evento (o en la función) no se puede elegir: lo dicen mis registros próximos,
 /// con la misma regla de la API (`peopleWithPlace`).
@@ -16,7 +20,24 @@ import Observation
 @Observable
 public final class RegistrationFlowViewModel {
     public enum Step: Hashable, Sendable {
-        case session, people, summary, done
+        case session, people, summary, payment, done
+    }
+
+    /// Cómo va el pago con tarjeta de un registro apartado.
+    public enum CheckoutState: Hashable, Sendable {
+        /// Abriendo la hoja de pago, o la hoja abierta.
+        case paying
+        /// La hoja terminó: preguntando a la API si ya se confirmó.
+        case confirming
+        /// No se pagó y el registro sigue apartado: «Pagar ahora» o «Cancelar registro». El texto dice por qué,
+        /// si hay algo que decir.
+        case notPaid(message: String?)
+        /// La hoja terminó y la API todavía no lo confirma: se avisará solo. No se ofrece pagar otra vez.
+        case processing
+        /// El apartado venció: «Empezar de nuevo».
+        case expired(message: String)
+        /// Se canceló el apartado y los lugares quedaron libres.
+        case cancelled
     }
 
     /// Algo que impidió registrarse, con lo que se puede hacer.
@@ -59,6 +80,11 @@ public final class RegistrationFlowViewModel {
     /// La API dijo que ya no se puede (lleno, cerrado): confirmar otra vez no sirve.
     public private(set) var isBlocked = false
 
+    // Pago con tarjeta
+    public private(set) var checkoutState: CheckoutState?
+    /// El registro apartado que se está pagando.
+    public private(set) var hold: RegistrationDetails?
+
     // Listo
     public private(set) var result: DoneContent?
 
@@ -67,8 +93,12 @@ public final class RegistrationFlowViewModel {
     private let registrations: any MyRegistrationsRepository
     private let session: any SessionStatus
     private let changes: any RegistrationChanges
-    private let cardPayments: (any CardPayments)?
+    private let checkout: CardCheckout?
     private let register: RegisterForEvent
+    private let payRegistration: PayRegistration
+    private let cancelRegistration: CancelRegistration
+    /// El saldo que dio la API al cambiar el precio (`priceChanged`): lo que se espera pagar ahora.
+    private var repricedBalance: Int?
     private let now: @Sendable () -> Date
     /// La sesión con la que se abrió el registro. Lo que llegue con otra se descarta.
     private let generation: Int
@@ -90,7 +120,7 @@ public final class RegistrationFlowViewModel {
 
     /// - Parameters:
     ///   - registrations: mis registros próximos, para saber quién de mi familia ya tiene lugar.
-    ///   - cardPayments: el cobro con tarjeta (paso 3b); `nil` mientras la app no lo tenga.
+    ///   - checkout: el cobro con tarjeta; `nil` si la app no lo tiene.
     ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
     ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
@@ -99,7 +129,7 @@ public final class RegistrationFlowViewModel {
         registrations: any MyRegistrationsRepository,
         session: any SessionStatus,
         changes: any RegistrationChanges,
-        cardPayments: (any CardPayments)? = nil,
+        checkout: CardCheckout? = nil,
         makeKey: @escaping () -> UUID = { UUID() },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -108,9 +138,11 @@ public final class RegistrationFlowViewModel {
         self.registrations = registrations
         self.session = session
         self.changes = changes
-        self.cardPayments = cardPayments
+        self.checkout = checkout
         self.now = now
         register = RegisterForEvent(repository: repository, makeKey: makeKey)
+        payRegistration = PayRegistration(repository: registrations, makeKey: makeKey)
+        cancelRegistration = CancelRegistration(repository: registrations, makeKey: makeKey)
         generation = session.generation
         eventTitle = event.card.title.localized
         maxPartySize = event.rules.registration.maxPartySize
@@ -126,7 +158,7 @@ public final class RegistrationFlowViewModel {
     /// Hay a dónde regresar.
     public var canGoBack: Bool {
         switch step {
-        case .session, .done: return false
+        case .session, .payment, .done: return false
         case .people: return !event.sessions.isEmpty
         case .summary: return !isConfirming
         }
@@ -139,7 +171,7 @@ public final class RegistrationFlowViewModel {
         switch step {
         case .people: step = .session
         case .summary: step = .people
-        case .session, .done: break
+        case .session, .payment, .done: break
         }
     }
 
@@ -277,7 +309,7 @@ public final class RegistrationFlowViewModel {
             if payment.map({ !options.contains($0) || !isAvailable($0) }) ?? true {
                 payment = options.first(where: isAvailable)
             }
-            quote = .loaded(QuoteContent(answer, cardAvailable: cardPayments != nil))
+            quote = .loaded(QuoteContent(answer, cardAvailable: cardAvailable))
         } catch {
             guard !sessionChanged else { return }
             quote.fail(with: error)
@@ -318,12 +350,7 @@ public final class RegistrationFlowViewModel {
         isConfirming = true
         problem = nil
         do {
-            let outcome: RegistrationOutcome
-            if payment.needsCard, let cardPayments {
-                outcome = try await cardPayments.registerAndPay(request)
-            } else {
-                outcome = try await register(request)
-            }
+            let outcome = try await register(request)
             isConfirming = false
             guard !sessionChanged else { return }
             await handle(outcome)
@@ -334,6 +361,112 @@ public final class RegistrationFlowViewModel {
             changes.record()
             problem = Problem(message: "No pudimos confirmar tu registro. \(AppError(error).message)")
         }
+    }
+
+    // MARK: - Pago con tarjeta
+
+    /// «Pagar $500» o «Pagar anticipo de $100»: lo que cobra el pago abierto.
+    public var payTitle: String {
+        guard let hold else { return "Pagar" }
+        if let payment = hold.payment, payment.status == .pending || payment.status == .failed {
+            return payment.isDeposit ? "Pagar anticipo de \(Fmt.money(payment.amount))" : "Pagar \(Fmt.money(payment.amount))"
+        }
+        return "Pagar \(Fmt.money(repricedBalance ?? hold.balanceDue))"
+    }
+
+    /// «Tu lugar está apartado hasta las 6:42 p.m. · quedan 12 min», o que venció. `nil` sin apartado.
+    public func holdText(at now: Date) -> String? {
+        guard let hold, hold.status == .pendingPayment, let holdExpiresAt = hold.holdExpiresAt else { return nil }
+        guard let left = Fmt.timeLeft(until: holdExpiresAt, now: now) else { return "Venció el apartado." }
+        return "Tu lugar está apartado hasta las \(Fmt.time(holdExpiresAt)) · \(left)"
+    }
+
+    /// Se puede tocar «Pagar ahora» o «Cancelar registro»: no se pagó y el registro sigue apartado.
+    public var canPayAgain: Bool {
+        if case .notPaid = checkoutState, !sessionChanged { return !isWorking }
+        return false
+    }
+
+    /// Algo está en curso: la hoja, la confirmación o la cancelación.
+    public var isWorking: Bool {
+        isCancelling || checkoutState == .paying || checkoutState == .confirming
+    }
+
+    public private(set) var isCancelling = false
+
+    /// «Pagar ahora»: el mismo pago otra vez (`payRegistration` lo reabre). Tocar dos veces no abre dos hojas.
+    public func payAgain() async {
+        guard canPayAgain, let hold, checkout != nil else { return }
+        checkoutState = .paying
+        let request = PayRequest(registrationId: hold.id, expectedBalanceDue: repricedBalance ?? hold.balanceDue)
+        do {
+            let outcome = try await payRegistration(request)
+            guard !sessionChanged else { return }
+            switch outcome {
+            case .registration(let registration):
+                repricedBalance = nil
+                self.hold = registration
+                await runCheckout(registration)
+            case .holdExpired(let message):
+                changes.record()
+                checkoutState = .expired(message: Fmt.sentence(message))
+            case .paymentFailed(_, let message):
+                checkoutState = .notPaid(message: Fmt.sentence(message))
+            case .paymentMethodNotAllowed:
+                checkoutState = .notPaid(message: "Este registro ya no se puede pagar con tarjeta. Paga en la iglesia.")
+            case .priceChanged(let newTotal):
+                let balance = max(0, newTotal - hold.amountPaid)
+                repricedBalance = balance
+                checkoutState = .notPaid(message: "El precio cambió: ahora falta pagar \(Fmt.money(balance)). Revisa y paga de nuevo.")
+            }
+        } catch {
+            guard !sessionChanged else { return }
+            checkoutState = .notPaid(message: "No pudimos abrir el pago. \(AppError(error).message)")
+        }
+    }
+
+    /// «Cancelar registro»: suelta los lugares del apartado.
+    public func cancelHold() async {
+        guard canPayAgain, let hold else { return }
+        isCancelling = true
+        defer { isCancelling = false }
+        do {
+            let outcome = try await cancelRegistration(hold.id)
+            guard !sessionChanged else { return }
+            switch outcome {
+            case .cancelled(_, let registration):
+                self.hold = registration
+                changes.record()
+                checkoutState = .cancelled
+            case .notAllowed(let refusal):
+                checkoutState = .notPaid(message: RegistrationDetailViewModel.text(for: refusal))
+            }
+        } catch {
+            guard !sessionChanged else { return }
+            checkoutState = .notPaid(message: "No pudimos cancelar tu registro. \(AppError(error).message)")
+        }
+    }
+
+    /// «Empezar de nuevo» después de que venció: suelta el apartado si la API todavía lo guarda y regresa a
+    /// elegir quién va.
+    public func startOver() async {
+        guard case .expired = checkoutState, let hold else { return }
+        if hold.status == .pendingPayment {
+            // La API vence los apartados cada minuto: mientras, las personas todavía ocupan su lugar.
+            _ = try? await cancelRegistration(hold.id)
+            guard !sessionChanged else { return }
+            changes.record()
+        }
+        self.hold = nil
+        checkoutState = nil
+        current = nil
+        quote = .loading
+        payment = nil
+        problem = nil
+        isBlocked = false
+        rejected = nil
+        step = .people
+        await refreshPlaces()
     }
 
     /// «Cambiar personas», desde un problema.
@@ -371,15 +504,26 @@ public final class RegistrationFlowViewModel {
     }
 
     private func isAvailable(_ payment: RegistrationPayment) -> Bool {
-        !payment.needsCard || cardPayments != nil
+        !payment.needsCard || cardAvailable
+    }
+
+    private var cardAvailable: Bool {
+        checkout?.isAvailable == true
     }
 
     private func handle(_ outcome: RegistrationOutcome) async {
         switch outcome {
         case .registered(let registration):
             changes.record()
-            result = DoneContent(registration)
-            step = .done
+            // Con tarjeta queda apartado unos minutos, con su pago abierto: se cobra en el paso de pago.
+            if registration.status == .pendingPayment, registration.payment != nil, checkout != nil {
+                hold = registration
+                step = .payment
+                await runCheckout(registration)
+            } else {
+                result = DoneContent(registration)
+                step = .done
+            }
         case .alreadyRegistered(let personId, let registrationId):
             // Mis registros cambiaron (o no los tenía al día): lo que los muestra vuelve a cargar.
             changes.record()
@@ -440,6 +584,53 @@ public final class RegistrationFlowViewModel {
         case .priceChanged(let newTotal):
             problem = Problem(message: "El precio cambió: ahora el total es \(Fmt.money(newTotal)). Revisa y confirma de nuevo.")
             await loadQuote()
+        }
+    }
+
+    /// Cobra el pago abierto del registro apartado y dice cómo quedó.
+    private func runCheckout(_ registration: RegistrationDetails) async {
+        guard let checkout else { return }
+        checkoutState = .paying
+        // `CardCheckout` mira la sesión después de cada espera: si cambió, contesta `sessionChanged`.
+        let outcome = await checkout.pay(registration) { [weak self] in
+            self?.checkoutState = .confirming
+        }
+        switch outcome {
+        case .paid(let paid):
+            hold = paid
+            changes.record()
+            checkoutState = nil
+            result = DoneContent(paid)
+            step = .done
+        case .processing(let pending):
+            hold = pending
+            changes.record()
+            checkoutState = .processing
+        case .notPaid(let pending, let reason):
+            hold = pending
+            checkoutState = .notPaid(message: Self.text(for: reason))
+        case .expired(let expired, let afterPaying):
+            hold = expired
+            changes.record()
+            checkoutState = .expired(message: afterPaying
+                ? "Venció el apartado mientras se confirmaba tu pago. Si el cobro entra y todavía hay lugar, tu registro "
+                    + "se confirma; si no, se te devuelve completo."
+                : "Venció el apartado antes de que se pagara. Los lugares quedaron libres; puedes empezar de nuevo.")
+        case .sessionChanged:
+            return
+        }
+    }
+
+    static func text(for reason: CardCheckout.NotPaid) -> String? {
+        switch reason {
+        case .canceled:
+            return nil
+        case .failed(let message):
+            return message.isEmpty ? "No se pudo cobrar con tu tarjeta." : Fmt.sentence(message)
+        case .unavailable:
+            return "No pudimos abrir el pago. Inténtalo de nuevo en un momento."
+        case .declined:
+            return "Tu banco rechazó el cobro. Intenta con otra tarjeta."
         }
     }
 
@@ -554,7 +745,7 @@ public struct QuoteContent: Equatable, Sendable {
         public let payment: RegistrationPayment
         public let title: String
         public let detail: String?
-        /// Esta versión de la app la puede cobrar (las de tarjeta esperan al paso 3b).
+        /// La app la puede cobrar ahora (la tarjeta necesita la llave publicable).
         public let isAvailable: Bool
 
         public var id: RegistrationPayment { payment }
@@ -598,7 +789,7 @@ public struct QuoteContent: Equatable, Sendable {
                 return PaymentOption(
                     payment: payment,
                     title: "Pagar con tarjeta en la app",
-                    detail: cardAvailable ? nil : "Todavía no disponible en esta versión de la app.",
+                    detail: cardAvailable ? nil : "El pago con tarjeta todavía no está disponible.",
                     isAvailable: cardAvailable
                 )
             case .depositByCard(let method):
@@ -608,7 +799,7 @@ public struct QuoteContent: Equatable, Sendable {
                     title: "Apartar con un anticipo de \(Fmt.money(quote.deposit))",
                     detail: cardAvailable
                         ? Fmt.sentence("El anticipo se paga con tarjeta en la app y el resto \(rest)\(payBy)")
-                        : "Todavía no disponible en esta versión de la app.",
+                        : "El pago con tarjeta todavía no está disponible.",
                     isAvailable: cardAvailable
                 )
             }
@@ -624,8 +815,7 @@ public struct QuoteContent: Equatable, Sendable {
                 ? "Para apartar se pide un anticipo con tarjeta, y este evento no la acepta. Regístrate en taquilla."
                 : "Este evento se paga en la iglesia y no se puede apartar desde la app. Regístrate en taquilla."
         } else if !options.contains(where: \.isAvailable) {
-            notice = "Este evento se paga con tarjeta, y esta versión de la app todavía no cobra con tarjeta. "
-                + "Puedes registrarte en la iglesia."
+            notice = "El pago con tarjeta todavía no está disponible. Puedes registrarte en la iglesia."
         } else {
             notice = nil
         }

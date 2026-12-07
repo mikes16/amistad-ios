@@ -7,6 +7,10 @@ import Foundation
 /// fila (`enqueue`) o, si no hay nada, como la API: `alreadyRegistered` si alguien ya tiene lugar según mis
 /// registros próximos; si no, registra (confirmado si es gratis, apartado si se paga después) y el registro
 /// nuevo aparece en mis registros próximos. Cancelar contesta según `setCancellation`.
+///
+/// Con tarjeta, como la API: el registro queda apartado unos minutos (`holdExpiresAt`) con su pago abierto y su
+/// `clientSecret`. Lo que hace Stripe después (cobrar, rechazar, vencer el apartado) lo dice la prueba con
+/// `confirmPayment`, `declinePayment` y `expireHold`, que pasan cuando se lee el registro.
 public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrationsRepository {
     /// Cómo cotiza.
     public struct Pricing: Sendable {
@@ -21,6 +25,8 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
         public var open: Bool
         /// `false`: el evento no tiene un precio vigente (`total` nulo).
         public var hasPrice: Bool
+        /// Minutos que dura el apartado mientras se paga con tarjeta.
+        public var holdMinutes: Int
 
         public init(
             adult: Int,
@@ -31,7 +37,8 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
             payBy: Date? = nil,
             placesLeft: Int? = nil,
             open: Bool = true,
-            hasPrice: Bool = true
+            hasPrice: Bool = true,
+            holdMinutes: Int = 15
         ) {
             self.adult = adult
             self.child = child
@@ -42,6 +49,7 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
             self.placesLeft = placesLeft
             self.open = open
             self.hasPrice = hasPrice
+            self.holdMinutes = holdMinutes
         }
 
         /// $250 por adulto, niños sin costo; tarjeta o efectivo, y se puede apartar.
@@ -74,6 +82,14 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
     private var cancelRefusal: CancellationRefusal?
     private var error: AppError?
     private var created = 0
+    private var payOutcomes: [PayOutcome] = []
+    private var secretDelay = 0
+    /// Lo que pasa con un registro después de cierto número de lecturas (`registration(id:)`).
+    private var scheduled: [MyRegistration.ID: [(reads: Int, change: Change)]] = [:]
+
+    private enum Change {
+        case revealSecret, confirm, decline(String, retryable: Bool), expire
+    }
 
     /// Lo que se pidió, en orden.
     public private(set) var familyRequests = 0
@@ -83,6 +99,7 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
     public private(set) var detailRequests: [MyRegistration.ID] = []
     public private(set) var cancellationQuoteRequests: [MyRegistration.ID] = []
     public private(set) var cancelRequests: [(id: MyRegistration.ID, key: UUID)] = []
+    public private(set) var payRequests: [(request: PayRequest, key: UUID)] = []
 
     /// - Parameters:
     ///   - events: los eventos a los que uno se puede registrar (para armar los registros nuevos).
@@ -127,6 +144,38 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
     /// Las siguientes veces que se registre contesta esto, en orden.
     public func enqueue(_ outcomes: RegistrationOutcome...) {
         self.outcomes.append(contentsOf: outcomes)
+    }
+
+    /// Las siguientes veces que se pague contesta esto, en orden.
+    public func enqueuePay(_ outcomes: PayOutcome...) {
+        payOutcomes.append(contentsOf: outcomes)
+    }
+
+    /// Los registros con tarjeta llegan sin `clientSecret`, y aparece después de `reads` lecturas.
+    public func setSecretDelay(reads: Int) {
+        secretDelay = reads
+    }
+
+    /// El cobro abierto entra después de `reads` lecturas más: el registro queda confirmado (o, si era el
+    /// anticipo, apartado con su anticipo pagado).
+    public func confirmPayment(_ id: MyRegistration.ID, afterReads reads: Int = 0) {
+        schedule(.confirm, for: id, afterReads: reads)
+    }
+
+    /// Stripe rechaza el cobro después de `reads` lecturas más. `retryable`: Stripe deja reintentarlo sobre el
+    /// mismo pago (la API sigue dando su `clientSecret`).
+    public func declinePayment(
+        _ id: MyRegistration.ID,
+        reason: String = "card_declined",
+        retryable: Bool = false,
+        afterReads reads: Int = 0
+    ) {
+        schedule(.decline(reason, retryable: retryable), for: id, afterReads: reads)
+    }
+
+    /// El apartado vence después de `reads` lecturas más: el registro queda `expired`.
+    public func expireHold(_ id: MyRegistration.ID, afterReads reads: Int = 0) {
+        schedule(.expire, for: id, afterReads: reads)
     }
 
     /// Lo que contesta `cancellationQuote`, y si `cancel` se niega.
@@ -185,6 +234,7 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
         }
         created += 1
         let pending = request.payment != .free
+        let card = request.payment.needsCard
         let id = "r_new_\(created)"
         let event = events[request.quote.eventId] ?? RegisteredEvent(
             id: request.quote.eventId,
@@ -202,13 +252,27 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
                 personId: personId
             )
         }
+        let deposit: Bool
+        if case .depositByCard = request.payment { deposit = true } else { deposit = false }
+        let payment = card ? RegistrationDetails.Payment(
+            id: "pay_\(id)",
+            status: .pending,
+            amount: deposit ? pricing.deposit : request.expectedTotal,
+            isDeposit: deposit,
+            clientSecret: secretDelay > 0 ? nil : "pi_\(id)_secret",
+            failureReason: nil
+        ) : nil
+        if card, secretDelay > 0 {
+            schedule(.revealSecret, for: id, afterReads: secretDelay)
+        }
         let registration = RegistrationDetails(
             id: id,
             status: pending ? .pendingPayment : .confirmed,
             total: request.expectedTotal,
             amountPaid: 0,
             balanceDue: pending ? request.expectedTotal : 0,
-            payBy: pending ? pricing.payBy : nil,
+            payBy: pending && request.payment != .card ? pricing.payBy : nil,
+            holdExpiresAt: card ? Sample.now.addingTimeInterval(TimeInterval(pricing.holdMinutes * 60)) : nil,
             paymentMethod: {
                 switch request.payment {
                 case .free: return nil
@@ -216,6 +280,7 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
                 case .card: return .card
                 }
             }(),
+            payment: payment,
             attendees: attendees,
             terms: .sample,
             tickets: [],
@@ -240,6 +305,7 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
     public func registration(id: MyRegistration.ID) async throws -> RegistrationDetails {
         detailRequests.append(id)
         if let error { throw error }
+        applyScheduled(id)
         guard let registration = details[id] else { throw AppError(.failed, code: "not_found") }
         return registration
     }
@@ -280,6 +346,133 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
         upcoming = upcoming.map { $0.id == id ? cancelled.summary : $0 }
         past = past.map { $0.id == id ? cancelled.summary : $0 }
         return .cancelled(refund: cancellation.refund, registration: cancelled)
+    }
+
+    public func pay(_ request: PayRequest, idempotencyKey: UUID) async throws -> PayOutcome {
+        payRequests.append((request, idempotencyKey))
+        if let error { throw error }
+        if !payOutcomes.isEmpty {
+            return payOutcomes.removeFirst()
+        }
+        guard let registration = details[request.registrationId] else { throw AppError(.failed, code: "not_found") }
+        switch registration.status {
+        case .confirmed:
+            return .registration(registration)
+        case .pendingPayment:
+            // Un solo pago abierto: se reusa si cobra el saldo (o el anticipo que falta); si no, uno nuevo.
+            if let open = registration.payment, open.status == .pending || open.status == .failed,
+               open.amount == registration.balanceDue || open.isDeposit {
+                return .registration(registration)
+            }
+            let payment = RegistrationDetails.Payment(
+                id: "pay_\(registration.id)_\(payRequests.count)",
+                status: .pending,
+                amount: registration.balanceDue,
+                isDeposit: false,
+                clientSecret: "pi_\(registration.id)_\(payRequests.count)_secret",
+                failureReason: nil
+            )
+            let updated = registration.replacing(paymentMethod: .card, payment: payment)
+            store(updated)
+            return .registration(updated)
+        default:
+            return .holdExpired(message: "Venció el apartado. Empieza el registro de nuevo.")
+        }
+    }
+
+    // MARK: - Lo que hace Stripe
+
+    private func schedule(_ change: Change, for id: MyRegistration.ID, afterReads reads: Int) {
+        scheduled[id, default: []].append((reads, change))
+        if reads == 0 { applyScheduled(id, counting: false) }
+    }
+
+    /// Cuenta una lectura y aplica lo que ya tocaba.
+    private func applyScheduled(_ id: MyRegistration.ID, counting: Bool = true) {
+        guard var pending = scheduled[id] else { return }
+        if counting {
+            pending = pending.map { ($0.reads - 1, $0.change) }
+        }
+        for item in pending where item.reads <= 0 {
+            apply(item.change, to: id)
+        }
+        scheduled[id] = pending.filter { $0.reads > 0 }
+    }
+
+    private func apply(_ change: Change, to id: MyRegistration.ID) {
+        guard let registration = details[id] else { return }
+        let payment = registration.payment
+        switch change {
+        case .revealSecret:
+            store(registration.replacing(payment: payment.map {
+                RegistrationDetails.Payment(id: $0.id, status: $0.status, amount: $0.amount, isDeposit: $0.isDeposit,
+                                            clientSecret: "pi_\(id)_secret", failureReason: nil)
+            }))
+        case .confirm:
+            guard let payment else { return }
+            let paid = registration.amountPaid + payment.amount
+            let done = RegistrationDetails.Payment(id: payment.id, status: .succeeded, amount: payment.amount,
+                                                   isDeposit: payment.isDeposit, clientSecret: nil, failureReason: nil)
+            store(registration.replacing(
+                status: paid >= registration.total ? .confirmed : .pendingPayment,
+                amountPaid: paid,
+                balanceDue: max(0, registration.total - paid),
+                holdExpiresAt: .some(nil),
+                payment: done
+            ))
+        case .decline(let reason, let retryable):
+            guard let payment else { return }
+            store(registration.replacing(payment: RegistrationDetails.Payment(
+                id: payment.id, status: .failed, amount: payment.amount, isDeposit: payment.isDeposit,
+                clientSecret: retryable ? payment.clientSecret : nil, failureReason: reason
+            )))
+        case .expire:
+            store(registration.replacing(
+                status: .expired,
+                balanceDue: 0,
+                holdExpiresAt: .some(nil),
+                payment: payment.map {
+                    RegistrationDetails.Payment(id: $0.id, status: .cancelled, amount: $0.amount, isDeposit: $0.isDeposit,
+                                                clientSecret: nil, failureReason: nil)
+                }
+            ))
+        }
+    }
+
+    private func store(_ registration: RegistrationDetails) {
+        details[registration.id] = registration
+        upcoming = upcoming.map { $0.id == registration.id ? registration.summary : $0 }
+    }
+}
+
+extension RegistrationDetails {
+    /// Una copia con otros datos; lo que no se pasa se queda.
+    func replacing(
+        status: RegistrationStatus? = nil,
+        amountPaid: Int? = nil,
+        balanceDue: Int? = nil,
+        holdExpiresAt: Date?? = nil,
+        paymentMethod: PaymentMethod?? = nil,
+        payment: Payment?? = nil
+    ) -> RegistrationDetails {
+        RegistrationDetails(
+            id: id,
+            status: status ?? self.status,
+            total: total,
+            amountPaid: amountPaid ?? self.amountPaid,
+            balanceDue: balanceDue ?? self.balanceDue,
+            payBy: payBy,
+            holdExpiresAt: holdExpiresAt ?? self.holdExpiresAt,
+            paymentMethod: paymentMethod ?? self.paymentMethod,
+            payment: payment ?? self.payment,
+            attendees: attendees,
+            terms: terms,
+            tickets: tickets,
+            event: event,
+            sessionId: sessionId,
+            createdAt: createdAt,
+            cancelledAt: cancelledAt
+        )
     }
 }
 

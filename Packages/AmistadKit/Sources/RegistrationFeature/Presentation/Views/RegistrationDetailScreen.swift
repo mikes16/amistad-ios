@@ -21,6 +21,10 @@ public struct RegistrationDetailScreen: View {
             .navigationTitle(model.state.value?.title ?? model.initialTitle ?? "Mi registro")
             .navigationBarTitleDisplayMode(.inline)
             .task(id: model.reloadKey) { await model.load() }
+            // Mientras se confirma un pago que la hoja ya terminó, el registro se actualiza solo.
+            .task(id: model.isConfirmingPayment) {
+                if model.isConfirmingPayment { await model.watchConfirmation() }
+            }
             .confirmationDialog(
                 "¿Cancelar tu registro?",
                 isPresented: Binding(
@@ -95,6 +99,16 @@ public struct RegistrationDetailScreen: View {
                 }
             }
 
+            if model.isConfirmingPayment {
+                Banner("Estamos confirmando tu pago. Esta pantalla se actualiza sola.", tone: .info)
+            } else {
+                TimelineView(.periodic(from: .now, by: 15)) { context in
+                    if let hold = registration.holdText(at: context.date) {
+                        Banner(hold, tone: .warning)
+                    }
+                }
+            }
+
             if let payBy = registration.payBy {
                 Banner(payBy, tone: .warning)
             }
@@ -141,6 +155,23 @@ public struct RegistrationDetailScreen: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .amistadCard(padding: Space.s14)
+            }
+
+            if let payTitle = model.payTitle {
+                Button {
+                    Task { await model.payByCard() }
+                } label: {
+                    if model.isPaying {
+                        ProgressView()
+                    } else {
+                        Text(payTitle)
+                    }
+                }
+                .buttonStyle(.amistad(.primary, fullWidth: true))
+                .disabled(model.isPaying)
+                Label("Amistad no guarda los datos de tu tarjeta.", systemImage: "lock")
+                    .textStyle(.caption)
+                    .foregroundStyle(palette.inkMuted)
             }
 
             if registration.ticketCount > 0 {

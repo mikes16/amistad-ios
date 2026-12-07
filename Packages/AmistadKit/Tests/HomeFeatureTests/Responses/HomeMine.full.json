@@ -15,6 +15,7 @@
         "status": "cancelled",
         "balanceDue": 1,
         "payBy": "2026-12-13T11:00:00-06:00",
+        "holdExpiresAt": "2026-12-13T11:00:00-06:00",
         "event": {
           "id": "eventsummary_1",
           "startsOn": "2026-12-13",

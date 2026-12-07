@@ -1,0 +1,9 @@
+{
+  "data": {
+    "payRegistration": {
+      "__typename": "HoldExpired",
+      "code": "HoldExpired.code",
+      "message": "HoldExpired.message"
+    }
+  }
+}

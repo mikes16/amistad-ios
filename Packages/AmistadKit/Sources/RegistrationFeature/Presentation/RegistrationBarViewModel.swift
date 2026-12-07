@@ -72,7 +72,7 @@ public final class RegistrationBarViewModel {
     ///     registros próximos).
     ///   - family: mi familia, para ofrecer «Registrar a alguien más» solo si queda alguien sin lugar.
     ///   - isEnabled: si el registro está encendido en la configuración remota (`features.registration`).
-    ///   - cardAvailable: si la app ya cobra con tarjeta (paso 3b).
+    ///   - cardAvailable: si la app puede cobrar con tarjeta (tiene llave publicable).
     ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
         event: Event,
@@ -268,7 +268,7 @@ public final class RegistrationBarViewModel {
         case .payLaterClosed:
             return "Ya no se pueden apartar lugares. Regístrate y paga en taquilla."
         case .needsCard:
-            return "Esta versión de la app todavía no cobra con tarjeta. Regístrate en taquilla."
+            return "El pago con tarjeta todavía no está disponible. Regístrate en taquilla."
         }
     }
 }

@@ -143,4 +143,25 @@ struct GraphQLRegistrationRepositoryTests {
         #expect(quote.allowed)
         #expect(outcome == .notAllowed(.unknown))
     }
+
+    @Test func paySendsTheBalanceSeenAndTheKey() async throws {
+        let api = RecordingAPI(responding: try sample("PayRegistration.Registration.full"))
+        let repository = RegistrationFeature.liveMyRegistrationsRepository(api: api.client)
+
+        let outcome = try await repository.pay(PayRequest(registrationId: "r_9", expectedBalanceDue: 25000), idempotencyKey: key)
+
+        let sent = try #require(api.requests.first)
+        #expect(sent.operationName == "PayRegistration")
+        #expect(sent.query == (try Operations.payRegistration.document()))
+        #expect(sent.variables == ["input": .object([
+            "registrationId": .string("r_9"),
+            "expectedBalanceDue": .int(25000),
+        ])])
+        #expect(sent.header("Idempotency-Key") == "6f1b2c3d-0000-4000-8000-000000000001")
+        guard case .registration(let registration) = outcome else {
+            Issue.record("Debía contestar el registro")
+            return
+        }
+        #expect(registration.payment?.clientSecret == "Payment.clientSecret")
+    }
 }

@@ -85,6 +85,9 @@ public struct MyRegistration: Identifiable, Hashable, Sendable {
     public let tickets: [TicketSummary]
     /// Hasta cuándo se paga un apartado.
     public let payBy: Date?
+    /// Hasta cuándo se guardan los lugares mientras se paga con tarjeta (minutos). `nil` si no hay apartado
+    /// de tarjeta.
+    public let holdExpiresAt: Date?
     /// La función, si el evento tiene funciones.
     public let sessionId: String?
     /// Quiénes van. Vacía si la operación no las pidió (Inicio no las pide).
@@ -97,6 +100,7 @@ public struct MyRegistration: Identifiable, Hashable, Sendable {
         event: RegisteredEvent,
         tickets: [TicketSummary],
         payBy: Date? = nil,
+        holdExpiresAt: Date? = nil,
         sessionId: String? = nil,
         attendees: [Attendee] = []
     ) {
@@ -106,11 +110,40 @@ public struct MyRegistration: Identifiable, Hashable, Sendable {
         self.event = event
         self.tickets = tickets
         self.payBy = payBy
+        self.holdExpiresAt = holdExpiresAt
         self.sessionId = sessionId
         self.attendees = attendees
     }
 
     public var activeTickets: [TicketSummary] {
         tickets.filter { $0.status == .active }
+    }
+
+    /// Lo que falta para pagar, en una frase corta, a la hora `now`: un apartado de tarjeta con su reloj
+    /// («Termina tu pago · quedan 12 min», o que venció), un apartado con fecha límite («paga antes del …», o
+    /// que venció) o solo que falta pagar. `nil` si no está pendiente de pago.
+    public func paymentDue(at now: Date) -> PaymentDue? {
+        guard status == .pendingPayment else { return nil }
+        if let holdExpiresAt {
+            return holdExpiresAt > now ? .cardHold(until: holdExpiresAt) : .cardHoldExpired
+        }
+        if let payBy {
+            return payBy > now ? .payBy(payBy) : .payByPassed
+        }
+        return .unpaid
+    }
+
+    /// Qué le falta a un registro pendiente de pago.
+    public enum PaymentDue: Hashable, Sendable {
+        /// Apartado mientras se paga con tarjeta, hasta esa hora.
+        case cardHold(until: Date)
+        /// Venció el apartado de tarjeta (la API todavía no lo marca vencido).
+        case cardHoldExpired
+        /// Apartado que se paga antes de esa fecha.
+        case payBy(Date)
+        /// Ya pasó la fecha límite (la API todavía no lo marca vencido).
+        case payByPassed
+        /// Falta pagar, sin fecha.
+        case unpaid
     }
 }

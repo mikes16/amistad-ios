@@ -65,10 +65,13 @@ public struct MyEventsScreen: View {
                     .textStyle(.bodyStrong)
                     .foregroundStyle(palette.ink)
                     .multilineTextAlignment(.leading)
-                if let detail = row.detail {
-                    Text(detail)
-                        .textStyle(.caption)
-                        .foregroundStyle(palette.inkMuted)
+                // El reloj de un apartado de tarjeta avanza mientras se ve.
+                TimelineView(.periodic(from: .now, by: 30)) { context in
+                    if let detail = row.detail(at: context.date) {
+                        Text(detail)
+                            .textStyle(.caption)
+                            .foregroundStyle(palette.inkMuted)
+                    }
                 }
                 if let badge = row.badge {
                     StatusTag(badge.text, tone: badge.tone.statusTone)

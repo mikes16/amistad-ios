@@ -24,6 +24,10 @@ private struct HeldDetail: MyRegistrationsRepository {
     func cancel(_ id: MyRegistration.ID, idempotencyKey: UUID) async throws -> CancellationOutcome {
         try await fake.cancel(id, idempotencyKey: idempotencyKey)
     }
+
+    func pay(_ request: PayRequest, idempotencyKey: UUID) async throws -> PayOutcome {
+        try await fake.pay(request, idempotencyKey: idempotencyKey)
+    }
 }
 
 /// Un registro cuya cancelación contesta la prueba.
@@ -46,6 +50,10 @@ private struct HeldCancellation: MyRegistrationsRepository {
 
     func cancel(_ id: MyRegistration.ID, idempotencyKey: UUID) async throws -> CancellationOutcome {
         try await outcomes.wait()
+    }
+
+    func pay(_ request: PayRequest, idempotencyKey: UUID) async throws -> PayOutcome {
+        try await fake.pay(request, idempotencyKey: idempotencyKey)
     }
 }
 

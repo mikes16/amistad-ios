@@ -13,6 +13,7 @@ query HomeMine {
     status
     balanceDue
     payBy
+    holdExpiresAt
     event {
       id
       startsOn

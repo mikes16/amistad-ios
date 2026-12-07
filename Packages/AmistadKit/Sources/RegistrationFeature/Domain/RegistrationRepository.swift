@@ -26,4 +26,6 @@ public protocol MyRegistrationsRepository: Sendable {
     func cancellationQuote(for id: MyRegistration.ID) async throws -> CancellationQuote
     /// Cancela, si las reglas lo permiten. La API pide `Idempotency-Key`.
     func cancel(_ id: MyRegistration.ID, idempotencyKey: UUID) async throws -> CancellationOutcome
+    /// Abre (o vuelve a abrir) el pago con tarjeta de un registro apartado. La API pide `Idempotency-Key`.
+    func pay(_ request: PayRequest, idempotencyKey: UUID) async throws -> PayOutcome
 }

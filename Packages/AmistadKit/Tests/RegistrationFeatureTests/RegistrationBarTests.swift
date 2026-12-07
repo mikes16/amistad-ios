@@ -103,6 +103,10 @@ private struct HeldRegistrations: MyRegistrationsRepository {
     func cancel(_ id: MyRegistration.ID, idempotencyKey: UUID) async throws -> CancellationOutcome {
         throw AppError(.failed)
     }
+
+    func pay(_ request: PayRequest, idempotencyKey: UUID) async throws -> PayOutcome {
+        throw AppError(.failed)
+    }
 }
 
 @MainActor
@@ -191,9 +195,9 @@ struct RegistrationBarTests {
         #expect(depositWithoutCard.status == .notInApp("Este evento se paga en la iglesia. Regístrate en taquilla."))
 
         let cardOnly = bar(retreat(payment: payment([.card], payLater: false)))
-        #expect(cardOnly.status == .notInApp("Esta versión de la app todavía no cobra con tarjeta. Regístrate en taquilla."))
+        #expect(cardOnly.status == .notInApp("El pago con tarjeta todavía no está disponible. Regístrate en taquilla."))
         #expect(bar(retreat(payment: payment([.card], payLater: false)), cardAvailable: true).status == .open,
-                "Con el cobro con tarjeta (paso 3b) sí se puede")
+                "Con la llave publicable sí se puede")
 
         #expect(bar(retreat(payment: payment([.cash], payLater: true))).status == .open, "Se aparta y se paga en la iglesia")
         #expect(bar(retreat(payment: payment([], payLater: false))).status == .open, "Gratis")

@@ -4,18 +4,6 @@ import Foundation
 import Testing
 @testable import RegistrationFeature
 
-/// El cobro con tarjeta del paso 3b, de mentiras: contesta lo que se le diga.
-@MainActor
-private final class RecordingCardPayments: CardPayments {
-    private(set) var requests: [RegistrationRequest] = []
-    var outcome: RegistrationOutcome = .holdExpired
-
-    func registerAndPay(_ request: RegistrationRequest) async throws -> RegistrationOutcome {
-        requests.append(request)
-        return outcome
-    }
-}
-
 /// El registro con respuestas que suelta la prueba.
 private struct HeldRegistration: RegistrationRepository {
     let members = Gate<[FamilyMember]>()
@@ -54,6 +42,10 @@ private struct HeldPlaces: MyRegistrationsRepository {
     func cancel(_ id: MyRegistration.ID, idempotencyKey: UUID) async throws -> CancellationOutcome {
         throw AppError(.failed)
     }
+
+    func pay(_ request: PayRequest, idempotencyKey: UUID) async throws -> PayOutcome {
+        throw AppError(.failed)
+    }
 }
 
 /// Sin registros míos: nadie de la familia tiene lugar todavía.
@@ -75,7 +67,7 @@ struct RegistrationFlowTests {
         _ event: Event = .retreat,
         repository: any RegistrationRepository,
         registrations: (any MyRegistrationsRepository)? = nil,
-        cardPayments: (any CardPayments)? = nil
+        sheet: PreviewCardSheet? = nil
     ) -> RegistrationFlowViewModel {
         // Mis registros: los del mismo falso, para que registrarse los cambie como en la API.
         let mine: any MyRegistrationsRepository
@@ -92,7 +84,10 @@ struct RegistrationFlowTests {
             registrations: mine,
             session: session,
             changes: changes,
-            cardPayments: cardPayments,
+            checkout: sheet.map {
+                CardCheckout(registrations: mine, sheet: $0, session: session, submitted: SubmittedCardPayments(),
+                             sleep: { _ in }, now: { Sample.now })
+            },
             makeKey: keys.make,
             now: { Sample.now }
         )
@@ -103,9 +98,9 @@ struct RegistrationFlowTests {
         _ event: Event = .retreat,
         repository: FakeRegistrationRepository,
         adding others: [String] = ["p_2"],
-        cardPayments: (any CardPayments)? = nil
+        sheet: PreviewCardSheet? = nil
     ) async -> RegistrationFlowViewModel {
-        let model = flow(event, repository: repository, cardPayments: cardPayments)
+        let model = flow(event, repository: repository, sheet: sheet)
         if model.step == .session, let first = model.sessions.first(where: \.isAvailable) {
             model.selectSession(first.id)
             model.continueFromSession()
@@ -425,7 +420,8 @@ struct RegistrationFlowTests {
         #expect(quote.total == "$500")
         #expect(quote.places == "Quedan 8 lugares")
         #expect(quote.options.map(\.payment) == [.payLater(.cash), .card])
-        #expect(quote.options.map(\.isAvailable) == [true, false], "La tarjeta espera al paso 3b")
+        #expect(quote.options.map(\.isAvailable) == [true, false], "Sin llave publicable no se cobra con tarjeta")
+        #expect(quote.options.last?.detail == "El pago con tarjeta todavía no está disponible.")
         #expect(quote.options.first?.title == "Pagar en efectivo en la iglesia")
         #expect(quote.options.first?.detail == "Apartas tus lugares y pagas antes del miércoles 16 de diciembre, 12:00 a.m.")
         #expect(quote.notice == nil)
@@ -485,8 +481,7 @@ struct RegistrationFlowTests {
 
         #expect(model.quote.value?.options.map(\.payment) == [.card])
         #expect(model.payment == nil)
-        #expect(model.quote.value?.notice == "Este evento se paga con tarjeta, y esta versión de la app todavía no cobra con tarjeta. "
-            + "Puedes registrarte en la iglesia.")
+        #expect(model.quote.value?.notice == "El pago con tarjeta todavía no está disponible. Puedes registrarte en la iglesia.")
         #expect(!model.canConfirm)
         await model.confirm()
         #expect(await repository.registerRequests.isEmpty)
@@ -517,26 +512,18 @@ struct RegistrationFlowTests {
         #expect(without.quote.value?.options.map(\.payment) == [.depositByCard(.cash), .card])
         #expect(!without.canConfirm)
 
-        let card = RecordingCardPayments()
-        let withCard = await summary(repository: fresh(pricing), cardPayments: card)
+        let withCard = await summary(repository: fresh(pricing), sheet: PreviewCardSheet())
         #expect(withCard.payment == .depositByCard(.cash))
         #expect(withCard.confirmTitle == "Pagar anticipo de $100")
         #expect(withCard.quote.value?.options.first?.detail
             == "El anticipo se paga con tarjeta en la app y el resto en efectivo en la iglesia antes del miércoles 16 de diciembre, 12:00 a.m.")
     }
 
-    @Test func withCardPaymentsTheCardGoesThroughThem() async {
-        let repository = fresh(.cardOnly)
-        let card = RecordingCardPayments()
-        let model = await summary(repository: repository, cardPayments: card)
-        #expect(model.payment == .card)
-        #expect(model.confirmTitle == "Pagar $500")
-
-        await model.confirm()
-
-        #expect(card.requests.map(\.payment) == [.card])
-        #expect(await repository.registerRequests.isEmpty, "La tarjeta registra y cobra por su cuenta")
-        #expect(model.problem?.message == "Se venció el lugar que tenías apartado. Vuelve a intentarlo.")
+    @Test func withoutTheKeyTheCardCannotBeChosen() async {
+        let model = await summary(repository: fresh(.cardOnly), sheet: PreviewCardSheet(isAvailable: false))
+        #expect(model.quote.value?.options.map(\.isAvailable) == [false])
+        #expect(model.payment == nil)
+        #expect(!model.canConfirm, "Llave publicable vacía: como sin tarjeta")
     }
 
     @Test func noPriceOrClosedCannotBeConfirmed() async {

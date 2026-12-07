@@ -75,7 +75,8 @@ public struct MyEventRow: Identifiable, Equatable, Sendable {
     public let day: String
     public let title: String
     /// «Falta pagar $250», si falta; «Venció el plazo de pago» si ya pasó la fecha y la API todavía no lo
-    /// marca vencido.
+    /// marca vencido; «Termina tu pago · quedan 12 min» si está apartado mientras se paga con tarjeta. A la hora
+    /// en que se cargó; la pantalla lo vuelve a pedir con `detail(at:)` para que el reloj avance.
     public let detail: String?
     /// El estado del registro; `nil` si la API mandó uno que la app no conoce.
     public let badge: StatusBadge?
@@ -87,14 +88,29 @@ public struct MyEventRow: Identifiable, Equatable, Sendable {
         month = registration.event.startsOn.date.map(Fmt.shortMonth)
         day = String(registration.event.startsOn.day)
         title = registration.event.title.localized
-        if registration.status == .pendingPayment, registration.balanceDue > 0 {
-            detail = registration.payBy.map { $0 <= now } == true
-                ? "Venció el plazo de pago"
-                : "Falta pagar \(Fmt.money(registration.balanceDue))"
-        } else {
-            detail = nil
-        }
+        detail = Self.detail(of: registration, at: now)
         badge = StatusBadge(registration)
+    }
+}
+
+extension MyEventRow {
+    /// Lo que falta pagar a la hora `now`.
+    public func detail(at now: Date) -> String? {
+        Self.detail(of: registration, at: now)
+    }
+
+    static func detail(of registration: MyRegistration, at now: Date) -> String? {
+        guard registration.balanceDue > 0, let due = registration.paymentDue(at: now) else { return nil }
+        switch due {
+        case .cardHold(let until):
+            return "Termina tu pago · \(Fmt.timeLeft(until: until, now: now) ?? "venció el apartado")"
+        case .cardHoldExpired:
+            return "Venció el apartado"
+        case .payByPassed:
+            return "Venció el plazo de pago"
+        case .payBy, .unpaid:
+            return "Falta pagar \(Fmt.money(registration.balanceDue))"
+        }
     }
 }
 

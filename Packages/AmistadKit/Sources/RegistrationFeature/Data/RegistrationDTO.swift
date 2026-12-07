@@ -165,6 +165,7 @@ struct RegistrationSummaryDTO: Decodable, Sendable {
     let status: String
     let balanceDue: Int
     let payBy: Date?
+    let holdExpiresAt: Date?
     let sessionId: String?
     let attendees: [AttendeeDTO]
     let event: RegisteredEventDTO
@@ -183,6 +184,7 @@ struct RegistrationSummaryDTO: Decodable, Sendable {
             event: event.toDomain(),
             tickets: tickets.map { $0.toDomain() },
             payBy: payBy,
+            holdExpiresAt: holdExpiresAt,
             sessionId: sessionId,
             attendees: attendees.map { MyRegistration.Attendee(personId: $0.personId, isActive: $0.active) }
         )
@@ -197,7 +199,9 @@ struct RegistrationDTO: Decodable, Sendable {
     let amountPaid: Int
     let balanceDue: Int
     let payBy: Date?
+    let holdExpiresAt: Date?
     let paymentMethod: String?
+    let payment: PaymentDTO?
     let attendees: [AttendeeDTO]
     let terms: TermsDTO
     let tickets: [TicketDTO]
@@ -229,6 +233,26 @@ struct RegistrationDTO: Decodable, Sendable {
         let refundPercent: Int
     }
 
+    struct PaymentDTO: Decodable, Sendable {
+        let id: String
+        let status: String
+        let amount: Int
+        let isDeposit: Bool
+        let clientSecret: String?
+        let failureReason: String?
+
+        func toDomain() -> RegistrationDetails.Payment {
+            RegistrationDetails.Payment(
+                id: id,
+                status: RegistrationDetails.Payment.Status(apiValue: status),
+                amount: amount,
+                isDeposit: isDeposit,
+                clientSecret: clientSecret,
+                failureReason: failureReason
+            )
+        }
+    }
+
     func toDomain() -> RegistrationDetails {
         RegistrationDetails(
             id: id,
@@ -237,7 +261,9 @@ struct RegistrationDTO: Decodable, Sendable {
             amountPaid: amountPaid,
             balanceDue: balanceDue,
             payBy: payBy,
+            holdExpiresAt: holdExpiresAt,
             paymentMethod: paymentMethod.map(PaymentMethod.init(apiValue:)),
+            payment: payment?.toDomain(),
             attendees: attendees.map {
                 RegistrationDetails.Attendee(id: $0.id, name: $0.name, amount: $0.amount, isActive: $0.active, personId: $0.personId)
             },
@@ -375,6 +401,66 @@ enum CancelRegistrationResultDTO: Decodable, Sendable {
             return .notAllowed(CancellationRefusal(apiValue: reason))
         case .unknown(let typename):
             throw APIError.decoding("CancelRegistrationResult desconocido: \(typename)")
+        }
+    }
+}
+
+/// Respuesta de `PayRegistration`.
+struct PayRegistrationResponse: Decodable, Sendable {
+    let payRegistration: PayRegistrationResultDTO
+}
+
+/// La unión `PayRegistrationResult`: se lee por `__typename`.
+enum PayRegistrationResultDTO: Decodable, Sendable {
+    case registration(RegistrationDTO)
+    case holdExpired(message: String)
+    case paymentFailed(declineCode: String?, message: String)
+    case paymentMethodNotAllowed
+    case priceChanged(newTotal: Int)
+    /// Un resultado que esta versión de la app no conoce.
+    case unknown(String)
+
+    private enum CodingKeys: String, CodingKey {
+        case typename = "__typename"
+        case message, declineCode, newTotal
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let typename = try container.decode(String.self, forKey: .typename)
+        switch typename {
+        case "Registration":
+            self = .registration(try RegistrationDTO(from: decoder))
+        case "HoldExpired":
+            self = .holdExpired(message: try container.decode(String.self, forKey: .message))
+        case "PaymentFailed":
+            self = .paymentFailed(
+                declineCode: try container.decodeIfPresent(String.self, forKey: .declineCode),
+                message: try container.decode(String.self, forKey: .message)
+            )
+        case "PaymentMethodNotAllowed":
+            self = .paymentMethodNotAllowed
+        case "PriceChanged":
+            self = .priceChanged(newTotal: try container.decode(Int.self, forKey: .newTotal))
+        default:
+            self = .unknown(typename)
+        }
+    }
+
+    func toDomain() throws -> PayOutcome {
+        switch self {
+        case .registration(let registration):
+            return .registration(registration.toDomain())
+        case .holdExpired(let message):
+            return .holdExpired(message: message)
+        case .paymentFailed(let declineCode, let message):
+            return .paymentFailed(declineCode: declineCode, message: message)
+        case .paymentMethodNotAllowed:
+            return .paymentMethodNotAllowed
+        case .priceChanged(let newTotal):
+            return .priceChanged(newTotal: newTotal)
+        case .unknown(let typename):
+            throw APIError.decoding("PayRegistrationResult desconocido: \(typename)")
         }
     }
 }

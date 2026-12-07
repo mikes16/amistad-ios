@@ -6,6 +6,7 @@
         "status": "cancelled",
         "balanceDue": 1,
         "payBy": null,
+        "holdExpiresAt": null,
         "sessionId": null,
         "attendees": [
           {

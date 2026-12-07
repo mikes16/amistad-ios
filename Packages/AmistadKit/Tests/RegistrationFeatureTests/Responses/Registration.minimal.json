@@ -7,7 +7,9 @@
       "amountPaid": 1,
       "balanceDue": 1,
       "payBy": null,
+      "holdExpiresAt": null,
       "paymentMethod": null,
+      "payment": null,
       "attendees": [
         {
           "id": "registrationattendee_1",

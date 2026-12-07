@@ -2,7 +2,7 @@
 
 Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
 
-Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1», «Cómo quedó el paso 2» y «Cómo quedó el paso 3a».
+Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1», «Cómo quedó el paso 2», «Cómo quedó el paso 3a» y «Cómo quedó el paso 3b».
 
 ## En una página
 
@@ -52,7 +52,7 @@ Así se cumplen los principios SOLID sin ceremonia:
 
 ## Módulos
 
-Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a (el pago con tarjeta y la billetera llegan en 3b y 3c) y `StaffFeature` llega con el paso 7.
+Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b (la billetera llega en el 3c) y `StaffFeature` llega con el paso 7.
 
 ```
 Packages/AmistadKit/Sources/
@@ -73,7 +73,8 @@ Packages/AmistadKit/Sources/
 Apps/
   Shared/                   Lo que comparten las dos apps: arranque, inicio de sesión (Supabase),
                             notificaciones, llavero
-  Amistad/                  AppContainer, rutas y barra inferior de Amistad
+  Amistad/                  AppContainer, rutas y barra inferior de Amistad; la hoja de pago
+                            con tarjeta (Stripe), solo aquí
   Servidores/               AppContainer, rutas y barra inferior de Servidores
 ```
 
@@ -299,7 +300,7 @@ Primero lo de Apple. Una librería externa entra solo si Apple no trae la pieza 
 | Imágenes | Nuke (`LazyImage`) | Externa | `AsyncImage` de Apple no guarda en disco con control, no precarga ni reduce la imagen al tamaño en que se pinta; en estantes con muchas fotos se nota |
 | Video | YouTubePlayerKit | Externa | Los mensajes son videos de YouTube y sus condiciones obligan a usar su reproductor oficial. `AVPlayer` de Apple no puede reproducirlos |
 | Inicio de sesión | Supabase (`Auth`) y `AuthenticationServices` | Externa y Apple | La API valida tokens de Supabase. «Iniciar sesión con Apple» es nativo |
-| Pago | Stripe (`PaymentSheet`) con Apple Pay | Externa | La API crea el cobro en Stripe y entrega su `clientSecret` |
+| Pago | Stripe (`stripe-ios` 27, solo `StripePaymentSheet`) con Apple Pay | Externa | La API crea el cobro en Stripe y entrega su `clientSecret`; la hoja de Stripe cobra con tarjeta (y 3-D Secure) sin que los datos pasen por la app. Solo ese producto: los demás (`Stripe`, `StripePaymentsUI`, `StripeIdentity`…) traen pantallas que la app no usa |
 | Notificaciones | Firebase Messaging | Externa | La API envía por Firebase |
 | Billetera | PassKit | Apple | |
 | Mapas | MapKit | Apple | |
@@ -553,13 +554,66 @@ La revisión independiente encontró huecos de flujo, textos y pruebas; quedaron
   - `Registration` no trae la hora de la función si todavía no tiene boletos;
   - la razón `not_active` de `CancellationNotAllowed` no está en el schema.
 
+## Cómo quedó el paso 3b
+
+Pago con tarjeta, solo en Amistad. Lo que se decidió aquí y lo que se hizo distinto, y por qué.
+
+**Dónde vive cada cosa**
+
+- Stripe vive en un solo archivo: `Apps/Amistad/Sources/Payments/StripeCardSheet.swift`. Es el único que importa `StripePaymentSheet` (el script de reglas lo revisa, con su caso en la autoprueba). Va en `Apps/Amistad` y no en `Apps/Shared` porque lo de `Shared` compila también en Servidores, y Servidores no cobra con tarjeta (taquilla es el paso 7).
+- Ese archivo implementa `CardPaymentSheet`, un protocolo del dominio de Registro: presenta la hoja para un `clientSecret`, contesta `completed`, `canceled` o `failed(mensaje)` y la cierra si se le pide. No decide nada.
+- La orquestación es de `RegistrationFeature` y se prueba en Linux: `CardCheckout` (dominio) espera el `clientSecret`, abre la hoja y, si termina, le pregunta a la API (`registration(id)`) hasta que el registro cambie. El resultado de la hoja nunca se toma como «pagado»: la verdad es el estado del registro, que la API cambia cuando Stripe le avisa (webhook). `CardPayments` (`registerAndPay`) se quitó: el 3a no queda con dos caminos.
+- Las esperas (cada 2 s; el `clientSecret` hasta 10 s, la confirmación hasta 30 s), el reloj y el sueño se inyectan; las pruebas no esperan.
+
+**Registrarse y pagar**
+
+- Con tarjeta, `createRegistration` deja el registro en `pending_payment`, apartado unos minutos (`holdExpiresAt`), con su pago abierto. El registro sigue al paso de pago: el monto, el reloj del apartado («Tu lugar está apartado hasta las 6:42 p.m. · quedan 12 min») y la hoja de Stripe. Al apartar ya se avisa el cambio (`RegistrationChanges`): el registro existe.
+- El `clientSecret` puede llegar `null` un momento (la API crea el cobro en Stripe después de guardar): se vuelve a pedir el registro hasta tenerlo.
+- La hoja termina → se pregunta a la API. Confirmado → «¡Listo!» como el gratuito. Un anticipo pagado deja el registro apartado con su fecha límite: «Apartamos tus lugares. Paga $X en la iglesia antes del …». Si pasa el tope sin confirmarse → «Estamos confirmando tu pago»: el registro ya está en «Mis eventos» y su detalle se actualiza solo. Mientras la API no confirme un pago que la hoja dio por terminado, no se ofrece pagar otra vez (`SubmittedCardPayments`, uno para toda la app).
+- La persona cierra la hoja → el registro sigue apartado: hasta cuándo, «Pagar ahora» (`payRegistration`: el mismo pago, la misma hoja) y «Cancelar registro» (suelta los lugares). Si la hoja falla, lo mismo con su texto.
+- El apartado vence (antes de abrir la hoja, con la hoja abierta o mientras se confirma): no se abre la hoja con un apartado vencido; se dice que venció y se ofrece «Empezar de nuevo» (si la API todavía guarda el apartado, se cancela para soltar los lugares). Si vence después de que la hoja terminó, se dice lo que hace la API: si el cobro entra y todavía hay lugar, el registro se confirma; si no, se devuelve completo.
+- Pagar lo que falta desde el detalle de mi registro, si las reglas con que se hizo aceptan tarjeta: el saldo de un apartado, el anticipo pendiente o el mismo pago otra vez. `payRegistration` con `expectedBalanceDue` = el saldo que se vio; cada rama tiene su texto (`HoldExpired`, `PaymentFailed`, `PaymentMethodNotAllowed`, `PriceChanged`, el registro). Con `PriceChanged` se muestra el saldo nuevo y se pide confirmar otra vez.
+- `payRegistration` lleva su propia llave (`PayRegistration`, con `RetryKey`): el mismo registro con el mismo saldo esperado repite la llave tras un fallo sin respuesta; una respuesta la gasta; otro saldo lleva otra. Tocar dos veces «Pagar» no abre dos hojas ni manda dos llamadas.
+- Todo anota la sesión: una respuesta o un resultado de la hoja que llega con otra sesión no se muestra ni avisa cambios, y si la sesión termina con la hoja abierta, la raíz la cierra (Stripe contesta `canceled`).
+
+**El reloj del apartado**
+
+- Se ve mientras falta pagar: en el paso de pago, en «Mis eventos» («Termina tu pago · quedan 12 min»), en el detalle del registro y en «Tu próximo evento» de Inicio. Un apartado de tarjeta no tiene `payBy`: se distingue del apartado para pagar en la iglesia («Apartado · paga antes del …») con `holdExpiresAt`, que Inicio y «Mis eventos» ahora piden. Las pantallas lo vuelven a pintar cada 15 o 30 segundos (`TimelineView`); `MyRegistration.paymentDue(at:)` decide qué decir.
+
+**La llave y Apple Pay**
+
+- `STRIPE_PUBLISHABLE_KEY` y `APPLE_PAY_MERCHANT_ID` son ajustes de compilación vacíos que llegan al Info.plist de Amistad, como los de Supabase. Sin llave, la app se comporta como el 3a: la tarjeta se ve sin poder elegirse («El pago con tarjeta todavía no está disponible»). La lectura vive en `StripeSettings`, detrás de un cierre: mañana puede venir de la configuración remota.
+- Apple Pay está preparado y apagado: con `APPLE_PAY_MERCHANT_ID` la hoja lo ofrece (país `MX`). El permiso `com.apple.developer.in-app-payments` no está (con el ajuste vacío rompería la firma); los pasos del dueño están en el README.
+- `returnURL` es `org.somosamistad.amistad://stripe-redirect`, para regresar del banco en 3-D Secure. Amistad registra su esquema (`CFBundleURLTypes`) y la raíz pasa esas direcciones a Stripe (`onOpenURL`). El regreso de Google (`…://auth-callback`) lo recibe la hoja de autenticación misma, no pasa por ahí. Los métodos que se pagan después (OXXO y similares) están apagados: el apartado dura minutos.
+
+**Lo que la API hace (leído en el backend)**
+
+- `payRegistration` sobre un apartado de tarjeta sin `payBy` contesta `HoldExpired` en cuanto pasa `holdExpiresAt`. Reusa el pago abierto si cobra el saldo (o el anticipo que falta): mismo `clientSecret`. Un registro ya confirmado contesta el registro.
+- `PriceChanged` trae el total nuevo, no el saldo: la app calcula el saldo (total nuevo menos lo pagado). El nuevo precio no se guarda (la API lo descarta al rechazar), así que el registro sigue mostrando el saldo anterior hasta que se paga.
+- La API vence los apartados cada minuto, y nunca mientras Stripe tiene el cobro en proceso. Un cobro que entra con el registro ya vencido lo vuelve a confirmar si el evento sigue abierto y hay lugar; si no, se devuelve completo.
+
+**Pendientes conocidos**
+
+Solo se pueden comprobar en un teléfono:
+
+- Que la hoja de Stripe se presente encima de la hoja del registro (o del detalle) desde el ancla de la raíz, y que se cierre al terminar la sesión.
+- 3-D Secure con una tarjeta de prueba que lo pida: que el banco regrese a la app por `stripe-redirect` y que registrar el esquema no estorbe al regreso de Google.
+- Apple Pay, una vez configurado.
+- Que los relojes avancen solos en «Mis eventos», el detalle e Inicio.
+
+Lo que le falta a la API:
+
+- La llave publicable de Stripe: va en la app.
+- `Payment.status` no distingue un cobro en proceso en Stripe de uno sin intentar: los dos son `pending`. La app recuerda los que su hoja terminó, pero solo mientras está abierta; al reabrirla, el detalle podría ofrecer pagar un cobro que Stripe todavía procesa (Stripe no cobra dos veces el mismo `PaymentIntent`).
+- No hay aviso a la app cuando el webhook confirma: la app pregunta.
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
 2. **Sesión real** con Supabase, «Iniciar sesión con Apple» y Google, y completar el perfil (hecho; ver «Cómo quedó el paso 2»).
 3. **Eventos completos**, en tres partes:
    - **3a. Detalle de evento y registro, sin tarjeta** (hecho; ver «Cómo quedó el paso 3a»): el detalle según las reglas del evento; registrarme a mí y a mi familia en eventos gratuitos o que se apartan para pagar en la iglesia; «Mis eventos», el detalle de mi registro y cancelarlo.
-   - **3b. Pago con tarjeta:** Stripe con Apple Pay, pagar el total o el anticipo de un apartado y reintentar el cobro (`payRegistration`). Entra por `CardPayments`.
+   - **3b. Pago con tarjeta** (hecho; ver «Cómo quedó el paso 3b»): Stripe con Apple Pay preparado, pagar el total o el anticipo de un apartado, el saldo de un apartado y reintentar el cobro (`payRegistration`).
    - **3c. Boletos y billetera:** boletos sin señal, compartirlos, el pase de la billetera y la lista de espera.
 4. **Mensajes:** reproductor y «Seguir viendo».
 5. **Grupos:** detalle y «Quiero unirme».
