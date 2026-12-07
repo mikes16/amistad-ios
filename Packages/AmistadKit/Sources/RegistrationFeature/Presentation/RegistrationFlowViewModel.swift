@@ -29,6 +29,8 @@ public final class RegistrationFlowViewModel {
         case paying
         /// La hoja terminó: preguntando a la API si ya se confirmó.
         case confirming
+        /// La hoja falló: preguntando a la API si el cobro entró de todos modos, antes de decir que no se pagó.
+        case checking
         /// No se pagó y el registro sigue apartado: «Pagar ahora» o «Cancelar registro». El texto dice por qué,
         /// si hay algo que decir.
         case notPaid(message: String?)
@@ -392,9 +394,9 @@ public final class RegistrationFlowViewModel {
         return false
     }
 
-    /// Algo está en curso: la hoja, la confirmación o la cancelación.
+    /// Algo está en curso: la hoja, la confirmación, la revisión tras una hoja que falló o la cancelación.
     public var isWorking: Bool {
-        isCancelling || checkoutState == .paying || checkoutState == .confirming
+        isCancelling || checkoutState == .paying || checkoutState == .confirming || checkoutState == .checking
     }
 
     public private(set) var isCancelling = false
@@ -610,9 +612,11 @@ public final class RegistrationFlowViewModel {
         guard let checkout else { return }
         checkoutState = .paying
         // `CardCheckout` mira la sesión después de cada espera: si cambió, contesta `sessionChanged`.
-        let outcome = await checkout.pay(registration) { [weak self] in
-            self?.checkoutState = .confirming
-        }
+        let outcome = await checkout.pay(
+            registration,
+            onConfirming: { [weak self] in self?.checkoutState = .confirming },
+            onChecking: { [weak self] in self?.checkoutState = .checking }
+        )
         switch outcome {
         case .paid(let paid):
             hold = paid

@@ -86,8 +86,10 @@ final class StripeCardSheet: CardPaymentSheet {
 
     /// Se llama al terminar la sesión. Quien cobraba ya no muestra el resultado (`CardCheckout` contesta
     /// `sessionChanged`), así que se le contesta `canceled` sin esperar a Stripe; la API sigue siendo la verdad
-    /// del cobro. La hoja se cierra si está en pantalla: Stripe la cierra como si la persona la deslizara (con un
-    /// cobro en curso, espera a que termine). Lo que Stripe conteste después ya no encuentra a nadie esperando.
+    /// del cobro. La hoja se cierra si está en pantalla: Stripe la cierra como si la persona la deslizara
+    /// (`PaymentSheet+SwiftUI.swift`, 291); con un cobro en curso no la cierra hasta que termine
+    /// (`PaymentSheetVerticalViewController.swift`, 897-902). Lo que Stripe conteste después ya no encuentra a
+    /// nadie esperando.
     func dismiss() {
         if waitingToPresent {
             // Todavía no se le pidió a Stripe que la abriera: no hay nada en pantalla.
@@ -116,14 +118,21 @@ final class StripeCardSheet: CardPaymentSheet {
         isPresented = true
     }
 
-    /// Stripe cambió el binding de la presentación `id`. Stripe solo lo apaga, y en dos lugares de
-    /// `PaymentSheet+SwiftUI.swift` (stripe-ios 27.0.0):
+    /// Stripe cambió el binding de la presentación `id`. Esto depende de cómo está escrita la hoja de Stripe en la
+    /// versión fija del proyecto (`exactVersion: 27.0.0` en `project.yml`); al subirla hay que volver a leer estas
+    /// líneas. En `StripePaymentSheet/Source/PaymentSheet/PaymentSheet+SwiftUI.swift`, Stripe solo apaga el
+    /// binding en dos lugares:
     ///
-    /// 1. Al terminar la hoja (líneas 302-307): dentro de un solo `Task { @MainActor in … }`, primero
-    ///    `self.parent.presented = false` y en seguida `self.parent.onCompletion(result)`, sin nada que espere
-    ///    entre los dos.
-    /// 2. Si no encuentra desde dónde presentar (líneas 280-283): solo `parent.presented = false`, y nunca llama
-    ///    `onCompletion`. Tampoco lo llama si se cierra una hoja que no llegó a presentarse (286-289).
+    /// 1. Al terminar la hoja (líneas 303-311): `present(from:)` recibe el resultado y, dentro de un solo
+    ///    `Task { @MainActor in … }`, hace `self.parent.presented = false` (308) y en seguida
+    ///    `self.parent.onCompletion(result)` (309), sin nada que espere entre los dos.
+    /// 2. Si no encuentra desde dónde presentar (281-283): solo `parent.presented = false`, y nunca llama
+    ///    `onCompletion`. Tampoco lo llama si se cierra una hoja que no llegó a presentarse (287-290).
+    ///
+    /// Y en `StripePaymentSheet/Source/PaymentSheet/PaymentSheet.swift`, todo resultado de `present(from:)` pasa
+    /// por la misma terminación (124-126 y 190-206: se cierra la hoja y luego se entrega), incluidos los errores
+    /// de antes de mostrarla (ya hay algo presentado, 129-134; no cargó, 183). Así, todo resultado llega por el
+    /// camino 1.
     ///
     /// Por eso aquí no se decide nada en el momento: se pone en cola una revisión en el hilo principal, que solo
     /// puede correr cuando termine lo que corre ahora. En el caso 1, para entonces `onCompletion` ya entregó el

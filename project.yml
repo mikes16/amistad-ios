@@ -48,9 +48,11 @@ packages:
     url: https://github.com/supabase/supabase-swift
     from: "2.55.8"
   # Solo su producto `StripePaymentSheet`, y solo en Apps/Amistad/Sources/Payments/StripeCardSheet.swift.
+  # Versión fija: ese archivo depende del orden interno con que la hoja de Stripe apaga su binding y entrega el
+  # resultado. Antes de subirla, volver a leer las líneas que cita su comentario (ver «Cómo quedó el paso 3b»).
   Stripe:
     url: https://github.com/stripe/stripe-ios
-    from: "27.0.0"
+    exactVersion: "27.0.0"
 
 targetTemplates:
   App:

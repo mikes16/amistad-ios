@@ -159,9 +159,16 @@ public final class CardCheckout {
     /// `payRegistration`). Con la misma llave, la API contesta el registro como está ahora: puede llegar ya
     /// pagado, vencido o cancelado, y entonces no se abre la hoja.
     ///
-    /// - Parameter onConfirming: se llama cuando la hoja termina (o falla) y empieza a preguntarse a la API si
-    ///   el cobro entró.
-    public func pay(_ registration: RegistrationDetails, onConfirming: () -> Void = {}) async -> Outcome {
+    /// - Parameters:
+    ///   - onConfirming: se llama cuando la hoja termina el pago y empieza a preguntarse a la API si ya se
+    ///     confirmó.
+    ///   - onChecking: se llama cuando la hoja falla y se le pregunta a la API si el cobro entró de todos modos
+    ///     (la hoja no terminó el pago: no es «confirmando»).
+    public func pay(
+        _ registration: RegistrationDetails,
+        onConfirming: () -> Void = {},
+        onChecking: () -> Void = {}
+    ) async -> Outcome {
         let generation = session.generation
         var current = registration
         if let done = settled(current, paying: current.payment?.id, afterSheet: false) { return done }
@@ -195,7 +202,7 @@ public final class CardCheckout {
         case .canceled:
             return holdPassed(current) ? .expired(current, afterPaying: false) : .notPaid(current, .canceled)
         case .failed(let message):
-            onConfirming()
+            onChecking()
             return await checkAfterFailure(current, paying: payment.id, message: message, generation: generation)
         case .completed:
             submitted.insert(payment.id)

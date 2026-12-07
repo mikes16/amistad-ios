@@ -312,6 +312,14 @@ public struct RegistrationFlowScreen: View {
                         .textStyle(.body)
                         .foregroundStyle(palette.inkMuted)
                 }
+            case .checking:
+                // La hoja no terminó el pago: se revisa si el cobro entró antes de decir que no.
+                HStack(spacing: Space.s10) {
+                    ProgressView()
+                    Text("Revisando tu pago…")
+                        .textStyle(.body)
+                        .foregroundStyle(palette.inkMuted)
+                }
             case .notPaid(let message):
                 if let message {
                     Banner(message, tone: .warning)
@@ -462,7 +470,7 @@ public struct RegistrationFlowScreen: View {
         case .cancelled:
             Button("Listo") { dismiss() }
                 .buttonStyle(.amistad(.primary, fullWidth: true))
-        case .paying, .confirming, nil:
+        case .paying, .confirming, .checking, nil:
             Button(model.payTitle) {}
                 .buttonStyle(.amistad(.primary, fullWidth: true))
                 .disabled(true)

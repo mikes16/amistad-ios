@@ -92,6 +92,20 @@ private final class GatedRegistrations: MyRegistrationsRepository {
     }
 }
 
+/// Lo que se ve en el paso de pago en cada espera entre preguntas a la API.
+@MainActor
+private final class CheckoutLog {
+    var model: RegistrationFlowViewModel?
+    var states: [RegistrationFlowViewModel.CheckoutState?] = []
+    /// Si en ese momento se podía cerrar, pagar o cancelar (no: algo está en curso).
+    var idle: [Bool] = []
+
+    func record() {
+        states.append(model?.checkoutState)
+        idle.append(model.map { !$0.isWorking } ?? true)
+    }
+}
+
 /// Un pago de un registro, para armar estados que el falso no arma solo.
 private func payment(
     _ id: String,
@@ -451,6 +465,30 @@ struct CardCheckoutTests {
 
         #expect(outcome == .notPaid(registration, .canceled))
         #expect(sheet.presented.isEmpty)
+    }
+
+    @Test func aCancelledWaitWithAnotherSessionIsAnotherSession() async throws {
+        let waits = waits
+        waits.onWait = { [session] _ in session.switchAccount() }
+        let cancelledWithAnotherSession: @Sendable (Duration) async throws -> Void = { _ in
+            await waits.wait()
+            throw CancellationError()
+        }
+
+        // Antes de la hoja.
+        let waiting = FakeRegistrationRepository(upcoming: [])
+        await waiting.setSecretDelay(reads: 1)
+        let unopened = try await hold(waiting)
+        let sheet = PreviewCardSheet()
+        #expect(await checkout(waiting, sheet: sheet, sleep: cancelledWithAnotherSession).pay(unopened) == .sessionChanged)
+        #expect(sheet.presented.isEmpty)
+
+        // Después de la hoja: no es «procesando» de la otra cuenta.
+        let confirming = FakeRegistrationRepository(upcoming: [])
+        let paid = try await hold(confirming)
+        let outcome = await checkout(confirming, sheet: PreviewCardSheet(results: [.completed]), sleep: cancelledWithAnotherSession)
+            .pay(paid)
+        #expect(outcome == .sessionChanged)
     }
 
     @Test func aCancelledWaitAfterTheSheetIsProcessing() async throws {
@@ -949,6 +987,28 @@ struct CardRegistrationTests {
 
         await model.cancelHold()
         #expect(await repository.cancelRequests.map(\.id) == ["r_new_1"])
+    }
+
+    @Test func aFailedSheetIsCheckedNotConfirmed() async {
+        let log = CheckoutLog()
+        let repository = FakeRegistrationRepository(pricing: .cardOnly, upcoming: [])
+        let model = flow(repository, sheet: PreviewCardSheet(results: [.failed(message: "Se perdió la conexión"), .completed]),
+                         sleep: { _ in await log.record() })
+        log.model = model
+        await model.loadFamily()
+        await model.continueFromPeople()
+
+        // La hoja falla: mientras se le pregunta a la API, «Revisando tu pago…», no «Confirmando».
+        await model.confirm()
+        #expect(log.states == [.checking, .checking])
+        #expect(log.idle == [false, false], "Mientras se revisa no se cierra ni se paga otra vez")
+        #expect(model.checkoutState == .notPaid(message: "Se perdió la conexión."))
+
+        // La hoja termina el pago: «Confirmando tu pago…», como antes.
+        log.states = []
+        await model.payAgain()
+        #expect(log.states == [.confirming, .confirming, .confirming])
+        #expect(model.checkoutState == .processing)
     }
 
     @Test func aCancelledConfirmationDoesNotGetStuck() async {
