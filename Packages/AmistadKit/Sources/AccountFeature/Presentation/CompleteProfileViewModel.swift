@@ -70,6 +70,12 @@ public final class CompleteProfileViewModel {
         return !current.needsProfile && !coverShown && holds.isEmpty
     }
 
+    /// Hay una hoja abierta (o cerrándose) en la raíz: lo que abre una notificación o un enlace espera a que se
+    /// cierre, para no empujarse debajo ni cerrar la hoja de nadie.
+    public var hasOpenSheet: Bool {
+        !holds.isEmpty
+    }
+
     /// El aviso se muestra cuando no tapa nada ni lo tapa nada (tampoco la pantalla mientras se cierra).
     public var showsNotice: Bool {
         session.notice != nil && !needsProfile && !coverShown && holds.isEmpty

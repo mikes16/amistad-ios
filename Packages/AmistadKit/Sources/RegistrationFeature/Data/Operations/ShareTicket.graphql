@@ -1,0 +1,6 @@
+mutation ShareTicket($ticketId: ID!) {
+  shareTicket(ticketId: $ticketId) {
+    url
+    expiresAt
+  }
+}

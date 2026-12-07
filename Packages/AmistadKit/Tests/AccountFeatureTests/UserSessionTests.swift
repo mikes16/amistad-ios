@@ -248,6 +248,45 @@ struct UserSessionTests {
         await eventually { fixture.log.count("device.sync(signedIn: true)") == 1 }
     }
 
+    // MARK: - La llave de la cuenta
+
+    @Test func theAccountKeyIsAFingerprintThatCannotBeTurnedBack() {
+        let id = "6f1c2b9e-3d4a-4c1e-9a7b-2f8e5d6c4b3a"
+        let key = AccountFeature.accountKey(for: id)
+
+        #expect(key == Hashing.sha256Hex("amistad-cuenta:\(id)"))
+        #expect(key.count == 64 && key.allSatisfy { $0.isHexDigit && !$0.isUppercase })
+        #expect(!key.contains(id) && !key.contains("6f1c2b9e"), "No lleva el identificador")
+        #expect(AccountFeature.accountKey(for: id) == key, "La misma cuenta, la misma llave")
+        #expect(AccountFeature.accountKey(for: "6f1c2b9e-3d4a-4c1e-9a7b-2f8e5d6c4b3b") != key)
+    }
+
+    @Test func theSessionKeyIsTheSameWhileTheAccountIsAndOnlyWithASession() async throws {
+        let fixture = SessionFixture()
+        let session = fixture.session
+
+        // El servicio ya tiene la sesión guardada, pero la app todavía no la abre: sin sesión no hay llave.
+        fixture.authenticator.rotate(to: "guardado")
+        #expect(fixture.authenticator.accountKey != nil)
+        #expect(session.accountKey == nil)
+
+        session.restoreIfNeeded()
+        let key = try #require(session.accountKey)
+        #expect(key == AccountFeature.accountKey(for: "usuario-a"))
+
+        // El token se renueva: la cuenta es la misma.
+        fixture.authenticator.rotate(to: "renovado")
+        #expect(session.accountKey == key)
+
+        await session.signOut()
+        #expect(session.accountKey == nil)
+
+        // Entra otra cuenta: otra llave.
+        fixture.authenticator.use(account: "usuario-b")
+        try await session.signInWithGoogle()
+        #expect(session.accountKey == AccountFeature.accountKey(for: "usuario-b"))
+    }
+
     @Test func returningToTheForegroundWithoutASavedSessionDoesNothing() {
         let fixture = SessionFixture()
         fixture.session.restoreIfNeeded()

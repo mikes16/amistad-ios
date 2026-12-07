@@ -1,60 +1,66 @@
 import AmistadCore
 import AmistadDesign
-import CoreImage.CIFilterBuiltins
 import SwiftUI
-import UIKit
 
-/// Los boletos de un registro, cada uno con su código QR para la entrada.
+/// Mis boletos (o los de un registro), por evento. Cada uno lleva al boleto a pantalla completa. Abre sin señal:
+/// lo guardado en el teléfono se ve con la fecha en que se guardó.
 public struct TicketsScreen: View {
     @Environment(\.palette) private var palette
     @State private var model: TicketsViewModel
+    private let open: (Ticket) -> Void
 
-    public init(model: TicketsViewModel) {
+    /// - Parameter open: se tocó un boleto: lleva a verlo a pantalla completa.
+    public init(model: TicketsViewModel, open: @escaping (Ticket) -> Void) {
         _model = State(initialValue: model)
+        self.open = open
     }
 
     public var body: some View {
         ScrollView {
-            VStack(spacing: Space.s14) {
-                VStack(spacing: Space.s4) {
-                    Text(model.eventTitle)
-                        .textStyle(.titleMd)
-                        .foregroundStyle(palette.ink)
-                        .multilineTextAlignment(.center)
-                    if let date = model.date {
-                        Text(date)
-                            .textStyle(.callout)
-                            .foregroundStyle(palette.inkMuted)
-                    }
+            LazyVStack(alignment: .leading, spacing: Space.s14) {
+                if let note = model.savedNote {
+                    Banner(note, tone: .warning)
                 }
-
-                if let tickets = model.state.value {
-                    ForEach(tickets) { ticket in
-                        VStack(spacing: Space.s12) {
-                            Text(ticket.label)
-                                .overlineStyle()
-                                .foregroundStyle(palette.inkMuted)
-                            if let image = QRCode.image(for: ticket.code) {
-                                Image(uiImage: image)
-                                    .interpolation(.none)
-                                    .resizable()
-                                    .scaledToFit()
-                                    .frame(maxWidth: 240)
-                                    .padding(Space.s12)
-                                    .background(Color.white, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-                                    .accessibilityLabel("Código QR del boleto")
-                            }
-                            if let time = ticket.time {
-                                Text(time)
+                if let groups = model.state.value {
+                    ForEach(groups) { group in
+                        VStack(alignment: .leading, spacing: Space.s8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(group.title)
                                     .textStyle(.bodyStrong)
                                     .foregroundStyle(palette.ink)
+                                if let date = group.date {
+                                    Text(date)
+                                        .textStyle(.caption)
+                                        .foregroundStyle(palette.inkMuted)
+                                }
+                            }
+                            ForEach(group.tickets) { row in
+                                Button {
+                                    open(row.ticket)
+                                } label: {
+                                    ListRow(title: row.title, subtitle: row.detail) {
+                                        Image(systemName: row.ticket.kind == .pass ? "person.text.rectangle" : "ticket")
+                                            .foregroundStyle(palette.brandText)
+                                            .frame(width: 32)
+                                    } trailing: {
+                                        RowChevron()
+                                    }
+                                    .amistadCard(padding: Space.s14)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
                             }
                         }
-                        .frame(maxWidth: .infinity)
-                        .amistadCard(padding: Space.s20, radius: Radius.xxl)
                     }
                 } else {
-                    Banner("Este registro todavía no tiene boletos.")
+                    ListStatus(
+                        isLoading: model.state.isLoading,
+                        errorMessage: model.state.error?.message,
+                        emptyTitle: "No tienes boletos de eventos próximos",
+                        emptySymbol: "ticket"
+                    ) {
+                        Task { await model.load() }
+                    }
                 }
             }
             .padding(Space.s20)
@@ -62,31 +68,20 @@ public struct TicketsScreen: View {
         .background(palette.bg)
         .navigationTitle(model.navigationTitle)
         .navigationBarTitleDisplayMode(.inline)
+        // Vuelve a cargar al entrar o salir y cuando cambian mis registros (también al guardar un pase).
+        .task(id: model.reloadKey) { await model.load() }
+        .refreshable { await model.load() }
     }
 }
 
-/// Dibuja el código firmado del boleto como QR.
-enum QRCode {
-    static func image(for code: String) -> UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(code.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 12, y: 12)),
-              let rendered = CIContext().createCGImage(output, from: output.extent) else {
-            return nil
-        }
-        return UIImage(cgImage: rendered)
-    }
-}
-
-#Preview("Dos boletos") {
+#Preview("Mis boletos") {
     NavigationStack {
-        TicketsScreen(model: TicketsViewModel(registration: MyRegistration.samples[0]))
+        TicketsScreen(model: .preview(), open: { _ in })
     }
 }
 
-#Preview("Sin boletos") {
+#Preview("Sin conexión") {
     NavigationStack {
-        TicketsScreen(model: TicketsViewModel(registration: MyRegistration.samples[1]))
+        TicketsScreen(model: .preview(.offline), open: { _ in })
     }
 }

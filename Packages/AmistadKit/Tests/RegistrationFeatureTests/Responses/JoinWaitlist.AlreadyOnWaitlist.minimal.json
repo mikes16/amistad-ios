@@ -1,0 +1,10 @@
+{
+  "data": {
+    "joinWaitlist": {
+      "__typename": "AlreadyOnWaitlist",
+      "code": "AlreadyOnWaitlist.code",
+      "message": "AlreadyOnWaitlist.message",
+      "waitlistEntryId": null
+    }
+  }
+}

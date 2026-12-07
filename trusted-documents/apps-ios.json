@@ -27,6 +27,12 @@
       "body": "query CancellationQuote($registrationId: ID!) {\n  cancellationQuote(registrationId: $registrationId) {\n    allowed\n    reason\n    refund\n    refundPercent\n  }\n}"
     },
     {
+      "id": "13a90b94f9ea197f8e71ea0424a05a65e6004e57c664b51530ed516e2e2359e7",
+      "name": "ClaimSharedTicket",
+      "type": "mutation",
+      "body": "mutation ClaimSharedTicket($token: String!) {\n  claimSharedTicket(token: $token) {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      attendeeId\n      name\n      personId\n    }\n    checkins {\n      id\n      attendeeId\n      mode\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
+    },
+    {
       "id": "79994ac54f14a0ee26f0e8f2c0b9dbbadd451b55113e23dfa400b97414480b58",
       "name": "CreateRegistration",
       "type": "mutation",
@@ -73,6 +79,18 @@
       "name": "HomeMine",
       "type": "query",
       "body": "query HomeMine {\n  me {\n    personId\n    name\n    email\n    phone\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n  registrations(scope: upcoming) {\n    id\n    status\n    balanceDue\n    payBy\n    holdExpiresAt\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n  }\n}"
+    },
+    {
+      "id": "054792e74eaeda4b4e0458b3b708800d4f74eed0b3993fda310cad20903aa228",
+      "name": "JoinWaitlist",
+      "type": "mutation",
+      "body": "mutation JoinWaitlist($input: JoinWaitlistInput!) {\n  joinWaitlist(input: $input) {\n    __typename\n    ... on WaitlistEntry {\n      id\n      eventId\n      sessionId\n      partySize\n      status\n      position\n      offerExpiresAt\n    }\n    ... on AlreadyOnWaitlist {\n      code\n      message\n      waitlistEntryId\n    }\n    ... on EventNotOpen {\n      code\n      message\n    }\n    ... on PartyTooLarge {\n      code\n      message\n      maxPartySize\n    }\n    ... on WaitlistNotAvailable {\n      code\n      message\n      reason\n    }\n  }\n}"
+    },
+    {
+      "id": "568e78d016855b4782edad05c77fe0254392422dbebff830e23f0ac6fc297e83",
+      "name": "LeaveWaitlist",
+      "type": "mutation",
+      "body": "mutation LeaveWaitlist($waitlistEntryId: ID!) {\n  leaveWaitlist(waitlistEntryId: $waitlistEntryId) {\n    id\n    eventId\n    sessionId\n    partySize\n    status\n    position\n    offerExpiresAt\n  }\n}"
     },
     {
       "id": "5bf144813f9e8bda7a3098764253561a24095f9953ac4202eefe0b0e9ffa2bd6",
@@ -135,6 +153,30 @@
       "body": "query RegistrationQuote($input: RegistrationQuoteInput!) {\n  registrationQuote(input: $input) {\n    lines {\n      personId\n      name\n      age\n      amount\n      priceTierLabel\n      countsTowardCapacity\n    }\n    total\n    deposit\n    paymentMethods\n    payLaterAllowed\n    payBy\n    placesLeft\n    open\n  }\n}"
     },
     {
+      "id": "257b7e883d1fb27270934fe3c704d56ad3b9060927dbc3419c12b49054a2dcb9",
+      "name": "ShareTicket",
+      "type": "mutation",
+      "body": "mutation ShareTicket($ticketId: ID!) {\n  shareTicket(ticketId: $ticketId) {\n    url\n    expiresAt\n  }\n}"
+    },
+    {
+      "id": "f5401f6b643c9d1de56d9a8533f7b901f0dc20644e23865a93e46f5a6f3f1972",
+      "name": "SharedTicket",
+      "type": "query",
+      "body": "query SharedTicket($token: String!) {\n  sharedTicket(token: $token) {\n    code\n    kind\n    status\n    holderNames\n    sessionStartsAt\n    expiresAt\n    claimed\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
+    },
+    {
+      "id": "d93f400bba999abe837442db9e2946643ce93ccb4317b4e28c94681e6bb10b1c",
+      "name": "Ticket",
+      "type": "query",
+      "body": "query Ticket($id: ID!) {\n  ticket(id: $id) {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      attendeeId\n      name\n      personId\n    }\n    checkins {\n      id\n      attendeeId\n      mode\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
+    },
+    {
+      "id": "5f175e7f905502451e40a81d5a63a38dc968b67ee3f751e8947c344df1ff2adb",
+      "name": "Tickets",
+      "type": "query",
+      "body": "query Tickets($includePast: Boolean) {\n  tickets(includePast: $includePast) {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      attendeeId\n      name\n      personId\n    }\n    checkins {\n      id\n      attendeeId\n      mode\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
+    },
+    {
       "id": "5bb0af9822c0b4027dc326973ccbf5e0806a12e70ecaa779188e3c1ab39754b3",
       "name": "UnregisterDevice",
       "type": "mutation",
@@ -151,6 +193,18 @@
       "name": "UpdateNotificationPreferences",
       "type": "mutation",
       "body": "mutation UpdateNotificationPreferences($input: UpdateNotificationPreferencesInput!) {\n  updateNotificationPreferences(input: $input) {\n    eventReminders\n    categories {\n      categoryId\n      enabled\n      name {\n        es\n        en\n      }\n    }\n  }\n}"
+    },
+    {
+      "id": "37faaad1834db21db62b1c973ce6139047be3dfe435941e937b6c83f79069485",
+      "name": "WaitlistEntries",
+      "type": "query",
+      "body": "query WaitlistEntries($eventId: ID) {\n  waitlistEntries(eventId: $eventId) {\n    id\n    eventId\n    sessionId\n    partySize\n    status\n    position\n    offerExpiresAt\n  }\n}"
+    },
+    {
+      "id": "a305f027dac733f5075e58434133879b53d392c1100da62ea579d44e7f4ac56d",
+      "name": "WaitlistEvent",
+      "type": "query",
+      "body": "query WaitlistEvent($id: ID!) {\n  event(id: $id) {\n    id\n    startsOn\n    endsOn\n    status\n    title {\n      es\n      en\n    }\n    sessions {\n      id\n      startsAt\n    }\n  }\n}"
     }
   ]
 }

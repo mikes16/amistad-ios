@@ -26,6 +26,7 @@ struct LinkTests {
         // Las formas que manda la API (`PublicLinksService`).
         #expect(SiteLink(URL(string: "https://somosamistad.org/eventos/ev_1")!, site: site) == .event(id: "ev_1"))
         #expect(SiteLink(URL(string: "https://somosamistad.org/registros/r_1")!, site: site) == .registration(id: "r_1"))
+        #expect(SiteLink(URL(string: "https://somosamistad.org/boleto/tok_1")!, site: site) == .sharedTicket(token: "tok_1"))
         // La forma corta de un evento que la app ya leía.
         #expect(SiteLink(URL(string: "https://www.somosamistad.org/e/ev_1")!, site: site) == .event(id: "ev_1"))
         #expect(SiteLink(URL(string: "https://somosamistad.org/dar")!, site: site) == nil)
@@ -36,7 +37,7 @@ struct LinkTests {
         #expect(SiteLink(URL(string: "https://somosamistad.org/servidores")!, site: site) == nil)
         // Otras páginas del sitio que la app todavía no tiene.
         #expect(SiteLink(URL(string: "https://somosamistad.org/registro/token")!, site: site) == nil)
-        #expect(SiteLink(URL(string: "https://somosamistad.org/boleto/token")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/boleto")!, site: site) == nil)
     }
 
     @Test func whatALinkOpens() {
@@ -49,8 +50,19 @@ struct LinkTests {
         #expect(target("/registros/r_1") == .registration(id: "r_1"))
         #expect(target("/registros/r_1", signedIn: false) == .web(URL(string: "https://somosamistad.org/registros/r_1")!),
                 "Sin sesión, mi registro se ve en el sitio")
+        #expect(target("/boleto/tok_1", signedIn: false) == .sharedTicket(token: "tok_1"), "Un boleto compartido se ve sin sesión")
         #expect(target("/servidores/eventos/ev_1") == .web(URL(string: "https://somosamistad.org/servidores/eventos/ev_1")!))
         #expect(target("/dar") == .web(URL(string: "https://somosamistad.org/dar")!))
+    }
+
+    @Test func whereItOpens() {
+        // Lo que puede pedir «Iniciar sesión» y seguir solo, en la pila de Inicio (sin hoja de la raíz encima).
+        #expect(LinkTarget.event(id: "ev_1").placement == .home)
+        #expect(LinkTarget.registration(id: "r_1").placement == .home)
+        #expect(LinkTarget.sharedTicket(token: "tok_1").placement == .home)
+        // Un aviso, en su hoja; lo demás, en el navegador.
+        #expect(LinkTarget.announcement(id: "an_1").placement == .sheet)
+        #expect(LinkTarget.web(URL(string: "https://somosamistad.org/dar")!).placement == .browser)
     }
 
     @Test func whatANotificationOpens() {

@@ -4,7 +4,7 @@ import Foundation
 /// La sesión, como la ven las pantallas de Cuenta. La implementa `UserSession`, la única sesión de la app;
 /// las demás funcionalidades solo la ven como `SessionStatus`.
 @MainActor
-public protocol AccountSession: SessionStatus {
+public protocol AccountSession: SessionAccount {
     /// Se está cerrando la sesión (dando de baja el teléfono). Las pantallas muestran que trabaja.
     var isSigningOut: Bool { get }
     /// Con qué se puede entrar. Vacío si esta compilación no tiene configurado Supabase.

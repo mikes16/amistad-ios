@@ -1,0 +1,35 @@
+mutation ClaimSharedTicket($token: String!) {
+  claimSharedTicket(token: $token) {
+    id
+    code
+    kind
+    status
+    registrationId
+    sessionId
+    sessionStartsAt
+    shared
+    holders {
+      attendeeId
+      name
+      personId
+    }
+    checkins {
+      id
+      attendeeId
+      mode
+      scannedAt
+      dayId
+      sessionId
+    }
+    event {
+      id
+      startsOn
+      endsOn
+      cancelled
+      title {
+        es
+        en
+      }
+    }
+  }
+}

@@ -16,6 +16,9 @@ import Observation
 ///
 /// Quien ya tiene lugar en el evento (o en la función) no se puede elegir: lo dicen mis registros próximos,
 /// con la misma regla de la API (`peopleWithPlace`).
+///
+/// Con un lugar ofrecido de la lista de espera (`offer`), la función es la de la oferta (no se elige), se
+/// registra a lo más a tantas personas como lugares se apartaron, y la API usa esos lugares (`waitlistEntryId`).
 @MainActor
 @Observable
 public final class RegistrationFlowViewModel {
@@ -50,6 +53,8 @@ public final class RegistrationFlowViewModel {
             case openRegistration(MyRegistration.ID)
             /// «Cambiar personas».
             case changePeople
+            /// «Anotarme en la lista de espera», para tantos lugares y en esta función.
+            case joinWaitlist(sessionId: String?, partySize: Int)
         }
 
         public let message: String
@@ -115,6 +120,11 @@ public final class RegistrationFlowViewModel {
     private var didPreselect = false
     /// Lo que la API rechazó con «ya registrado» sin decir quién: esas mismas personas no se vuelven a mandar.
     private var rejected: QuoteRequest?
+    /// El lugar ofrecido de la lista de espera que se acepta, si es eso.
+    private let offer: WaitlistOffer?
+    /// Las funciones (o el evento, `nil`) en cuya lista ya estoy: ahí no se ofrece anotarse. `nil` si no se sabe:
+    /// tampoco se ofrece (la barra no podría abrir la hoja).
+    private let waitlisted: Set<String?>?
 
     private struct Place: Hashable {
         let sessionId: String?
@@ -124,6 +134,9 @@ public final class RegistrationFlowViewModel {
     /// - Parameters:
     ///   - registrations: mis registros próximos, para saber quién de mi familia ya tiene lugar.
     ///   - checkout: el cobro con tarjeta; `nil` si la app no lo tiene.
+    ///   - offer: el lugar ofrecido de la lista de espera, si se registra para aceptarlo.
+    ///   - waitlisted: las funciones (o el evento, `nil`) en cuya lista ya tengo una entrada vigente; `nil` si no
+    ///     se sabe.
     ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
     ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
@@ -133,10 +146,14 @@ public final class RegistrationFlowViewModel {
         session: any SessionStatus,
         changes: any RegistrationChanges,
         checkout: CardCheckout? = nil,
+        offer: WaitlistOffer? = nil,
+        waitlisted: Set<String?>? = [],
         makeKey: @escaping () -> UUID = { UUID() },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.event = event
+        self.offer = offer
+        self.waitlisted = waitlisted
         self.repository = repository
         self.registrations = registrations
         self.session = session
@@ -148,9 +165,37 @@ public final class RegistrationFlowViewModel {
         cancelRegistration = CancelRegistration(repository: registrations, makeKey: makeKey)
         generation = session.generation
         eventTitle = event.card.title.localized
-        maxPartySize = event.rules.registration.maxPartySize
         sessions = event.upcomingSessions(now: now()).map(SessionOption.init)
-        step = event.sessions.isEmpty ? .people : .session
+        if let offer {
+            // La función y los lugares son los de la oferta.
+            maxPartySize = min(event.rules.registration.maxPartySize ?? .max, offer.partySize)
+            sessionId = offer.sessionId
+            step = .people
+        } else {
+            maxPartySize = event.rules.registration.maxPartySize
+            step = event.sessions.isEmpty ? .people : .session
+        }
+    }
+
+    /// «Tienes 3 lugares apartados de la lista de espera hasta el …», si se acepta un lugar ofrecido.
+    public var offerNote: String? {
+        guard let offer else { return nil }
+        let places = offer.partySize == 1 ? "1 lugar apartado" : "\(offer.partySize) lugares apartados"
+        return Fmt.sentence("Tienes \(places) de la lista de espera hasta el \(Fmt.dayAndTimeInSentence(offer.expiresAt))")
+    }
+
+    /// En el resumen, con un lugar ofrecido y un pago con tarjeta (todo o el anticipo): el lugar depende de
+    /// terminar el pago a tiempo (la API da por aceptado el lugar al apartar).
+    public var offerPaymentNote: String? {
+        guard offer != nil, payment?.needsCard == true else { return nil }
+        return "Termina el pago antes de que venza el apartado: si vence, el lugar pasa a la siguiente familia."
+    }
+
+    /// «Empezar de nuevo» después de que venció el apartado. Con un lugar de la lista de espera no: la API ya lo
+    /// dio por usado, y volver a empezar con él no sirve.
+    public var canStartOver: Bool {
+        guard case .ended = checkoutState else { return false }
+        return offer == nil
     }
 
     /// La sesión cambió (salió, o es otra cuenta) desde que se abrió: ya no se puede seguir aquí.
@@ -162,7 +207,7 @@ public final class RegistrationFlowViewModel {
     public var canGoBack: Bool {
         switch step {
         case .session, .payment, .done: return false
-        case .people: return !event.sessions.isEmpty
+        case .people: return !event.sessions.isEmpty && offer == nil
         case .summary: return !isConfirming
         }
     }
@@ -186,7 +231,7 @@ public final class RegistrationFlowViewModel {
     }
 
     public func selectSession(_ id: String) {
-        guard let option = sessions.first(where: { $0.id == id }), option.isAvailable else { return }
+        guard offer == nil, let option = sessions.first(where: { $0.id == id }), option.isAvailable else { return }
         sessionId = id
     }
 
@@ -202,7 +247,10 @@ public final class RegistrationFlowViewModel {
 
     /// «Hasta 4 personas por registro».
     public var peopleNote: String? {
-        maxPartySize.map { "Hasta \(Fmt.people($0)) por registro" }
+        guard let maxPartySize else { return nil }
+        return offer == nil
+            ? "Hasta \(Fmt.people(maxPartySize)) por registro"
+            : "Hasta \(Fmt.people(maxPartySize)): los lugares que te apartamos"
     }
 
     /// Las personas para elegir, con quién ya tiene lugar.
@@ -231,7 +279,9 @@ public final class RegistrationFlowViewModel {
         guard everyoneHasPlace else { return nil }
         return event.sessions.isEmpty
             ? "Todos en tu familia ya tienen lugar en este evento."
-            : "Todos en tu familia ya tienen lugar en esta función. Puedes elegir otra."
+            : offer == nil
+                ? "Todos en tu familia ya tienen lugar en esta función. Puedes elegir otra."
+                : "Todos en tu familia ya tienen lugar en esta función."
     }
 
     /// Trae mi familia y mis registros próximos (quién ya tiene lugar).
@@ -349,7 +399,12 @@ public final class RegistrationFlowViewModel {
     /// Confirma con el total que se ve. Si falla sin respuesta, confirmar otra vez repite la llave.
     public func confirm() async {
         guard canConfirm, let current, let total = current.quote.total, let payment else { return }
-        let request = RegistrationRequest(quote: current.request, expectedTotal: total, payment: payment)
+        let request = RegistrationRequest(
+            quote: current.request,
+            expectedTotal: total,
+            payment: payment,
+            waitlistEntryId: offer?.entryId
+        )
         isConfirming = true
         problem = nil
         do {
@@ -416,7 +471,7 @@ public final class RegistrationFlowViewModel {
                 await runCheckout(registration)
             case .holdExpired(let message):
                 changes.record()
-                checkoutState = .ended(message: Fmt.sentence(message))
+                checkoutState = .ended(message: offer == nil ? Fmt.sentence(message) : Self.offerLost)
             case .paymentFailed(_, let message):
                 checkoutState = .notPaid(message: Fmt.sentence(message))
             case .paymentMethodNotAllowed:
@@ -457,7 +512,7 @@ public final class RegistrationFlowViewModel {
     /// «Empezar de nuevo» después de que venció (o se canceló): suelta el apartado si la API todavía lo guarda y
     /// regresa a elegir quién va.
     public func startOver() async {
-        guard case .ended = checkoutState, let hold else { return }
+        guard canStartOver, let hold else { return }
         if hold.status == .pendingPayment {
             // La API vence los apartados cada minuto: mientras, las personas todavía ocupan su lugar.
             _ = try? await cancelRegistration(hold.id)
@@ -555,26 +610,41 @@ public final class RegistrationFlowViewModel {
             await loadQuote()
             let quote = current?.quote
             let needed = quote?.lines.filter(\.countsTowardCapacity).count ?? selected.count
+            // Con lista de espera (y sin un lugar ofrecido ya), se ofrece anotarse para todo el grupo, salvo que ya
+            // esté en la lista de esta función (la API acepta una entrada vigente por función): entonces se dice.
+            let alreadyWaiting = waitlistAvailable && offer == nil && waitlisted?.contains(sessionId) == true
+            let join: [Problem.Action] = waitlistAvailable && offer == nil && waitlisted?.contains(sessionId) == false
+                ? [.joinWaitlist(sessionId: sessionId, partySize: needed)]
+                : []
+            let waiting = alreadyWaiting ? " Ya estás en la lista de espera de esta función." : ""
             if let left = quote?.placesLeft, left > 0, left < needed {
                 problem = Problem(
-                    message: "Solo \(Fmt.placesLeft(left).lowercasedFirst) para \(Fmt.people(needed)). Elige a menos personas.",
-                    actions: [.changePeople]
+                    message: "Solo \(Fmt.placesLeft(left).lowercasedFirst) para \(Fmt.people(needed)). "
+                        + (join.isEmpty ? "Elige a menos personas." : "Elige a menos personas o anótate en la lista de espera.")
+                        + waiting,
+                    actions: [.changePeople] + join
                 )
             } else {
                 isBlocked = true
                 problem = Problem(
-                    message: waitlistAvailable
-                        ? "Ya no quedan lugares. El evento tiene lista de espera, pero todavía no puedes anotarte desde la app."
-                        : "Ya no quedan lugares para este evento."
+                    message: (!join.isEmpty
+                        ? "Ya no quedan lugares. Puedes anotarte en la lista de espera: si se libera un lugar, te avisamos."
+                        : "Ya no quedan lugares para este evento.") + waiting,
+                    actions: join
                 )
             }
         case .notOpen(let opensAt, let closesAt, let message):
             isBlocked = true
             problem = Problem(message: notOpenText(opensAt: opensAt, closesAt: closesAt, message: message))
+        case .holdExpired where offer != nil:
+            // La oferta ya no está: confirmar otra vez daría lo mismo.
+            changes.record()
+            isBlocked = true
+            problem = Problem(message: "Venció el lugar que te apartamos de la lista de espera. Ya pasó a la siguiente familia.")
         case .holdExpired:
             problem = Problem(message: "Se venció el lugar que tenías apartado. Vuelve a intentarlo.")
         case .partyTooLarge(let max):
-            maxPartySize = max
+            maxPartySize = offer.map { Swift.min(max, $0.partySize) } ?? max
             problem = Problem(message: "Puedes registrar hasta \(Fmt.people(max)) a la vez.", actions: [.changePeople])
         case .paymentMethodNotAllowed:
             payment = nil
@@ -600,7 +670,7 @@ public final class RegistrationFlowViewModel {
         case .expired, .cancelled:
             hold = registration
             step = .payment
-            checkoutState = .ended(message: Self.endedText(registration, afterPaying: false))
+            checkoutState = .ended(message: offer == nil || registration.status == .cancelled ? Self.endedText(registration, afterPaying: false) : Self.offerLost)
         case .confirmed, .pendingPayment, .waitlisted, .unknown:
             result = DoneContent(registration)
             step = .done
@@ -648,6 +718,9 @@ public final class RegistrationFlowViewModel {
 
     /// Por qué el registro ya no está activo, y qué pasa con un cobro que entre tarde (la API lo toma si todavía
     /// hay lugar y el apartado solo venció; si no, lo devuelve completo).
+    /// Venció el apartado de un lugar de la lista de espera: la API ya lo dio por usado.
+    static let offerLost = "Venció el apartado antes de que se pagara, y el lugar de la lista de espera pasó a la siguiente familia."
+
     static func endedText(_ registration: RegistrationDetails, afterPaying: Bool) -> String {
         switch (registration.status, afterPaying) {
         case (.cancelled, true):

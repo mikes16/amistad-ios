@@ -29,8 +29,9 @@ private func cancellation(_ name: String) throws -> CancellationOutcome {
 struct RegistrationMappingTests {
     @Test func operationsShipWithTheModule() throws {
         #expect(GraphQLDocuments.names(in: Operations.family.bundle) == [
-            "CancelRegistration", "CancellationQuote", "CreateRegistration", "Family", "MyRegistrations",
-            "PayRegistration", "Registration", "RegistrationQuote",
+            "CancelRegistration", "CancellationQuote", "ClaimSharedTicket", "CreateRegistration", "Family", "JoinWaitlist",
+            "LeaveWaitlist", "MyRegistrations", "PayRegistration", "Registration", "RegistrationQuote", "ShareTicket",
+            "SharedTicket", "Ticket", "Tickets", "WaitlistEntries", "WaitlistEvent",
         ])
         #expect(try Operations.payRegistration.document().hasPrefix("mutation PayRegistration("))
         #expect(try Operations.createRegistration.document().hasPrefix("mutation CreateRegistration("))

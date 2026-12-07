@@ -10,18 +10,23 @@ public struct RegistrationFlowScreen: View {
     @State private var confirmsCancel = false
     private let openRegistration: (MyRegistration.ID) -> Void
     private let addPerson: (() -> Void)?
+    private let joinWaitlist: ((String?, Int) -> Void)?
 
     /// - Parameters:
     ///   - openRegistration: «Ver mi registro»: la app cierra la hoja y abre el registro.
     ///   - addPerson: «Agregar a otra persona» a la familia. Sin él, no se ofrece.
+    ///   - joinWaitlist: «Anotarme en la lista de espera» (la función y los lugares): la app cierra esta hoja y
+    ///     abre la de la lista. Sin él, no se ofrece.
     public init(
         model: RegistrationFlowViewModel,
         openRegistration: @escaping (MyRegistration.ID) -> Void,
-        addPerson: (() -> Void)? = nil
+        addPerson: (() -> Void)? = nil,
+        joinWaitlist: ((String?, Int) -> Void)? = nil
     ) {
         _model = State(initialValue: model)
         self.openRegistration = openRegistration
         self.addPerson = addPerson
+        self.joinWaitlist = joinWaitlist
     }
 
     public var body: some View {
@@ -160,6 +165,9 @@ public struct RegistrationFlowScreen: View {
                     // Nadie más que elegir: se dice en lugar de una lista apagada.
                     Banner(text, tone: .info)
                 } else {
+                    if let offer = model.offerNote {
+                        Banner(offer, tone: .info)
+                    }
                     if let note = model.peopleNote {
                         Text(note)
                             .textStyle(.caption)
@@ -219,6 +227,10 @@ public struct RegistrationFlowScreen: View {
             }
         case .loaded(let quote):
             VStack(alignment: .leading, spacing: Space.s14) {
+                // El lugar de la lista de espera depende de terminar el pago con tarjeta a tiempo.
+                if let note = model.offerPaymentNote {
+                    Banner(note, tone: .warning)
+                }
                 VStack(spacing: 0) {
                     ForEach(quote.lines) { line in
                         ListRow(title: line.name, subtitle: line.detail) {
@@ -398,6 +410,11 @@ public struct RegistrationFlowScreen: View {
                     case .changePeople:
                         Button("Cambiar personas") { model.changePeople() }
                             .buttonStyle(.amistad(.outline, height: .medium))
+                    case .joinWaitlist(let sessionId, let partySize):
+                        if let joinWaitlist {
+                            Button("Anotarme en la lista de espera") { joinWaitlist(sessionId, partySize) }
+                                .buttonStyle(.amistad(.outline, height: .medium))
+                        }
                     }
                 }
             }
@@ -463,10 +480,15 @@ public struct RegistrationFlowScreen: View {
                     .buttonStyle(.amistad(.primary, fullWidth: true))
             }
         case .ended:
-            Button("Empezar de nuevo") {
-                Task { await model.startOver() }
+            if model.canStartOver {
+                Button("Empezar de nuevo") {
+                    Task { await model.startOver() }
+                }
+                .buttonStyle(.amistad(.primary, fullWidth: true))
+            } else {
+                Button("Listo") { dismiss() }
+                    .buttonStyle(.amistad(.primary, fullWidth: true))
             }
-            .buttonStyle(.amistad(.primary, fullWidth: true))
         case .cancelled:
             Button("Listo") { dismiss() }
                 .buttonStyle(.amistad(.primary, fullWidth: true))

@@ -1,0 +1,9 @@
+{
+  "data": {
+    "joinWaitlist": {
+      "__typename": "EventNotOpen",
+      "code": "EventNotOpen.code",
+      "message": "EventNotOpen.message"
+    }
+  }
+}

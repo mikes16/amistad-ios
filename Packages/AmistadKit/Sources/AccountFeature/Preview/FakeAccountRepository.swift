@@ -91,6 +91,8 @@ public final class FakeAccountSession: AccountSession {
     public private(set) var isSignedIn: Bool
     public private(set) var generation = 0
     public private(set) var isSigningOut = false
+    /// Siempre la misma cuenta.
+    public var accountKey: String? { isSignedIn ? "cuenta-de-ejemplo" : nil }
     public private(set) var notice: SessionNotice?
     public private(set) var suggestedName: String?
     public var providers: [SignInProvider]

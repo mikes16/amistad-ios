@@ -51,6 +51,7 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
     private var state: AccessTokenState?
     private var refreshResult: RefreshResult?
     private var devTokens = true
+    private var account = "usuario-a"
 
     init(
         log: EventLog = EventLog(),
@@ -97,6 +98,13 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
 
     var hasSession: Bool { locked { token != nil } }
     var currentToken: String? { locked { token } }
+    /// La cuenta de la sesión guardada: la misma aunque el token se renueve.
+    var accountKey: String? { locked { token == nil ? nil : AccountFeature.accountKey(for: account) } }
+
+    /// Otra cuenta (lo que guarda Supabase al entrar con otra).
+    func use(account: String) {
+        locked { self.account = account }
+    }
 
     func signInWithApple(identityToken: String, nonce: String) async throws {
         log.append("auth.apple(\(identityToken), \(nonce))")

@@ -67,7 +67,8 @@ struct RegistrationFlowTests {
         _ event: Event = .retreat,
         repository: any RegistrationRepository,
         registrations: (any MyRegistrationsRepository)? = nil,
-        sheet: PreviewCardSheet? = nil
+        sheet: PreviewCardSheet? = nil,
+        waitlisted: Set<String?>? = []
     ) -> RegistrationFlowViewModel {
         // Mis registros: los del mismo falso, para que registrarse los cambie como en la API.
         let mine: any MyRegistrationsRepository
@@ -88,6 +89,7 @@ struct RegistrationFlowTests {
                 CardCheckout(registrations: mine, sheet: $0, session: session, submitted: SubmittedCardPayments(),
                              sleep: { _ in }, now: { Sample.now })
             },
+            waitlisted: waitlisted,
             makeKey: keys.make,
             now: { Sample.now }
         )
@@ -98,9 +100,10 @@ struct RegistrationFlowTests {
         _ event: Event = .retreat,
         repository: FakeRegistrationRepository,
         adding others: [String] = ["p_2"],
-        sheet: PreviewCardSheet? = nil
+        sheet: PreviewCardSheet? = nil,
+        waitlisted: Set<String?>? = []
     ) async -> RegistrationFlowViewModel {
-        let model = flow(event, repository: repository, sheet: sheet)
+        let model = flow(event, repository: repository, sheet: sheet, waitlisted: waitlisted)
         if model.step == .session, let first = model.sessions.first(where: \.isAvailable) {
             model.selectSession(first.id)
             model.continueFromSession()
@@ -548,7 +551,7 @@ struct RegistrationFlowTests {
             (.eventFull(waitlistAvailable: false), "Ya no quedan lugares para este evento."),
             (
                 .eventFull(waitlistAvailable: true),
-                "Ya no quedan lugares. El evento tiene lista de espera, pero todavía no puedes anotarte desde la app."
+                "Ya no quedan lugares. Puedes anotarte en la lista de espera: si se libera un lugar, te avisamos."
             ),
             (
                 .notOpen(opensAt: Sample.date("2026-12-20T18:00:00Z"), closesAt: nil, message: ""),
@@ -590,13 +593,35 @@ struct RegistrationFlowTests {
 
         await model.confirm()
 
-        #expect(model.problem == .init(message: "Solo queda 1 lugar para 2 personas. Elige a menos personas.", actions: [.changePeople]))
+        #expect(model.problem == .init(
+            message: "Solo queda 1 lugar para 2 personas. Elige a menos personas o anótate en la lista de espera.",
+            actions: [.changePeople, .joinWaitlist(sessionId: nil, partySize: 2)]
+        ))
         #expect(!model.isBlocked)
         model.changePeople()
         model.toggle("p_2")
         await model.continueFromPeople()
         await model.confirm()
         #expect(model.step == .done)
+    }
+
+    @Test func joiningTheListIsOfferedOnlyWhenItCanBe() async {
+        var pricing = FakeRegistrationRepository.Pricing.retreat
+        pricing.placesLeft = 1
+        let cases: [(Bool, Set<String?>?, String, [RegistrationFlowViewModel.Problem.Action])] = [
+            (false, [], "Solo queda 1 lugar para 2 personas. Elige a menos personas.", [.changePeople]),
+            (true, [nil], "Solo queda 1 lugar para 2 personas. Elige a menos personas. Ya estás en la lista de espera de esta función.", [.changePeople]),
+            (true, nil, "Solo queda 1 lugar para 2 personas. Elige a menos personas.", [.changePeople]),
+            (true, ["se_otra"], "Solo queda 1 lugar para 2 personas. Elige a menos personas o anótate en la lista de espera.",
+             [.changePeople, .joinWaitlist(sessionId: nil, partySize: 2)]),
+        ]
+        for (waitlist, waitlisted, text, actions) in cases {
+            let repository = fresh(pricing)
+            let model = await summary(repository: repository, waitlisted: waitlisted)
+            await repository.enqueue(.eventFull(waitlistAvailable: waitlist))
+            await model.confirm()
+            #expect(model.problem == .init(message: text, actions: actions))
+        }
     }
 
     @Test func tooManyPeopleGoesBackToChoose() async {

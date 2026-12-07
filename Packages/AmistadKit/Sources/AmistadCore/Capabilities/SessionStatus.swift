@@ -11,3 +11,13 @@ public protocol SessionStatus: AnyObject {
     /// llegar la respuesta ya es otra, la descarta: es de otra sesión (otra cuenta, o ninguna).
     var generation: Int { get }
 }
+
+/// La sesión, con una llave de la cuenta: lo que guarda el teléfono para una cuenta (los boletos sin señal)
+/// lleva esta llave, y solo se entrega a la sesión que tiene la misma.
+@MainActor
+public protocol SessionAccount: SessionStatus {
+    /// Una llave estable de la cuenta con sesión ahora: la misma cada vez que esa cuenta entra (también después
+    /// de reiniciar la app), otra para otra cuenta. Es una huella: no se puede volver al identificador de la
+    /// cuenta ni al token. `nil` sin sesión.
+    var accountKey: String? { get }
+}

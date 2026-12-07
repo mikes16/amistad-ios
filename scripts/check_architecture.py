@@ -58,6 +58,13 @@ WRAPPERS = {
     "CryptoKit": "Packages/AmistadKit/Sources/AmistadAPI/GraphQLOperation.swift",
 }
 
+# Marcos de Apple que viven en un solo archivo: la hoja de Apple Wallet y la de «Agendar».
+SINGLE_FILE = {
+    "PassKit": "Packages/AmistadKit/Sources/RegistrationFeature/Presentation/Views/WalletPass.swift",
+    "EventKit": "Packages/AmistadKit/Sources/EventsFeature/Presentation/Views/AddToCalendarSheet.swift",
+    "EventKitUI": "Packages/AmistadKit/Sources/EventsFeature/Presentation/Views/AddToCalendarSheet.swift",
+}
+
 # Lo que compila también en Linux.
 PORTABLE = {"Foundation", "FoundationNetworking", "Observation", "Dispatch"}
 
@@ -71,6 +78,8 @@ INTERFACE = {
     "UserNotifications",
     "Security",
     "PassKit",
+    "EventKit",
+    "EventKitUI",
     "MapKit",
     "AVFoundation",
     "VisionKit",
@@ -271,6 +280,8 @@ def check_package(layout: Layout, all_features: list[str], problems: list[str]) 
                 if layout.name(path) != WRAPPERS[name]:
                     problems.append(f"{where}: {name} es una librería externa; solo se importa en {WRAPPERS[name]}")
                 continue
+            if name in SINGLE_FILE and layout.name(path) != SINGLE_FILE[name]:
+                problems.append(f"{where}: {name} vive en un solo archivo; solo se importa en {SINGLE_FILE[name]}")
             if name in all_features:
                 if name != module:
                     who = module if module in all_features else f"{module}, que es base,"
@@ -305,6 +316,10 @@ def check_apps(layout: Layout, problems: list[str]) -> None:
             if name in WRAPPERS and layout.name(path) != WRAPPERS[name]:
                 problems.append(
                     f"{layout.name(path)}:{number}: {name} es una librería externa; solo se importa en {WRAPPERS[name]}"
+                )
+            elif name in SINGLE_FILE and layout.name(path) != SINGLE_FILE[name]:
+                problems.append(
+                    f"{layout.name(path)}:{number}: {name} vive en un solo archivo; solo se importa en {SINGLE_FILE[name]}"
                 )
             elif name in TEST_SUPPORT:
                 problems.append(f"{layout.name(path)}:{number}: importa {name}, que es solo para las pruebas")
@@ -564,6 +579,11 @@ CASES = [
     ("las pruebas importan Stripe", before(DEMO_TESTS, "import StripePaymentSheet\n"), "las pruebas importan la librería externa StripePaymentSheet"),
     ("Servidores importa Stripe", replace("Apps/Servidores/Sources/ServidoresApp.swift", "import StripePaymentSheet\nimport SwiftUI\n"),
      "solo se importa en Apps/Amistad/Sources/Payments/StripeCardSheet.swift"),
+    ("una pantalla importa PassKit fuera de su archivo", before(SCREEN, "import PassKit\n"),
+     "solo se importa en Packages/AmistadKit/Sources/RegistrationFeature/Presentation/Views/WalletPass.swift"),
+    ("la app importa EventKit", before(APP, "import EventKit\n"),
+     "solo se importa en Packages/AmistadKit/Sources/EventsFeature/Presentation/Views/AddToCalendarSheet.swift"),
+    ("un view model importa EventKitUI", before(VIEW_MODEL, "import EventKitUI\n"), "importa EventKitUI fuera de AmistadDesign"),
     ("módulo desconocido", before(VIEW_MODEL, "@_implementationOnly import Alamofire\n"), "no está en scripts/check_architecture.py"),
     ("las pruebas usan la ayuda de pruebas", before(DEMO_TESTS, "import AmistadTestSupport\n"), None),
     ("el paquete importa la ayuda de pruebas", before(VIEW_MODEL, "import AmistadTestSupport\n"), "que es solo para las pruebas"),

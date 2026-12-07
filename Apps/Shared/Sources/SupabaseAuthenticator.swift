@@ -65,6 +65,16 @@ final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
         storedDevToken ?? client?.currentSession?.accessToken
     }
 
+    /// La huella del usuario de Supabase (o del token de desarrollo): estable al renovar el token y al reiniciar,
+    /// distinta para otra cuenta, y sin forma de volver al identificador.
+    var accountKey: String? {
+        if let devToken = storedDevToken {
+            return AccountFeature.accountKey(for: "dev:\(devToken)")
+        }
+        guard let user = client?.currentSession?.user else { return nil }
+        return AccountFeature.accountKey(for: user.id.uuidString.lowercased())
+    }
+
     func signInWithApple(identityToken: String, nonce: String) async throws {
         let client = try configured()
         do {

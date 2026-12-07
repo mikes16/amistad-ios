@@ -55,8 +55,8 @@ public enum GraphQLDocuments {
     }
 }
 
-/// SHA-256 sin importar CryptoKit fuera de este archivo: la huella de las operaciones registradas y la del
-/// nonce de «Iniciar sesión con Apple». Usa CryptoKit en Apple y swift-crypto en Linux.
+/// SHA-256 sin importar CryptoKit fuera de este archivo: la huella de las operaciones registradas, la del
+/// nonce de «Iniciar sesión con Apple» y la llave de la cuenta. Usa CryptoKit en Apple y swift-crypto en Linux.
 public enum Hashing {
     /// El sha256 del texto en UTF-8, en hexadecimal con minúsculas.
     public static func sha256Hex(_ text: String) -> String {

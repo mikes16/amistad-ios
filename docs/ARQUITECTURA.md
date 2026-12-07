@@ -2,7 +2,7 @@
 
 Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
 
-Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1», «Cómo quedó el paso 2», «Cómo quedó el paso 3a» y «Cómo quedó el paso 3b».
+Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1», «Cómo quedó el paso 2», «Cómo quedó el paso 3a», «Cómo quedó el paso 3b» y «Cómo quedó el paso 3c».
 
 ## En una página
 
@@ -52,7 +52,7 @@ Así se cumplen los principios SOLID sin ceremonia:
 
 ## Módulos
 
-Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b (la billetera llega en el 3c) y `StaffFeature` llega con el paso 7.
+Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b, los boletos, la billetera y la lista de espera en el 3c, y `StaffFeature` llega con el paso 7.
 
 ```
 Packages/AmistadKit/Sources/
@@ -64,7 +64,8 @@ Packages/AmistadKit/Sources/
   HomeFeature/
   EventsFeature/            Lista y detalle de eventos
   RegistrationFeature/      Registro, «Mis eventos», mi registro y cancelarlo, boletos;
-                            pago con tarjeta y billetera
+                            pago con tarjeta, boletos (también sin señal), billetera y
+                            lista de espera
   MessagesFeature/          Mensajes, series y reproductor
   GroupsFeature/            Directorio de grupos y «Quiero unirme»
   AnnouncementsFeature/     Buzón de avisos y preferencias de notificación
@@ -302,7 +303,8 @@ Primero lo de Apple. Una librería externa entra solo si Apple no trae la pieza 
 | Inicio de sesión | Supabase (`Auth`) y `AuthenticationServices` | Externa y Apple | La API valida tokens de Supabase. «Iniciar sesión con Apple» es nativo |
 | Pago | Stripe (`stripe-ios` 27.0.0 exacta, solo `StripePaymentSheet`) con Apple Pay | Externa | La API crea el cobro en Stripe y entrega su `clientSecret`; la hoja de Stripe cobra con tarjeta (y 3-D Secure) sin que los datos pasen por la app. Solo ese producto: los demás (`Stripe`, `StripePaymentsUI`, `StripeIdentity`…) traen pantallas que la app no usa. La versión va fija (`exactVersion`), no «desde»: la app depende del orden interno de su hoja (ver «Cómo quedó el paso 3b») |
 | Notificaciones | Firebase Messaging | Externa | La API envía por Firebase |
-| Billetera | PassKit | Apple | |
+| Billetera | PassKit | Apple | Solo bajar el pase que firma la API y entregarlo a la hoja del sistema, en un archivo (`WalletPass.swift`) |
+| Agregar al calendario | EventKitUI | Apple | La hoja del sistema (`EKEventEditViewController`): desde iOS 17 no pide acceso al calendario. En un archivo (`AddToCalendarSheet.swift`) |
 | Mapas | MapKit | Apple | |
 | Leer el QR | VisionKit o AVFoundation | Apple | |
 | Verificar boletos sin señal | CryptoKit | Apple | Los boletos van firmados con Ed25519 |
@@ -364,7 +366,8 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 - un archivo de `Presentation/` importa `AmistadAPI`;
 - una funcionalidad importa a otra;
 - un archivo importa SwiftUI fuera de `AmistadDesign` o de una carpeta `Presentation/Views/`;
-- una librería externa se importa fuera de su archivo envoltorio.
+- una librería externa se importa fuera de su archivo envoltorio;
+- PassKit, EventKit o EventKitUI se importan fuera de su único archivo (la hoja de Apple Wallet y la de «Agendar»).
 
 Además aplica la tabla de capas completa (lo que no está en la lista de una capa no se permite ahí), revisa que las pruebas no importen interfaz ni otra funcionalidad, que todo módulo importado sea conocido (uno nuevo pide decidir su regla en el script) y que cada funcionalidad tenga la misma forma: `Domain/`, `Data/Operations/`, `Presentation/Views/`, `Preview/`, `<Funcionalidad>.swift` y su carpeta de pruebas. Como interfaz cuentan SwiftUI, `AmistadDesign` y los marcos de Apple que no existen en Linux (UIKit, CoreImage, UserNotifications, Security, Combine…). Un `import` cuenta escrito de cualquier forma: con modificador de acceso (`private import`…), con atributos (`@testable`, `@preconcurrency`…, también en la línea de arriba) o junto a otro en la misma línea (`import A; import B`).
 
@@ -385,7 +388,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 
 - `AmistadAPI` depende de `AmistadCore` por dos cosas: `APIError` sabe convertirse en `AppError` (`AppErrorConvertible`), y los formatos de la API que comparten los DTO de todas las funcionalidades (fechas, textos localizados, páginas) viven en `AmistadAPI/WireFormats.swift`. Sigue sin modelos de negocio.
 - «La capa de datos convierte los errores» se cumple sin código en cada repositorio: el repositorio deja pasar el `APIError` y el view model lo vuelve `AppError` con `AppError(error)` (lo hace `ViewState.fail(with:)`). La app decide por `reason`, que sale del `code`.
-- En `AmistadCore` también viven `Me`, `MyRegistration` y `RemoteConfig` (los usan dos funcionalidades), la lectura de notificaciones y enlaces (`PushDestination`, `SiteLink`), los protocolos que las funcionalidades le piden a la app (`SessionStatus`, `NotificationPermissions`) y, en `Preview/`, datos de ejemplo y versiones fijas de esos protocolos.
+- En `AmistadCore` también viven `Me`, `MyRegistration` y `RemoteConfig` (los usan dos funcionalidades), la lectura de notificaciones y enlaces (`PushDestination`, `SiteLink`), los protocolos que las funcionalidades le piden a la app (`SessionStatus`, `SessionAccount` —la sesión con la llave de la cuenta, para lo que se guarda por cuenta—, `NotificationPermissions`) y, en `Preview/`, datos de ejemplo y versiones fijas de esos protocolos.
 - `RemoteConfig` en el dominio no trae `settings`: ninguna pantalla lo usa. El DTO sí lo decodifica y su prueba lo revisa.
 - «Mis eventos» y los boletos quedaron en `EventsFeature` hasta que exista `RegistrationFeature` (paso 3; se movieron en el 3a). La bienvenida de Servidores y la entrada a la cuenta viven en `AccountFeature` hasta `StaffFeature` (paso 7).
 - El registro del teléfono (`DeviceRegistry`) es de `AnnouncementsFeature` y lo usa `PushManager` en `Apps/Shared`, así que Servidores también enlaza esa funcionalidad.
@@ -621,6 +624,84 @@ Lo que le falta a la API:
 
 En la compilación automática, «Compilar Amistad» pasó de unos 7 a unos 14 minutos con Stripe; el trabajo «Apps» tiene un tope de 40. Cabe, pero si crece (otra biblioteca grande, Xcode más lento) conviene guardar en caché los paquetes resueltos antes de subir el tope.
 
+## Cómo quedó el paso 3c
+
+Boletos, Apple Wallet, lista de espera y «Agendar». Lo que se decidió aquí y lo que se hizo distinto, y por qué.
+
+**Boletos**
+
+- Se rehicieron en `RegistrationFeature`. «Mis boletos» (`TicketsViewModel`, alcance `.all`, desde el botón de «Mis eventos») los agrupa por evento; «Ver boletos» de un registro usa el mismo view model con alcance `.registration(id)`. Cada boleto se abre a pantalla completa (`TicketViewModel`): el QR grande, quién entra con él, la función y si sirve para entrar. El view model solo entrega el `code`: el QR lo dibuja la vista con CoreImage (`QRCodeImage`), sobre blanco. Mientras se ve un boleto, el brillo sube al máximo y regresa al salir (`FullBrightness`, en su propio archivo, con la pantalla de la ventana, no `UIScreen.main`). También regresa cuando la app deja de estar al frente (otra app, el centro de control, el bloqueo) y vuelve a subir al regresar con el boleto a la vista.
+- Estado: activo; anulado («ya no sirve para entrar», sin QR); de un evento cancelado o que ya terminó (lo dice, sin QR); un estado que la app no conoce («No pudimos confirmar este boleto», nunca válido ni anulado); o ya usado, con el QR atenuado, solo cuando **ya entraron todos** y el código ya no sirve: de un solo uso, o en la función del boleto. Por día no se atenúa (un congreso deja volver a entrar): solo se dice «Hoy ya entraron todos…». Cómo cuenta lo dice el modo de entrada de cada `checkin` (`mode`, como en `staff-checkins.service.ts`): `single_use` (la «Función con boleto»: una entrada por persona en todo el evento, sin función ni día), `per_session` (por persona en la función del boleto) y `per_day` (por persona hoy, en hora de Saltillo). Las entradas se cuentan por persona (`attendeeId` en `holders` y en `checkins`): mientras falta alguien, «Ya entraron 1 de 3» y el QR se ve normal (`Ticket.entry(now:)`, probado con entradas como las guarda el servicio en cada modo). Un pase muestra además sus entradas una por una.
+- La función se nombra con su día: «Función del viernes 18 de diciembre, 6:00 p.m.» (en la lista, el boleto y el boleto compartido).
+- Operaciones: `Tickets`, `Ticket` (el boleto como está ahora), `ShareTicket`, `SharedTicket`, `ClaimSharedTicket`. El checador de operaciones no recorre fragmentos, así que la selección del boleto se repite en las tres que lo traen.
+
+**Sin señal**
+
+- `TicketStore` (dominio) solo guarda, lee y borra; las reglas son de `OfflineTickets` (dominio, probado en Linux): se guardan los activos de eventos que no han terminado cada vez que la API los da con esta sesión; solo se muestran con sesión; se borran cuando termina la sesión que los guardó (salir, vencer, borrar la cuenta, otra cuenta). La app avisa cada cambio de generación desde la raíz, y además cada lectura y cada guardado revisan antes si la generación cambió. Lo que se le pide al almacén va en orden (un guardado que salió antes de un borrado no puede quedar después). Al arrancar sin sesión se borra, salvo antes del primer desbloqueo (el archivo tampoco se lee entonces y la sesión puede abrirse al volver al frente).
+- **Lo guardado lleva dueño** (revisión del PR #6). Borrar al terminar la sesión no basta: un borrado puede fallar, y la app puede cerrarse o arrancar antes del primer desbloqueo sin haber borrado. Por eso el archivo lleva la llave de la cuenta que lo guardó y la lectura la exige: lo que no tiene dueño, o no es de la cuenta de la sesión de ahora, no se entrega y se borra. La llave es `SessionAccount.accountKey` (`AmistadCore`; la da `UserSession`, así `RegistrationFeature` no sabe de Supabase): la huella sha256 del usuario de Supabase con un prefijo de la app (`AccountFeature.accountKey(for:)`), estable al renovar el token y al reiniciar, y que no se puede revertir. No es la generación, que cambia en cada arranque. Se guarda con el dueño de la sesión que pidió los boletos, y actualizar un boleto solo toca lo guardado por esa cuenta. Si la misma cuenta vuelve a entrar y el archivo sigue ahí, lo ve: es suyo.
+- **Un borrado que falla no queda en silencio.** `TicketStore.clear()` dice si quedó algo que leer. `FileTicketStore` quita el archivo y, si no puede, escribe encima uno vacío y sin dueño (sin `.atomic`, que se puede aunque la carpeta no deje quitar archivos). Si tampoco puede, `OfflineTickets` lo vuelve a intentar en cada operación mientras no haya sesión; con sesión, la llave decide.
+- **Desviación:** el archivo (`FileTicketStore`) vive en `RegistrationFeature/Data`, no en la app: así sus pruebas corren en Linux (con una carpeta temporal). La app solo le da la carpeta (`Application Support/Tickets`). Se escribe con `completeFileProtectionUntilFirstUserAuthentication` y fuera de los respaldos; el formato tiene versión (la 2 lleva dueño) y uno de otra versión, sin dueño o que no se entiende se descarta y se quita.
+- **Al día sin abrir «Mis boletos»** (revisión del PR #6). Al arrancar, al volver al frente, al entrar o salir y cada vez que cambian mis registros (registro confirmado, pago, oferta aceptada, pase guardado: todos llaman `RegistrationChanges.record()`), la raíz pide mis boletos y los guarda en segundo plano (`OfflineTickets.refresh`, con las mismas reglas de generación y de dueño). Es una sola tarea de la raíz (`.task(id:)`, una vez al arrancar), `OfflineTickets` lleva uno solo a la vez: si se pide otro mientras uno va en camino (p. ej. se confirmó un pago mientras corría el de volver al frente), al terminar se pide una vez más (como mucho una, en una tarea propia que la cancelación de la raíz no corta). La respuesta de un refresco que salió antes de otro cambio a lo guardado (un pase que llegó, una lista más nueva) no lo pisa. Un pase guardado de un enlace se agrega en cuanto llega (`OfflineTickets.add`). Así «abre sin internet» es cierto aunque la persona nunca abra «Mis boletos» con red.
+- «Ver boletos» de un registro anterior pide también los de eventos que ya terminaron (`tickets(includePast: true)`) y los marca «El evento ya terminó»; «Mis boletos» sigue mostrando solo los que sirven.
+- Con red, la API manda: la lista que llega se muestra y reemplaza lo guardado, y un boleto anulado deja de verse como válido (también en lo guardado, al abrirlo). La respuesta (o el error) de una carga que ya se reemplazó, por otra sesión o por un cambio de mis registros, ni se muestra ni se guarda: no tapa a la más nueva aunque llegue después. Sin respuesta, se ve lo guardado con «Sin conexión. Son los boletos guardados el …» (o «No pudimos actualizar…» si fue otro error).
+
+**Compartir y recibir**
+
+- «Compartir boleto» pide `shareTicket` y abre la hoja de compartir del sistema con la URL. La URL vive en el view model solo mientras la hoja está abierta: no se guarda en el teléfono ni se escribe en ningún registro. `shareTicket` no pide `Idempotency-Key` (no crea registros ni cobra; revisado en el backend). Solo se ofrece para boletos activos de mi familia, de eventos que no han terminado (la API solo deja a los adultos de la familia que lo registró; el texto lo dice si contesta `not_found`). Uno que me compartieron no se vuelve a compartir.
+- `/boleto/<token>` (la forma de `PublicLinksService`) abre en la app `SharedTicketScreen`: se ve sin cuenta (`sharedTicket` es pública) y «Guardar en mis boletos» (`claimSharedTicket`) pide cuenta, no el perfil completo: sin sesión abre «Iniciar sesión» con `gatedSheet` y, en cuanto se cierra con sesión, se guarda solo (`signInClosed()`, desde `SharedTicketSlot`). Antes de ofrecer guardar: si el enlace ya se guardó (`claimed`), lo dice (sin sesión, «Este pase ya se guardó en una cuenta», con «Iniciar sesión» para que quien lo guardó lo vea en sus boletos); con sesión, busca el `code` entre mis boletos: si ya está (guardado de un enlace) lo dice, y si es un boleto de mi familia (lo compartí yo) dice «Este pase es tuyo. Manda el enlace a quien lo va a usar.» y no deja guardarlo (la API le daría el enlace a quien lo compartió). Guardarlo avisa el cambio (`RegistrationChanges.record()`) y lo agrega a lo guardado en el teléfono (`OfflineTickets.add`).
+- Los enlaces del sitio entran por `RootView.onOpenURL` → `AppLinks.appLink` → `LinkTarget`. **Dónde se abre** lo decide `LinkTarget.placement` (probado): un evento, un registro y un boleto compartido que llegan por notificación o enlace se abren en la pila de Inicio (se cambia a Inicio y se empuja la ruta), no en la hoja de la raíz: esa hoja retenía a «Completar perfil» y la cuenta nunca quedaba «lista», así que «Registrarme», «Anotarme» y «Guardar» no seguían solos después de entrar (justo el camino del aviso «se liberó un lugar»). Así la única hoja es la de «Iniciar sesión». Los avisos siguen en la hoja. Con «Completar perfil» en pantalla, o con otra hoja abierta en la raíz (un registro, un pago: `CompleteProfileViewModel.hasOpenSheet`), lo que llegó espera (`waiting`) y se muestra cuando se cierra; no se cierra la hoja de nadie. Abrir un enlace del sitio en la app pide el dominio asociado (Universal Links): el código está listo y el permiso no se agregó (sería con valores inventados); los pasos del dueño están en el README.
+
+**Apple Wallet**
+
+- «Agregar a Apple Wallet» es el botón oficial de PassKit (`PKAddPassButton`), solo con `features.wallet` encendido (mientras no llega la configuración, apagado) y si el teléfono puede agregar pases. El `.pkpass` se baja con el token de la sesión por el mismo cliente de la API (`GraphQLClient.file(at:)`: los mismos encabezados de la app y el mismo trato a un token rechazado que `perform`), detrás de `WalletPassRepository`. La petición siempre va al servidor de la API y bajo su raíz (la carpeta de `graphql`, con o sin «/» al final de la dirección): la ruta tiene que empezar con `files/` y ningún tramo puede estar vacío (`//`), ser `.` o `..` (tampoco codificados), llevar `/` o `\` codificados, ni caracteres que no van en una ruta (`:`, `?`, `#`, espacios); si no, falla sin pedir nada (`APIError.invalidPath`). El id del boleto va como un solo tramo (`GraphQLClient.pathSegment`). Lo que llega solo se le da a PassKit si es un pase: `Content-Type` `application/vnd.apple.pkpass` (como lo manda `apple-wallet.controller.ts`; sin importar mayúsculas ni parámetros), un ZIP (empieza con `PK`) y de 5 MB o menos; si no, «Lo que llegó no es un pase de Apple Wallet. Inténtalo más tarde.» (`invalid_pass`). PassKit vive en un solo archivo (`Presentation/Views/WalletPass.swift`; el script de reglas lo revisa). Cada error tiene su texto: sin red, boleto que ya no es mío (`not_found`), Apple Wallet no configurado en la API (`not_configured` o `feature_disabled`) y un pase que el teléfono no pudo abrir. La hoja del sistema lleva delegado: la documentación de `addPassesViewControllerDidFinish(_:)` dice que quien lo implementa cierra la hoja, así que la cierra la pantalla (con su estado) y sabe si el pase quedó en la billetera («Ya está en tu Apple Wallet»).
+
+**Lista de espera**
+
+- La barra del evento la ofrece cuando el evento tiene lista, el registro está abierto, no tengo registro y no hay lugar (en el evento o en alguna función próxima): «Anotarme en la lista de espera» pide cuenta (sin sesión, «Entrar» y sigue sola a la lista al quedar lista la cuenta) y abre una hoja (`WaitlistJoinViewModel`) con la función llena (si hay varias) y cuántos lugares, hasta `maxPartySize`. Cada rama de `joinWaitlist` tiene su texto: en la fila, ya estaba, no abierto, demasiados lugares (ajusta el máximo), sin lista, todavía hay lugares, ya no espera.
+- Estados en la barra y en «Mis eventos»: en la fila («vas en el lugar 3»), lugar ofrecido («Tienes 2 lugares apartados hasta el …», con «Registrarme ahora»), y vencido por la hora. «Salir de la lista» libera el lugar. Anotarse, salir, aceptar y guardar un pase llaman `RegistrationChanges.record()`.
+- «Registrarme ahora» abre el registro con la oferta (`WaitlistOffer`): la función es la de la oferta (no se elige ni se regresa a elegirla), se registra a lo más a tantas personas como lugares se apartaron y `createRegistration` lleva `waitlistEntryId`. Si la oferta venció, `HoldExpired` dice que el lugar pasó a la siguiente familia y ya no deja confirmar.
+- «Mis eventos» pide mis entradas (`waitlistEntries`) y, como la entrada solo trae `eventId`, el nombre de cada evento con una operación propia (`WaitlistEvent`, el `event(id)` público). Si falla, la lista de registros no se afecta, y la entrada se ve igual sin el nombre («Evento con lista de espera»): un lugar ofrecido no se esconde. Con lugares en listas y sin registros no se pinta «Aún no tienes registros».
+- Revisión del PR #6: la barra tiene reloj (a la hora en que vence el lugar ofrecido lo dice y vuelve a cargar; «Registrarme ahora» vencido también lo dice); si no se pudieron traer mis entradas, no ofrece anotarse ni sigue sola; nombra la función de la entrada y dice si hay otra entrada del mismo evento; un evento que solo se paga en la iglesia no ofrece la lista en la app. Con el evento lleno por su cupo total, la hoja ofrece todas las funciones próximas (la API calcula el lugar de cada función solo con su cupo); con una sola función, dice cuál. Cuando el registro dice «Solo quedan 2 lugares para 4 personas» (o ya no quedan) y el evento tiene lista, ofrece «Anotarme en la lista de espera» para todo el grupo en esa función, siempre que la API lo acepte (una entrada vigente por familia, evento y función: también con registro o en la lista de otra función); si ya estoy en la de esa función lo dice y no pinta el botón. «Mis eventos» nombra la función de cada entrada (`WaitlistEvent` trae la hora de cada función). Con un lugar ofrecido y un pago con tarjeta (todo o el anticipo), el resumen avisa que el lugar depende de terminar el pago a tiempo; si vence el apartado, no se ofrece «Empezar de nuevo» con la oferta (la API ya la dio por usada).
+- Con `features.registration` apagado no hay lista de espera (la barra no se ve y «Mis eventos» no la muestra). El aviso de «se liberó un lugar» llega por notificación con el enlace del evento, que ya abría el evento en la app.
+
+**«Agendar»**
+
+- El detalle del evento ofrece «Agendar» con la hoja del sistema (EventKitUI), en un solo archivo (`EventsFeature/Presentation/Views/AddToCalendarSheet.swift`). Qué fechas van lo decide `EventDetailViewModel.calendarEntries` y `CalendarEntry.eventDates(in:)`, probado: con funciones, una por función que todavía no empieza (si hay varias se pregunta cuál; un fin anterior al inicio no se usa); sin funciones, del primer día a la hora en que empieza al último a la hora en que termina, en hora de Saltillo (sin hora de fin, dos horas después del último inicio). Si a cualquiera de los días le falta la hora, va de días completos del primero al último (nunca unas horas). Un evento cancelado o que ya pasó no la ofrece, y tampoco mientras no llega el evento completo (o si falló): sin él no se sabe si tiene funciones.
+- Días completos (revisión del PR #6): van «flotantes», sin zona, con las fechas armadas con el calendario gregoriano en la zona del teléfono (no `Calendar.current`: con calendario budista o japonés el año se leería como otro; `CalendarEntry.eventDates(timeZone:)`, probado) (la documentación de `EKCalendarItem.timeZone` pide armar así las de un evento flotante), y el fin es el último día, no la medianoche siguiente: el fin de un evento de días completos incluye su día. La documentación de `EKEvent` no lo dice con todas sus letras; queda en los pendientes de teléfono.
+
+**Otros cambios**
+
+- `SiteLink` y `LinkTarget` (`AmistadCore`) conocen `/boleto/<token>`. El script de reglas conoce EventKit y EventKitUI (interfaz) y obliga a que PassKit, EventKit y EventKitUI vivan cada uno en su archivo.
+- `AmistadTestSupport.RecordingAPI` registra también peticiones `GET` y contesta con un estado HTTP y un `Content-Type`, para probar la bajada del pase; da su `endpoint` para comprobar a dónde se pidió.
+- Pantallas que no estaban en el lienzo: «Mis boletos» (la lista), el boleto compartido abierto desde su enlace, la hoja «Lista de espera» (función y lugares) y el aviso de un lugar ofrecido en «Mis eventos». El lienzo pone «Agregar al calendario», «Cómo llegar» y «No puedo ir» en «Más opciones» del boleto; aquí «Agendar» está en el detalle del evento (decisión 7) y el boleto solo trae Apple Wallet y «Compartir».
+
+**Pendientes conocidos**
+
+Solo se pueden comprobar en un teléfono:
+
+- Que la app Servidores lea el QR (corrección `M`, ampliado sin suavizar, sobre blanco también en modo oscuro).
+- Que el brillo suba al abrir un boleto, regrese al salir y al cambiar de app (o abrir el centro de control), y vuelva a subir al regresar.
+- Que un evento, un registro o un pase compartido abierto desde una notificación o un enlace se abra en Inicio y que, sin sesión, «Registrarme», «Anotarme» y «Guardar» sigan solos después de entrar.
+- «Agendar» de días completos: que del 18 al 19 quede del 18 al 19 (no al 20) con el teléfono en otra zona; y el orden «elegir función → hoja del calendario».
+- Apple Wallet real con un pase firmado por la API: el botón, la hoja, y que el pase se actualice si el evento cambia.
+- La hoja de calendario: que no pida permiso y que la hora quede en la de Saltillo aunque el teléfono esté en otra zona.
+- Los enlaces universales, una vez configurado el dominio asociado, y que la app los reciba con la hoja de Stripe también escuchando enlaces (`onOpenURL` en la raíz).
+- Que lo guardado abra sin señal después de reiniciar el teléfono (archivo protegido hasta el primer desbloqueo).
+
+Lo que le falta a la API:
+
+- `WaitlistEntry` no trae su evento (solo `eventId`): «Mis eventos» lo pide aparte, una vez por evento.
+- `waitlistEntries` solo trae las entradas vigentes: una oferta que venció deja de aparecer y la app ya no puede decir «Venció el lugar que te ofrecimos» (solo lo dice si la ve vencida por la hora antes de que la API la marque).
+- `waitlistOfferHours` existe en las reglas pero la app no lo pide: el tiempo de la oferta sale de `offerExpiresAt`.
+- `Ticket` no dice si quien lo ve puede compartirlo (adulto de la familia que lo registró): la app solo lo sabe cuando `shareTicket` contesta `not_found`.
+- `createRegistration` con `waitlistEntryId` no compara a los asistentes con los lugares ofrecidos (la app lo limita).
+- Aceptar un lugar con tarjeta marca la entrada `accepted` al crear el registro: si el apartado de la tarjeta vence, la familia pierde su turno. `HoldExpired` no distingue una oferta vencida de una ya aceptada.
+- `claimSharedTicket` hecho por quien compartió consume el enlace, y `SharedTicket` no dice si ya es mío (la app compara el `code` con mis boletos).
+- `shareTicket` crea un enlace vivo en cada llamada, sin forma de listarlos ni cancelarlos.
+- `EventSession.available` ignora el cupo total del evento.
+- `joinWaitlist` sin familia contesta un `not_found` genérico.
+- `WaitlistEntry` no trae evento ni función; las ofertas vencidas no aparecen en `waitlistEntries`.
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
@@ -628,7 +709,7 @@ En la compilación automática, «Compilar Amistad» pasó de unos 7 a unos 14 m
 3. **Eventos completos**, en tres partes:
    - **3a. Detalle de evento y registro, sin tarjeta** (hecho; ver «Cómo quedó el paso 3a»): el detalle según las reglas del evento; registrarme a mí y a mi familia en eventos gratuitos o que se apartan para pagar en la iglesia; «Mis eventos», el detalle de mi registro y cancelarlo.
    - **3b. Pago con tarjeta** (hecho; ver «Cómo quedó el paso 3b»): Stripe con Apple Pay preparado, pagar el total o el anticipo de un apartado, el saldo de un apartado y reintentar el cobro (`payRegistration`).
-   - **3c. Boletos y billetera:** boletos sin señal, compartirlos, el pase de la billetera y la lista de espera.
+   - **3c. Boletos y billetera** (hecho; ver «Cómo quedó el paso 3c»): boletos sin señal, compartirlos, el pase de la billetera, la lista de espera y «Agendar».
 4. **Mensajes:** reproductor y «Seguir viendo».
 5. **Grupos:** detalle y «Quiero unirme».
 6. **Familia.**

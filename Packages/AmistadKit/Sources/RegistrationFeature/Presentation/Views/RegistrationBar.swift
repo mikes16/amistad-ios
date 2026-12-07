@@ -3,10 +3,11 @@ import AmistadDesign
 import SwiftUI
 
 /// La barra de registro al pie del detalle de un evento: precio y cupo con «Registrarme», o «Ya estás
-/// registrado» con «Ver mi registro» y, si queda alguien de la familia sin lugar, «Registrar a alguien más».
+/// registrado» con «Ver mi registro» y, si queda alguien de la familia sin lugar, «Registrar a alguien más». Sin
+/// lugar, la lista de espera: anotarme, mi lugar en la fila, el lugar ofrecido y salir.
 ///
-/// No presenta hojas: «Registrarme» cambia `model.sheet` y la app abre «Entrar» o el registro (con
-/// `gatedSheet`, que respeta «Completar perfil»).
+/// No presenta hojas: «Registrarme» y «Anotarme» cambian `model.sheet` y la app abre «Entrar», el registro o la
+/// lista (con `gatedSheet`, que respeta «Completar perfil»).
 public struct RegistrationBar: View {
     @Environment(\.palette) private var palette
     private let model: RegistrationBarViewModel
@@ -20,15 +21,28 @@ public struct RegistrationBar: View {
 
     public var body: some View {
         if model.isVisible {
-            content
-                .padding(.horizontal, Space.s20)
-                .padding(.vertical, Space.s12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.surface)
-                .overlay(alignment: .top) {
-                    palette.border.frame(height: 1)
+            VStack(alignment: .leading, spacing: Space.s10) {
+                content
+                waitlist
+            }
+            .padding(.horizontal, Space.s20)
+            .padding(.vertical, Space.s12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.surface)
+            .overlay(alignment: .top) {
+                palette.border.frame(height: 1)
+            }
+            .task(id: model.reloadKey) { await model.load() }
+            // El reloj del lugar ofrecido: a su hora, la barra lo dice y vuelve a cargar.
+            .task(id: model.offerDeadline) {
+                guard let deadline = model.offerDeadline else { return }
+                let wait = deadline.timeIntervalSinceNow
+                if wait > 0 {
+                    try? await Task.sleep(for: .seconds(wait))
                 }
-                .task(id: model.reloadKey) { await model.load() }
+                guard !Task.isCancelled else { return }
+                model.offerDeadlinePassed()
+            }
         }
     }
 
@@ -69,6 +83,54 @@ public struct RegistrationBar: View {
             priceColumn(detail: "Ya no hay lugares")
         case .notInApp(let text):
             priceColumn(detail: text)
+        }
+    }
+
+    @ViewBuilder
+    private var waitlist: some View {
+        if let state = model.waitlistState {
+            switch state {
+            case .canJoin:
+                Button("Anotarme en la lista de espera") { model.joinWaitlist() }
+                    .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
+            case .waiting(let text):
+                waitlistLine(text, symbol: "hourglass")
+            case .offered(let text):
+                waitlistLine(text, symbol: "star.circle.fill")
+                Button("Registrarme ahora") { model.acceptOffer() }
+                    .buttonStyle(.amistad(.primary, height: .medium, fullWidth: true))
+            case .offerExpired(let text):
+                waitlistLine(text, symbol: "clock.badge.xmark")
+            }
+            ForEach(model.otherWaitlistEntries, id: \.self) { other in
+                Text(other)
+                    .textStyle(.caption)
+                    .foregroundStyle(palette.inkMuted)
+            }
+        }
+        if let notice = model.waitlistNotice {
+            Text(notice)
+                .textStyle(.caption)
+                .foregroundStyle(palette.warningText)
+        }
+    }
+
+    private func waitlistLine(_ text: String, symbol: String) -> some View {
+        HStack(spacing: Space.s10) {
+            Label {
+                Text(text)
+                    .textStyle(.bodyStrong)
+                    .foregroundStyle(palette.ink)
+            } icon: {
+                Image(systemName: symbol)
+                    .foregroundStyle(palette.brandText)
+            }
+            Spacer(minLength: 0)
+            Button("Salir de la lista") {
+                Task { await model.leaveWaitlist() }
+            }
+            .buttonStyle(.amistad(.outline, height: .small))
+            .disabled(model.isLeavingWaitlist)
         }
     }
 

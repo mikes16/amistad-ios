@@ -53,6 +53,8 @@ public enum APIError: Error, Sendable {
     /// La API pidió sesión y no se pudo confirmar la que hay: rechazó también el token renovado, no se pudo
     /// renovar, o la llamada salió sin token porque no lo hubo a tiempo. La sesión sigue abierta.
     case sessionUnverified
+    /// La ruta de un archivo no es de la API (podría salirse de su raíz): no se pidió.
+    case invalidPath(String)
 }
 
 public extension APIError {
@@ -96,7 +98,7 @@ extension APIError: AppErrorConvertible {
             return AppError(.failed, code: code)
         case .sessionUnverified:
             return AppError(.sessionUnverified, code: "unauthenticated")
-        case .missingDocument, .http, .emptyResponse, .decoding:
+        case .missingDocument, .http, .emptyResponse, .decoding, .invalidPath:
             return AppError(.failed)
         }
     }
