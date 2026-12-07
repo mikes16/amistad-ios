@@ -62,6 +62,14 @@ public final class CompleteProfileViewModel {
         isRequired || coverShown
     }
 
+    /// Lo que esperaba a que la persona entrara (registrarse a un evento) ya puede seguir: hay sesión, ya se
+    /// sabe que la cuenta de esta sesión tiene su perfil completo, la pantalla no tapa la app y no queda
+    /// ninguna hoja abierta o cerrándose en la raíz. Mientras no se sepa (la revisión no ha contestado), no.
+    public var isAccountReady: Bool {
+        guard let current else { return false }
+        return !current.needsProfile && !coverShown && holds.isEmpty
+    }
+
     /// El aviso se muestra cuando no tapa nada ni lo tapa nada (tampoco la pantalla mientras se cierra).
     public var showsNotice: Bool {
         session.notice != nil && !needsProfile && !coverShown && holds.isEmpty

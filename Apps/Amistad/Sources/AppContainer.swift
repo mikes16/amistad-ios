@@ -8,6 +8,7 @@ import GroupsFeature
 import HomeFeature
 import MessagesFeature
 import Observation
+import RegistrationFeature
 
 /// Arma Amistad: la sesión, las notificaciones y los repositorios, y fabrica los view models.
 ///
@@ -22,6 +23,8 @@ final class AppContainer {
         var announcements: any AnnouncementsRepository
         var preferences: any NotificationPreferencesRepository
         var events: any EventsRepository
+        var registration: any RegistrationRepository
+        var myRegistrations: any MyRegistrationsRepository
         var messages: any MessagesRepository
         var groups: any GroupsRepository
         var account: any AccountRepository
@@ -31,13 +34,16 @@ final class AppContainer {
     let notifications: any PushNotifications
     /// El sitio público: lo que se comparte al invitar y contra lo que se leen los enlaces.
     let siteURL: URL
-    /// Inicio vive lo que vive la app: «Mis eventos» lee de aquí mis registros.
+    /// Inicio vive lo que vive la app.
     let home: HomeViewModel
     /// «Completar perfil» y los avisos de la sesión, encima de toda la app.
     let profile: CompleteProfileViewModel
 
     private let repositories: Repositories
     private let remoteConfig: RemoteConfigStore
+    /// Sube cada vez que me registro o cancelo un registro: Inicio, «Mis eventos», el detalle de un registro
+    /// y la barra de registro de un evento vuelven a cargar mis registros.
+    private let registrationChanges: RegistrationLog
     private let nonces: any AppleNonceProviding
     private let version: String
     private let allowsDevToken: Bool
@@ -52,11 +58,13 @@ final class AppContainer {
         allowsDevToken: Bool
     ) {
         let remoteConfig = RemoteConfigStore()
+        let registrationChanges = RegistrationLog()
         self.session = session
         self.nonces = nonces
         self.notifications = notifications
         self.repositories = repositories
         self.remoteConfig = remoteConfig
+        self.registrationChanges = registrationChanges
         self.siteURL = siteURL
         self.version = version
         self.allowsDevToken = allowsDevToken
@@ -64,6 +72,7 @@ final class AppContainer {
         home = HomeViewModel(
             repository: repositories.home,
             session: session,
+            registrationChanges: registrationChanges,
             inviteURL: siteURL,
             onConfig: { remoteConfig.value = $0 }
         )
@@ -81,6 +90,8 @@ final class AppContainer {
                 announcements: AnnouncementsFeature.liveRepository(api: api),
                 preferences: AnnouncementsFeature.livePreferencesRepository(api: api),
                 events: EventsFeature.liveRepository(api: api),
+                registration: RegistrationFeature.liveRepository(api: api),
+                myRegistrations: RegistrationFeature.liveMyRegistrationsRepository(api: api),
                 messages: MessagesFeature.liveRepository(api: api),
                 groups: GroupsFeature.liveRepository(api: api),
                 account: AccountFeature.liveRepository(api: api)
@@ -93,7 +104,8 @@ final class AppContainer {
 
     /// Sin red: los repositorios falsos de cada funcionalidad, con sesión. Para vistas previas.
     static var preview: AppContainer {
-        AppContainer(
+        let registrations = FakeRegistrationRepository()
+        return AppContainer(
             session: FakeAccountSession(isSignedIn: true),
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(),
@@ -102,6 +114,8 @@ final class AppContainer {
                 announcements: FakeAnnouncementsRepository(),
                 preferences: FakeNotificationPreferencesRepository(),
                 events: FakeEventsRepository(),
+                registration: registrations,
+                myRegistrations: registrations,
                 messages: FakeMessagesRepository(),
                 groups: FakeGroupsRepository(),
                 account: FakeAccountRepository()
@@ -119,11 +133,51 @@ final class AppContainer {
     }
 
     func makeEventDetail(_ event: EventCard) -> EventDetailViewModel {
-        EventDetailViewModel(event: event)
+        EventDetailViewModel(event: event, repository: repositories.events)
+    }
+
+    /// Un evento del que solo se sabe el id: llega de una notificación o de un enlace.
+    func makeEventDetail(id: EventCard.ID) -> EventDetailViewModel {
+        EventDetailViewModel(id: id, repository: repositories.events)
+    }
+
+    /// La barra de registro al pie del detalle de un evento. Con `features.registration` apagado en la
+    /// configuración remota no se ofrece registrarse; mientras no llega la configuración, sí.
+    func makeRegistrationBar(_ event: Event) -> RegistrationBarViewModel {
+        RegistrationBarViewModel(
+            event: event,
+            registrations: repositories.myRegistrations,
+            family: repositories.registration,
+            session: session,
+            changes: registrationChanges,
+            isEnabled: { [remoteConfig] in remoteConfig.value?.features.registration ?? true }
+        )
+    }
+
+    /// Registrarse a un evento. Sin cobro con tarjeta todavía (paso 3b): lo que se paga con tarjeta dice que
+    /// esta versión no lo puede hacer.
+    func makeRegistrationFlow(_ event: Event) -> RegistrationFlowViewModel {
+        RegistrationFlowViewModel(
+            event: event,
+            repository: repositories.registration,
+            registrations: repositories.myRegistrations,
+            session: session,
+            changes: registrationChanges
+        )
     }
 
     func makeMyEvents() -> MyEventsViewModel {
-        MyEventsViewModel(registrations: { [home] in home.registrations })
+        MyEventsViewModel(repository: repositories.myRegistrations, session: session, changes: registrationChanges)
+    }
+
+    func makeRegistrationDetail(id: MyRegistration.ID, registration: MyRegistration?) -> RegistrationDetailViewModel {
+        RegistrationDetailViewModel(
+            id: id,
+            registration: registration,
+            repository: repositories.myRegistrations,
+            session: session,
+            changes: registrationChanges
+        )
     }
 
     func makeTickets(_ registration: MyRegistration) -> TicketsViewModel {
@@ -182,4 +236,17 @@ final class AppContainer {
 @Observable
 final class RemoteConfigStore {
     var value: RemoteConfig?
+}
+
+/// Los cambios a mis registros hechos desde la app: una sola, armada aquí y pasada por inicializador a quien
+/// registra o cancela y a quien muestra mis registros (ver `RegistrationChanges`). Es `@Observable`: las
+/// vistas que leen `version` (por el `reloadKey` de su view model) vuelven a cargar cuando sube.
+@MainActor
+@Observable
+final class RegistrationLog: RegistrationChanges {
+    private(set) var version = 0
+
+    func record() {
+        version += 1
+    }
 }

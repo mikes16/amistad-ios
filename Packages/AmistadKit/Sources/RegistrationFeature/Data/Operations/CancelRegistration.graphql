@@ -1,0 +1,60 @@
+mutation CancelRegistration($registrationId: ID!) {
+  cancelRegistration(registrationId: $registrationId) {
+    __typename
+    ... on RegistrationCancellation {
+      refund
+      registration {
+        id
+        status
+        total
+        amountPaid
+        balanceDue
+        payBy
+        paymentMethod
+        attendees {
+          id
+          name
+          amount
+          active
+          personId
+        }
+        terms {
+          cancelByAttendee
+          cancellationSteps {
+            untilHoursBefore
+            refundPercent
+          }
+          paymentMethods
+          payLaterEnabled
+          payBy
+          depositRefundable
+          keepsPrice
+        }
+        tickets {
+          id
+          kind
+          status
+          code
+          sessionStartsAt
+        }
+        event {
+          id
+          startsOn
+          endsOn
+          cancelled
+          title {
+            es
+            en
+          }
+        }
+        sessionId
+        createdAt
+        cancelledAt
+      }
+    }
+    ... on CancellationNotAllowed {
+      code
+      reason
+    }
+  }
+}

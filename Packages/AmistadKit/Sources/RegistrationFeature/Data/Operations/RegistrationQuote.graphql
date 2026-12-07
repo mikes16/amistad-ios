@@ -1,0 +1,19 @@
+query RegistrationQuote($input: RegistrationQuoteInput!) {
+  registrationQuote(input: $input) {
+    lines {
+      personId
+      name
+      age
+      amount
+      priceTierLabel
+      countsTowardCapacity
+    }
+    total
+    deposit
+    paymentMethods
+    payLaterAllowed
+    payBy
+    placesLeft
+    open
+  }
+}

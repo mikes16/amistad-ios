@@ -1,0 +1,158 @@
+{
+  "data": {
+    "event": {
+      "id": "event_1",
+      "title": {
+        "es": "LocalizedText.es",
+        "en": "LocalizedText.en"
+      },
+      "summary": {
+        "es": "LocalizedText.es",
+        "en": "LocalizedText.en"
+      },
+      "description": {
+        "es": "LocalizedText.es",
+        "en": "LocalizedText.en"
+      },
+      "imageUrl": "https://example.org/event/imageUrl",
+      "startsOn": "2026-12-13",
+      "endsOn": "2026-12-13",
+      "status": "cancelled",
+      "type": "conference",
+      "category": {
+        "id": "category_1",
+        "name": {
+          "es": "LocalizedText.es",
+          "en": "LocalizedText.en"
+        }
+      },
+      "location": {
+        "name": {
+          "es": "LocalizedText.es",
+          "en": "LocalizedText.en"
+        },
+        "room": {
+          "es": "LocalizedText.es",
+          "en": "LocalizedText.en"
+        },
+        "address": "EventLocation.address",
+        "mapsUrl": "https://example.org/eventlocation/mapsUrl"
+      },
+      "days": [
+        {
+          "id": "eventday_1",
+          "date": "2026-12-13",
+          "startTime": "EventDay.startTime",
+          "secondStartTime": "EventDay.secondStartTime",
+          "endTime": "EventDay.endTime",
+          "isGeneralMeeting": true,
+          "note": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "id": "eventsession_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "room": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "startsAt": "2026-12-13T11:00:00-06:00",
+          "endsAt": "2026-12-13T11:00:00-06:00",
+          "dayId": "eventsession_1",
+          "capacity": 1,
+          "available": 1,
+          "cancelledAt": "2026-12-13T11:00:00-06:00"
+        }
+      ],
+      "agenda": [
+        {
+          "id": "agendaitem_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "speaker": "AgendaItem.speaker",
+          "room": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "startsAt": "2026-12-13T11:00:00-06:00",
+          "dayId": "agendaitem_1",
+          "sort": 1
+        }
+      ],
+      "guests": [
+        {
+          "id": "eventguest_1",
+          "name": "EventGuest.name",
+          "from": "EventGuest.from",
+          "photoUrl": "https://example.org/eventguest/photoUrl",
+          "sort": 1
+        }
+      ],
+      "rules": {
+        "registration": {
+          "enabled": true,
+          "open": true,
+          "opensAt": "2026-12-13T11:00:00-06:00",
+          "closesAt": "2026-12-13T11:00:00-06:00",
+          "capacity": 1,
+          "available": 1,
+          "maxPartySize": 1,
+          "waitlist": true
+        },
+        "payment": {
+          "methods": [
+            "card"
+          ],
+          "payLater": {
+            "enabled": true,
+            "payBy": "2026-12-13T11:00:00-06:00",
+            "deposit": {
+              "type": "fixed"
+            }
+          }
+        },
+        "pricing": {
+          "badge": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "tiers": [
+            {
+              "id": "pricetier_1",
+              "label": {
+                "es": "LocalizedText.es",
+                "en": "LocalizedText.en"
+              },
+              "amount": 1,
+              "current": true,
+              "kind": "advance",
+              "channel": "any",
+              "ageMin": 1,
+              "ageMax": 1
+            }
+          ]
+        },
+        "display": {
+          "blocks": [
+            "agenda"
+          ],
+          "included": [
+            {
+              "es": "LocalizedText.es",
+              "en": "LocalizedText.en"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

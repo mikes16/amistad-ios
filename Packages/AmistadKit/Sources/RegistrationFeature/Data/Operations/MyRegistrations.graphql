@@ -1,0 +1,30 @@
+query MyRegistrations($scope: RegistrationScope) {
+  registrations(scope: $scope) {
+    id
+    status
+    balanceDue
+    payBy
+    sessionId
+    attendees {
+      personId
+      active
+    }
+    event {
+      id
+      startsOn
+      endsOn
+      cancelled
+      title {
+        es
+        en
+      }
+    }
+    tickets {
+      id
+      kind
+      status
+      code
+      sessionStartsAt
+    }
+  }
+}

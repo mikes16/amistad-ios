@@ -1,0 +1,126 @@
+{
+  "data": {
+    "event": {
+      "id": "event_1",
+      "title": {
+        "es": "LocalizedText.es",
+        "en": null
+      },
+      "summary": null,
+      "description": null,
+      "imageUrl": null,
+      "startsOn": "2026-12-13",
+      "endsOn": "2026-12-13",
+      "status": "cancelled",
+      "type": "conference",
+      "category": {
+        "id": "category_1",
+        "name": {
+          "es": "LocalizedText.es",
+          "en": null
+        }
+      },
+      "location": null,
+      "days": [
+        {
+          "id": "eventday_1",
+          "date": "2026-12-13",
+          "startTime": null,
+          "secondStartTime": null,
+          "endTime": null,
+          "isGeneralMeeting": true,
+          "note": null
+        }
+      ],
+      "sessions": [
+        {
+          "id": "eventsession_1",
+          "title": null,
+          "room": null,
+          "startsAt": "2026-12-13T11:00:00-06:00",
+          "endsAt": null,
+          "dayId": null,
+          "capacity": null,
+          "available": null,
+          "cancelledAt": null
+        }
+      ],
+      "agenda": [
+        {
+          "id": "agendaitem_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": null
+          },
+          "speaker": null,
+          "room": null,
+          "startsAt": null,
+          "dayId": null,
+          "sort": 1
+        }
+      ],
+      "guests": [
+        {
+          "id": "eventguest_1",
+          "name": "EventGuest.name",
+          "from": null,
+          "photoUrl": null,
+          "sort": 1
+        }
+      ],
+      "rules": {
+        "registration": {
+          "enabled": true,
+          "open": true,
+          "opensAt": null,
+          "closesAt": null,
+          "capacity": null,
+          "available": null,
+          "maxPartySize": null,
+          "waitlist": true
+        },
+        "payment": {
+          "methods": [
+            "card"
+          ],
+          "payLater": {
+            "enabled": true,
+            "payBy": null,
+            "deposit": {
+              "type": "fixed"
+            }
+          }
+        },
+        "pricing": {
+          "badge": null,
+          "tiers": [
+            {
+              "id": "pricetier_1",
+              "label": {
+                "es": "LocalizedText.es",
+                "en": null
+              },
+              "amount": 1,
+              "current": true,
+              "kind": "advance",
+              "channel": "any",
+              "ageMin": null,
+              "ageMax": null
+            }
+          ]
+        },
+        "display": {
+          "blocks": [
+            "agenda"
+          ],
+          "included": [
+            {
+              "es": "LocalizedText.es",
+              "en": null
+            }
+          ]
+        }
+      }
+    }
+  }
+}

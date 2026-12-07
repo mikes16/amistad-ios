@@ -1,0 +1,8 @@
+query CancellationQuote($registrationId: ID!) {
+  cancellationQuote(registrationId: $registrationId) {
+    allowed
+    reason
+    refund
+    refundPercent
+  }
+}

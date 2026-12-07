@@ -38,7 +38,7 @@ struct HomeViewModelTests {
         #expect(model.mine == .sample)
         #expect(model.greeting == "Hola, Ana")
         #expect(model.accountName == "Ana Lucía Torres")
-        #expect(model.registrations.map(\.id) == ["r_1", "r_2"])
+        #expect(model.mine?.registrations.map(\.id) == ["r_1", "r_2"])
         #expect(configs == [.sample])
         #expect(await repository.feedRequests == [CalendarDay(year: 2026, month: 12, day: 12)])
         #expect(await repository.mineRequests == 1)
@@ -188,5 +188,57 @@ struct HomeViewModelTests {
         #expect(content.gathering?.countdown == nil)
         #expect(content.gathering?.subtitle == nil)
         #expect(content.groups?.tiles.map(\.count) == [nil, nil], "Sin todos los grupos no se muestra el conteo")
+    }
+}
+
+@MainActor
+@Suite("Inicio: un apartado como próximo evento")
+struct HomeHeldRegistrationTests {
+    private func content(_ registrations: [MyRegistration]) async throws -> HomeContent {
+        let model = HomeViewModel(
+            repository: FakeHomeRepository(mine: HomeMine(me: .sample, registrations: registrations)),
+            session: FixedSession(isSignedIn: true),
+            inviteURL: URL(string: "https://somosamistad.org")!,
+            now: { Sample.now }
+        )
+        await model.load()
+        return try #require(model.content)
+    }
+
+    @Test func aHoldSaysUntilWhenAndOpensMyRegistration() async throws {
+        let next = try #require(try await content([MyRegistration.samples[1]]).nextEvent)
+        #expect(next.registration.id == "r_2")
+        #expect(next.detail == "Apartado · paga antes del miércoles 16 de diciembre, 12:00 a.m.")
+        #expect(next.ticketsButton == nil, "Un apartado no tiene boletos")
+        #expect(next.opensRegistration)
+    }
+
+    @Test func aHoldPastItsDeadlineDoesNotSayPayBefore() async throws {
+        let held = MyRegistration.samples[1]
+        let late = MyRegistration(
+            id: held.id, status: held.status, balanceDue: held.balanceDue, event: held.event, tickets: [],
+            payBy: Sample.date("2026-12-12T16:00:00Z")
+        )
+        let next = try #require(try await content([late]).nextEvent)
+        #expect(next.detail == "Apartado · venció el plazo de pago", "La fecha ya pasó aunque la API no lo marque vencido")
+        #expect(next.opensRegistration)
+    }
+
+    @Test func aConfirmedOneKeepsItsTickets() async throws {
+        let next = try #require(try await content(MyRegistration.samples).nextEvent)
+        #expect(next.registration.id == "r_1")
+        #expect(next.ticketsButton == "Boletos")
+        #expect(!next.opensRegistration)
+    }
+
+    @Test func aCancelledEventIsNotTheNextOne() async throws {
+        let held = MyRegistration.samples[1]
+        let cancelled = MyRegistration(
+            id: held.id, status: held.status, balanceDue: held.balanceDue,
+            event: RegisteredEvent(id: held.event.id, title: held.event.title, startsOn: held.event.startsOn,
+                                   endsOn: held.event.endsOn, cancelled: true),
+            tickets: [], payBy: held.payBy
+        )
+        #expect(try await content([cancelled]).nextEvent == nil)
     }
 }

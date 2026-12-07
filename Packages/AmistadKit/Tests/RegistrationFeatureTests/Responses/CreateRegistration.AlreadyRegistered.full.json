@@ -1,0 +1,10 @@
+{
+  "data": {
+    "createRegistration": {
+      "__typename": "AlreadyRegistered",
+      "code": "AlreadyRegistered.code",
+      "personId": "AlreadyRegistered.personId",
+      "registrationId": "AlreadyRegistered.registrationId"
+    }
+  }
+}

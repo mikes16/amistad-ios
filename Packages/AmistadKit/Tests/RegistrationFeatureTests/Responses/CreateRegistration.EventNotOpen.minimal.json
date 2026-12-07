@@ -1,0 +1,11 @@
+{
+  "data": {
+    "createRegistration": {
+      "__typename": "EventNotOpen",
+      "code": "EventNotOpen.code",
+      "message": "EventNotOpen.message",
+      "opensAt": null,
+      "closesAt": null
+    }
+  }
+}

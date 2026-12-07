@@ -1,0 +1,9 @@
+{
+  "data": {
+    "cancelRegistration": {
+      "__typename": "CancellationNotAllowed",
+      "code": "CancellationNotAllowed.code",
+      "reason": "CancellationNotAllowed.reason"
+    }
+  }
+}

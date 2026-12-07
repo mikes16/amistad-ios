@@ -217,7 +217,8 @@ public extension MyRegistration {
                     sessionStartsAt: Sample.date("2026-12-19T00:00:00Z")
                 ),
                 TicketSummary(id: "t_2", kind: .pass, status: .active, code: "AMS1.k.r2.s", sessionStartsAt: nil),
-            ]
+            ],
+            attendees: [Attendee(personId: "p_1", isActive: true), Attendee(personId: "p_2", isActive: true)]
         ),
         MyRegistration(
             id: "r_2",
@@ -230,7 +231,9 @@ public extension MyRegistration {
                 endsOn: Sample.day("2027-01-17"),
                 cancelled: false
             ),
-            tickets: []
+            tickets: [],
+            payBy: Sample.date("2026-12-16T06:00:00Z"),
+            attendees: [Attendee(personId: "p_1", isActive: true), Attendee(personId: "p_2", isActive: true)]
         ),
     ]
 }
@@ -259,6 +262,157 @@ public extension RemoteConfig {
             privacyUrl: "https://somosamistad.org/privacidad",
             termsUrl: "https://somosamistad.org/terminos",
             supportPhone: nil
+        )
+    )
+}
+
+public extension Event {
+    /// Un congreso de pago: se aparta y se paga en taquilla. Con agenda, invitados y «Qué incluye».
+    static let retreat = Event(
+        card: EventCard.samples[1],
+        description: LocalizedText(es: "Tres días para descansar, convivir y escuchar. Incluye hospedaje y comidas."),
+        agenda: [
+            AgendaItem(
+                id: "ag_1",
+                title: LocalizedText(es: "Bienvenida"),
+                speaker: nil,
+                room: LocalizedText(es: "Salón principal"),
+                startsAt: Sample.date("2026-12-19T00:00:00Z"),
+                dayId: "d_2",
+                sort: 1
+            ),
+            AgendaItem(
+                id: "ag_2",
+                title: LocalizedText(es: "Una fe que camina"),
+                speaker: "Pastor Daniel Garza",
+                room: nil,
+                startsAt: Sample.date("2026-12-19T01:30:00Z"),
+                dayId: "d_2",
+                sort: 2
+            ),
+        ],
+        guests: [
+            EventGuest(id: "gu_1", name: "Daniel Garza", from: "Monterrey", photoUrl: nil, sort: 1),
+        ],
+        sessions: [],
+        rules: EventRules(
+            registration: RegistrationRules(
+                enabled: true,
+                open: true,
+                opensAt: nil,
+                closesAt: Sample.date("2026-12-17T06:00:00Z"),
+                capacity: 120,
+                available: 8,
+                maxPartySize: 4,
+                waitlist: true
+            ),
+            payment: PaymentRules(
+                methods: [.card, .cash],
+                payLater: PayLaterRules(enabled: true, payBy: Sample.date("2026-12-16T06:00:00Z"), deposit: .none)
+            ),
+            pricing: PricingRules(
+                badge: LocalizedText(es: "Anticipado"),
+                tiers: [
+                    PriceTier(
+                        id: "tier_1",
+                        label: LocalizedText(es: "Anticipado"),
+                        amount: 25000,
+                        current: true,
+                        kind: .advance,
+                        channel: .any,
+                        ageMin: nil,
+                        ageMax: nil
+                    ),
+                    PriceTier(
+                        id: "tier_2",
+                        label: LocalizedText(es: "Niños"),
+                        amount: 0,
+                        current: true,
+                        kind: .child,
+                        channel: .any,
+                        ageMin: 0,
+                        ageMax: 5
+                    ),
+                ]
+            ),
+            display: DisplayRules(
+                blocks: [.agenda, .guests, .included],
+                included: [LocalizedText(es: "Hospedaje dos noches"), LocalizedText(es: "Comidas")]
+            )
+        )
+    )
+
+    /// Una obra gratuita con dos funciones.
+    static let play = Event(
+        card: EventCard(
+            id: "ev_5",
+            title: LocalizedText(es: "Obra de Navidad"),
+            summary: LocalizedText(es: "La historia de siempre, contada por los niños."),
+            imageUrl: nil,
+            startsOn: Sample.day("2026-12-19"),
+            endsOn: Sample.day("2026-12-19"),
+            status: .published,
+            type: .ticketed,
+            category: CategoryRef(id: "c_1", name: LocalizedText(es: "Toda la iglesia")),
+            location: EventPlace(
+                name: LocalizedText(es: "Iglesia"),
+                room: LocalizedText(es: "Auditorio A"),
+                address: "Blvd. Ejemplo 100, Saltillo",
+                mapsUrl: "https://maps.example.org/amistad"
+            ),
+            days: [
+                EventDay(
+                    id: "d_5",
+                    date: Sample.day("2026-12-19"),
+                    startTime: "18:00",
+                    secondStartTime: "20:00",
+                    endTime: nil,
+                    isGeneralMeeting: false,
+                    note: LocalizedText(es: "Llega 15 minutos antes.")
+                ),
+            ]
+        ),
+        description: nil,
+        agenda: [],
+        guests: [],
+        sessions: [
+            EventSession(
+                id: "se_1",
+                title: nil,
+                room: LocalizedText(es: "Auditorio A"),
+                startsAt: Sample.date("2026-12-20T00:00:00Z"),
+                endsAt: nil,
+                dayId: "d_5",
+                capacity: 300,
+                available: 120,
+                isCancelled: false
+            ),
+            EventSession(
+                id: "se_2",
+                title: nil,
+                room: LocalizedText(es: "Auditorio A"),
+                startsAt: Sample.date("2026-12-20T02:00:00Z"),
+                endsAt: nil,
+                dayId: "d_5",
+                capacity: 300,
+                available: 0,
+                isCancelled: false
+            ),
+        ],
+        rules: EventRules(
+            registration: RegistrationRules(
+                enabled: true,
+                open: true,
+                opensAt: nil,
+                closesAt: nil,
+                capacity: nil,
+                available: nil,
+                maxPartySize: nil,
+                waitlist: false
+            ),
+            payment: PaymentRules(methods: [], payLater: PayLaterRules(enabled: false, payBy: nil, deposit: .none)),
+            pricing: PricingRules(badge: nil, tiers: []),
+            display: DisplayRules(blocks: [.sessions], included: [])
         )
     )
 }

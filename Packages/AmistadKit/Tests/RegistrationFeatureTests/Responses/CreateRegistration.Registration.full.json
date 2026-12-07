@@ -1,0 +1,61 @@
+{
+  "data": {
+    "createRegistration": {
+      "__typename": "Registration",
+      "id": "registration_1",
+      "status": "cancelled",
+      "total": 1,
+      "amountPaid": 1,
+      "balanceDue": 1,
+      "payBy": "2026-12-13T11:00:00-06:00",
+      "paymentMethod": "card",
+      "attendees": [
+        {
+          "id": "registrationattendee_1",
+          "name": "RegistrationAttendee.name",
+          "amount": 1,
+          "active": true,
+          "personId": "registrationattendee_1"
+        }
+      ],
+      "terms": {
+        "cancelByAttendee": true,
+        "cancellationSteps": [
+          {
+            "untilHoursBefore": 1,
+            "refundPercent": 1
+          }
+        ],
+        "paymentMethods": [
+          "card"
+        ],
+        "payLaterEnabled": true,
+        "payBy": "2026-12-13T11:00:00-06:00",
+        "depositRefundable": true,
+        "keepsPrice": true
+      },
+      "tickets": [
+        {
+          "id": "ticket_1",
+          "kind": "pass",
+          "status": "active",
+          "code": "Ticket.code",
+          "sessionStartsAt": "2026-12-13T11:00:00-06:00"
+        }
+      ],
+      "event": {
+        "id": "eventsummary_1",
+        "startsOn": "2026-12-13",
+        "endsOn": "2026-12-13",
+        "cancelled": true,
+        "title": {
+          "es": "LocalizedText.es",
+          "en": "LocalizedText.en"
+        }
+      },
+      "sessionId": "registration_1",
+      "createdAt": "2026-12-13T11:00:00-06:00",
+      "cancelledAt": "2026-12-13T11:00:00-06:00"
+    }
+  }
+}

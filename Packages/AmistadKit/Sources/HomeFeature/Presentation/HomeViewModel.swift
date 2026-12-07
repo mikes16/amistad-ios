@@ -18,22 +18,27 @@ public final class HomeViewModel {
     private var loadedMine: (mine: HomeMine, generation: Int)?
     private let repository: any HomeRepository
     private let session: any SessionStatus
+    private let registrationChanges: any RegistrationChanges
     private let onConfig: @MainActor (RemoteConfig) -> Void
     private let now: @Sendable () -> Date
 
     /// - Parameters:
+    ///   - registrationChanges: avisa cuando me registro a un evento o cancelo un registro: «Tu próximo
+    ///     evento» vuelve a cargar sin esperar a que cambie la sesión.
     ///   - inviteURL: lo que se comparte desde «Invita a alguien».
     ///   - onConfig: recibe la configuración remota cada vez que llega; la app la guarda.
     ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
         repository: any HomeRepository,
         session: any SessionStatus,
+        registrationChanges: any RegistrationChanges = RegistrationChangeCounter(),
         inviteURL: URL,
         onConfig: @escaping @MainActor (RemoteConfig) -> Void = { _ in },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.repository = repository
         self.session = session
+        self.registrationChanges = registrationChanges
         self.inviteURL = inviteURL
         self.onConfig = onConfig
         self.now = now
@@ -45,8 +50,8 @@ public final class HomeViewModel {
     /// Si la persona tiene sesión.
     public var isSignedIn: Bool { session.isSignedIn }
 
-    /// Cambia con cada entrada y cada salida: Inicio vuelve a cargar.
-    public var sessionGeneration: Int { session.generation }
+    /// Cambia con cada entrada y cada salida, y cada vez que me registro o cancelo: Inicio vuelve a cargar.
+    public var reloadKey: [Int] { [session.generation, registrationChanges.version] }
 
     /// «Sábado 12 de diciembre».
     public var today: String { Fmt.longDay(now()) }
@@ -68,14 +73,10 @@ public final class HomeViewModel {
         state.value.map { HomeContent(feed: $0, mine: mine, now: now()) }
     }
 
-    /// Mis registros próximos, para «Mis eventos».
-    public var registrations: [MyRegistration] {
-        mine?.registrations ?? []
-    }
-
     public func load() async {
         let signedIn = session.isSignedIn
         let generation = session.generation
+        let version = registrationChanges.version
         async let personal = loadMine(signedIn: signedIn)
         do {
             let feed = try await repository.feed(from: CalendarDay(now()))
@@ -85,8 +86,9 @@ public final class HomeViewModel {
             state.fail(with: error)
         }
         let result = await personal
-        // Lo mío pedido con otra sesión (otra cuenta, o ninguna) se descarta.
-        guard session.generation == generation else { return }
+        // Lo mío pedido con otra sesión (otra cuenta, o ninguna) se descarta. También si mientras llegaba me
+        // registré o cancelé: ya viene lo nuevo y esto no debe pisarlo.
+        guard session.generation == generation, registrationChanges.version == version else { return }
         switch result {
         case .signedOut:
             loadedMine = nil

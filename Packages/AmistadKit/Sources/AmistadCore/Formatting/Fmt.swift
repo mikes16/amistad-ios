@@ -10,6 +10,9 @@ public enum Fmt {
         formatter.calendar = ChurchTime.calendar
         formatter.timeZone = ChurchTime.timeZone
         formatter.dateFormat = format
+        // Fijos: cada versión de ICU escribe distinto «p.m.» (con o sin espacio), y el design system dice «6:00 p.m.».
+        formatter.amSymbol = "a.m."
+        formatter.pmSymbol = "p.m."
         return formatter
     }
 
@@ -62,6 +65,46 @@ public enum Fmt {
     public static func times(of day: EventDay) -> String? {
         let all = [time(clock: day.startTime), time(clock: day.secondStartTime)].compactMap { $0 }
         return all.isEmpty ? nil : all.joined(separator: " y ")
+    }
+
+    /// «6:00 p.m. a 10:00 p.m.», «11:00 a.m. y 1:30 p.m.» o «Todo el día»: el horario de un día del evento.
+    public static func hours(of day: EventDay) -> String {
+        guard let times = times(of: day) else { return "Todo el día" }
+        if day.secondStartTime == nil, let end = time(clock: day.endTime) {
+            return "\(times) a \(end)"
+        }
+        return times
+    }
+
+    /// «Sábado 12 de diciembre, 6:00 p.m.»: un instante, en la hora de la iglesia.
+    public static func dayAndTime(_ date: Date) -> String {
+        "\(longDay(date)), \(time(date))"
+    }
+
+    /// «$50», «$1,250», «$49.50»: centavos en pesos, como se dicen los precios. Sin centavos si no los hay.
+    public static func money(_ cents: Int) -> String {
+        let sign = cents < 0 ? "-" : ""
+        let value = abs(cents)
+        var pesos = String(value / 100)
+        var groups: [Substring] = []
+        while pesos.count > 3 {
+            groups.insert(pesos.suffix(3), at: 0)
+            pesos.removeLast(3)
+        }
+        groups.insert(Substring(pesos), at: 0)
+        let whole = groups.joined(separator: ",")
+        let rest = value % 100
+        return rest == 0 ? "\(sign)$\(whole)" : "\(sign)$\(whole).\(String(format: "%02ld", rest))"
+    }
+
+    /// «Quedan 3 lugares», «Queda 1 lugar».
+    public static func placesLeft(_ count: Int) -> String {
+        count == 1 ? "Queda 1 lugar" : "Quedan \(count) lugares"
+    }
+
+    /// «3 personas», «1 persona».
+    public static func people(_ count: Int) -> String {
+        count == 1 ? "1 persona" : "\(count) personas"
     }
 
     /// «Dom · 11:00 a.m. y 1:30 p.m.»

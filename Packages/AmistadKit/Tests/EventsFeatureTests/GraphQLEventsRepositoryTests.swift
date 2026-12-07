@@ -44,3 +44,21 @@ struct GraphQLEventsRepositoryTests {
         ])
     }
 }
+
+@Suite("Eventos: el detalle con el repositorio real")
+struct GraphQLEventDetailTests {
+    @Test func asksForOneEvent() async throws {
+        let api = RecordingAPI(responding: try sample("Event.full"))
+        let repository = EventsFeature.liveRepository(api: api.client)
+
+        let event = try await repository.event(id: "ev_7")
+
+        let request = try #require(api.requests.first)
+        #expect(request.operationName == "Event")
+        #expect(request.query == (try Operations.event.document()))
+        #expect(request.variables == ["id": .string("ev_7")])
+        #expect(request.header("Idempotency-Key") == nil)
+        #expect(event.id == "event_1")
+        #expect(event.rules.display.blocks == [.agenda])
+    }
+}
