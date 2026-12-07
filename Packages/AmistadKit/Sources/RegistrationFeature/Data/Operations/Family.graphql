@@ -1,0 +1,14 @@
+query Family {
+  me {
+    personId
+  }
+  family {
+    members {
+      personId
+      name
+      role
+      relationship
+      birthDate
+    }
+  }
+}

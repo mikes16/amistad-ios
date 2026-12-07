@@ -11,6 +11,10 @@ private struct GatedEventsRepository: EventsRepository {
     func events(after cursor: String?, from day: CalendarDay) async throws -> Page<EventCard> {
         try await gate.wait()
     }
+
+    func event(id: EventCard.ID) async throws -> Event {
+        throw AppError(.failed, code: "not_found")
+    }
 }
 
 @MainActor

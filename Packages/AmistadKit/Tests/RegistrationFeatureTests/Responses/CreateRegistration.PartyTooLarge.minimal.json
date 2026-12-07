@@ -1,0 +1,9 @@
+{
+  "data": {
+    "createRegistration": {
+      "__typename": "PartyTooLarge",
+      "code": "PartyTooLarge.code",
+      "maxPartySize": 1
+    }
+  }
+}

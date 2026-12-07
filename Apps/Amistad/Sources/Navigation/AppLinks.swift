@@ -23,9 +23,9 @@ enum AppLinks {
 
     /// A dónde lleva un enlace. `/a/<id>` abre el aviso en la app; lo demás, el sitio.
     ///
-    /// `/e/<id>` todavía abre el sitio: la pantalla de evento necesita el evento completo y la app no tiene
-    /// registrada la operación que lo pide por id (`event`). Llega con el paso 3 del plan, con su
-    /// entrada en `trusted-documents/`.
+    /// `/e/<id>` todavía abre el sitio. La operación que pide el evento por id (`event`) ya está registrada,
+    /// pero la API manda los enlaces de evento como `/eventos/<id>`: hay que acordar la forma antes de abrirlos
+    /// en la app (ver «Pendientes conocidos» del paso 3a en `docs/ARQUITECTURA.md`).
     static func destination(for url: URL, site: URL) -> Destination {
         switch SiteLink(url, site: site) {
         case .announcement(let id):

@@ -1,0 +1,25 @@
+{
+  "data": {
+    "registrationQuote": {
+      "lines": [
+        {
+          "personId": null,
+          "name": "RegistrationQuoteLine.name",
+          "age": null,
+          "amount": 1,
+          "priceTierLabel": null,
+          "countsTowardCapacity": true
+        }
+      ],
+      "total": null,
+      "deposit": 1,
+      "paymentMethods": [
+        "card"
+      ],
+      "payLaterAllowed": true,
+      "payBy": null,
+      "placesLeft": null,
+      "open": true
+    }
+  }
+}

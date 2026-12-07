@@ -2,6 +2,7 @@ import AccountFeature
 import AmistadCore
 import AnnouncementsFeature
 import EventsFeature
+import RegistrationFeature
 import SwiftUI
 
 /// Las cinco pestañas de la barra inferior.
@@ -22,6 +23,10 @@ enum AppRoute: Hashable, Identifiable {
     case notificationSettings
     /// «Mis eventos».
     case myEvents
+    /// Un registro mío: de «Mis eventos» o de «Ver mi registro» en un evento.
+    case registration(MyRegistration)
+    /// Un registro del que solo se sabe el id: el que se acaba de hacer.
+    case registrationID(MyRegistration.ID)
     /// Los boletos de un registro.
     case tickets(MyRegistration)
     /// El detalle de un evento.
@@ -56,11 +61,26 @@ struct AppRouteView: View {
         case .notificationSettings:
             NotificationSettingsScreen(model: container.makeNotificationSettings())
         case .myEvents:
-            MyEventsScreen(model: container.makeMyEvents(), open: { push(.tickets($0)) })
+            MyEventsScreen(model: container.makeMyEvents(), open: { push(.registration($0)) })
+        case .registration(let registration):
+            RegistrationDetailScreen(
+                model: container.makeRegistrationDetail(id: registration.id, registration: registration),
+                openTickets: { push(.tickets($0)) }
+            )
+        case .registrationID(let id):
+            RegistrationDetailScreen(
+                model: container.makeRegistrationDetail(id: id, registration: nil),
+                openTickets: { push(.tickets($0)) }
+            )
         case .tickets(let registration):
             TicketsScreen(model: container.makeTickets(registration))
         case .event(let event):
-            EventDetailScreen(model: container.makeEventDetail(event))
+            // Eventos deja el hueco de registro al pie; lo llena Registro. Si el evento vuelve a cargar con
+            // otros datos (cupo, funciones), la barra se arma de nuevo con ellos.
+            EventDetailScreen(model: container.makeEventDetail(event)) { loaded in
+                EventRegistrationSlot(model: container.makeRegistrationBar(loaded), push: push)
+                    .id(loaded)
+            }
         case .account:
             AccountScreen(model: container.makeAccount())
         }

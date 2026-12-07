@@ -401,3 +401,53 @@ struct CompleteProfileTimingTests {
         #expect(model.isRequired)
     }
 }
+
+/// Lo que esperaba a entrar (registrarse a un evento) sigue cuando la cuenta ya está lista.
+@MainActor
+@Suite("Cuenta: seguir después de entrar")
+struct AccountReadyTests {
+    @Test func waitsForTheCheckTheProfileAndTheSheets() async {
+        let session = FakeAccountSession(isSignedIn: true)
+        let repository = FakeAccountRepository(me: .nameless)
+        let model = CompleteProfileViewModel(repository: repository, session: session, sleep: { _ in })
+        // «Entrar» todavía se está cerrando y la revisión no ha contestado.
+        let signInSheet = UUID()
+        model.holdPresentation(signInSheet)
+        #expect(!model.isAccountReady)
+
+        await model.check()
+        model.releasePresentation(signInSheet)
+        // Le falta el nombre: primero «Completar perfil».
+        #expect(model.isRequired)
+        #expect(!model.isAccountReady)
+        model.coverPresented()
+
+        model.form.name = "Ana Torres"
+        await model.save()
+        #expect(!model.isAccountReady, "La pantalla todavía se está cerrando")
+        model.coverDismissed()
+        #expect(model.isAccountReady)
+
+        let otherSheet = UUID()
+        model.holdPresentation(otherSheet)
+        #expect(!model.isAccountReady)
+    }
+
+    @Test func notWithoutAnAnswerOrForAnotherSession() async {
+        let failing = CompleteProfileViewModel(
+            repository: FakeAccountRepository(failing: true),
+            session: FakeAccountSession(isSignedIn: true),
+            retryDelays: [],
+            sleep: { _ in }
+        )
+        await failing.check()
+        #expect(!failing.isAccountReady, "Sin saber si falta el perfil, no se sigue")
+
+        let session = FakeAccountSession(isSignedIn: true)
+        let model = CompleteProfileViewModel(repository: FakeAccountRepository(), session: session, sleep: { _ in })
+        await model.check()
+        #expect(model.isAccountReady)
+        session.switchAccount()
+        #expect(!model.isAccountReady, "Lo revisado era de otra sesión")
+    }
+}

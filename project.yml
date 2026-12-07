@@ -81,6 +81,8 @@ targets:
       - package: AmistadKit
         product: EventsFeature
       - package: AmistadKit
+        product: RegistrationFeature
+      - package: AmistadKit
         product: MessagesFeature
       - package: AmistadKit
         product: GroupsFeature

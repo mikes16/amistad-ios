@@ -1,0 +1,83 @@
+mutation CreateRegistration($input: CreateRegistrationInput!) {
+  createRegistration(input: $input) {
+    __typename
+    ... on Registration {
+      id
+      status
+      total
+      amountPaid
+      balanceDue
+      payBy
+      paymentMethod
+      attendees {
+        id
+        name
+        amount
+        active
+        personId
+      }
+      terms {
+        cancelByAttendee
+        cancellationSteps {
+          untilHoursBefore
+          refundPercent
+        }
+        paymentMethods
+        payLaterEnabled
+        payBy
+        depositRefundable
+        keepsPrice
+      }
+      tickets {
+        id
+        kind
+        status
+        code
+        sessionStartsAt
+      }
+      event {
+        id
+        startsOn
+        endsOn
+        cancelled
+        title {
+          es
+          en
+        }
+      }
+      sessionId
+      createdAt
+      cancelledAt
+    }
+    ... on AlreadyRegistered {
+      code
+      registrationId
+    }
+    ... on EventFull {
+      code
+      waitlistAvailable
+    }
+    ... on EventNotOpen {
+      code
+      message
+      opensAt
+      closesAt
+    }
+    ... on HoldExpired {
+      code
+    }
+    ... on PartyTooLarge {
+      code
+      maxPartySize
+    }
+    ... on PaymentMethodNotAllowed {
+      code
+      allowedMethods
+      payLaterAllowed
+    }
+    ... on PriceChanged {
+      code
+      newTotal
+    }
+  }
+}

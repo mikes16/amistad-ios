@@ -15,6 +15,7 @@ let features = [
     "HomeFeature",
     "AnnouncementsFeature",
     "EventsFeature",
+    "RegistrationFeature",
     "MessagesFeature",
     "GroupsFeature",
     "AccountFeature",

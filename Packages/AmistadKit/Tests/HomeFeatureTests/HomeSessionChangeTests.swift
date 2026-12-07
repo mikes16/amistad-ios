@@ -48,7 +48,6 @@ struct HomeSessionChangeTests {
         #expect(model.mine == nil)
         #expect(model.greeting == "Hola")
         #expect(model.accountName == nil)
-        #expect(model.registrations.isEmpty)
     }
 
     @Test func mineOfAnEndedSessionIsNotShown() async {

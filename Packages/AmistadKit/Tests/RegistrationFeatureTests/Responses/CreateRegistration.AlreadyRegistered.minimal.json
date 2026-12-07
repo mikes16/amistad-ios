@@ -1,0 +1,9 @@
+{
+  "data": {
+    "createRegistration": {
+      "__typename": "AlreadyRegistered",
+      "code": "AlreadyRegistered.code",
+      "registrationId": null
+    }
+  }
+}

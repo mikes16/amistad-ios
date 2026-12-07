@@ -1,0 +1,111 @@
+import AmistadCore
+import AmistadDesign
+import SwiftUI
+
+/// «Mis eventos»: mis registros y los de mi familia, próximos o anteriores. Cada uno lleva a su registro.
+public struct MyEventsScreen: View {
+    @Environment(\.palette) private var palette
+    @State private var model: MyEventsViewModel
+    private let open: (MyRegistration) -> Void
+
+    /// - Parameter open: se tocó un registro: lleva a su detalle.
+    public init(model: MyEventsViewModel, open: @escaping (MyRegistration) -> Void) {
+        _model = State(initialValue: model)
+        self.open = open
+    }
+
+    public var body: some View {
+        ScrollView {
+            LazyVStack(spacing: Space.s10) {
+                Picker("Mostrar", selection: $model.scope) {
+                    Text("Próximos").tag(RegistrationScope.upcoming)
+                    Text("Anteriores").tag(RegistrationScope.past)
+                }
+                .pickerStyle(.segmented)
+                .padding(.bottom, Space.s6)
+
+                if let rows = model.state.value {
+                    ForEach(rows) { row in
+                        Button {
+                            open(row.registration)
+                        } label: {
+                            rowView(row)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else {
+                    ListStatus(
+                        isLoading: model.state.isLoading,
+                        errorMessage: model.state.error?.message,
+                        emptyTitle: model.scope == .upcoming ? "Aún no tienes registros" : "Sin eventos anteriores",
+                        emptySymbol: "ticket"
+                    ) {
+                        Task { await model.load() }
+                    }
+                }
+            }
+            .padding(.horizontal, Space.s20)
+            .padding(.vertical, Space.s16)
+        }
+        .background(palette.bg)
+        .navigationTitle("Mis eventos")
+        .navigationBarTitleDisplayMode(.inline)
+        // Vuelve a cargar al entrar o salir, al registrarme o cancelar y al cambiar de lista.
+        .task(id: model.reloadKey + [model.scope == .upcoming ? 0 : 1]) { await model.load() }
+        .refreshable { await model.load() }
+    }
+
+    private func rowView(_ row: MyEventRow) -> some View {
+        HStack(spacing: Space.s12) {
+            if let month = row.month {
+                DateTile(month: month, day: row.day)
+            }
+            VStack(alignment: .leading, spacing: Space.s4) {
+                Text(row.title)
+                    .textStyle(.bodyStrong)
+                    .foregroundStyle(palette.ink)
+                    .multilineTextAlignment(.leading)
+                if let detail = row.detail {
+                    Text(detail)
+                        .textStyle(.caption)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                if let badge = row.badge {
+                    StatusTag(badge.text, tone: badge.tone.statusTone)
+                }
+            }
+            Spacer(minLength: 0)
+            RowChevron()
+        }
+        .amistadCard()
+        .contentShape(Rectangle())
+    }
+}
+
+extension StatusBadge.Tone {
+    var statusTone: StatusTag.Tone {
+        switch self {
+        case .neutral: return .neutral
+        case .success: return .success
+        case .warning: return .warning
+        }
+    }
+}
+
+#Preview("Mis eventos") {
+    NavigationStack {
+        MyEventsScreen(model: .preview(), open: { _ in })
+    }
+}
+
+#Preview("Sin eventos") {
+    NavigationStack {
+        MyEventsScreen(model: .preview(.empty), open: { _ in })
+    }
+}
+
+#Preview("Sin conexión") {
+    NavigationStack {
+        MyEventsScreen(model: .preview(.offline), open: { _ in })
+    }
+}

@@ -50,6 +50,8 @@ public struct EventDay: Identifiable, Hashable, Sendable {
     public let secondStartTime: String?
     public let endTime: String?
     public let isGeneralMeeting: Bool
+    /// La nota del día. Solo la trae el detalle del evento.
+    public let note: LocalizedText?
 
     public init(
         id: String,
@@ -57,7 +59,8 @@ public struct EventDay: Identifiable, Hashable, Sendable {
         startTime: String?,
         secondStartTime: String?,
         endTime: String?,
-        isGeneralMeeting: Bool
+        isGeneralMeeting: Bool,
+        note: LocalizedText? = nil
     ) {
         self.id = id
         self.date = date
@@ -65,6 +68,7 @@ public struct EventDay: Identifiable, Hashable, Sendable {
         self.secondStartTime = secondStartTime
         self.endTime = endTime
         self.isGeneralMeeting = isGeneralMeeting
+        self.note = note
     }
 }
 

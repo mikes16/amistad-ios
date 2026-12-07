@@ -1,0 +1,10 @@
+{
+  "data": {
+    "cancellationQuote": {
+      "allowed": true,
+      "reason": "CancellationQuote.reason",
+      "refund": 1,
+      "refundPercent": 1
+    }
+  }
+}

@@ -38,7 +38,7 @@ struct HomeViewModelTests {
         #expect(model.mine == .sample)
         #expect(model.greeting == "Hola, Ana")
         #expect(model.accountName == "Ana Lucía Torres")
-        #expect(model.registrations.map(\.id) == ["r_1", "r_2"])
+        #expect(model.mine?.registrations.map(\.id) == ["r_1", "r_2"])
         #expect(configs == [.sample])
         #expect(await repository.feedRequests == [CalendarDay(year: 2026, month: 12, day: 12)])
         #expect(await repository.mineRequests == 1)

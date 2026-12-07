@@ -41,8 +41,9 @@ public struct HomeScreen: View {
         }
         .background(palette.bg)
         .refreshable { await model.load() }
-        // Con cada entrada y cada salida: lo de una sesión no se queda esperando en otra.
-        .task(id: model.sessionGeneration) { await model.load() }
+        // Con cada entrada y cada salida (lo de una sesión no se queda esperando en otra) y cada vez que me
+        // registro o cancelo («Tu próximo evento» cambia sin reiniciar).
+        .task(id: model.reloadKey) { await model.load() }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {

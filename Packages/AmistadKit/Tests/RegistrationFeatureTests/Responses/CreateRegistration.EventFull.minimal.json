@@ -1,0 +1,9 @@
+{
+  "data": {
+    "createRegistration": {
+      "__typename": "EventFull",
+      "code": "EventFull.code",
+      "waitlistAvailable": true
+    }
+  }
+}

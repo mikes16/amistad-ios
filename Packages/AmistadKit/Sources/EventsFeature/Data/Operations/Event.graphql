@@ -1,0 +1,140 @@
+query Event($id: ID!) {
+  event(id: $id) {
+    id
+    title {
+      es
+      en
+    }
+    summary {
+      es
+      en
+    }
+    description {
+      es
+      en
+    }
+    imageUrl
+    startsOn
+    endsOn
+    status
+    type
+    category {
+      id
+      name {
+        es
+        en
+      }
+    }
+    location {
+      name {
+        es
+        en
+      }
+      room {
+        es
+        en
+      }
+      address
+      mapsUrl
+    }
+    days {
+      id
+      date
+      startTime
+      secondStartTime
+      endTime
+      isGeneralMeeting
+      note {
+        es
+        en
+      }
+    }
+    sessions {
+      id
+      title {
+        es
+        en
+      }
+      room {
+        es
+        en
+      }
+      startsAt
+      endsAt
+      dayId
+      capacity
+      available
+      cancelledAt
+    }
+    agenda {
+      id
+      title {
+        es
+        en
+      }
+      speaker
+      room {
+        es
+        en
+      }
+      startsAt
+      dayId
+      sort
+    }
+    guests {
+      id
+      name
+      from
+      photoUrl
+      sort
+    }
+    rules {
+      registration {
+        enabled
+        open
+        opensAt
+        closesAt
+        capacity
+        available
+        maxPartySize
+        waitlist
+      }
+      payment {
+        methods
+        payLater {
+          enabled
+          payBy
+          deposit {
+            type
+          }
+        }
+      }
+      pricing {
+        badge {
+          es
+          en
+        }
+        tiers {
+          id
+          label {
+            es
+            en
+          }
+          amount
+          current
+          kind
+          channel
+          ageMin
+          ageMax
+        }
+      }
+      display {
+        blocks
+        included {
+          es
+          en
+        }
+      }
+    }
+  }
+}

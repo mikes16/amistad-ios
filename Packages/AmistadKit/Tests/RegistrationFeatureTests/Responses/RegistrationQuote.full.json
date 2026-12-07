@@ -1,0 +1,25 @@
+{
+  "data": {
+    "registrationQuote": {
+      "lines": [
+        {
+          "personId": "registrationquoteline_1",
+          "name": "RegistrationQuoteLine.name",
+          "age": 1,
+          "amount": 1,
+          "priceTierLabel": "RegistrationQuoteLine.priceTierLabel",
+          "countsTowardCapacity": true
+        }
+      ],
+      "total": 1,
+      "deposit": 1,
+      "paymentMethods": [
+        "card"
+      ],
+      "payLaterAllowed": true,
+      "payBy": "2026-12-13T11:00:00-06:00",
+      "placesLeft": 1,
+      "open": true
+    }
+  }
+}

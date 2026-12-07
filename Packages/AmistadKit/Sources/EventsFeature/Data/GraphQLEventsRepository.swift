@@ -13,9 +13,14 @@ struct GraphQLEventsRepository: EventsRepository {
         if let cursor { variables["after"] = .string(cursor) }
         return try await api.perform(Operations.events, variables: variables).events.toDomain { $0.toDomain() }
     }
+
+    func event(id: EventCard.ID) async throws -> Event {
+        try await api.perform(Operations.event, variables: ["id": .string(id)]).event.toDomain()
+    }
 }
 
 /// Las operaciones de Eventos. Su texto vive en `Data/Operations`.
 enum Operations {
     static let events = GraphQLOperation<EventsResponse>("Events", bundle: .module)
+    static let event = GraphQLOperation<EventDetailResponse>("Event", bundle: .module)
 }
