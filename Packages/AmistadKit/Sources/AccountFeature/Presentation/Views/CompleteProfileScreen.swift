@@ -55,7 +55,7 @@ public struct CompleteProfileScreen: View {
                     }
                 }
                 .buttonStyle(.amistad(.primary, fullWidth: true))
-                .disabled(model.isSaving)
+                .disabled(model.isSaving || model.isSigningOut)
                 .padding(.horizontal, Space.s20)
                 .padding(.vertical, Space.s12)
                 .background(palette.bg)
@@ -65,7 +65,20 @@ public struct CompleteProfileScreen: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cerrar sesión") { isConfirmingSignOut = true }
+                    // Mientras se da de baja el teléfono se ve que trabaja, y no se puede tocar otra vez.
+                    Button {
+                        isConfirmingSignOut = true
+                    } label: {
+                        if model.isSigningOut {
+                            HStack(spacing: Space.s8) {
+                                ProgressView()
+                                Text("Cerrando sesión…")
+                            }
+                        } else {
+                            Text("Cerrar sesión")
+                        }
+                    }
+                    .disabled(model.isSigningOut)
                 }
             }
             .confirmationDialog("¿Cerrar sesión?", isPresented: $isConfirmingSignOut, titleVisibility: .visible) {

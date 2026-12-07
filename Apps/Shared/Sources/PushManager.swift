@@ -86,8 +86,12 @@ final class PushManager: NSObject, PushNotifications, SessionDevice {
     }
 
     /// Registra este teléfono con la cuenta. La API lo pide con sesión: sin sesión no hace nada.
+    ///
+    /// La sesión cancela el registro que lanzó al entrar cuando esa sesión se cierra: uno cancelado ya no
+    /// llama a la API (y la llamada en camino se corta), para no dejar el teléfono a nombre de la cuenta
+    /// anterior.
     func syncDevice() async {
-        guard session.isSignedIn else { return }
+        guard session.isSignedIn, !Task.isCancelled else { return }
         let token = permission == .authorized ? fcmToken : nil
         try? await devices.register(installationId: Installation.id, pushToken: token)
     }

@@ -41,6 +41,9 @@ public final class NotificationSettingsViewModel {
 
     public var isSignedIn: Bool { session.isSignedIn }
 
+    /// Cambia con cada entrada y cada salida: la pantalla vuelve a cargar.
+    public var sessionGeneration: Int { session.generation }
+
     /// El permiso del teléfono.
     public var permission: NotificationPermission { permissions.permission }
 

@@ -23,7 +23,7 @@ public struct AccountScreen: View {
             .background(palette.bg)
             .navigationTitle("Mi cuenta")
             .navigationBarTitleDisplayMode(.inline)
-            .task { await model.load() }
+            .task(id: model.sessionGeneration) { await model.load() }
             .onChange(of: model.isSignedIn) { _, signedIn in
                 // La sesión terminó (aquí o porque venció): no queda cuenta que mostrar.
                 if !signedIn { dismiss() }

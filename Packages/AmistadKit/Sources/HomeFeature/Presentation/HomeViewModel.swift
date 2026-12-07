@@ -42,8 +42,11 @@ public final class HomeViewModel {
     /// El sitio de la iglesia, para invitar a alguien.
     public let inviteURL: URL
 
-    /// Si la persona tiene sesión. Inicio se vuelve a cargar cuando cambia.
+    /// Si la persona tiene sesión.
     public var isSignedIn: Bool { session.isSignedIn }
+
+    /// Cambia con cada entrada y cada salida: Inicio vuelve a cargar.
+    public var sessionGeneration: Int { session.generation }
 
     /// «Sábado 12 de diciembre».
     public var today: String { Fmt.longDay(now()) }

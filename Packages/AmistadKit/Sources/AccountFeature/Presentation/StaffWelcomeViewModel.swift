@@ -49,6 +49,9 @@ public final class StaffWelcomeViewModel {
 
     public var isSignedIn: Bool { session.isSignedIn }
 
+    /// Cambia con cada entrada y cada salida: la pantalla vuelve a cargar.
+    public var sessionGeneration: Int { session.generation }
+
     public var stage: Stage {
         guard session.isSignedIn else { return .signedOut }
         switch state {

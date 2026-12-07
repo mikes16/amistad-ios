@@ -35,6 +35,9 @@ public final class MoreViewModel {
 
     public var isSignedIn: Bool { session.isSignedIn }
 
+    /// Cambia con cada entrada y cada salida: la pantalla vuelve a cargar.
+    public var sessionGeneration: Int { session.generation }
+
     /// La fila de mi cuenta, con sesión. Lleva a «Mi cuenta».
     public var account: AccountSummary? {
         guard session.isSignedIn else { return nil }

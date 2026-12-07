@@ -45,6 +45,9 @@ public final class AccountViewModel {
 
     public var isSignedIn: Bool { session.isSignedIn }
 
+    /// Cambia con cada entrada y cada salida: la pantalla vuelve a cargar.
+    public var sessionGeneration: Int { session.generation }
+
     /// Se está cerrando la sesión: «Cerrar sesión» muestra que trabaja.
     public var isSigningOut: Bool { session.isSigningOut }
 

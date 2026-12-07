@@ -70,7 +70,7 @@ public struct StaffWelcomeScreen: View {
         .navigationDestination(isPresented: $isShowingAccount) {
             AccountScreen(model: makeAccount())
         }
-        .task(id: model.isSignedIn) { await model.load() }
+        .task(id: model.sessionGeneration) { await model.load() }
         .onChange(of: scenePhase) { _, phase in
             // A lo mejor ya le dieron permisos desde el panel.
             if phase == .active {

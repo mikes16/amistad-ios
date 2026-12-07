@@ -2,6 +2,7 @@ import AccountFeature
 import Auth
 import AuthenticationServices
 import Foundation
+import UIKit
 
 /// El inicio de sesión con Supabase Auth, el mismo proyecto que valida la API. Es el único archivo que
 /// importa su SDK (supabase-swift, solo el producto `Auth`).
@@ -28,6 +29,9 @@ final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
     ///   - url: la dirección del proyecto de Supabase (`https://<proyecto>.supabase.co`), o `nil` sin configurar.
     ///   - anonKey: su llave pública.
     ///   - callbackURL: a dónde vuelve la hoja web de Google (`<bundle id>://auth-callback`).
+    ///
+    /// En el hilo principal: revisa si el teléfono ya se desbloqueó. Lo crea `LiveServices`, al arrancar.
+    @MainActor
     init(url: URL?, anonKey: String, callbackURL: URL?, allowsDevToken: Bool) {
         // Antes de leer nada del llavero: lo que quedó de una instalación anterior no es una sesión de esta.
         Self.forgetPreviousInstallation()
@@ -137,9 +141,17 @@ final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
 
     /// En la primera apertura de una instalación, borra la sesión de Supabase, el token de desarrollo y el
     /// token del paso 1 que hayan quedado en el llavero: el llavero sobrevive a desinstalar la app, y una
-    /// instalación nueva empieza sin sesión. Si el llavero todavía no se puede tocar (el teléfono no se ha
-    /// desbloqueado desde que encendió), no deja la marca y lo intenta en la siguiente apertura.
+    /// instalación nueva empieza sin sesión.
+    ///
+    /// Solo con los datos protegidos disponibles. Antes del primer desbloqueo desde que el teléfono encendió
+    /// (la app puede arrancar en segundo plano), `UserDefaults` se lee vacío: faltaría la marca aunque la
+    /// instalación no sea nueva. Y no se puede confiar en que el llavero se niegue a borrar entonces: el
+    /// borrado puede funcionar sin descifrar el elemento, y se llevaría una sesión válida. Así que en ese
+    /// caso no borra nada ni deja la marca, y lo intenta en la siguiente apertura. Tampoco deja la marca si
+    /// algún borrado falló.
+    @MainActor
     private static func forgetPreviousInstallation() {
+        guard UIApplication.shared.isProtectedDataAvailable else { return }
         let defaults = UserDefaults.standard
         guard !defaults.bool(forKey: installationMarker) else { return }
         let accounts = [storageKey, "\(storageKey)-code-verifier", devTokenAccount, legacyTokenAccount]

@@ -66,7 +66,7 @@ public struct NotificationSettingsScreen: View {
         .background(palette.bg)
         .navigationTitle("Notificaciones")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: model.isSignedIn) { await model.refresh() }
+        .task(id: model.sessionGeneration) { await model.refresh() }
     }
 
     @ViewBuilder

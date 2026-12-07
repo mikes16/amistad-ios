@@ -25,7 +25,8 @@ public protocol AccountSession: SessionStatus {
     /// La API ya borró la cuenta (y con ella el teléfono registrado): la sesión se cierra solo aquí.
     func endAfterDeletion() async
     /// La app volvió al frente: si hay una sesión guardada que no se pudo leer al arrancar (el teléfono no
-    /// se había desbloqueado), la abre.
+    /// se había desbloqueado), la abre. Mientras hay un inicio de sesión en curso no abre nada: esa sesión
+    /// la abre la entrada.
     func restoreIfNeeded()
 }
 

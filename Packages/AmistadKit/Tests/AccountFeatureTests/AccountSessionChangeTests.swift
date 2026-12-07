@@ -254,6 +254,67 @@ struct CompleteProfileTimingTests {
         #expect(model.showsNotice)
     }
 
+    /// Mientras la pantalla tapa la app, y hasta que termina de cerrarse, la raíz no abre hojas
+    /// (`isCovering`): lo que llega por una notificación espera.
+    @Test func theRootWaitsUntilTheScreenFinishesClosing() async {
+        let model = CompleteProfileViewModel(
+            repository: FakeAccountRepository(me: .nameless),
+            session: FakeAccountSession(isSignedIn: true),
+            sleep: { _ in }
+        )
+        #expect(!model.isCovering)
+        await model.check()
+        #expect(model.isCovering)
+        model.coverPresented()
+
+        model.form.name = "Ana Torres"
+        await model.save()
+        #expect(!model.isRequired)
+        // Ya no se pide, pero todavía se está cerrando.
+        #expect(model.isCovering)
+
+        model.coverDismissed()
+        #expect(!model.isCovering)
+    }
+
+    /// El aviso de la sesión espera a que la pantalla termine de cerrarse.
+    @Test func theNoticeWaitsForTheScreenToClose() async {
+        let session = FakeAccountSession(isSignedIn: true)
+        let model = CompleteProfileViewModel(repository: FakeAccountRepository(me: .nameless), session: session, sleep: { _ in })
+        await model.check()
+        model.coverPresented()
+
+        await session.endAfterDeletion()
+        #expect(!model.isRequired)
+        #expect(!model.showsNotice)
+
+        model.coverDismissed()
+        #expect(model.showsNotice)
+    }
+
+    /// Mientras se sale desde la pantalla, «Cerrar sesión» se ve trabajando y no se guarda nada.
+    @Test func whileSigningOutItShowsWorkAndSavesNothing() async {
+        let unregistered = Gate<Void>()
+        let fixture = SessionFixture(token: "vigente")
+        fixture.device.unregisterWork = { try? await unregistered.wait() }
+        let repository = FakeAccountRepository(me: .nameless)
+        let model = CompleteProfileViewModel(repository: repository, session: fixture.session, sleep: { _ in })
+        await model.check()
+        #expect(model.isRequired)
+        model.form.name = "Ana Torres"
+
+        let signingOut = Task { await model.signOut() }
+        await unregistered.requested()
+        #expect(model.isSigningOut)
+        await model.save()
+        #expect(await repository.savedChanges.isEmpty)
+
+        await unregistered.answer(())
+        await signingOut.value
+        #expect(!model.isSigningOut)
+        #expect(!model.isRequired)
+    }
+
     /// F1: si el primer `me` falla, reintenta con esperas cada vez más largas hasta que contesta.
     @Test func retriesTheFirstCheckWithGrowingWaits() async {
         let repository = FakeAccountRepository(me: .nameless, failing: true)

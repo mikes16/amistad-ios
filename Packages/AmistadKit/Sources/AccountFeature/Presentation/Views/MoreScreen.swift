@@ -78,7 +78,7 @@ public struct MoreScreen<Route: Hashable>: View {
         }
         // Al volver de «Mi cuenta» la fila muestra lo que se acaba de guardar.
         .onAppear { Task { await model.load() } }
-        .onChange(of: model.isSignedIn) { _, _ in
+        .onChange(of: model.sessionGeneration) { _, _ in
             Task { await model.load() }
         }
     }

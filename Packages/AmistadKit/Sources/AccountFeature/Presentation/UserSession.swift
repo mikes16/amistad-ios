@@ -15,7 +15,8 @@ import Observation
 /// servicio dice que ya no existe, una vez, y deja un aviso (`notice`) que la app muestra una vez.
 ///
 /// Cada entrada y cada salida cambian `generation`: los view models la usan para descartar respuestas que
-/// pidieron con otra sesión.
+/// pidieron con otra sesión. Lo que se lanzó para una sesión (el registro del teléfono, la baja que pasó su
+/// tope) se cancela al cerrarla y ya no actúa sobre la siguiente.
 @MainActor
 @Observable
 public final class UserSession: AccountSession {
@@ -27,29 +28,73 @@ public final class UserSession: AccountSession {
 
     @ObservationIgnored private let authenticator: any Authenticator
     @ObservationIgnored private let timeout: Duration
+    @ObservationIgnored private let cooldown: Duration
+    @ObservationIgnored private let now: @MainActor () -> ContinuousClock.Instant
     @ObservationIgnored private weak var device: (any SessionDevice)?
-    /// El registro del teléfono que se lanzó al entrar. Salir lo espera, para dar de baja después.
+    /// El registro del teléfono que se lanzó al entrar. Salir lo espera, para dar de baja después; cerrar
+    /// lo cancela.
     @ObservationIgnored private var deviceSync: Task<Void, Never>?
     /// Un cierre en curso (voluntario, vencido o por borrar la cuenta). Absorbe a los demás.
     @ObservationIgnored private var closing: Task<Void, Never>?
-    /// La última renovación forzada, para que los rechazos del mismo token la compartan.
+    /// Inicios de sesión en curso. Mientras haya uno, volver al frente no abre nada.
+    @ObservationIgnored private var signInsInProgress = 0
+    /// La petición de token en curso de esta sesión: la comparten todas las llamadas.
+    @ObservationIgnored private var tokenRequest: TokenRequest?
+    /// La última renovación forzada: en curso, o cómo terminó y cuándo.
     @ObservationIgnored private var renewal: Renewal?
+    /// Numera las peticiones de token y las renovaciones, para que una que termina tarde no toque a otra.
+    @ObservationIgnored private var started = 0
+
     /// Cuántos rechazos esperan una renovación ahora mismo. Lo leen las pruebas.
     @ObservationIgnored private(set) var rejectionsWaiting = 0
+    /// Cuántas llamadas esperan la petición de token ahora mismo. Lo leen las pruebas.
+    @ObservationIgnored private(set) var credentialsWaiting = 0
+    /// Cuántas veces una salida se unió a un cierre que ya estaba en curso. Lo leen las pruebas.
+    @ObservationIgnored private(set) var signOutsJoined = 0
+
+    private struct TokenRequest {
+        let id: Int
+        let generation: Int
+        /// Cuándo empezó, más el tope: quien llega después ya no espera.
+        let deadline: ContinuousClock.Instant
+        let task: Task<AccessTokenState, Never>
+    }
 
     private struct Renewal {
+        let id: Int
+        /// El token rechazado que se mandó a renovar.
         let token: String
         let generation: Int
         let task: Task<RejectionOutcome, Never>
+        /// `nil` mientras está en curso.
+        var ending: Ending?
+    }
+
+    private enum Ending {
+        /// Renovó: el token nuevo, y cuándo.
+        case renewed(String, at: ContinuousClock.Instant)
+        /// No pudo (falló o pasó el tope), y cuándo.
+        case failed(at: ContinuousClock.Instant)
     }
 
     /// Restaura la sesión que quedó guardada en el teléfono, si hay una.
     ///
-    /// - Parameter timeout: lo más que se espera al servicio por un token o una renovación, y al registro
-    ///   del teléfono al salir. Pasado ese tiempo la llamada sigue sin token, o la salida sigue sin la baja.
-    public init(authenticator: any Authenticator, timeout: Duration = .seconds(8)) {
+    /// - Parameters:
+    ///   - timeout: lo más que se espera al servicio por un token o una renovación, y al registro del
+    ///     teléfono al salir. Pasado ese tiempo la llamada sigue sin token, o la salida sigue sin la baja.
+    ///   - cooldown: el enfriamiento después de una renovación: mientras dura, un rechazo del token que no
+    ///     se pudo renovar, o del recién renovado, no pide otra.
+    ///   - now: el reloj; las pruebas lo mueven a mano.
+    public init(
+        authenticator: any Authenticator,
+        timeout: Duration = .seconds(8),
+        cooldown: Duration = .seconds(30),
+        now: @escaping @MainActor () -> ContinuousClock.Instant = { .now }
+    ) {
         self.authenticator = authenticator
         self.timeout = timeout
+        self.cooldown = cooldown
+        self.now = now
         isSignedIn = authenticator.hasSession
     }
 
@@ -68,26 +113,27 @@ public final class UserSession: AccountSession {
     // MARK: - Entrar
 
     public func signInWithApple(identityToken: String, nonce: String, fullName: String?) async throws {
-        await closing?.value
-        try await authenticator.signInWithApple(identityToken: identityToken, nonce: nonce)
         let name = fullName.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
-        open(suggestedName: name, clearingNotice: true)
+        try await signIn(suggestedName: name) { [authenticator] in
+            try await authenticator.signInWithApple(identityToken: identityToken, nonce: nonce)
+        }
     }
 
     public func signInWithGoogle() async throws {
-        await closing?.value
-        try await authenticator.signInWithGoogle()
-        open(suggestedName: nil, clearingNotice: true)
+        try await signIn(suggestedName: nil) { [authenticator] in
+            try await authenticator.signInWithGoogle()
+        }
     }
 
     public func signIn(devToken: String) async throws {
-        await closing?.value
-        try await authenticator.signIn(devToken: devToken)
-        open(suggestedName: nil, clearingNotice: true)
+        try await signIn(suggestedName: nil) { [authenticator] in
+            try await authenticator.signIn(devToken: devToken)
+        }
     }
 
     public func restoreIfNeeded() {
-        guard !isSignedIn, closing == nil, authenticator.hasSession else { return }
+        // Mientras se entra, la sesión que el servicio acaba de guardar es la de esa entrada: la abre ella.
+        guard !isSignedIn, closing == nil, signInsInProgress == 0, authenticator.hasSession else { return }
         open(suggestedName: nil, clearingNotice: false)
     }
 
@@ -95,6 +141,7 @@ public final class UserSession: AccountSession {
 
     public func signOut() async {
         if let closing {
+            signOutsJoined += 1
             await closing.value
             // Quien pidió salir no ve «Tu sesión terminó», aunque la sesión ya se estuviera cerrando sola.
             if notice == .expired {
@@ -104,13 +151,17 @@ public final class UserSession: AccountSession {
         }
         guard isSignedIn else { return }
         isSigningOut = true
+        let expected = generation
         let sync = deviceSync
         let device = device
         let timeout = timeout
         let task = Task {
-            // Primero el teléfono, mientras el token todavía sirve. Con tope: si falla o tarda, se sale igual.
+            // Primero el teléfono, mientras el token todavía sirve. Con tope: si falla o tarda, se sale igual
+            // y lo que quedó colgado se cancela. Si el registro termina después, ya no da de baja: para
+            // entonces puede haber entrado otra cuenta, y la baja le quitaría a ella el teléfono.
             await withDeadline(timeout, fallback: ()) { @MainActor in
                 await sync?.value
+                guard !Task.isCancelled, self.generation == expected else { return }
                 await device?.unregisterDevice()
             }
             close(notice: nil)
@@ -133,14 +184,23 @@ public final class UserSession: AccountSession {
 
     /// El token para la siguiente llamada.
     ///
-    /// Si el servicio tarda más de `timeout`, la llamada sigue sin token (`.unavailable`) y la sesión no se
-    /// toca. Si el servicio dice que la sesión ya no existe, se cierra aquí con el aviso.
+    /// Hay una sola petición de token en curso por sesión, y la comparten todas las llamadas. Su tope
+    /// (`timeout`) cuenta desde que empezó: quien llega cuando ya lo pasó sigue de inmediato sin token
+    /// (`.unavailable`), sin esperar, y la sesión no se toca. Cuando la petición termina, la siguiente
+    /// llamada pide una nueva. Si el servicio dice que la sesión ya no existe, se cierra aquí con el aviso.
     public func credential() async -> RequestCredential {
         guard isSignedIn else { return .signedOut }
         let expected = generation
-        let authenticator = authenticator
-        let state = await withDeadline(timeout, fallback: AccessTokenState.unavailable) {
-            await authenticator.accessToken()
+        let request = sharedTokenRequest()
+        let remaining = request.deadline - now()
+        let state: AccessTokenState
+        if remaining > .zero {
+            let task = request.task
+            credentialsWaiting += 1
+            state = await withDeadline(remaining, fallback: .unavailable) { await task.value }
+            credentialsWaiting -= 1
+        } else {
+            state = .unavailable
         }
         guard isSignedIn else { return .signedOut }
         guard generation == expected else { return .unavailable }
@@ -157,35 +217,59 @@ public final class UserSession: AccountSession {
 
     /// La API contestó `unauthenticated` a una llamada con este token.
     ///
-    /// 1. Si ya no es el vigente, se ignora: la llamada falla sin tocar la sesión (`unverified`).
-    /// 2. Si es el vigente, se le pide al servicio una renovación de verdad, con tope de `timeout`:
+    /// 1. Si hay una renovación en curso para este token, se comparte.
+    /// 2. Si la última renovación terminó bien (de este token a uno nuevo), un rechazo tardío de este token
+    ///    se repite con el nuevo (`retry`), sin límite de tiempo. Un rechazo del token recién renovado,
+    ///    dentro del enfriamiento (`cooldown`), falla sin pedir otra renovación (`unverified`): el token
+    ///    nuevo tampoco pasó.
+    /// 3. Si la última renovación de este token terminó mal (falló o pasó el tope), dentro del enfriamiento
+    ///    falla sin volver a pedir. Pasado el enfriamiento, el siguiente rechazo del token vigente lo
+    ///    intenta de nuevo.
+    /// 4. Si es el vigente, se le pide al servicio una renovación de verdad, con tope de `timeout`:
     ///    renovada, la llamada se repite una vez con el token nuevo (`retry`); si el servicio dice que la
     ///    sesión ya no existe, se cierra con el aviso, una sola vez (`sessionEnded`); si no se pudo renovar,
     ///    la llamada falla y la sesión sigue (`unverified`).
-    /// 3. Los rechazos del mismo token comparten una sola renovación, también los que llegan cuando ya
-    ///    terminó.
+    /// 5. Un token que no es el vigente ni el de la última renovación: la llamada falla (`unverified`), sin
+    ///    repetirla con el vigente. Solo se sabe el token, no de quién era: la llamada pudo salir con otra
+    ///    cuenta (salir y entrar con otra mientras iba en camino), y repetirla con el token de ahora la
+    ///    haría a nombre de quien no la pidió.
     ///
     /// Mientras se sale no se renueva nada: la llamada falla y la salida sigue.
     public func tokenRejected(_ token: String) async -> RejectionOutcome {
         guard isSignedIn, closing == nil else { return .unverified }
-        let expected = generation
-        if let renewal, renewal.token == token, renewal.generation == expected {
-            return await wait(for: renewal.task)
+        if let renewal, renewal.generation == generation {
+            switch renewal.ending {
+            case nil:
+                if renewal.token == token {
+                    return await wait(for: renewal.task)
+                }
+            case .renewed(let renewed, let at)?:
+                if renewal.token == token {
+                    return .retry(renewed)
+                }
+                if renewed == token, now() < at + cooldown {
+                    return .unverified
+                }
+            case .failed(let at)?:
+                if renewal.token == token, now() < at + cooldown {
+                    return .unverified
+                }
+            }
         }
         guard authenticator.currentToken == token else { return .unverified }
-        let authenticator = authenticator
-        let timeout = timeout
-        let task = Task {
-            let result = await withDeadline(timeout, fallback: RefreshResult.failed) {
-                await authenticator.refresh()
-            }
-            return await self.settle(result, generation: expected)
-        }
-        renewal = Renewal(token: token, generation: expected, task: task)
-        return await wait(for: task)
+        return await renew(token)
     }
 
     // MARK: - Privado
+
+    /// Entra con el servicio y abre la sesión. Si hay un cierre en curso, primero lo espera.
+    private func signIn(suggestedName: String?, with signIn: () async throws -> Void) async throws {
+        signInsInProgress += 1
+        defer { signInsInProgress -= 1 }
+        await closing?.value
+        try await signIn()
+        open(suggestedName: suggestedName, clearingNotice: true)
+    }
 
     private func open(suggestedName: String?, clearingNotice: Bool) {
         self.suggestedName = suggestedName
@@ -193,9 +277,12 @@ public final class UserSession: AccountSession {
             notice = nil
         }
         renewal = nil
+        tokenRequest = nil
         generation += 1
         isSignedIn = true
-        // El registro va en segundo plano: no retrasa el fin del inicio de sesión. Salir lo espera.
+        // El registro va en segundo plano: no retrasa el fin del inicio de sesión. Salir lo espera. Uno
+        // anterior que siga en camino era de otra sesión.
+        deviceSync?.cancel()
         let device = device
         deviceSync = Task { await device?.syncDevice() }
     }
@@ -207,6 +294,9 @@ public final class UserSession: AccountSession {
         isSigningOut = false
         suggestedName = nil
         renewal = nil
+        tokenRequest = nil
+        // Un registro de esta sesión que siga en camino ya no debe llegar: para entonces puede haber otra.
+        deviceSync?.cancel()
         deviceSync = nil
         if let notice {
             self.notice = notice
@@ -243,16 +333,63 @@ public final class UserSession: AccountSession {
         return true
     }
 
-    private func settle(_ result: RefreshResult, generation expected: Int) async -> RejectionOutcome {
+    /// La petición de token en curso de esta sesión, o una nueva si no hay.
+    private func sharedTokenRequest() -> TokenRequest {
+        if let tokenRequest, tokenRequest.generation == generation {
+            return tokenRequest
+        }
+        started += 1
+        let id = started
+        let authenticator = authenticator
+        let task = Task {
+            let state = await authenticator.accessToken()
+            // Terminó: la siguiente llamada pide otra.
+            if self.tokenRequest?.id == id {
+                self.tokenRequest = nil
+            }
+            return state
+        }
+        let request = TokenRequest(id: id, generation: generation, deadline: now() + timeout, task: task)
+        tokenRequest = request
+        return request
+    }
+
+    /// Le pide al servicio una renovación forzada de este token (el vigente) y la deja para que la
+    /// compartan los rechazos que lleguen mientras tanto.
+    private func renew(_ token: String) async -> RejectionOutcome {
+        started += 1
+        let id = started
+        let expected = generation
+        let authenticator = authenticator
+        let timeout = timeout
+        let task = Task {
+            let result = await withDeadline(timeout, fallback: RefreshResult.failed) {
+                await authenticator.refresh()
+            }
+            return await self.settle(result, renewal: id, generation: expected)
+        }
+        renewal = Renewal(id: id, token: token, generation: expected, task: task)
+        return await wait(for: task)
+    }
+
+    private func settle(_ result: RefreshResult, renewal id: Int, generation expected: Int) async -> RejectionOutcome {
         guard isSignedIn, generation == expected, closing == nil else { return .unverified }
         switch result {
         case .renewed(let token):
+            end(renewal: id, as: .renewed(token, at: now()))
             return .retry(token)
         case .failed:
+            end(renewal: id, as: .failed(at: now()))
             return .unverified
         case .sessionEnded:
             return await expire(generation: expected) ? .sessionEnded : .unverified
         }
+    }
+
+    /// Anota cómo terminó la renovación, si sigue siendo la última.
+    private func end(renewal id: Int, as ending: Ending) {
+        guard renewal?.id == id else { return }
+        renewal?.ending = ending
     }
 
     private func wait(for task: Task<RejectionOutcome, Never>) async -> RejectionOutcome {

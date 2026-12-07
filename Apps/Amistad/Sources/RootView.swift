@@ -21,6 +21,9 @@ struct RootView: View {
     @State private var morePath: [AppRoute] = []
     /// Lo que abrió una notificación: va en una hoja, encima de la pestaña en la que esté la persona.
     @State private var presented: AppRoute?
+    /// Lo que abrió una notificación mientras «Completar perfil» tapaba la app. Espera a que el perfil quede
+    /// completo y su pantalla termine de cerrarse: abrir la hoja antes quitaría la pantalla obligatoria.
+    @State private var waiting: AppRoute?
 
     var body: some View {
         TabView(selection: $tab) {
@@ -67,6 +70,14 @@ struct RootView: View {
             }
             container.notifications.opened = nil
         }
+        .onChange(of: container.profile.isCovering) { _, isCovering in
+            guard !isCovering, let route = waiting else { return }
+            waiting = nil
+            // Si en lugar de completar el perfil salió de la cuenta, la notificación ya no se abre.
+            if container.profile.isSignedIn {
+                presented = route
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await container.notifications.refreshPermission() }
@@ -104,7 +115,11 @@ struct RootView: View {
     private func open(_ destination: AppLinks.Destination) {
         switch destination {
         case .route(let route):
-            presented = route
+            if container.profile.isCovering {
+                waiting = route
+            } else {
+                presented = route
+            }
         case .web(let url):
             openURL(url)
         }

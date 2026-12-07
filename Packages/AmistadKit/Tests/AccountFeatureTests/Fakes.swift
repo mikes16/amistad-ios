@@ -30,16 +30,23 @@ final class EventLog: @unchecked Sendable {
 /// (`token-1`, `token-2`…).
 ///
 /// Con `tokenGate`, `refreshGate` o `signOutGate`, `accessToken()`, `refresh()` o `signOut()` esperan a que
-/// la prueba conteste.
+/// la prueba conteste. Con `signInGate`, entrar con Google guarda la sesión y luego espera, como cuando el
+/// servicio ya la guardó pero la entrada todavía no termina.
+///
+/// Como Supabase, una renovación que termina cuando la sesión ya cambió (se salió, o se entró con otra) no
+/// se guarda.
 final class FakeAuthenticator: Authenticator, @unchecked Sendable {
     let log: EventLog
     let providers: [SignInProvider]
     private let tokenGate: Gate<AccessTokenState>?
     private let refreshGate: Gate<RefreshResult>?
     private let signOutGate: Gate<Void>?
+    private let signInGate: Gate<Void>?
     private let lock = NSLock()
     private var token: String?
     private var issued = 0
+    /// Cambia cada vez que se guarda o se borra una sesión.
+    private var epoch = 0
     private var error: SignInError?
     private var state: AccessTokenState?
     private var refreshResult: RefreshResult?
@@ -51,7 +58,8 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
         providers: [SignInProvider] = [.apple, .google],
         tokenGate: Gate<AccessTokenState>? = nil,
         refreshGate: Gate<RefreshResult>? = nil,
-        signOutGate: Gate<Void>? = nil
+        signOutGate: Gate<Void>? = nil,
+        signInGate: Gate<Void>? = nil
     ) {
         self.log = log
         self.token = token
@@ -59,6 +67,7 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
         self.tokenGate = tokenGate
         self.refreshGate = refreshGate
         self.signOutGate = signOutGate
+        self.signInGate = signInGate
     }
 
     /// Desde ahora entrar con Apple o Google falla con esto.
@@ -93,7 +102,7 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
         log.append("auth.apple(\(identityToken), \(nonce))")
         try locked {
             if let error { throw error }
-            token = nextToken()
+            store(nextToken())
         }
     }
 
@@ -101,7 +110,10 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
         log.append("auth.google")
         try locked {
             if let error { throw error }
-            token = nextToken()
+            store(nextToken())
+        }
+        if let signInGate {
+            try? await signInGate.wait()
         }
     }
 
@@ -109,7 +121,7 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
         log.append("auth.dev(\(devToken))")
         try locked {
             guard devTokens else { throw SignInError.notConfigured }
-            token = devToken
+            store(devToken)
         }
     }
 
@@ -120,7 +132,7 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
         }
         return locked {
             if let state {
-                if state == .signedOut { token = nil }
+                if state == .signedOut { store(nil) }
                 return state
             }
             return token.map(AccessTokenState.valid) ?? .signedOut
@@ -129,6 +141,7 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
 
     func refresh() async -> RefreshResult {
         log.append("auth.refresh")
+        let startedAt = locked { epoch }
         let answered: RefreshResult?
         if let refreshGate {
             answered = (try? await refreshGate.wait()) ?? .failed
@@ -136,6 +149,11 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
             answered = locked { refreshResult }
         }
         return locked {
+            guard epoch == startedAt else {
+                // La sesión cambió mientras tanto: Supabase no guarda lo renovado. Sin sesión guardada,
+                // `SupabaseAuthenticator` lo lee como sesión terminada.
+                return token == nil ? .sessionEnded : .failed
+            }
             switch answered {
             case nil:
                 let renewed = nextToken()
@@ -146,7 +164,7 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
                 return .renewed(renewed)
             case .sessionEnded?:
                 // Supabase borra la sesión que el servicio ya no reconoce.
-                token = nil
+                store(nil)
                 return .sessionEnded
             case .failed?:
                 return .failed
@@ -156,10 +174,16 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
 
     func signOut() async {
         log.append("auth.signOut")
-        locked { token = nil }
+        locked { store(nil) }
         if let signOutGate {
             try? await signOutGate.wait()
         }
+    }
+
+    /// Dentro del candado: guarda otra sesión, o ninguna.
+    private func store(_ token: String?) {
+        self.token = token
+        epoch += 1
     }
 
     /// Dentro del candado.
@@ -197,6 +221,19 @@ final class RecordingDevice: SessionDevice {
         log.append("device.unregister(signedIn: \(session?.isSignedIn ?? false))")
         await unregisterWork?()
         log.append("device.unregistered")
+    }
+}
+
+/// Un reloj que solo avanza cuando la prueba lo mueve.
+@MainActor
+final class ManualClock {
+    private let start = ContinuousClock.now
+    private var elapsed: Duration = .zero
+
+    var now: ContinuousClock.Instant { start + elapsed }
+
+    func advance(by duration: Duration) {
+        elapsed += duration
     }
 }
 

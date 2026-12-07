@@ -14,12 +14,15 @@ struct SessionFixture {
     let log: EventLog
     let device: RecordingDevice
 
+    /// - Parameter clock: el reloj de la sesión; sin él, el de verdad.
     init(
         token: String? = nil,
         timeout: Duration = .seconds(8),
+        clock: ManualClock? = nil,
         tokenGate: Gate<AccessTokenState>? = nil,
         refreshGate: Gate<RefreshResult>? = nil,
-        signOutGate: Gate<Void>? = nil
+        signOutGate: Gate<Void>? = nil,
+        signInGate: Gate<Void>? = nil
     ) {
         log = EventLog()
         authenticator = FakeAuthenticator(
@@ -27,9 +30,14 @@ struct SessionFixture {
             token: token,
             tokenGate: tokenGate,
             refreshGate: refreshGate,
-            signOutGate: signOutGate
+            signOutGate: signOutGate,
+            signInGate: signInGate
         )
-        session = UserSession(authenticator: authenticator, timeout: timeout)
+        if let clock {
+            session = UserSession(authenticator: authenticator, timeout: timeout, now: { clock.now })
+        } else {
+            session = UserSession(authenticator: authenticator, timeout: timeout)
+        }
         device = RecordingDevice(log: log)
         device.session = session
         session.attach(device: device)
@@ -426,14 +434,127 @@ struct UserSessionTests {
         #expect(fixture.session.isSignedIn)
     }
 
-    /// A4: un rechazo del mismo token que llega cuando la renovación ya terminó usa su resultado.
+    /// A4: un rechazo del mismo token que llega cuando la renovación ya terminó bien usa su resultado, sin
+    /// límite de tiempo.
     @Test func aLateRejectionOfTheSameTokenReusesTheRenewal() async {
-        let fixture = SessionFixture(token: "vigente")
+        let clock = ManualClock()
+        let fixture = SessionFixture(token: "vigente", clock: clock)
 
         #expect(await fixture.session.tokenRejected("vigente") == .retry("token-1"))
+        #expect(await fixture.session.tokenRejected("vigente") == .retry("token-1"))
+        clock.advance(by: .seconds(600))
         #expect(await fixture.session.tokenRejected("vigente") == .retry("token-1"))
 
         #expect(fixture.log.count("auth.refresh") == 1)
+    }
+
+    // MARK: - Enfriamiento después de renovar
+
+    /// El token recién renovado también se rechaza: dentro del enfriamiento no se pide otra renovación;
+    /// pasado, sí.
+    @Test func theRenewedTokenRejectedWithinTheCooldownAsksForNoOtherRenewal() async {
+        let clock = ManualClock()
+        let fixture = SessionFixture(token: "vigente", clock: clock)
+        let session = fixture.session
+
+        #expect(await session.tokenRejected("vigente") == .retry("token-1"))
+        #expect(await session.tokenRejected("token-1") == .unverified)
+        clock.advance(by: .seconds(29))
+        #expect(await session.tokenRejected("token-1") == .unverified)
+        #expect(fixture.log.count("auth.refresh") == 1)
+
+        clock.advance(by: .seconds(2))
+        #expect(await session.tokenRejected("token-1") == .retry("token-2"))
+        #expect(fixture.log.count("auth.refresh") == 2)
+        #expect(session.isSignedIn)
+        #expect(session.notice == nil)
+    }
+
+    /// Una renovación que falló no se repite dentro del enfriamiento, aunque el servicio ya conteste;
+    /// pasado, el siguiente rechazo del token vigente lo intenta de nuevo.
+    @Test func aFailedRenewalIsNotRepeatedWithinTheCooldown() async {
+        let clock = ManualClock()
+        let fixture = SessionFixture(token: "vigente", clock: clock)
+        let session = fixture.session
+        fixture.authenticator.answerRefresh(with: .failed)
+
+        #expect(await session.tokenRejected("vigente") == .unverified)
+        fixture.authenticator.answerRefresh(with: nil)
+        clock.advance(by: .seconds(29))
+        #expect(await session.tokenRejected("vigente") == .unverified)
+        #expect(fixture.log.count("auth.refresh") == 1)
+
+        clock.advance(by: .seconds(2))
+        #expect(await session.tokenRejected("vigente") == .retry("token-1"))
+        #expect(fixture.log.count("auth.refresh") == 2)
+        #expect(session.isSignedIn)
+    }
+
+    /// Una renovación que pasó el tope cuenta como fallida: tampoco se repite dentro del enfriamiento.
+    @Test func aRenewalPastTheDeadlineIsNotRepeatedWithinTheCooldown() async {
+        let clock = ManualClock()
+        let refreshes = Gate<RefreshResult>()
+        let fixture = SessionFixture(token: "vigente", timeout: .milliseconds(50), clock: clock, refreshGate: refreshes)
+        let session = fixture.session
+
+        #expect(await session.tokenRejected("vigente") == .unverified)
+        clock.advance(by: .seconds(29))
+        #expect(await session.tokenRejected("vigente") == .unverified)
+        #expect(fixture.log.count("auth.refresh") == 1)
+
+        // Pasado el enfriamiento se vuelve a pedir (y vuelve a pasar el tope).
+        clock.advance(by: .seconds(2))
+        #expect(await session.tokenRejected("vigente") == .unverified)
+        #expect(fixture.log.count("auth.refresh") == 2)
+        #expect(session.isSignedIn)
+        for _ in 0..<2 {
+            await refreshes.requested()
+            await refreshes.answer(.failed)
+        }
+    }
+
+    /// De punta a punta, con la API rechazando todo: cinco llamadas cuestan una renovación, no cinco.
+    @Test func whileTheAPIKeepsRejectingCallsDoNotEachForceARenewal() async {
+        let fixture = SessionFixture(token: "vigente")
+        let api = fixture.api { _ in Reply.unauthenticated }
+        let repository = AccountFeature.liveRepository(api: api.client)
+
+        for _ in 0..<5 {
+            #expect(await reason { try await repository.me() } == .sessionUnverified)
+        }
+
+        #expect(fixture.log.count("auth.refresh") == 1)
+        // La primera se repitió una vez con el token renovado; las demás ya no.
+        #expect(api.requests.count == 6)
+        #expect(api.requests.dropFirst().allSatisfy { $0.header("Authorization") == "Bearer token-1" })
+        #expect(fixture.session.isSignedIn)
+        #expect(fixture.session.notice == nil)
+    }
+
+    /// Una llamada que salió con la cuenta anterior (se salió y se entró con otra mientras iba en camino):
+    /// su rechazo no se repite con el token de la cuenta de ahora.
+    @Test func aRejectionFromThePreviousAccountIsNotRetriedWithTheNewOne() async throws {
+        let fixture = SessionFixture(token: "de-a")
+        let session = fixture.session
+        let inFlight = Gate<Void>()
+        let api = RecordingAPI(
+            tokenProvider: HeldTokens(session: AccountFeature.tokenProvider(for: session), held: inFlight)
+        ) { request in
+            request.header("Authorization") == "Bearer de-a" ? Reply.unauthenticated : (try? Reply.sample("Me.full")) ?? Data()
+        }
+        let repository = AccountFeature.liveRepository(api: api.client)
+
+        let call = Task { await reason { try await repository.me() } }
+        await inFlight.requested()
+        await session.signOut()
+        try await session.signInWithGoogle()
+        await inFlight.answer(())
+
+        #expect(await call.value == .sessionUnverified)
+        #expect(api.requests.map { $0.header("Authorization") } == ["Bearer de-a"])
+        #expect(fixture.log.count("auth.refresh") == 0)
+        #expect(session.isSignedIn)
+        #expect(await session.credential() == .token("token-1"))
     }
 
     /// A5: si el servicio tarda más del tope en dar el token, la llamada va sin él y la sesión no se toca.
@@ -449,10 +570,10 @@ struct UserSessionTests {
         #expect(api.requests.first?.header("Authorization") == nil)
         #expect(fixture.session.isSignedIn)
         #expect(fixture.session.notice == nil)
-        for _ in 0..<2 {
-            await tokens.requested()
-            await tokens.answer(.valid("tarde"))
-        }
+        // Las dos llamadas usaron la misma petición de token, que sigue en camino.
+        #expect(fixture.log.count("auth.token") == 1)
+        await tokens.requested()
+        await tokens.answer(.valid("tarde"))
     }
 
     /// A5: una renovación que tarda más del tope cuenta como no verificada.
@@ -468,15 +589,21 @@ struct UserSessionTests {
         await refreshes.answer(.failed)
     }
 
-    /// Si al pedir el token Supabase ya no tiene la sesión, se cierra una sola vez con el aviso.
+    /// Si al pedir el token Supabase ya no tiene la sesión, se cierra una sola vez con el aviso, aunque
+    /// dos llamadas lo pidieran a la vez.
     @Test func aSessionTheServiceNoLongerHasExpiresOnce() async {
-        let fixture = SessionFixture(token: "guardado")
+        let tokens = Gate<AccessTokenState>()
+        let fixture = SessionFixture(token: "guardado", tokenGate: tokens)
         let session = fixture.session
-        fixture.authenticator.answerTokens(with: .signedOut)
 
-        async let first = session.credential()
-        async let second = session.credential()
-        #expect(await [first, second] == [.signedOut, .signedOut])
+        let first = Task { await session.credential() }
+        let second = Task { await session.credential() }
+        await tokens.requested()
+        // Las dos están en vuelo, esperando la misma petición.
+        await eventually { session.credentialsWaiting == 2 }
+        await tokens.answer(.signedOut)
+        #expect(await [first.value, second.value] == [.signedOut, .signedOut])
+        #expect(fixture.log.count("auth.token") == 1)
 
         #expect(!session.isSignedIn)
         #expect(session.notice == .expired)
@@ -545,14 +672,17 @@ struct UserSessionTests {
         let session = fixture.session
         fixture.device.unregisterWork = { try? await unregistered.wait() }
 
-        async let first: Void = session.signOut()
-        async let second: Void = session.signOut()
+        let first = Task { await session.signOut() }
         await unregistered.requested()
+        let second = Task { await session.signOut() }
+        // La segunda se une a la primera, que sigue en curso (la baja no ha contestado).
+        await eventually { session.signOutsJoined == 1 }
         #expect(session.isSigningOut)
         #expect(session.isSignedIn)
 
         await unregistered.answer(())
-        _ = await (first, second)
+        await first.value
+        await second.value
 
         #expect(!session.isSignedIn)
         #expect(!session.isSigningOut)
@@ -613,9 +743,8 @@ struct UserSessionTests {
         let rejection = Task { await session.tokenRejected("vigente") }
         await forgotten.requested()
         let signingOut = Task { await session.signOut() }
-        // Que la salida alcance al cierre en curso antes de que termine.
-        await Task.yield()
-        await Task.yield()
+        // La salida alcanza al cierre en curso, que espera a Supabase.
+        await eventually { session.signOutsJoined == 1 }
         await forgotten.answer(())
         await signingOut.value
 
@@ -624,5 +753,186 @@ struct UserSessionTests {
         #expect(session.notice == nil)
         #expect(fixture.log.count("auth.signOut") == 1)
         #expect(fixture.log.count("device.unregister(signedIn: true)") == 0)
+    }
+
+    /// Salir con una renovación en camino: cuando contesta (aunque renueve), ya no abre nada, no avisa y no
+    /// vuelve a guardar la sesión.
+    @Test func signingOutDuringARenewal() async {
+        let refreshes = Gate<RefreshResult>()
+        let fixture = SessionFixture(token: "vigente", refreshGate: refreshes)
+        let session = fixture.session
+
+        let rejection = Task { await session.tokenRejected("vigente") }
+        await refreshes.requested()
+        await session.signOut()
+        #expect(!session.isSignedIn)
+
+        await refreshes.answer(.renewed("nuevo"))
+
+        #expect(await rejection.value == .unverified)
+        #expect(session.notice == nil)
+        #expect(!fixture.authenticator.hasSession)
+        session.restoreIfNeeded()
+        #expect(!session.isSignedIn)
+        #expect(fixture.log.count("auth.refresh") == 1)
+        #expect(fixture.log.count("auth.signOut") == 1)
+    }
+
+    // MARK: - Lo que pasó su tope no actúa sobre la sesión siguiente
+
+    /// El registro de la cuenta A se cuelga y la salida pasa su tope. Si el registro termina cuando ya entró
+    /// B, la salida abandonada ya no da de baja: le quitaría el teléfono a B.
+    @Test func anAbandonedUnregisterDoesNotReachTheNextAccount() async throws {
+        let fixture = SessionFixture(timeout: .milliseconds(50))
+        let session = fixture.session
+        let registration = Gate<Void>()
+        let first = Flag()
+        fixture.device.syncWork = {
+            if !first.isSet {
+                first.set()
+                try? await registration.wait()
+            }
+        }
+
+        try await session.signInWithGoogle()
+        await registration.requested()
+        await session.signOut()
+        #expect(!session.isSignedIn)
+        try await session.signInWithGoogle()
+        await eventually { fixture.log.count("device.sync(signedIn: true)") == 2 }
+
+        await registration.answer(())
+        // Lo que haría la salida abandonada pasaría en este momento.
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(fixture.log.count("device.unregister(signedIn: true)") == 0)
+        #expect(fixture.log.count("device.unregister(signedIn: false)") == 0)
+        #expect(session.isSignedIn)
+    }
+
+    /// Cerrar la sesión cancela su registro del teléfono: si iba en camino cuando entró otra cuenta, ya no
+    /// sigue a nombre de la anterior.
+    @Test func closingTheSessionCancelsItsRegistration() async throws {
+        let fixture = SessionFixture()
+        let session = fixture.session
+        let registration = Gate<Void>()
+        let first = Flag()
+        let cancelled = Recorded<Bool>()
+        fixture.device.syncWork = {
+            if !first.isSet {
+                first.set()
+                try? await registration.wait()
+            }
+            // Como `PushManager`: antes de llamar a la API, revisa si ya lo cancelaron.
+            cancelled.append(Task.isCancelled)
+        }
+
+        try await session.signInWithGoogle()
+        await registration.requested()
+        // La cuenta A se borra: la sesión se cierra sin esperar al registro.
+        await session.endAfterDeletion()
+        try await session.signInWithGoogle()
+        await eventually { cancelled.values == [false] }
+
+        await registration.answer(())
+        await eventually { cancelled.values.count == 2 }
+        // El de B siguió; el de A, cuando por fin siguió, ya estaba cancelado.
+        #expect(cancelled.values == [false, true])
+    }
+
+    // MARK: - Una sola petición de token
+
+    /// Las llamadas que piden el token a la vez comparten una petición al servicio.
+    @Test func concurrentCallsShareOneTokenRequest() async {
+        let tokens = Gate<AccessTokenState>()
+        let fixture = SessionFixture(token: "vigente", tokenGate: tokens)
+        let session = fixture.session
+
+        let calls = (0..<3).map { _ in Task { await session.credential() } }
+        await tokens.requested()
+        await eventually { session.credentialsWaiting == 3 }
+        await tokens.answer(.valid("vigente"))
+
+        for call in calls {
+            #expect(await call.value == .token("vigente"))
+        }
+        #expect(fixture.log.count("auth.token") == 1)
+    }
+
+    /// Con el servicio colgado, solo la primera llamada espera el tope: quien llega cuando la petición ya lo
+    /// pasó sigue de inmediato sin token. Cuando la petición termina, la siguiente llamada pide otra.
+    @Test func aRequestPastItsDeadlineDoesNotMakeEachCallWait() async {
+        let clock = ManualClock()
+        let tokens = Gate<AccessTokenState>()
+        let fixture = SessionFixture(token: "vigente", clock: clock, tokenGate: tokens)
+        let session = fixture.session
+
+        let waiting = Task { await session.credential() }
+        await tokens.requested()
+        clock.advance(by: .seconds(9))
+
+        // El tope es de 8 segundos: si esperara, la prueba lo notaría.
+        let start = ContinuousClock.now
+        #expect(await session.credential() == .unavailable)
+        #expect(await session.credential() == .unavailable)
+        #expect(ContinuousClock.now - start < .seconds(4))
+        #expect(fixture.log.count("auth.token") == 1)
+        #expect(session.isSignedIn)
+
+        await tokens.answer(.valid("tarde"))
+        #expect(await waiting.value == .token("tarde"))
+
+        let next = Task { await session.credential() }
+        await tokens.requested()
+        #expect(fixture.log.count("auth.token") == 2)
+        await tokens.answer(.valid("nuevo"))
+        #expect(await next.value == .token("nuevo"))
+    }
+
+    // MARK: - Volver al frente mientras se entra
+
+    /// El servicio ya guardó la sesión pero la entrada no ha terminado: volver al frente no la abre (la
+    /// abre la entrada, una vez).
+    @Test func returningToTheForegroundDuringASignInOpensNothing() async throws {
+        let signIn = Gate<Void>()
+        let fixture = SessionFixture(signInGate: signIn)
+        let session = fixture.session
+
+        let signingIn = Task { try await session.signInWithGoogle() }
+        await signIn.requested()
+        #expect(fixture.authenticator.hasSession)
+
+        session.restoreIfNeeded()
+        #expect(!session.isSignedIn)
+        #expect(session.generation == 0)
+
+        await signIn.answer(())
+        try await signingIn.value
+        #expect(session.isSignedIn)
+        #expect(session.generation == 1)
+        await eventually { fixture.log.count("device.sync(signedIn: true)") == 1 }
+        // Un rato después sigue habiendo un solo registro.
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(fixture.log.count("device.sync(signedIn: true)") == 1)
+    }
+}
+
+/// Algo que se marca una vez, desde la prueba o desde un closure del registro falso.
+@MainActor
+private final class Flag {
+    private(set) var isSet = false
+
+    func set() {
+        isSet = true
+    }
+}
+
+/// Lo que fue pasando, en orden, visto desde un closure.
+@MainActor
+private final class Recorded<Value> {
+    private(set) var values: [Value] = []
+
+    func append(_ value: Value) {
+        values.append(value)
     }
 }

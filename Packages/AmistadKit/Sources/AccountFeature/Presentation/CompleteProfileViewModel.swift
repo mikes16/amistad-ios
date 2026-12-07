@@ -9,7 +9,9 @@ import Observation
 /// entrar no se pudo saber (sin conexión), lo vuelve a intentar unas veces, cada vez con más espera.
 ///
 /// Nunca se pide encima de otra hoja: las hojas de la raíz avisan al abrirse y al terminar de cerrarse
-/// (`holdPresentation` y `releasePresentation`) y la pantalla espera a que no quede ninguna.
+/// (`holdPresentation` y `releasePresentation`) y la pantalla espera a que no quede ninguna. Al revés,
+/// mientras la pantalla tapa la app (`isCovering`), la raíz no abre hojas: lo que llega por una notificación
+/// espera a que el perfil quede completo y la pantalla termine de cerrarse.
 ///
 /// También le pasa a la raíz de la app el aviso de la sesión (`notice`), que se muestra una vez.
 @MainActor
@@ -25,6 +27,8 @@ public final class CompleteProfileViewModel {
     private var loaded: (me: Me, generation: Int)?
     /// Las hojas de la raíz abiertas (o cerrándose).
     private var holds: Set<UUID> = []
+    /// La pantalla se presentó y todavía no termina de cerrarse.
+    private var coverShown = false
     private let repository: any AccountRepository
     private let session: any AccountSession
     private let now: @Sendable () -> Date
@@ -53,15 +57,23 @@ public final class CompleteProfileViewModel {
         needsProfile && holds.isEmpty
     }
 
-    /// El aviso se muestra cuando no tapa nada ni lo tapa nada.
+    /// La pantalla tapa la app: se pide, o todavía se está cerrando. Mientras, la raíz no abre hojas.
+    public var isCovering: Bool {
+        isRequired || coverShown
+    }
+
+    /// El aviso se muestra cuando no tapa nada ni lo tapa nada (tampoco la pantalla mientras se cierra).
     public var showsNotice: Bool {
-        session.notice != nil && !needsProfile && holds.isEmpty
+        session.notice != nil && !needsProfile && !coverShown && holds.isEmpty
     }
 
     /// El correo con el que entró, para que sepa en qué cuenta está.
     public var email: String? { current?.email }
 
     public var isSignedIn: Bool { session.isSignedIn }
+
+    /// Se está cerrando la sesión: «Cerrar sesión» muestra que trabaja y no se puede tocar otra vez.
+    public var isSigningOut: Bool { session.isSigningOut }
 
     /// Cambia con cada entrada y cada salida: la raíz vuelve a revisar el perfil.
     public var sessionGeneration: Int { session.generation }
@@ -78,9 +90,19 @@ public final class CompleteProfileViewModel {
         holds.insert(id)
     }
 
-    /// La hoja terminó de cerrarse.
+    /// La hoja terminó de cerrarse (o su vista ya no está).
     public func releasePresentation(_ id: UUID) {
         holds.remove(id)
+    }
+
+    /// La pantalla se presentó.
+    public func coverPresented() {
+        coverShown = true
+    }
+
+    /// La pantalla terminó de cerrarse.
+    public func coverDismissed() {
+        coverShown = false
     }
 
     /// Revisa si falta el perfil. Si no se pudo saber (sin conexión), no estorba: reintenta unas veces con
@@ -117,7 +139,7 @@ public final class CompleteProfileViewModel {
 
     /// «Continuar»: valida y guarda con `updateMe`. La pantalla se cierra sola cuando la cuenta ya tiene nombre.
     public func save() async {
-        guard !isSaving, let current else { return }
+        guard !isSaving, !session.isSigningOut, let current else { return }
         problems = form.problems(today: CalendarDay(now()))
         guard problems.isEmpty else { return }
         let generation = session.generation
