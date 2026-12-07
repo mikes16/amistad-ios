@@ -1,0 +1,33 @@
+{
+  "data": {
+    "announcements": {
+      "unreadCount": 1,
+      "nodes": [
+        {
+          "id": "announcement_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "body": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "categoryId": "announcement_1",
+          "categoryName": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "eventId": "announcement_1",
+          "link": "https://example.org/announcement/link",
+          "read": true,
+          "sentAt": "2026-12-13T11:00:00-06:00"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "PageInfo.endCursor",
+        "hasNextPage": true
+      }
+    }
+  }
+}

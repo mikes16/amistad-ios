@@ -1,0 +1,13 @@
+{
+  "data": {
+    "me": {
+      "personId": "me_1",
+      "name": "Me.name",
+      "email": "Me.email",
+      "phone": "Me.phone",
+      "language": "en",
+      "hasStaffAccess": true,
+      "hasPanelAccess": true
+    }
+  }
+}

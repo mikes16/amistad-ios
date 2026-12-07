@@ -1,0 +1,11 @@
+{
+  "data": {
+    "events": {
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    }
+  }
+}

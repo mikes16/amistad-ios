@@ -1,3 +1,4 @@
+import AmistadCore
 import Foundation
 
 /// Un error como lo manda la API, tanto en `errors` de GraphQL como en las respuestas HTTP previas a ejecutar.
@@ -37,7 +38,7 @@ public struct ServerError: Decodable, Hashable, Sendable {
 }
 
 public enum APIError: Error, Sendable {
-    /// Falta el archivo `.graphql` de la operación en el paquete.
+    /// Falta el archivo `.graphql` de la operación en el módulo.
     case missingDocument(String)
     /// No hubo conexión o se cortó.
     case transport(URLError)
@@ -76,19 +77,28 @@ public extension APIError {
     }
 }
 
-extension APIError: LocalizedError {
-    public var errorDescription: String? {
+extension APIError: AppErrorConvertible {
+    /// Lo que el error significa para la app. Se decide por `code`, nunca por el mensaje.
+    public var appError: AppError {
         switch self {
         case .transport:
-            return "No hay conexión. Revisa tu internet e inténtalo de nuevo."
+            return AppError(.offline)
         case .server where isUnauthenticated:
-            return "Tu sesión terminó. Inicia sesión de nuevo."
+            return AppError(.unauthenticated, code: code)
         case .server where isMaintenance:
-            return "Estamos haciendo ajustes. Vuelve en unos minutos."
+            return AppError(.maintenance, code: code)
         case .server where isUpdateRequired:
-            return "Actualiza la app para continuar."
-        case .missingDocument, .http, .server, .emptyResponse, .decoding:
-            return "No pudimos cargar esto. Inténtalo de nuevo."
+            return AppError(.updateRequired, code: code)
+        case .server:
+            return AppError(.failed, code: code)
+        case .missingDocument, .http, .emptyResponse, .decoding:
+            return AppError(.failed)
         }
+    }
+}
+
+extension APIError: LocalizedError {
+    public var errorDescription: String? {
+        appError.message
     }
 }

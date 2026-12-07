@@ -1,0 +1,9 @@
+{
+  "data": {
+    "registerDevice": {
+      "id": "device_1",
+      "installationId": "Device.installationId",
+      "hasPushToken": true
+    }
+  }
+}

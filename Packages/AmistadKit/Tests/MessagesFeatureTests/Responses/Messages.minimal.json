@@ -1,0 +1,11 @@
+{
+  "data": {
+    "messages": {
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    }
+  }
+}

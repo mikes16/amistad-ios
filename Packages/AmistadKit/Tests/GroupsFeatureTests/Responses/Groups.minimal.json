@@ -1,0 +1,11 @@
+{
+  "data": {
+    "groups": {
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    }
+  }
+}

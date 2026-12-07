@@ -1,0 +1,72 @@
+{
+  "data": {
+    "live": {
+      "isLive": true,
+      "watchUrl": null,
+      "youtubeVideoId": null,
+      "nextGathering": null
+    },
+    "announcements": {
+      "unreadCount": null,
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    },
+    "messages": {
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    },
+    "seriesList": {
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    },
+    "events": {
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    },
+    "groups": {
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    },
+    "config": {
+      "version": 1,
+      "maintenance": {
+        "active": true,
+        "message": null
+      },
+      "update": null,
+      "features": {
+        "familySharing": true,
+        "giving": true,
+        "groups": true,
+        "guestRegistration": true,
+        "registration": true,
+        "wallet": true
+      },
+      "home": {
+        "sections": [],
+        "shortcuts": []
+      },
+      "texts": {
+        "privacyUrl": null,
+        "termsUrl": null,
+        "supportPhone": null
+      },
+      "settings": []
+    }
+  }
+}

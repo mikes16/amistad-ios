@@ -1,11 +1,21 @@
+import AmistadCore
 import XCTest
 @testable import AmistadAPI
 
+/// Respuesta de la operación de prueba `Operations/Ping.graphql`.
+private struct PingData: Decodable, Sendable {
+    let __typename: String
+}
+
+/// Las operaciones de la app viven en cada funcionalidad; el cliente se prueba con una propia.
+private let ping = GraphQLOperation<PingData>("Ping", bundle: .module)
+
 final class OperationDocumentTests: XCTestCase {
     func testEveryOperationLoadsAndIsNamedAfterItsFile() throws {
-        XCTAssertFalse(GraphQLDocuments.names.isEmpty)
-        for name in GraphQLDocuments.names {
-            let text = try GraphQLDocuments.text(named: name)
+        let names = GraphQLDocuments.names(in: .module)
+        XCTAssertEqual(names, ["Ping"])
+        for name in names {
+            let text = try GraphQLDocuments.text(named: name, in: .module)
             XCTAssertTrue(
                 text.hasPrefix("query \(name)") || text.hasPrefix("mutation \(name)"),
                 "\(name).graphql debe empezar con la operación \(name)"
@@ -26,7 +36,8 @@ final class OperationDocumentTests: XCTestCase {
     }
 
     func testMissingDocumentThrows() {
-        XCTAssertThrowsError(try GraphQLDocuments.text(named: "NoExiste"))
+        XCTAssertThrowsError(try GraphQLDocuments.text(named: "NoExiste", in: .module))
+        XCTAssertThrowsError(try GraphQLOperation<PingData>("NoExiste", bundle: .module).document())
     }
 }
 
@@ -50,7 +61,7 @@ final class RequestTests: XCTestCase {
     func testRequestCarriesAppHeadersAndExactDocument() async throws {
         let key = UUID()
         let request = try await client(token: "abc").makeRequest(
-            GraphQLOperation<MeData>("Me"),
+            ping,
             variables: ["first": .int(1)],
             idempotencyKey: key
         )
@@ -62,14 +73,15 @@ final class RequestTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "Idempotency-Key"), key.uuidString.lowercased())
 
         let body = try JSONDecoder().decode(JSONValue.self, from: try XCTUnwrap(request.httpBody))
-        XCTAssertEqual(body["operationName"], .string("Me"))
-        XCTAssertEqual(body["query"]?.stringValue, try GraphQLDocuments.text(named: "Me"))
+        XCTAssertEqual(body["operationName"], .string("Ping"))
+        XCTAssertEqual(body["query"]?.stringValue, try GraphQLDocuments.text(named: "Ping", in: .module))
+        XCTAssertEqual(body["query"]?.stringValue, "query Ping {\n  __typename\n}")
         XCTAssertEqual(body["variables"], .object(["first": .int(1)]))
     }
 
     func testPublicRequestHasNoAuthorization() async throws {
         let request = try await client(token: nil).makeRequest(
-            GraphQLOperation<MeData>("Me"),
+            ping,
             variables: [:],
             idempotencyKey: nil
         )
@@ -81,7 +93,7 @@ final class RequestTests: XCTestCase {
 final class DecodingTests: XCTestCase {
     func testServerErrorsWinOverStatus() {
         let json = #"{"errors":[{"message":"x","extensions":{"code":"unauthenticated","requestId":"r1"}}]}"#
-        XCTAssertThrowsError(try GraphQLClient.decode(MeData.self, from: Data(json.utf8), status: 401)) { error in
+        XCTAssertThrowsError(try GraphQLClient.decode(PingData.self, from: Data(json.utf8), status: 401)) { error in
             let apiError = error as? APIError
             XCTAssertEqual(apiError?.code, "unauthenticated")
             XCTAssertEqual(apiError?.isUnauthenticated, true)
@@ -89,7 +101,7 @@ final class DecodingTests: XCTestCase {
     }
 
     func testHttpErrorWithoutBody() {
-        XCTAssertThrowsError(try GraphQLClient.decode(MeData.self, from: Data("<html>".utf8), status: 502)) { error in
+        XCTAssertThrowsError(try GraphQLClient.decode(PingData.self, from: Data("<html>".utf8), status: 502)) { error in
             guard case .http(let status)? = error as? APIError else {
                 return XCTFail("Se esperaba .http, llegó \(error)")
             }
@@ -98,67 +110,51 @@ final class DecodingTests: XCTestCase {
     }
 
     func testNullDataIsEmptyResponse() {
-        XCTAssertThrowsError(try GraphQLClient.decode(MeData.self, from: Data(#"{"data":null}"#.utf8), status: 200)) { error in
+        XCTAssertThrowsError(try GraphQLClient.decode(PingData.self, from: Data(#"{"data":null}"#.utf8), status: 200)) { error in
             guard case .emptyResponse? = error as? APIError else {
                 return XCTFail("Se esperaba .emptyResponse, llegó \(error)")
             }
         }
     }
 
-    func testHomeFeedDecodes() throws {
-        let feed = try GraphQLClient.decode(HomeFeed.self, from: Data(Fixtures.home.utf8), status: 200)
+    func testWrongShapeIsDecodingError() {
+        XCTAssertThrowsError(try GraphQLClient.decode(PingData.self, from: Data(#"{"data":{"x":1}}"#.utf8), status: 200)) { error in
+            guard case .decoding? = error as? APIError else {
+                return XCTFail("Se esperaba .decoding, llegó \(error)")
+            }
+        }
+    }
+}
 
-        XCTAssertFalse(feed.live.isLive)
-        XCTAssertEqual(feed.live.nextGathering?.eventId, "ev_1")
-        XCTAssertEqual(feed.live.nextGathering?.startsAt, APIDate.parse("2026-12-13T17:00:00Z"))
-
-        XCTAssertNil(feed.announcements.unreadCount)
-        XCTAssertEqual(feed.announcements.nodes.first?.title.es, "Cambio de horario")
-        XCTAssertNil(feed.announcements.nodes.first?.read)
-
-        XCTAssertEqual(feed.messages.nodes.first?.kind, .message)
-        XCTAssertEqual(feed.messages.nodes.first?.durationSeconds, 2520)
-        XCTAssertEqual(feed.seriesList.nodes.first?.itemCount, 6)
-
-        let event = try XCTUnwrap(feed.events.nodes.first)
-        XCTAssertEqual(event.startsOn, CalendarDay(year: 2026, month: 12, day: 13))
-        XCTAssertEqual(event.status, .published)
-        XCTAssertEqual(event.type, .unknown, "Un tipo que esta versión no conoce no rompe la lista")
-        XCTAssertTrue(event.isGeneralMeeting)
-        XCTAssertEqual(event.location?.mapsUrl, "https://maps.example.org/amistad")
-
-        XCTAssertEqual(feed.groups.nodes.first?.type, .smallGroup)
-        XCTAssertEqual(feed.config.home.sections, ["announcement", "nextGathering"])
-        XCTAssertEqual(feed.config.update?.required, false)
-        XCTAssertEqual(feed.config.setting("giving")?["clabe"], .string("012345678901234567"))
+final class AppErrorConversionTests: XCTestCase {
+    func testServerCodesBecomeReasons() {
+        let cases: [(String, AppError.Reason)] = [
+            ("unauthenticated", .unauthenticated),
+            ("maintenance", .maintenance),
+            ("update_required", .updateRequired),
+            ("not_found", .failed),
+        ]
+        for (code, reason) in cases {
+            let error = AppError(APIError.server([ServerError(message: "x", code: code)]))
+            XCTAssertEqual(error.reason, reason, code)
+            XCTAssertEqual(error.code, code)
+        }
     }
 
-    func testHomeMinePicksNextConfirmedRegistration() throws {
-        let json = #"""
-        {"data":{"me":{"personId":"p1","name":"Ana Lucía Torres","email":null,"phone":null,"language":"es","hasStaffAccess":false,"hasPanelAccess":false},
-        "registrations":[
-          {"id":"r0","status":"pending_payment","balanceDue":5000,"event":{"id":"e0","startsOn":"2026-12-10","endsOn":"2026-12-10","cancelled":false,"title":{"es":"Cena","en":null}},"tickets":[]},
-          {"id":"r1","status":"confirmed","balanceDue":0,"event":{"id":"e1","startsOn":"2026-12-12","endsOn":"2026-12-12","cancelled":false,"title":{"es":"Noche de adoración","en":null}},
-           "tickets":[{"id":"t1","kind":"ticket","status":"active","code":"AMS1.k.r.s","sessionStartsAt":"2026-12-12T19:00:00-06:00"},{"id":"t2","kind":"pass","status":"void","code":"AMS1.k.r.x","sessionStartsAt":null}]}
-        ]}}
-        """#
-        let mine = try GraphQLClient.decode(HomeMine.self, from: Data(json.utf8), status: 200)
-        XCTAssertEqual(mine.me.firstName, "Ana")
-        XCTAssertEqual(mine.nextRegistration?.id, "r1")
-        XCTAssertEqual(mine.nextRegistration?.activeTickets.map(\.id), ["t1"])
-        XCTAssertEqual(mine.registrations.first?.status, .pendingPayment)
+    func testTransportIsOfflineAndTheRestFailed() {
+        XCTAssertEqual(AppError(APIError.transport(URLError(.timedOut))).reason, .offline)
+        XCTAssertEqual(AppError(APIError.http(status: 500)).reason, .failed)
+        XCTAssertEqual(AppError(APIError.emptyResponse).reason, .failed)
+        XCTAssertEqual(AppError(APIError.decoding("x")).reason, .failed)
+        XCTAssertEqual(AppError(APIError.missingDocument("x")).reason, .failed)
+    }
+
+    func testMessageIsTheOneThePersonSees() {
+        XCTAssertEqual(APIError.transport(URLError(.notConnectedToInternet)).localizedDescription, AppError(.offline).message)
     }
 }
 
 final class ValueTests: XCTestCase {
-    func testCalendarDay() {
-        let day = CalendarDay(iso: "2026-12-07")
-        XCTAssertEqual(day, CalendarDay(year: 2026, month: 12, day: 7))
-        XCTAssertEqual(day?.iso, "2026-12-07")
-        XCTAssertNil(CalendarDay(iso: "hoy"))
-        XCTAssertLessThan(CalendarDay(year: 2026, month: 12, day: 7), CalendarDay(year: 2027, month: 1, day: 1))
-    }
-
     func testCalendarDayUsesChurchTimeZone() throws {
         // 03:30 UTC del 8 de diciembre todavía es 7 de diciembre en Saltillo.
         let instant = try XCTUnwrap(APIDate.parse("2026-12-08T03:30:00Z"))
@@ -175,5 +171,21 @@ final class ValueTests: XCTestCase {
         let value: JSONValue = .object(["a": .array([.int(1), .double(1.5), .bool(true), .null]), "b": .string("x")])
         let data = try JSONEncoder().encode(value)
         XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: data), value)
+    }
+
+    func testWireFormatsBecomeCoreValues() throws {
+        struct Wire: Decodable {
+            let day: DayDTO
+            let text: LocalizedTextDTO
+            let page: PageDTO<Int>
+        }
+        let json = #"{"data":{"day":"2026-12-13","text":{"es":"Hola","en":null},"page":{"nodes":[1,2],"pageInfo":{"endCursor":"c","hasNextPage":true}}}}"#
+        let wire = try GraphQLClient.decode(Wire.self, from: Data(json.utf8), status: 200)
+        XCTAssertEqual(wire.day.value, CalendarDay(year: 2026, month: 12, day: 13))
+        XCTAssertEqual(wire.text.toDomain(), LocalizedText(es: "Hola", en: nil))
+        XCTAssertEqual(wire.page.toDomain { $0 * 10 }, Page(nodes: [10, 20], pageInfo: PageInfo(endCursor: "c", hasNextPage: true)))
+
+        let bad = #"{"data":{"day":"pronto","text":{"es":"x","en":null},"page":{"nodes":[],"pageInfo":{"endCursor":null,"hasNextPage":false}}}}"#
+        XCTAssertThrowsError(try GraphQLClient.decode(Wire.self, from: Data(bad.utf8), status: 200))
     }
 }

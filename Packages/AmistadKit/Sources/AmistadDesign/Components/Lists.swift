@@ -1,0 +1,92 @@
+import SwiftUI
+
+/// Un evento en una lista: fecha, categoría, título y horario. La usan Inicio y Eventos.
+///
+/// Recibe los textos ya listos; no sabe qué es un evento.
+public struct EventRow: View {
+    @Environment(\.palette) private var palette
+    private let month: String?
+    private let day: String
+    private let overline: String
+    private let title: String
+    private let detail: String
+    private let warning: String?
+
+    /// - Parameters:
+    ///   - month: «Dic». Sin mes no se pinta el mosaico de fecha.
+    ///   - overline: la categoría.
+    ///   - detail: «Dom · 11:00 a.m. · Amistad Saltillo».
+    ///   - warning: una etiqueta de aviso («Cancelado») en lugar del chevron.
+    public init(month: String?, day: String, overline: String, title: String, detail: String, warning: String? = nil) {
+        self.month = month
+        self.day = day
+        self.overline = overline
+        self.title = title
+        self.detail = detail
+        self.warning = warning
+    }
+
+    public var body: some View {
+        HStack(spacing: Space.s12) {
+            if let month {
+                DateTile(month: month, day: day)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(overline)
+                    .overlineStyle()
+                    .foregroundStyle(palette.inkMuted)
+                Text(title)
+                    .textStyle(.bodyStrong)
+                    .foregroundStyle(palette.ink)
+                    .multilineTextAlignment(.leading)
+                Text(detail)
+                    .textStyle(.caption)
+                    .foregroundStyle(palette.inkMuted)
+                    .multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 0)
+            if let warning {
+                StatusTag(warning, tone: .warning)
+            } else {
+                RowChevron()
+            }
+        }
+        .amistadCard()
+        .contentShape(Rectangle())
+    }
+}
+
+/// Lo que se ve mientras una lista carga, cuando falla o cuando viene vacía.
+public struct ListStatus: View {
+    private let isLoading: Bool
+    private let errorMessage: String?
+    private let emptyTitle: String
+    private let emptySymbol: String
+    private let retry: () -> Void
+
+    public init(isLoading: Bool, errorMessage: String?, emptyTitle: String, emptySymbol: String, retry: @escaping () -> Void) {
+        self.isLoading = isLoading
+        self.errorMessage = errorMessage
+        self.emptyTitle = emptyTitle
+        self.emptySymbol = emptySymbol
+        self.retry = retry
+    }
+
+    public var body: some View {
+        if let errorMessage {
+            ContentUnavailableView {
+                Label("No se pudo cargar", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text(errorMessage)
+            } actions: {
+                Button("Reintentar", action: retry)
+            }
+        } else if isLoading {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.top, 48)
+        } else {
+            ContentUnavailableView(emptyTitle, systemImage: emptySymbol)
+        }
+    }
+}

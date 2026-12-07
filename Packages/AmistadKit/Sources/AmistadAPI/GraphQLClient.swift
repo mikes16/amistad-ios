@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// De dónde sale el token de la sesión. Sin sesión devuelve `nil` y la llamada va como pública.
 public protocol AccessTokenProviding: Sendable {
@@ -87,7 +90,7 @@ public final class GraphQLClient: @unchecked Sendable {
 
     static func decode<Response: Decodable>(_ type: Response.Type, from data: Data, status: Int) throws -> Response {
         let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .custom(APIDate.decode)
+        decoder.dateDecodingStrategy = .custom { try APIDate.decode($0) }
 
         // Los errores tienen la misma forma en GraphQL y en las respuestas HTTP previas a ejecutar.
         if let failure = try? decoder.decode(ErrorEnvelope.self, from: data), let errors = failure.errors, !errors.isEmpty {

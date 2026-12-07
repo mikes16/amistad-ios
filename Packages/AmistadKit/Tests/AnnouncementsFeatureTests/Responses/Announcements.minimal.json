@@ -1,0 +1,12 @@
+{
+  "data": {
+    "announcements": {
+      "unreadCount": null,
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    }
+  }
+}

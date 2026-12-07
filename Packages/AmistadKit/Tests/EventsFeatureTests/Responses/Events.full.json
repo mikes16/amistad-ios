@@ -1,0 +1,57 @@
+{
+  "data": {
+    "events": {
+      "nodes": [
+        {
+          "id": "event_1",
+          "title": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "summary": {
+            "es": "LocalizedText.es",
+            "en": "LocalizedText.en"
+          },
+          "imageUrl": "https://example.org/event/imageUrl",
+          "startsOn": "2026-12-13",
+          "endsOn": "2026-12-13",
+          "status": "cancelled",
+          "type": "conference",
+          "category": {
+            "id": "category_1",
+            "name": {
+              "es": "LocalizedText.es",
+              "en": "LocalizedText.en"
+            }
+          },
+          "location": {
+            "name": {
+              "es": "LocalizedText.es",
+              "en": "LocalizedText.en"
+            },
+            "room": {
+              "es": "LocalizedText.es",
+              "en": "LocalizedText.en"
+            },
+            "address": "EventLocation.address",
+            "mapsUrl": "https://example.org/eventlocation/mapsUrl"
+          },
+          "days": [
+            {
+              "id": "eventday_1",
+              "date": "2026-12-13",
+              "startTime": "EventDay.startTime",
+              "secondStartTime": "EventDay.secondStartTime",
+              "endTime": "EventDay.endTime",
+              "isGeneralMeeting": true
+            }
+          ]
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "PageInfo.endCursor",
+        "hasNextPage": true
+      }
+    }
+  }
+}
