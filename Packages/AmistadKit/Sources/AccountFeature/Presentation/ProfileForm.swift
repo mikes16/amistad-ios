@@ -83,7 +83,7 @@ public struct ProfileForm: Hashable, Sendable {
 func saveFailureMessage(_ error: any Error) -> String {
     let error = AppError(error)
     switch error.reason {
-    case .offline, .maintenance, .updateRequired, .unauthenticated:
+    case .offline, .maintenance, .updateRequired, .unauthenticated, .sessionUnverified:
         return error.message
     case .failed:
         return "No pudimos guardar tus datos. Inténtalo de nuevo."

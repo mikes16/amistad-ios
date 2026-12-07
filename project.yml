@@ -103,11 +103,9 @@ targets:
         AmistadSiteURL: $(AMISTAD_SITE_URL)
         SupabaseURL: $(SUPABASE_URL)
         SupabaseAnonKey: $(SUPABASE_ANON_KEY)
-        # A donde vuelve la hoja web de Google: org.somosamistad.amistad://auth-callback
+        # A donde vuelve la hoja web de Google: org.somosamistad.amistad://auth-callback. La hoja
+        # (ASWebAuthenticationSession) recibe ese esquema ella misma: no hace falta CFBundleURLTypes.
         AmistadAuthCallback: $(PRODUCT_BUNDLE_IDENTIFIER)://auth-callback
-        CFBundleURLTypes:
-          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).auth
-            CFBundleURLSchemes: [$(PRODUCT_BUNDLE_IDENTIFIER)]
     entitlements:
       path: Apps/Amistad/Amistad.entitlements
       properties:
@@ -142,11 +140,9 @@ targets:
         AmistadSiteURL: $(AMISTAD_SITE_URL)
         SupabaseURL: $(SUPABASE_URL)
         SupabaseAnonKey: $(SUPABASE_ANON_KEY)
-        # A donde vuelve la hoja web de Google: org.somosamistad.servidores://auth-callback
+        # A donde vuelve la hoja web de Google: org.somosamistad.servidores://auth-callback. La hoja
+        # (ASWebAuthenticationSession) recibe ese esquema ella misma: no hace falta CFBundleURLTypes.
         AmistadAuthCallback: $(PRODUCT_BUNDLE_IDENTIFIER)://auth-callback
-        CFBundleURLTypes:
-          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER).auth
-            CFBundleURLSchemes: [$(PRODUCT_BUNDLE_IDENTIFIER)]
     entitlements:
       path: Apps/Servidores/Servidores.entitlements
       properties:

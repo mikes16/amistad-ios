@@ -1,9 +1,11 @@
 import Foundation
 import Security
 
-/// Guarda textos pequeños (el token de la sesión) en el llavero del teléfono.
+/// Guarda textos pequeños (el token de desarrollo) en el llavero del teléfono. La sesión de Supabase
+/// también vive aquí, con el mismo servicio (`service`), pero la guarda el SDK.
 enum Keychain {
-    private static var service: String {
+    /// El servicio de los elementos de la app en el llavero: su identificador.
+    static var service: String {
         Bundle.main.bundleIdentifier ?? "org.somosamistad"
     }
 
@@ -35,12 +37,16 @@ enum Keychain {
         SecItemAdd(attributes as CFDictionary, nil)
     }
 
-    static func delete(_ account: String) {
+    /// Borra el elemento. `true` si ya no está (se borró o no existía); `false` si el llavero no dejó
+    /// tocarlo (por ejemplo, el teléfono no se ha desbloqueado desde que encendió).
+    @discardableResult
+    static func delete(_ account: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
         ]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 }

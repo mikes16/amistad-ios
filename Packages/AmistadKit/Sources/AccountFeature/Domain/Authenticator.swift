@@ -31,6 +31,35 @@ public enum AccessTokenState: Hashable, Sendable {
     case signedOut
 }
 
+/// Lo que contestó el servicio al pedirle renovar la sesión a la fuerza.
+public enum RefreshResult: Hashable, Sendable {
+    /// Renovada: el token nuevo.
+    case renewed(String)
+    /// El servicio dice que la sesión ya no existe (y ya la borró del teléfono).
+    case sessionEnded
+    /// No se pudo renovar ahora (sin conexión, el servicio falló): la sesión sigue guardada.
+    case failed
+}
+
+/// Lo que la sesión le da al cliente de la API para una llamada.
+public enum RequestCredential: Hashable, Sendable {
+    case token(String)
+    /// Hay sesión, pero ahora no hay token: la llamada va sin él y la sesión sigue.
+    case unavailable
+    /// No hay sesión: la llamada va como pública.
+    case signedOut
+}
+
+/// Qué hacer con una llamada cuyo token rechazó la API.
+public enum RejectionOutcome: Hashable, Sendable {
+    /// La sesión se renovó: repetir la llamada una vez con este token.
+    case retry(String)
+    /// La sesión terminó (el servicio dijo que ya no existe).
+    case sessionEnded
+    /// No se pudo confirmar: la llamada falla y la sesión sigue.
+    case unverified
+}
+
 /// El servicio que inicia sesión.
 ///
 /// Lo implementa la app con Supabase Auth (`SupabaseAuthenticator`, el único archivo que importa su SDK);
@@ -47,10 +76,14 @@ public protocol Authenticator: Sendable {
     func signInWithApple(identityToken: String, nonce: String) async throws
     /// Entra con Google en la hoja web del sistema.
     func signInWithGoogle() async throws
-    /// Entra con un token ya emitido (`dev:<uuid>`), contra una API local. Solo en compilaciones de desarrollo.
-    func signIn(devToken: String) async
+    /// Entra con un token ya emitido (`dev:<uuid>`), contra una API local. Solo en compilaciones de
+    /// desarrollo: si no se permite, falla con `SignInError.notConfigured` y no abre sesión.
+    func signIn(devToken: String) async throws
     /// El token para la siguiente llamada a la API.
     func accessToken() async -> AccessTokenState
+    /// Renueva la sesión ya, aunque el token guardado no haya vencido: la API lo rechazó. Un token de
+    /// desarrollo no se renueva: si la API lo rechaza, ya no sirve (`sessionEnded`).
+    func refresh() async -> RefreshResult
     /// Cierra la sesión de este teléfono. Si el servicio no contesta, igual la olvida aquí.
     func signOut() async
 }

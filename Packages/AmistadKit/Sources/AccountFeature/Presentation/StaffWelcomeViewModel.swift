@@ -19,11 +19,17 @@ public final class StaffWelcomeViewModel {
         case failed(AppError)
     }
 
-    /// Mi cuenta, con sesión.
-    public private(set) var state: ViewState<Me> = .loading
+    /// Mi cuenta, con sesión. Si es de otra sesión, cuenta como cargando.
+    public var state: ViewState<Me> {
+        guard session.isSignedIn, loadedGeneration == session.generation else { return .loading }
+        return loadedState
+    }
     /// «Revisar de nuevo» está trabajando.
     public private(set) var isRechecking = false
 
+    private var loadedState: ViewState<Me> = .loading
+    /// De qué sesión es `loadedState`.
+    private var loadedGeneration: Int?
     private let repository: any AccountRepository
     private let session: any AccountSession
     private let permissions: any NotificationPermissions
@@ -72,16 +78,23 @@ public final class StaffWelcomeViewModel {
     /// Se llama al abrir la pantalla, cada vez que cambia la sesión y al volver al frente.
     public func load() async {
         guard session.isSignedIn else {
-            state = .loading
+            loadedState = .loading
+            loadedGeneration = nil
             return
+        }
+        let generation = session.generation
+        if loadedGeneration != generation {
+            loadedState = .loading
+            loadedGeneration = generation
         }
         do {
             let me = try await repository.me()
-            if session.isSignedIn {
-                state = .loaded(me)
-            }
+            // Una respuesta pedida con otra sesión (otra cuenta, o ninguna) se descarta.
+            guard session.isSignedIn, session.generation == generation else { return }
+            loadedState = .loaded(me)
         } catch {
-            state.fail(with: error)
+            guard session.isSignedIn, session.generation == generation else { return }
+            loadedState.fail(with: error)
         }
     }
 
@@ -97,9 +110,13 @@ public final class StaffWelcomeViewModel {
         await permissions.requestPermission()
     }
 
-    /// «Entrar con otra cuenta», sin acceso.
+    /// Se está cerrando la sesión: los botones muestran que trabaja.
+    public var isSigningOut: Bool { session.isSigningOut }
+
+    /// «Entrar con otra cuenta» sin acceso, o «Cerrar sesión» mientras carga o si falló.
     public func signOut() async {
         await session.signOut()
-        state = .loading
+        loadedState = .loading
+        loadedGeneration = nil
     }
 }

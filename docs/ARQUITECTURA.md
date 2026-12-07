@@ -233,6 +233,43 @@ Lo que protege a las versiones ya instaladas no es Apollo: es que la API no romp
 
 Como el cliente queda detrás de los repositorios, cambiar a Apollo más adelante toca solo la capa de datos.
 
+## Sesión
+
+**La API nunca destruye la sesión; solo Supabase decide si existe.** La API contesta `unauthenticated` también cuando ella no pudo verificar un token bueno, así que un rechazo, por sí solo, nunca cierra la sesión. Lo que pasa con una llamada a la que la API contesta `unauthenticated`:
+
+1. **Token rechazado y viejo** (ya no es el que Supabase tiene guardado: se renovó mientras la llamada iba en camino): se ignora. La llamada falla con `sessionUnverified` y la sesión no se toca.
+2. **Token rechazado y vigente:** se le pide a Supabase una renovación de verdad (`refreshSession()`, aunque el token no haya vencido).
+   - Supabase dice que la sesión ya no existe: se cierra con el aviso «Tu sesión terminó», una vez.
+   - Renueva bien: `GraphQLClient` repite esa petición **una vez** con el token nuevo. Es seguro en mutaciones: es la misma petición, byte por byte, con la misma `Idempotency-Key`.
+   - El token recién renovado también se rechaza: la llamada falla con `sessionUnverified` («No pudimos verificar tu sesión. Inténtalo de nuevo en un momento.»). La sesión sigue abierta, sin aviso y sin más reintentos.
+   - Falla la red o el servicio al renovar: igual, `sessionUnverified` y la sesión intacta.
+3. **Sin token pero con sesión** (`.unavailable`: no hubo conexión para renovarlo, o el servicio tardó): la llamada va sin token y un `unauthenticated` es `sessionUnverified`, no «Tu sesión terminó».
+4. **Rechazos simultáneos del mismo token** comparten una sola renovación (también los que llegan cuando ya terminó).
+5. **Tope de espera:** si Supabase tarda más de 8 segundos en dar el token, la llamada sigue como `.unavailable`; si tarda más en renovar, cuenta como no verificada.
+
+Cómo se arma:
+
+- `AccessTokenProviding` (`AmistadAPI`): `accessToken()` devuelve `AccessToken` (`.bearer`, `.unavailable`, `.signedOut`) y `tokenRejected(_:)` devuelve `TokenRejection` (`.retry(with:)`, `.sessionEnded`, `.unverified`). Lo implementa `UserSession` (`credential()` y `tokenRejected(_:)`), a través de `AccountFeature.tokenProvider(for:)`.
+- `Authenticator.refresh()` es la renovación a la fuerza. `SupabaseAuthenticator` la hace con `refreshSession()`: Supabase borra la sesión guardada solo cuando su servidor dice que ya no existe (`session_not_found`, `refresh_token_not_found`, `refresh_token_already_used`…), y si solo falló la red la deja. Por eso, después de un error, «ya no hay sesión guardada» quiere decir «ya no existe». Un token de desarrollo no se renueva: si la API lo rechaza, ya no sirve.
+- Si al pedir el token Supabase ya no tiene la sesión, también se cierra con el aviso, una vez.
+- Los topes los pone `withDeadline` (`AccountFeature/Presentation/Deadline.swift`): pasado el tiempo sigue sin esperar, y lo que tardaba termina solo.
+
+**Generación.** `SessionStatus.generation` cambia en cada entrada y cada salida. Los view models que guardan datos de la cuenta (lo mío de Inicio, «Más», «Mi cuenta», «Completar perfil», la entrada de Servidores, el buzón de avisos y las preferencias de notificaciones) anotan con qué generación pidieron cada cosa: una respuesta que llega con otra generación se descarta, y lo que ya tenían de otra generación no se muestra.
+
+**Salir.** «Cerrar sesión» está siempre que hay sesión, también mientras cargan los datos o si fallaron («Mi cuenta» y la entrada de Servidores). «Borrar mi cuenta» sí necesita los datos cargados. Salir:
+
+- es idempotente: un cierre en curso absorbe a los demás;
+- nunca termina con el aviso de sesión vencida, aunque la sesión se estuviera cerrando sola;
+- da de baja el teléfono primero, con tope de 8 segundos: si la baja falla o tarda, se sale igual;
+- muestra «Cerrando sesión…» mientras tanto;
+- deja sin efecto los rechazos que lleguen mientras se sale o después: ya no renuevan ni avisan.
+
+**Entrar.** El registro del teléfono va en segundo plano: no retrasa el fin del inicio de sesión, y salir lo espera antes de dar de baja. «Completar perfil» nunca se pide encima de otra hoja de la raíz: las hojas que se abren debajo de `.accountGate(_:)` van con `.gatedSheet(...)`, que le avisan al abrirse y al terminar de cerrarse, y el perfil espera. Si el primer `me` después de entrar falla, se reintenta con esperas de 2, 5, 15 y 30 segundos, y otra vez al volver al frente.
+
+**Volver al frente.** El llavero no se abre hasta el primer desbloqueo del teléfono: si al arrancar no se pudo leer la sesión, la app la vuelve a buscar cada vez que vuelve al frente y, si la hay, la abre.
+
+**Instalación nueva.** El llavero sobrevive a desinstalar la app. En la primera apertura de una instalación (marca `session-storage-ready` en `UserDefaults`), `SupabaseAuthenticator` borra del llavero la sesión de Supabase, el verificador de PKCE, el token de desarrollo y el token del paso 1 (`access-token`). Si el llavero todavía no se puede tocar, no deja la marca y lo intenta en la siguiente apertura.
+
 ## Librerías
 
 Primero lo de Apple. Una librería externa entra solo si Apple no trae la pieza y escribirla a mano sería peor.
@@ -365,22 +402,21 @@ Sesión real con Supabase, «Completar perfil» y «Mi cuenta». Lo que se decid
 - La sesión es `UserSession` (en `AccountFeature/Presentation`, `@MainActor @Observable`): implementa `AccountSession`, que hereda `SessionStatus`. Las demás funcionalidades la siguen viendo como `SessionStatus`. Se borraron `SessionStore`, `TokenBox` y `AppSession` de `Apps/Shared`: ya no hay dos conceptos de sesión.
 - El dominio de Cuenta define `Authenticator`: con qué se puede entrar, si hay sesión guardada, el token vigente, entrar con Apple, con Google o con un token de desarrollo, pedir el token y salir. La app lo implementa con `SupabaseAuthenticator` (`Apps/Shared/Sources/`), el único archivo que importa `Auth` de `supabase-swift` (el script de reglas lo revisa). Las pruebas y las vistas previas usan uno falso. `UserSession` no sabe de Supabase y `SupabaseAuthenticator` no sabe del teléfono ni de la API.
 - Supabase guarda la sesión en el llavero y la restaura al arrancar (`hasSession`); `UserSession` empieza con sesión si la hay.
-- **El token.** `AccountFeature.tokenProvider(for:)` le da al `GraphQLClient` el token de la sesión antes de cada llamada; Supabase lo renueva si está por vencer. Si Supabase ya no puede renovarlo (la sesión se revocó), la sesión se cierra; si solo no hubo conexión, la llamada va sin token y la sesión sigue.
-- **`unauthenticated`.** `AccessTokenProviding` ganó `tokenRejected(_:)` (vacío por omisión). Si la API contesta `unauthenticated` a una llamada que llevó token, `GraphQLClient` lo avisa y vuelve a lanzar el error: no reintenta. La sesión se cierra solo si el token rechazado es el vigente (un rechazo de un token viejo, ya renovado, no cierra nada), una sola vez aunque fallen varias llamadas a la vez, y deja un aviso (`SessionNotice.expired`) que la app muestra una vez.
-- **El orden con el teléfono.** Al entrar: Supabase, luego `isSignedIn`, luego registrar el teléfono. Al salir: dar de baja el teléfono (con el token todavía vigente), luego `isSignedIn = false`, luego cerrar en Supabase. Al vencer la sesión o al borrar la cuenta no se da de baja: el token ya no sirve y, al borrar, la API borra los teléfonos con la cuenta. `PushManager` es el `SessionDevice` de la sesión; se conecta con `attach(device:)` al armar `LiveServices`, porque el registro necesita la API y la API necesita el token de la sesión. La sesión lo guarda débil.
+- **El token y `unauthenticated`.** `AccountFeature.tokenProvider(for:)` le da al `GraphQLClient` el token de la sesión antes de cada llamada; Supabase lo renueva si está por vencer. Lo que pasa cuando la API lo rechaza está en «Sesión»: en la revisión del PR se cambió la primera versión, que cerraba la sesión con cualquier rechazo del token vigente, por la regla de que la API nunca destruye la sesión.
+- **El orden con el teléfono.** Al entrar: Supabase, luego `isSignedIn`, luego registrar el teléfono, en segundo plano. Al salir: dar de baja el teléfono (con el token todavía vigente), luego `isSignedIn = false`, luego cerrar en Supabase. Al vencer la sesión o al borrar la cuenta no se da de baja: el token ya no sirve y, al borrar, la API borra los teléfonos con la cuenta. `PushManager` es el `SessionDevice` de la sesión; se conecta con `attach(device:)` al armar `LiveServices`, porque el registro necesita la API y la API necesita el token de la sesión. La sesión lo guarda débil.
 - Cerrar sesión es solo en este teléfono (`signOut(scope: .local)`): si Supabase no contesta, la sesión se olvida aquí igual, y los otros teléfonos de la persona siguen con la suya.
 - **Apple.** El botón nativo (`SignInWithAppleButton`). Cada intento lleva un nonce nuevo de 32 caracteres; Apple recibe su sha256 y Supabase el original. Antes de mandar el token a Supabase, la app confirma que trae la huella de este nonce. El nombre que Apple entrega la primera vez se usa para llenar «Completar perfil».
-- **Google.** Decisión abierta cerrada: por la hoja web del sistema (`ASWebAuthenticationSession`, flujo PKCE de Supabase), sin el SDK de Google. Vuelve por `<bundle id>://auth-callback`.
+- **Google.** Decisión abierta cerrada: por la hoja web del sistema (`ASWebAuthenticationSession`, flujo PKCE de Supabase), sin el SDK de Google, con `prompt=select_account` para que Google deje escoger la cuenta. Vuelve por `<bundle id>://auth-callback`; la hoja recibe ese esquema ella misma, así que la app no declara `CFBundleURLTypes`.
 - **Configuración.** `SUPABASE_URL` y `SUPABASE_ANON_KEY` son ajustes de `project.yml` que llegan al Info.plist, vacíos en el repositorio (ver «Sesión» en el README). Vacíos, `providers` queda vacío: no hay botones de Apple ni de Google y la app funciona sin sesión, como antes. En Debug un aviso dice que falta configurar y sigue la entrada con token `dev:<uuid>`, que `SupabaseAuthenticator` guarda en el llavero; entrar con Apple o Google la borra.
 - **Nuevas dependencias.** Solo `supabase-swift` (producto `Auth`), que trae a su vez `swift-crypto`, `swift-http-types`, `swift-concurrency-extras`, `swift-clocks` y `xctest-dynamic-overlay`.
 
 **Pantallas**
 
 - «Iniciar sesión» es una hoja con Apple y Google (`SignInScreen`); los botones (`SignInButtons`) son los mismos en la entrada de Servidores. Cancelar no es error.
-- «Completar perfil» se presenta a pantalla completa, sin poder cerrarse, mientras la cuenta no tenga nombre. Lo hace el modificador `.accountGate(_:)` en la raíz de cada app, que revisa al cambiar la sesión y al volver al frente, y que también muestra una vez el aviso de sesión vencida o cuenta borrada. Desde ahí se puede cerrar sesión.
+- «Completar perfil» se presenta a pantalla completa, sin poder cerrarse, mientras la cuenta no tenga nombre. Lo hace el modificador `.accountGate(_:)` en la raíz de cada app, que revisa al cambiar la sesión y al volver al frente, y que también muestra una vez el aviso de sesión vencida o cuenta borrada. Nunca se presenta encima de otra hoja (ver «Sesión»). Desde ahí se puede cerrar sesión.
 - El perfil se valida con las mismas reglas que la API (`ProfileForm`): nombre obligatorio de hasta 200 caracteres; celular opcional (`+`, dígitos, espacios, guiones y paréntesis, de 7 a 25); fecha opcional entre 1900 y hoy. `updateMe` recibe solo lo que cambió (`ProfileChanges`): lo que no se manda no cambia y un `null` borra el celular o la fecha.
-- «Mi cuenta» (`AccountScreen`) se abre desde la fila de la cuenta en «Más» (`AppRoute.account`) y, en Servidores, desde el botón de la barra. Cerrar sesión se movió de «Más» a «Mi cuenta». Borrar la cuenta pide confirmación; si la API contesta `HasActiveRegistrations`, se explica cuántos registros y lugares en lista de espera lo impiden y qué hacer.
-- Servidores tiene tres estados (`StaffWelcomeViewModel.stage`): sin sesión, la entrada; con sesión sin `hasStaffAccess`, la explicación con «Revisar de nuevo» y «Entrar con otra cuenta»; con acceso, la pantalla de hoy.
+- «Mi cuenta» (`AccountScreen`) se abre desde la fila de la cuenta en «Más» (`AppRoute.account`) y, en Servidores, desde el botón de la barra. Cerrar sesión se movió de «Más» a «Mi cuenta», y está también mientras cargan los datos o si fallaron. Borrar la cuenta pide confirmación; si la API contesta `HasActiveRegistrations`, se explica cuántos registros y lugares en lista de espera lo impiden y qué hacer.
+- Servidores tiene tres estados (`StaffWelcomeViewModel.stage`): sin sesión, la entrada; con sesión sin `hasStaffAccess`, la explicación con «Revisar de nuevo» y «Entrar con otra cuenta»; con acceso, la pantalla de hoy. Mientras carga o si falló, se puede cerrar sesión ahí mismo.
 
 **Datos y pruebas**
 
@@ -391,7 +427,7 @@ Sesión real con Supabase, «Completar perfil» y «Mi cuenta». Lo que se decid
 
 **Inicio**
 
-- Si un refresco de Inicio falla, `mine` se queda (antes se borraba el saludo y «Tu próximo evento»); al cerrar sesión sí se borra. Era el único pendiente conocido.
+- Si un refresco de Inicio falla, `mine` se queda (antes se borraba el saludo y «Tu próximo evento»); lo de otra sesión no se muestra (ver «Generación» en «Sesión»). Era el único pendiente conocido.
 
 ## Plan
 

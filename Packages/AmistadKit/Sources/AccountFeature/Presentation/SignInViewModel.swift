@@ -58,8 +58,8 @@ public final class SignInViewModel {
         return nil
     }
 
-    /// «Entrar» con el token de desarrollo se habilita con algo escrito.
-    public var canSubmitDevToken: Bool { !trimmedToken.isEmpty && !isWorking }
+    /// «Entrar» con el token de desarrollo se habilita con algo escrito, si esta compilación lo permite.
+    public var canSubmitDevToken: Bool { allowsDevToken && !trimmedToken.isEmpty && !isWorking }
 
     // MARK: - Apple
 
@@ -94,6 +94,7 @@ public final class SignInViewModel {
     // MARK: - Google
 
     public func signInWithGoogle() async {
+        guard !isWorking else { return }
         await run(.google) {
             try await self.session.signInWithGoogle()
         }
@@ -101,11 +102,12 @@ public final class SignInViewModel {
 
     // MARK: - Desarrollo
 
+    /// Solo si esta compilación lo permite: si no, no hace nada aunque la vista lo llame.
     public func submitDevToken() async {
-        guard canSubmitDevToken else { return }
+        guard allowsDevToken, canSubmitDevToken else { return }
         let token = trimmedToken
         await run(nil) {
-            await self.session.signIn(devToken: token)
+            try await self.session.signIn(devToken: token)
         }
     }
 

@@ -26,6 +26,7 @@ public final class AnnouncementDetailViewModel {
     }
 
     public func load() async {
+        let generation = session.generation
         if state.value == nil {
             do {
                 state = .loaded(AnnouncementDetail(try await repository.announcement(id: id)))
@@ -34,7 +35,7 @@ public final class AnnouncementDetailViewModel {
             }
         }
         // «Abierto» se cuenta una vez por cuenta y alimenta las estadísticas del panel.
-        if state.value != nil, session.isSignedIn {
+        if state.value != nil, session.isSignedIn, session.generation == generation {
             try? await repository.markOpened(id: id)
         }
     }

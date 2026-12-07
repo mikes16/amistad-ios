@@ -1,5 +1,7 @@
 import AmistadCore
+import AmistadTestSupport
 import Foundation
+import Testing
 @testable import AccountFeature
 
 /// Lo que pasó, en orden, entre el servicio de inicio de sesión y el registro del teléfono.
@@ -24,20 +26,39 @@ final class EventLog: @unchecked Sendable {
     }
 }
 
-/// Un servicio de inicio de sesión en memoria. Cada entrada emite un token nuevo (`token-1`, `token-2`…).
+/// Un servicio de inicio de sesión en memoria. Cada entrada, y cada renovación, emite un token nuevo
+/// (`token-1`, `token-2`…).
+///
+/// Con `tokenGate`, `refreshGate` o `signOutGate`, `accessToken()`, `refresh()` o `signOut()` esperan a que
+/// la prueba conteste.
 final class FakeAuthenticator: Authenticator, @unchecked Sendable {
     let log: EventLog
     let providers: [SignInProvider]
+    private let tokenGate: Gate<AccessTokenState>?
+    private let refreshGate: Gate<RefreshResult>?
+    private let signOutGate: Gate<Void>?
     private let lock = NSLock()
     private var token: String?
     private var issued = 0
     private var error: SignInError?
     private var state: AccessTokenState?
+    private var refreshResult: RefreshResult?
+    private var devTokens = true
 
-    init(log: EventLog = EventLog(), token: String? = nil, providers: [SignInProvider] = [.apple, .google]) {
+    init(
+        log: EventLog = EventLog(),
+        token: String? = nil,
+        providers: [SignInProvider] = [.apple, .google],
+        tokenGate: Gate<AccessTokenState>? = nil,
+        refreshGate: Gate<RefreshResult>? = nil,
+        signOutGate: Gate<Void>? = nil
+    ) {
         self.log = log
         self.token = token
         self.providers = providers
+        self.tokenGate = tokenGate
+        self.refreshGate = refreshGate
+        self.signOutGate = signOutGate
     }
 
     /// Desde ahora entrar con Apple o Google falla con esto.
@@ -45,9 +66,24 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
         locked { self.error = error }
     }
 
-    /// Lo que contesta `accessToken()`; `nil`: el token guardado.
+    /// Lo que contesta `accessToken()`; `nil`: el token guardado. `.signedOut` borra la sesión, como Supabase.
     func answerTokens(with state: AccessTokenState?) {
         locked { self.state = state }
+    }
+
+    /// Lo que contesta `refresh()`; `nil`: un token nuevo.
+    func answerRefresh(with result: RefreshResult?) {
+        locked { refreshResult = result }
+    }
+
+    /// Si se permite entrar con un token de desarrollo.
+    func allowDevTokens(_ allowed: Bool) {
+        locked { devTokens = allowed }
+    }
+
+    /// Otro token, como si Supabase lo hubiera renovado por su cuenta.
+    func rotate(to token: String) {
+        locked { self.token = token }
     }
 
     var hasSession: Bool { locked { token != nil } }
@@ -55,35 +91,81 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
 
     func signInWithApple(identityToken: String, nonce: String) async throws {
         log.append("auth.apple(\(identityToken), \(nonce))")
-        try issue()
+        try locked {
+            if let error { throw error }
+            token = nextToken()
+        }
     }
 
     func signInWithGoogle() async throws {
         log.append("auth.google")
-        try issue()
+        try locked {
+            if let error { throw error }
+            token = nextToken()
+        }
     }
 
-    func signIn(devToken: String) async {
+    func signIn(devToken: String) async throws {
         log.append("auth.dev(\(devToken))")
-        locked { token = devToken }
+        try locked {
+            guard devTokens else { throw SignInError.notConfigured }
+            token = devToken
+        }
     }
 
     func accessToken() async -> AccessTokenState {
         log.append("auth.token")
-        return locked { state ?? token.map(AccessTokenState.valid) ?? .signedOut }
+        if let tokenGate {
+            return (try? await tokenGate.wait()) ?? .unavailable
+        }
+        return locked {
+            if let state {
+                if state == .signedOut { token = nil }
+                return state
+            }
+            return token.map(AccessTokenState.valid) ?? .signedOut
+        }
+    }
+
+    func refresh() async -> RefreshResult {
+        log.append("auth.refresh")
+        let answered: RefreshResult?
+        if let refreshGate {
+            answered = (try? await refreshGate.wait()) ?? .failed
+        } else {
+            answered = locked { refreshResult }
+        }
+        return locked {
+            switch answered {
+            case nil:
+                let renewed = nextToken()
+                token = renewed
+                return .renewed(renewed)
+            case .renewed(let renewed)?:
+                token = renewed
+                return .renewed(renewed)
+            case .sessionEnded?:
+                // Supabase borra la sesión que el servicio ya no reconoce.
+                token = nil
+                return .sessionEnded
+            case .failed?:
+                return .failed
+            }
+        }
     }
 
     func signOut() async {
         log.append("auth.signOut")
         locked { token = nil }
+        if let signOutGate {
+            try? await signOutGate.wait()
+        }
     }
 
-    private func issue() throws {
-        try locked {
-            if let error { throw error }
-            issued += 1
-            token = "token-\(issued)"
-        }
+    /// Dentro del candado.
+    private func nextToken() -> String {
+        issued += 1
+        return "token-\(issued)"
     }
 
     private func locked<T>(_ work: () throws -> T) rethrows -> T {
@@ -93,11 +175,14 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
     }
 }
 
-/// El registro del teléfono: anota cada llamada y si en ese momento había sesión.
+/// El registro del teléfono: anota cada llamada y si en ese momento había sesión. `unregisterWork` es lo
+/// que hace además la baja (esperar, llamar a la API).
 @MainActor
 final class RecordingDevice: SessionDevice {
     let log: EventLog
     weak var session: UserSession?
+    var syncWork: (@MainActor () async -> Void)?
+    var unregisterWork: (@MainActor () async -> Void)?
 
     init(log: EventLog) {
         self.log = log
@@ -105,10 +190,58 @@ final class RecordingDevice: SessionDevice {
 
     func syncDevice() async {
         log.append("device.sync(signedIn: \(session?.isSignedIn ?? false))")
+        await syncWork?()
     }
 
     func unregisterDevice() async {
         log.append("device.unregister(signedIn: \(session?.isSignedIn ?? false))")
+        await unregisterWork?()
+        log.append("device.unregistered")
+    }
+}
+
+/// Espera, cediendo el turno, a que se cumpla la condición. Falla la prueba si tarda más de 5 segundos.
+@MainActor
+func eventually(
+    _ condition: @MainActor () -> Bool,
+    sourceLocation: SourceLocation = #_sourceLocation
+) async {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while !condition() {
+        if ContinuousClock.now > deadline {
+            Issue.record("La condición no se cumplió a tiempo", sourceLocation: sourceLocation)
+            return
+        }
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+}
+
+/// Lo que contesta la API.
+enum Reply {
+    static let unauthenticated = Data(#"{"errors":[{"message":"Inicia sesión.","extensions":{"code":"unauthenticated"}}]}"#.utf8)
+
+    /// Una respuesta de ejemplo de `Responses/`, tal como la manda la API.
+    static func sample(_ name: String) throws -> Data {
+        try Data(contentsOf: #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Responses")))
+    }
+}
+
+/// Una cuenta cuyas respuestas suelta la prueba, para cambiar de sesión mientras una va en camino.
+final class GatedAccountRepository: AccountRepository {
+    let meAnswers = Gate<Me>()
+    let updateAnswers = Gate<Me>()
+    let deleteAnswers = Gate<AccountDeletion>()
+
+    func me() async throws -> Me {
+        try await meAnswers.wait()
+    }
+
+    func updateMe(_ changes: ProfileChanges) async throws -> Me {
+        try await updateAnswers.wait()
+    }
+
+    func deleteMe() async throws -> AccountDeletion {
+        try await deleteAnswers.wait()
     }
 }
 

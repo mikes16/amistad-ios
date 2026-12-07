@@ -1,4 +1,5 @@
 import AmistadCore
+import AmistadTestSupport
 import Foundation
 import Testing
 @testable import AccountFeature
@@ -151,6 +152,49 @@ struct SignInViewModelTests {
 
         #expect(session.calls == [.devToken("dev:1234")])
         #expect(model.didSignIn)
+    }
+
+    /// F7: un segundo toque mientras Google trabaja no abre otra hoja.
+    @Test func googleIgnoresASecondTapWhileWorking() async {
+        let (model, session) = makeModel()
+        let pending = Gate<Void>()
+        session.pendingSignIn = { try? await pending.wait() }
+
+        let first = Task { await model.signInWithGoogle() }
+        await pending.requested()
+        #expect(model.isWorking)
+        await model.signInWithGoogle()
+        await pending.answer(())
+        await first.value
+
+        #expect(session.calls == [.google])
+        #expect(model.didSignIn)
+    }
+
+    /// F2: sin permiso, el token de desarrollo no se manda aunque esté escrito.
+    @Test func aDevTokenIsNotSentWhenNotAllowed() async {
+        let (model, session) = makeModel(allowsDevToken: false)
+        model.token = "dev:1234"
+        #expect(!model.canSubmitDevToken)
+
+        await model.submitDevToken()
+
+        #expect(session.calls.isEmpty)
+        #expect(!model.didSignIn)
+    }
+
+    /// F2: si la sesión no lo permite, entrar con el token falla y no abre sesión.
+    @Test func aDevTokenTheSessionRefusesFails() async {
+        let (model, session) = makeModel(allowsDevToken: true)
+        session.allowsDevToken = false
+        model.token = "dev:1234"
+
+        await model.submitDevToken()
+
+        #expect(session.calls == [.devToken("dev:1234")])
+        #expect(!session.isSignedIn)
+        #expect(!model.didSignIn)
+        #expect(model.status == .failed("El inicio de sesión no está configurado en esta versión."))
     }
 
     @Test func providersDecideTheButtons() {

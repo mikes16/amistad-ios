@@ -6,12 +6,21 @@ import Observation
 @MainActor
 @Observable
 public final class AnnouncementsViewModel {
-    public private(set) var state: ViewState<PagedItems<Announcement>> = .loading
+    /// Lo leído es de cada cuenta: el buzón de otra sesión no se muestra, cuenta como cargando.
+    public var state: ViewState<PagedItems<Announcement>> {
+        loadedGeneration == session.generation ? loadedState : .loading
+    }
     /// Cuántos avisos no he leído, según la primera página.
-    public private(set) var unreadCount = 0
+    public var unreadCount: Int {
+        loadedGeneration == session.generation ? loadedUnreadCount : 0
+    }
     /// El área elegida en los filtros; `nil` es «Todos».
     public var selectedCategory: String?
 
+    private var loadedState: ViewState<PagedItems<Announcement>> = .loading
+    private var loadedUnreadCount = 0
+    /// De qué sesión es el buzón.
+    private var loadedGeneration: Int?
     private let repository: any AnnouncementsRepository
     private let session: any SessionStatus
     private let now: @Sendable () -> Date
@@ -68,21 +77,33 @@ public final class AnnouncementsViewModel {
     /// Hay más avisos que pedir al llegar al final.
     public var hasMore: Bool { state.value?.hasMore ?? false }
 
+    /// Cambia con cada entrada y cada salida: la pantalla vuelve a pedir el buzón.
+    public var sessionGeneration: Int { session.generation }
+
     /// Pide la primera página. Abrir el buzón cuenta como leerlo.
     public func load() async {
-        state.startLoading()
+        let generation = session.generation
+        if loadedGeneration != generation {
+            loadedState = .loading
+            loadedUnreadCount = 0
+            loadedGeneration = generation
+        }
+        loadedState.startLoading()
         let loaded: Bool
         do {
             let inbox = try await repository.inbox(after: nil)
-            unreadCount = inbox.unreadCount ?? 0
-            state.replace(with: inbox.page)
+            // Lo leído es de cada cuenta: un buzón pedido con otra sesión se descarta.
+            guard session.generation == generation else { return }
+            loadedUnreadCount = inbox.unreadCount ?? 0
+            loadedState.replace(with: inbox.page)
             loaded = true
         } catch {
-            state.fail(with: error)
+            guard session.generation == generation else { return }
+            loadedState.fail(with: error)
             loaded = false
         }
-        // La API guarda lo leído por persona, así que pide sesión.
-        if session.isSignedIn, loaded, state.value != nil {
+        // La API guarda lo leído por persona, así que pide sesión (la misma con la que se pidió el buzón).
+        if session.isSignedIn, session.generation == generation, loaded, state.value != nil {
             try? await repository.markRead(upTo: nil)
         }
     }
@@ -90,10 +111,11 @@ public final class AnnouncementsViewModel {
     /// Pide la página que sigue. Si falla se queda con lo que tenía; al volver a llegar al final lo intenta de nuevo.
     public func loadMore() async {
         guard !isLoadingMore, let cursor = state.value?.nextCursor else { return }
+        let generation = session.generation
         isLoadingMore = true
         defer { isLoadingMore = false }
-        if let inbox = try? await repository.inbox(after: cursor) {
-            state.append(inbox.page, after: cursor)
+        if let inbox = try? await repository.inbox(after: cursor), session.generation == generation {
+            loadedState.append(inbox.page, after: cursor)
         }
     }
 }

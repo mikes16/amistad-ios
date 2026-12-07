@@ -6,29 +6,38 @@ import Foundation
 /// El inicio de sesión con Supabase Auth, el mismo proyecto que valida la API. Es el único archivo que
 /// importa su SDK (supabase-swift, solo el producto `Auth`).
 ///
-/// Supabase guarda la sesión en el llavero y la renueva sola; aquí solo se le pide el token vigente antes
-/// de cada llamada. Sin `SUPABASE_URL` o `SUPABASE_ANON_KEY` no hay proveedores: la app funciona sin
-/// sesión y, en compilaciones de desarrollo, se entra con un token `dev:<uuid>` contra una API local.
+/// Supabase guarda la sesión en el llavero y la renueva sola; aquí se le pide el token vigente antes de
+/// cada llamada y, si la API lo rechaza, una renovación a la fuerza (`refresh()`). Sin `SUPABASE_URL` o
+/// `SUPABASE_ANON_KEY` no hay proveedores: la app funciona sin sesión y, en compilaciones de desarrollo,
+/// se entra con un token `dev:<uuid>` contra una API local.
 final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
     private let client: AuthClient?
     private let allowsDevToken: Bool
     private let lock = NSLock()
     private var devToken: String?
 
+    /// Dónde guarda Supabase la sesión (y el verificador de PKCE, con `-code-verifier`), en el llavero.
+    private static let storageKey = "amistad-auth"
     private static let devTokenAccount = "dev-token"
+    /// El token que guardaba el paso 1, antes de Supabase. Se borra una vez.
+    private static let legacyTokenAccount = "access-token"
+    /// Marca en `UserDefaults` de que esta instalación ya limpió el llavero.
+    private static let installationMarker = "session-storage-ready"
 
     /// - Parameters:
     ///   - url: la dirección del proyecto de Supabase (`https://<proyecto>.supabase.co`), o `nil` sin configurar.
     ///   - anonKey: su llave pública.
     ///   - callbackURL: a dónde vuelve la hoja web de Google (`<bundle id>://auth-callback`).
     init(url: URL?, anonKey: String, callbackURL: URL?, allowsDevToken: Bool) {
+        // Antes de leer nada del llavero: lo que quedó de una instalación anterior no es una sesión de esta.
+        Self.forgetPreviousInstallation()
         if let url, !anonKey.isEmpty, let callbackURL {
             client = AuthClient(
                 url: url.appendingPathComponent("auth/v1"),
                 headers: ["Authorization": "Bearer \(anonKey)", "Apikey": anonKey],
                 redirectToURL: callbackURL,
-                storageKey: "amistad-auth",
-                localStorage: KeychainLocalStorage(),
+                storageKey: Self.storageKey,
+                localStorage: KeychainLocalStorage(service: Keychain.service),
                 emitLocalSessionAsInitialSession: true
             )
         } else {
@@ -67,16 +76,21 @@ final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
     func signInWithGoogle() async throws {
         let client = try configured()
         do {
-            // La hoja web del sistema (ASWebAuthenticationSession), con PKCE. Vuelve a `redirectToURL`.
-            try await client.signInWithOAuth(provider: .google)
+            // La hoja web del sistema (ASWebAuthenticationSession), con PKCE. Vuelve a `redirectToURL`; la
+            // hoja misma recibe esa dirección, así que la app no declara el esquema en su Info.plist.
+            // `select_account`: Google deja escoger la cuenta, en vez de entrar con la última que se usó.
+            try await client.signInWithOAuth(
+                provider: .google,
+                queryParams: [(name: "prompt", value: "select_account")]
+            )
         } catch {
             throw Self.signInError(error)
         }
         setDevToken(nil)
     }
 
-    func signIn(devToken: String) async {
-        guard allowsDevToken else { return }
+    func signIn(devToken: String) async throws {
+        guard allowsDevToken else { throw SignInError.notConfigured }
         try? await client?.signOut(scope: .local)
         setDevToken(devToken)
     }
@@ -96,6 +110,23 @@ final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
         }
     }
 
+    func refresh() async -> RefreshResult {
+        // Un token de desarrollo no se renueva: si la API lo rechaza, ya no sirve.
+        if storedDevToken != nil {
+            return .sessionEnded
+        }
+        guard let client else { return .sessionEnded }
+        do {
+            // A la fuerza, aunque el token guardado no haya vencido. Si ya hay una renovación en curso,
+            // Supabase la comparte.
+            return .renewed(try await client.refreshSession().accessToken)
+        } catch {
+            // Si el servicio dice que la sesión ya no existe, Supabase la borra del llavero. Si solo no
+            // hubo conexión o el servicio falló, sigue guardada.
+            return client.currentSession == nil ? .sessionEnded : .failed
+        }
+    }
+
     func signOut() async {
         setDevToken(nil)
         // Solo este teléfono; la sesión se borra aquí aunque Supabase no conteste.
@@ -103,6 +134,20 @@ final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
     }
 
     // MARK: - Privado
+
+    /// En la primera apertura de una instalación, borra la sesión de Supabase, el token de desarrollo y el
+    /// token del paso 1 que hayan quedado en el llavero: el llavero sobrevive a desinstalar la app, y una
+    /// instalación nueva empieza sin sesión. Si el llavero todavía no se puede tocar (el teléfono no se ha
+    /// desbloqueado desde que encendió), no deja la marca y lo intenta en la siguiente apertura.
+    private static func forgetPreviousInstallation() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: installationMarker) else { return }
+        let accounts = [storageKey, "\(storageKey)-code-verifier", devTokenAccount, legacyTokenAccount]
+        let removed = accounts.map { Keychain.delete($0) }
+        if removed.allSatisfy({ $0 }) {
+            defaults.set(true, forKey: installationMarker)
+        }
+    }
 
     private func configured() throws -> AuthClient {
         guard let client else { throw SignInError.notConfigured }

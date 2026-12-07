@@ -8,9 +8,14 @@ import Observation
 public final class HomeViewModel {
     /// Lo público de Inicio.
     public private(set) var state: ViewState<HomeFeed> = .loading
-    /// Lo mío: el saludo y mis registros. `nil` sin sesión o si no se pudo cargar.
-    public private(set) var mine: HomeMine?
+    /// Lo mío: el saludo y mis registros. `nil` sin sesión, si no se pudo cargar o si es de otra sesión.
+    public var mine: HomeMine? {
+        guard session.isSignedIn, let loadedMine, loadedMine.generation == session.generation else { return nil }
+        return loadedMine.mine
+    }
 
+    /// Lo mío, y de qué sesión es.
+    private var loadedMine: (mine: HomeMine, generation: Int)?
     private let repository: any HomeRepository
     private let session: any SessionStatus
     private let onConfig: @MainActor (RemoteConfig) -> Void
@@ -67,6 +72,7 @@ public final class HomeViewModel {
 
     public func load() async {
         let signedIn = session.isSignedIn
+        let generation = session.generation
         async let personal = loadMine(signedIn: signedIn)
         do {
             let feed = try await repository.feed(from: CalendarDay(now()))
@@ -75,11 +81,14 @@ public final class HomeViewModel {
         } catch {
             state.fail(with: error)
         }
-        switch await personal {
+        let result = await personal
+        // Lo mío pedido con otra sesión (otra cuenta, o ninguna) se descarta.
+        guard session.generation == generation else { return }
+        switch result {
         case .signedOut:
-            mine = nil
+            loadedMine = nil
         case .loaded(let loaded):
-            mine = loaded
+            loadedMine = (loaded, generation)
         case .failed:
             // Un refresco que falla no borra el saludo ni «Tu próximo evento»: se quedan los de antes.
             break

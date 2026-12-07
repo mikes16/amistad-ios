@@ -50,6 +50,9 @@ public enum APIError: Error, Sendable {
     case emptyResponse
     /// La respuesta no tiene la forma que la app espera.
     case decoding(String)
+    /// La API pidió sesión y no se pudo confirmar la que hay: rechazó también el token renovado, no se pudo
+    /// renovar, o la llamada salió sin token porque no lo hubo a tiempo. La sesión sigue abierta.
+    case sessionUnverified
 }
 
 public extension APIError {
@@ -91,6 +94,8 @@ extension APIError: AppErrorConvertible {
             return AppError(.updateRequired, code: code)
         case .server:
             return AppError(.failed, code: code)
+        case .sessionUnverified:
+            return AppError(.sessionUnverified, code: "unauthenticated")
         case .missingDocument, .http, .emptyResponse, .decoding:
             return AppError(.failed)
         }

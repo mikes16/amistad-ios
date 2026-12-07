@@ -7,6 +7,8 @@ import SwiftUI
 /// Sin sesión pide entrar; con sesión y sin permisos de servidor lo explica; con permisos muestra la base
 /// de hoy (tema oscuro, registro del teléfono y el estado del acceso). Las pantallas de la entrada (Hoy,
 /// escanear, taquilla) se construyen sobre esto en el paso 7.
+///
+/// Con sesión siempre se puede salir: desde «Mi cuenta» y, mientras carga o si falló, desde aquí mismo.
 public struct StaffWelcomeScreen: View {
     @Environment(\.palette) private var palette
     @Environment(\.scenePhase) private var scenePhase
@@ -34,6 +36,7 @@ public struct StaffWelcomeScreen: View {
                 case .loading:
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 200)
+                    signOutButton("Cerrar sesión")
                 case .noAccess(let me):
                     noAccess(me)
                 case .ready:
@@ -44,6 +47,8 @@ public struct StaffWelcomeScreen: View {
                         Task { await model.load() }
                     }
                     .buttonStyle(.amistad(.outline, height: .medium))
+                    signOutButton("Cerrar sesión")
+                        .padding(.top, Space.s8)
                 }
             }
             .padding(Space.s20)
@@ -135,10 +140,25 @@ public struct StaffWelcomeScreen: View {
         .disabled(model.isRechecking)
         .padding(.top, Space.s8)
 
-        Button("Entrar con otra cuenta") {
+        signOutButton("Entrar con otra cuenta")
+    }
+
+    /// Sale de la cuenta, con lo que tarda la baja del teléfono a la vista.
+    private func signOutButton(_ title: String) -> some View {
+        Button {
             Task { await model.signOut() }
+        } label: {
+            HStack(spacing: Space.s8) {
+                if model.isSigningOut {
+                    ProgressView()
+                    Text("Cerrando sesión…")
+                } else {
+                    Text(title)
+                }
+            }
         }
         .buttonStyle(.amistad(.outline, fullWidth: true))
+        .disabled(model.isSigningOut)
     }
 
     // MARK: - Con permisos

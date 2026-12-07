@@ -75,7 +75,7 @@ extension FieldChange {
 }
 
 /// Una sesión en memoria: entra y sale sin guardar nada. Es `@Observable`, como la de la app, para que
-/// las vistas previas cambien al entrar o salir.
+/// las vistas previas cambien al entrar o salir. Cada entrada y cada salida cambian `generation`.
 @MainActor
 @Observable
 public final class FakeAccountSession: AccountSession {
@@ -89,12 +89,20 @@ public final class FakeAccountSession: AccountSession {
     }
 
     public private(set) var isSignedIn: Bool
+    public private(set) var generation = 0
+    public private(set) var isSigningOut = false
     public private(set) var notice: SessionNotice?
     public private(set) var suggestedName: String?
     public var providers: [SignInProvider]
     public private(set) var calls: [Call] = []
     /// Si no es `nil`, entrar con Apple o Google falla con esto.
     public var signInError: SignInError?
+    /// Si entrar con un token de desarrollo se permite.
+    public var allowsDevToken = true
+    /// Una sesión guardada que `restoreIfNeeded()` abre.
+    public var savedSession = false
+    /// Si no es `nil`, entrar con Google espera esto antes de terminar: las pruebas ven la pantalla trabajando.
+    public var pendingSignIn: (@MainActor () async -> Void)?
 
     public init(isSignedIn: Bool = true, providers: [SignInProvider] = [.apple, .google], suggestedName: String? = nil) {
         self.isSignedIn = isSignedIn
@@ -112,29 +120,49 @@ public final class FakeAccountSession: AccountSession {
         calls.append(.apple(identityToken: identityToken, nonce: nonce, fullName: fullName))
         if let signInError { throw signInError }
         suggestedName = fullName
-        isSignedIn = true
+        setSignedIn(true)
     }
 
     public func signInWithGoogle() async throws {
         calls.append(.google)
+        await pendingSignIn?()
         if let signInError { throw signInError }
-        isSignedIn = true
+        setSignedIn(true)
     }
 
-    public func signIn(devToken: String) async {
+    public func signIn(devToken: String) async throws {
         calls.append(.devToken(devToken))
-        isSignedIn = true
+        guard allowsDevToken else { throw SignInError.notConfigured }
+        setSignedIn(true)
     }
 
     public func signOut() async {
+        guard isSignedIn else { return }
         calls.append(.signOut)
-        isSignedIn = false
+        setSignedIn(false)
     }
 
     public func endAfterDeletion() async {
         calls.append(.endAfterDeletion)
-        isSignedIn = false
+        setSignedIn(false)
         notice = .accountDeleted
+    }
+
+    public func restoreIfNeeded() {
+        if !isSignedIn, savedSession {
+            setSignedIn(true)
+        }
+    }
+
+    /// Sale y entra con otra cuenta, sin pasar por los proveedores.
+    public func switchAccount() {
+        generation += 2
+        isSignedIn = true
+    }
+
+    private func setSignedIn(_ value: Bool) {
+        generation += 1
+        isSignedIn = value
     }
 }
 

@@ -72,7 +72,8 @@ public struct MoreScreen<Route: Hashable>: View {
         .scrollContentBackground(.hidden)
         .background(palette.bg)
         .navigationTitle("Más")
-        .sheet(isPresented: $isSigningIn) {
+        // «Completar perfil» espera a que esta hoja termine de cerrarse.
+        .gatedSheet(isPresented: $isSigningIn) {
             SignInScreen(model: makeSignIn())
         }
         // Al volver de «Mi cuenta» la fila muestra lo que se acaba de guardar.

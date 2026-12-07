@@ -7,10 +7,15 @@ import Observation
 @Observable
 public final class MoreViewModel {
     /// Mi cuenta, si hay sesión y ya llegó. Si no se pudo cargar, la fila dice «Mi cuenta».
-    public private(set) var me: Me?
+    public var me: Me? {
+        guard session.isSignedIn, let loaded, loaded.generation == session.generation else { return nil }
+        return loaded.me
+    }
     /// La versión de la app, como la pide la API.
     public let version: String
 
+    /// La cuenta, y de qué sesión es: la de otra sesión no se muestra.
+    private var loaded: (me: Me, generation: Int)?
     private let repository: any AccountRepository
     private let session: any AccountSession
     private let legalTexts: @MainActor () -> LegalTexts?
@@ -43,12 +48,14 @@ public final class MoreViewModel {
 
     /// Se llama al abrir la pantalla y cada vez que cambia la sesión.
     public func load() async {
-        if session.isSignedIn {
-            if let loaded = try? await repository.me() {
-                me = loaded
-            }
-        } else {
-            me = nil
+        guard session.isSignedIn else {
+            loaded = nil
+            return
+        }
+        let generation = session.generation
+        // Si falla se queda lo de antes; si llega cuando ya es otra sesión, se descarta.
+        if let me = try? await repository.me(), session.isSignedIn, session.generation == generation {
+            loaded = (me, generation)
         }
     }
 }

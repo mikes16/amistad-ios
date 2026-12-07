@@ -72,7 +72,8 @@ struct RootView: View {
                 Task { await container.notifications.refreshPermission() }
             }
         }
-        .sheet(item: $presented) { route in
+        // «Completar perfil» espera a que esta hoja termine de cerrarse.
+        .gatedSheet(item: $presented) { route in
             RouteSheet(route: route, close: { presented = nil })
         }
         .accountGate(container.profile)

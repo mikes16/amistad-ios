@@ -50,28 +50,21 @@ final class OperationDocumentTests: XCTestCase {
 }
 
 final class RequestTests: XCTestCase {
-    private struct FixedToken: AccessTokenProviding {
-        let token: String?
-        func accessToken() async -> String? { token }
-    }
-
-    private func client(token: String?) -> GraphQLClient {
-        GraphQLClient(
-            configuration: APIConfiguration(
-                endpoint: URL(string: "https://api.example.org/graphql")!,
-                app: .amistad,
-                appVersion: "1.2.3"
-            ),
-            tokenProvider: FixedToken(token: token)
+    private let client = GraphQLClient(
+        configuration: APIConfiguration(
+            endpoint: URL(string: "https://api.example.org/graphql")!,
+            app: .amistad,
+            appVersion: "1.2.3"
         )
-    }
+    )
 
-    func testRequestCarriesAppHeadersAndExactDocument() async throws {
+    func testRequestCarriesAppHeadersAndExactDocument() throws {
         let key = UUID()
-        let request = try await client(token: "abc").makeRequest(
+        let request = try client.makeRequest(
             ping,
             variables: ["first": .int(1)],
-            idempotencyKey: key
+            idempotencyKey: key,
+            token: .bearer("abc")
         )
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(request.value(forHTTPHeaderField: "X-App"), "amistad")
@@ -87,26 +80,27 @@ final class RequestTests: XCTestCase {
         XCTAssertEqual(body["variables"], .object(["first": .int(1)]))
     }
 
-    func testPublicRequestHasNoAuthorization() async throws {
-        let request = try await client(token: nil).makeRequest(
-            ping,
-            variables: [:],
-            idempotencyKey: nil
-        )
-        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
-        XCTAssertNil(request.value(forHTTPHeaderField: "Idempotency-Key"))
+    func testWithoutTokenThereIsNoAuthorization() throws {
+        for token in [AccessToken.signedOut, .unavailable] {
+            let request = try client.makeRequest(ping, variables: [:], idempotencyKey: nil, token: token)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Idempotency-Key"))
+        }
     }
 }
 
-/// Cuando la API rechaza el token de la sesión, el cliente avisa una vez y no reintenta.
+/// Cuando la API rechaza el token, el cliente le pregunta a la sesión qué hacer y repite la llamada a lo
+/// más una vez.
 final class TokenRejectionTests: XCTestCase {
-    private final class RecordingTokens: AccessTokenProviding, @unchecked Sendable {
-        let token: String?
+    private final class ScriptedTokens: AccessTokenProviding, @unchecked Sendable {
+        let token: AccessToken
+        let decision: TokenRejection
         private let lock = NSLock()
         private var recorded: [String] = []
 
-        init(token: String?) {
+        init(token: AccessToken, decision: TokenRejection = .sessionEnded) {
             self.token = token
+            self.decision = decision
         }
 
         var rejected: [String] {
@@ -115,59 +109,122 @@ final class TokenRejectionTests: XCTestCase {
             return recorded
         }
 
-        func accessToken() async -> String? { token }
+        func accessToken() async -> AccessToken { token }
 
-        func tokenRejected(_ token: String) async {
-            record(token)
-        }
-
-        private func record(_ token: String) {
+        func tokenRejected(_ token: String) async -> TokenRejection {
             lock.lock()
             recorded.append(token)
             lock.unlock()
+            return decision
         }
     }
 
-    private func failure(_ code: String) -> Data {
+    private static func failure(_ code: String) -> Data {
         Data(#"{"errors":[{"message":"x","extensions":{"code":"\#(code)"}}]}"#.utf8)
     }
 
-    func testUnauthenticatedReportsTheTokenOnceWithoutRetrying() async throws {
-        let tokens = RecordingTokens(token: "abc")
-        let api = RecordingAPI(responding: failure("unauthenticated"), tokenProvider: tokens)
+    private static let pong = Data(#"{"data":{"__typename":"Query"}}"#.utf8)
 
+    private func reason(_ api: RecordingAPI) async -> AppError.Reason? {
         do {
             _ = try await api.client.perform(ping)
-            XCTFail("debió fallar")
-        } catch let error as APIError {
-            XCTAssertTrue(error.isUnauthenticated)
+            return nil
+        } catch {
+            return AppError(error).reason
         }
+    }
 
+    func testARenewedSessionRepeatsTheSameRequestOnce() async throws {
+        let tokens = ScriptedTokens(token: .bearer("viejo"), decision: .retry(with: "nuevo"))
+        let api = RecordingAPI(tokenProvider: tokens) { request in
+            request.header("Authorization") == "Bearer viejo" ? Self.failure("unauthenticated") : Self.pong
+        }
+        let key = UUID()
+
+        let response = try await api.client.perform(ping, variables: ["first": .int(1)], idempotencyKey: key)
+
+        XCTAssertEqual(response.__typename, "Query")
+        XCTAssertEqual(tokens.rejected, ["viejo"])
+        XCTAssertEqual(api.requests.count, 2)
+        let original = try XCTUnwrap(api.requests.first)
+        let retry = try XCTUnwrap(api.requests.last)
+        XCTAssertEqual(original.header("Authorization"), "Bearer viejo")
+        XCTAssertEqual(retry.header("Authorization"), "Bearer nuevo")
+        // La misma petición, byte por byte, con la misma llave: la API no la ejecuta dos veces.
+        XCTAssertEqual(retry.body, original.body)
+        XCTAssertEqual(retry.headers(without: ["Authorization"]), original.headers(without: ["Authorization"]))
+        XCTAssertEqual(retry.header("Idempotency-Key"), key.uuidString.lowercased())
+    }
+
+    func testARenewedTokenRejectedAgainIsUnverifiedWithoutAnotherRetry() async {
+        let tokens = ScriptedTokens(token: .bearer("viejo"), decision: .retry(with: "nuevo"))
+        let api = RecordingAPI(responding: Self.failure("unauthenticated"), tokenProvider: tokens)
+
+        let reason = await reason(api)
+
+        XCTAssertEqual(reason, .sessionUnverified)
+        XCTAssertEqual(tokens.rejected, ["viejo"])
+        XCTAssertEqual(api.requests.map { $0.header("Authorization") }, ["Bearer viejo", "Bearer nuevo"])
+    }
+
+    func testAnEndedSessionKeepsTheAPIError() async {
+        let tokens = ScriptedTokens(token: .bearer("abc"), decision: .sessionEnded)
+        let api = RecordingAPI(responding: Self.failure("unauthenticated"), tokenProvider: tokens)
+
+        let reason = await reason(api)
+
+        XCTAssertEqual(reason, .unauthenticated)
         XCTAssertEqual(tokens.rejected, ["abc"])
         XCTAssertEqual(api.requests.count, 1)
     }
 
-    func testWithoutTokenNothingIsReported() async throws {
-        let tokens = RecordingTokens(token: nil)
-        let api = RecordingAPI(responding: failure("unauthenticated"), tokenProvider: tokens)
-        _ = try? await api.client.perform(ping)
+    func testAnUnverifiedSessionFailsWithoutRetrying() async {
+        let tokens = ScriptedTokens(token: .bearer("abc"), decision: .unverified)
+        let api = RecordingAPI(responding: Self.failure("unauthenticated"), tokenProvider: tokens)
+
+        let reason = await reason(api)
+
+        XCTAssertEqual(reason, .sessionUnverified)
+        XCTAssertEqual(tokens.rejected, ["abc"])
+        XCTAssertEqual(api.requests.count, 1)
+    }
+
+    func testWithASessionButNoTokenTheRejectionIsUnverified() async {
+        let tokens = ScriptedTokens(token: .unavailable)
+        let api = RecordingAPI(responding: Self.failure("unauthenticated"), tokenProvider: tokens)
+
+        let reason = await reason(api)
+
+        XCTAssertEqual(reason, .sessionUnverified)
         XCTAssertEqual(tokens.rejected, [])
         XCTAssertNil(api.requests.first?.header("Authorization"))
     }
 
-    func testOtherErrorsAreNotReported() async throws {
-        let tokens = RecordingTokens(token: "abc")
-        let api = RecordingAPI(responding: failure("forbidden"), tokenProvider: tokens)
-        _ = try? await api.client.perform(ping)
+    func testWithoutSessionTheAPIErrorStays() async {
+        let tokens = ScriptedTokens(token: .signedOut)
+        let api = RecordingAPI(responding: Self.failure("unauthenticated"), tokenProvider: tokens)
+
+        let reason = await reason(api)
+
+        XCTAssertEqual(reason, .unauthenticated)
+        XCTAssertEqual(tokens.rejected, [])
+        XCTAssertNil(api.requests.first?.header("Authorization"))
+    }
+
+    func testOtherErrorsAreNotReported() async {
+        let tokens = ScriptedTokens(token: .bearer("abc"))
+        let api = RecordingAPI(responding: Self.failure("forbidden"), tokenProvider: tokens)
+        _ = await reason(api)
         XCTAssertEqual(tokens.rejected, [])
         XCTAssertEqual(api.requests.count, 1)
     }
 
-    func testTheDefaultIgnoresRejections() async {
+    func testTheDefaultEndsTheSession() async {
         struct Silent: AccessTokenProviding {
-            func accessToken() async -> String? { "abc" }
+            func accessToken() async -> AccessToken { .bearer("abc") }
         }
-        await Silent().tokenRejected("abc")
+        let decision = await Silent().tokenRejected("abc")
+        XCTAssertEqual(decision, .sessionEnded)
     }
 }
 
@@ -228,6 +285,13 @@ final class AppErrorConversionTests: XCTestCase {
         XCTAssertEqual(AppError(APIError.emptyResponse).reason, .failed)
         XCTAssertEqual(AppError(APIError.decoding("x")).reason, .failed)
         XCTAssertEqual(AppError(APIError.missingDocument("x")).reason, .failed)
+    }
+
+    func testAnUnverifiedSessionHasItsOwnMessage() {
+        let error = AppError(APIError.sessionUnverified)
+        XCTAssertEqual(error.reason, .sessionUnverified)
+        XCTAssertEqual(error.code, "unauthenticated")
+        XCTAssertEqual(error.message, "No pudimos verificar tu sesión. Inténtalo de nuevo en un momento.")
     }
 
     func testMessageIsTheOneThePersonSees() {

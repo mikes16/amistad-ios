@@ -71,7 +71,8 @@ public struct AnnouncementsScreen: View {
             }
         }
         .refreshable { await model.load() }
-        .task { await model.load() }
+        // Al abrir, y otra vez si cambia la sesión: lo leído es de cada cuenta.
+        .task(id: model.sessionGeneration) { await model.load() }
     }
 
     private var filters: some View {

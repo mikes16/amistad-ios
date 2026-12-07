@@ -5,7 +5,11 @@ import Observation
 /// «Completar perfil»: después de entrar, si la cuenta todavía no tiene nombre.
 ///
 /// La app lo tiene mientras vive y lo revisa cada vez que cambia la sesión o vuelve al frente. No se puede
-/// saltar: mientras falte el nombre la pantalla tapa la app, pero desde ella se puede cerrar sesión.
+/// saltar: mientras falte el nombre la pantalla tapa la app, pero desde ella se puede cerrar sesión. Si al
+/// entrar no se pudo saber (sin conexión), lo vuelve a intentar unas veces, cada vez con más espera.
+///
+/// Nunca se pide encima de otra hoja: las hojas de la raíz avisan al abrirse y al terminar de cerrarse
+/// (`holdPresentation` y `releasePresentation`) y la pantalla espera a que no quede ninguna.
 ///
 /// También le pasa a la raíz de la app el aviso de la sesión (`notice`), que se muestra una vez.
 @MainActor
@@ -17,30 +21,50 @@ public final class CompleteProfileViewModel {
     public private(set) var isSaving = false
     public var errorMessage: String?
 
-    private var me: Me?
+    /// La cuenta, y de qué sesión es.
+    private var loaded: (me: Me, generation: Int)?
+    /// Las hojas de la raíz abiertas (o cerrándose).
+    private var holds: Set<UUID> = []
     private let repository: any AccountRepository
     private let session: any AccountSession
     private let now: @Sendable () -> Date
+    private let retryDelays: [Duration]
+    private let sleep: @Sendable (Duration) async throws -> Void
 
+    /// - Parameters:
+    ///   - retryDelays: cuánto esperar antes de cada reintento si no se pudo saber si falta el perfil.
+    ///   - sleep: cómo se espera; las pruebas no esperan.
     public init(
         repository: any AccountRepository,
         session: any AccountSession,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        retryDelays: [Duration] = [.seconds(2), .seconds(5), .seconds(15), .seconds(30)],
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.repository = repository
         self.session = session
         self.now = now
+        self.retryDelays = retryDelays
+        self.sleep = sleep
     }
 
-    /// La pantalla se muestra: hay sesión y a la cuenta le falta el nombre.
+    /// La pantalla se muestra: hay sesión, a esta cuenta le falta el nombre y no hay otra hoja en la raíz.
     public var isRequired: Bool {
-        session.isSignedIn && (me?.needsProfile ?? false)
+        needsProfile && holds.isEmpty
+    }
+
+    /// El aviso se muestra cuando no tapa nada ni lo tapa nada.
+    public var showsNotice: Bool {
+        session.notice != nil && !needsProfile && holds.isEmpty
     }
 
     /// El correo con el que entró, para que sepa en qué cuenta está.
-    public var email: String? { me?.email }
+    public var email: String? { current?.email }
 
     public var isSignedIn: Bool { session.isSignedIn }
+
+    /// Cambia con cada entrada y cada salida: la raíz vuelve a revisar el perfil.
+    public var sessionGeneration: Int { session.generation }
 
     /// Lo que la app le dice una vez a la persona: la sesión terminó o la cuenta se borró.
     public var notice: SessionNotice? { session.notice }
@@ -49,35 +73,63 @@ public final class CompleteProfileViewModel {
         session.dismissNotice()
     }
 
-    /// Revisa si falta el perfil. Si no se pudo saber (sin conexión), no estorba: se vuelve a revisar
-    /// la próxima vez.
+    /// Se abrió una hoja en la raíz: «Completar perfil» espera.
+    public func holdPresentation(_ id: UUID) {
+        holds.insert(id)
+    }
+
+    /// La hoja terminó de cerrarse.
+    public func releasePresentation(_ id: UUID) {
+        holds.remove(id)
+    }
+
+    /// Revisa si falta el perfil. Si no se pudo saber (sin conexión), no estorba: reintenta unas veces con
+    /// más espera cada vez, y se vuelve a revisar al volver al frente.
     public func check() async {
         guard session.isSignedIn else {
             reset()
             return
         }
-        guard let loaded = try? await repository.me(), session.isSignedIn else { return }
-        let wasRequired = isRequired
-        me = loaded
-        if loaded.needsProfile, !wasRequired {
-            form = ProfileForm(loaded)
-            form.name = session.suggestedName ?? ""
-            problems = [:]
-            errorMessage = nil
+        let generation = session.generation
+        var delays = retryDelays[...]
+        while true {
+            if let me = try? await repository.me() {
+                apply(me, generation: generation)
+                return
+            }
+            // Ya es otra sesión, o ya se sabe de esta (de antes): no hace falta insistir.
+            guard session.isSignedIn, session.generation == generation, loaded?.generation != generation,
+                  let delay = delays.popFirst() else { return }
+            do {
+                try await sleep(delay)
+            } catch {
+                return
+            }
+            guard session.isSignedIn, session.generation == generation else { return }
         }
+    }
+
+    /// La app volvió al frente: abre una sesión guardada que no se pudo leer al arrancar y vuelve a revisar.
+    public func becameActive() async {
+        session.restoreIfNeeded()
+        await check()
     }
 
     /// «Continuar»: valida y guarda con `updateMe`. La pantalla se cierra sola cuando la cuenta ya tiene nombre.
     public func save() async {
-        guard !isSaving else { return }
+        guard !isSaving, let current else { return }
         problems = form.problems(today: CalendarDay(now()))
         guard problems.isEmpty else { return }
+        let generation = session.generation
         isSaving = true
         errorMessage = nil
         defer { isSaving = false }
         do {
-            me = try await repository.updateMe(form.changes(from: me))
+            let saved = try await repository.updateMe(form.changes(from: current))
+            guard session.generation == generation else { return }
+            loaded = (saved, generation)
         } catch {
+            guard session.generation == generation else { return }
             errorMessage = saveFailureMessage(error)
         }
     }
@@ -88,8 +140,33 @@ public final class CompleteProfileViewModel {
         reset()
     }
 
+    // MARK: - Privado
+
+    /// La cuenta de la sesión de ahora; la de otra sesión no cuenta.
+    private var current: Me? {
+        guard session.isSignedIn, let loaded, loaded.generation == session.generation else { return nil }
+        return loaded.me
+    }
+
+    private var needsProfile: Bool {
+        current?.needsProfile ?? false
+    }
+
+    /// Una respuesta de `me`: si es de otra sesión, se descarta.
+    private func apply(_ me: Me, generation: Int) {
+        guard session.isSignedIn, session.generation == generation else { return }
+        let wasRequired = needsProfile
+        loaded = (me, generation)
+        if me.needsProfile, !wasRequired {
+            form = ProfileForm(me)
+            form.name = session.suggestedName ?? ""
+            problems = [:]
+            errorMessage = nil
+        }
+    }
+
     private func reset() {
-        me = nil
+        loaded = nil
         form = ProfileForm()
         problems = [:]
         errorMessage = nil

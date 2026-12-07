@@ -6,8 +6,11 @@ import Observation
 @MainActor
 @Observable
 public final class AccountViewModel {
-    /// Mis datos como están guardados.
-    public private(set) var state: ViewState<Me> = .loading
+    /// Mis datos como están guardados. Si son de otra sesión, cuenta como cargando.
+    public var state: ViewState<Me> {
+        guard session.isSignedIn, loadedGeneration == session.generation else { return .loading }
+        return loadedState
+    }
     /// Lo que se escribe en pantalla.
     public var form = ProfileForm()
     /// Lo que está mal, por dato. Se llena al tocar «Guardar».
@@ -23,6 +26,9 @@ public final class AccountViewModel {
     /// La cuenta se borró: la pantalla se cierra y la app avisa.
     public private(set) var isDeleted = false
 
+    private var loadedState: ViewState<Me> = .loading
+    /// De qué sesión es `loadedState`.
+    private var loadedGeneration: Int?
     private let repository: any AccountRepository
     private let session: any AccountSession
     private let now: @Sendable () -> Date
@@ -39,6 +45,9 @@ public final class AccountViewModel {
 
     public var isSignedIn: Bool { session.isSignedIn }
 
+    /// Se está cerrando la sesión: «Cerrar sesión» muestra que trabaja.
+    public var isSigningOut: Bool { session.isSigningOut }
+
     /// El correo de inicio de sesión: se muestra, no se edita.
     public var email: String? { state.value?.email }
 
@@ -53,16 +62,25 @@ public final class AccountViewModel {
     /// Se llama al abrir la pantalla y al jalar para refrescar. Lo que se estaba escribiendo se queda.
     public func load() async {
         guard session.isSignedIn else { return }
-        state.startLoading()
+        let generation = session.generation
+        if loadedGeneration != generation {
+            loadedState = .loading
+            loadedGeneration = generation
+            form = ProfileForm()
+        }
+        loadedState.startLoading()
         do {
             let me = try await repository.me()
+            // Una respuesta pedida con otra sesión se descarta.
+            guard session.isSignedIn, session.generation == generation else { return }
             let editing = hasChanges
-            state = .loaded(me)
+            loadedState = .loaded(me)
             if !editing {
                 form = ProfileForm(me)
             }
         } catch {
-            state.fail(with: error)
+            guard session.isSignedIn, session.generation == generation else { return }
+            loadedState.fail(with: error)
         }
     }
 
@@ -74,14 +92,17 @@ public final class AccountViewModel {
         guard problems.isEmpty else { return }
         let changes = form.changes(from: me)
         guard !changes.isEmpty else { return }
+        let generation = session.generation
         isSaving = true
         defer { isSaving = false }
         do {
             let saved = try await repository.updateMe(changes)
-            state = .loaded(saved)
+            guard session.generation == generation else { return }
+            loadedState = .loaded(saved)
             form = ProfileForm(saved)
             didSave = true
         } catch {
+            guard session.generation == generation else { return }
             errorMessage = saveFailureMessage(error)
         }
     }
@@ -99,11 +120,14 @@ public final class AccountViewModel {
 
     /// Borra la cuenta, ya confirmado. Si la API no deja, explica por qué en `deletionBlocked`.
     public func deleteAccount() async {
-        guard !isDeleting else { return }
+        guard !isDeleting, state.value != nil else { return }
+        let generation = session.generation
         isDeleting = true
         defer { isDeleting = false }
         do {
-            switch try await repository.deleteMe() {
+            let result = try await repository.deleteMe()
+            guard session.generation == generation else { return }
+            switch result {
             case .deleted:
                 isDeleted = true
                 await session.endAfterDeletion()
@@ -111,6 +135,7 @@ public final class AccountViewModel {
                 deletionBlocked = DeletionBlocked(registrations: registrations, waitlistEntries: waitlistEntries)
             }
         } catch {
+            guard session.generation == generation else { return }
             let error = AppError(error)
             errorMessage = error.reason == .failed
                 ? "No pudimos borrar tu cuenta. Inténtalo de nuevo."

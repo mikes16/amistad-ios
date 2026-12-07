@@ -17,10 +17,10 @@ public enum AccountFeature {
     }
 
     /// El token de la sesión para el cliente de la API: lo pide antes de cada llamada y, si la API contesta
-    /// `unauthenticated` con el token vigente, la sesión se cierra aquí y lo dice una vez.
+    /// `unauthenticated`, la sesión decide (ver `UserSession.tokenRejected(_:)`).
     public static func tokenProvider(for session: UserSession) -> any AccessTokenProviding {
         SessionTokens(
-            token: { await session.accessToken() },
+            credential: { await session.credential() },
             rejected: { await session.tokenRejected($0) }
         )
     }

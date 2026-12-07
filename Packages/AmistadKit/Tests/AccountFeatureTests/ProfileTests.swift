@@ -79,7 +79,7 @@ struct CompleteProfileViewModelTests {
     ) -> (CompleteProfileViewModel, FakeAccountRepository, FakeAccountSession) {
         let repository = FakeAccountRepository(me: me, failing: failing)
         let session = FakeAccountSession(isSignedIn: signedIn, suggestedName: suggestedName)
-        let model = CompleteProfileViewModel(repository: repository, session: session, now: { Sample.now })
+        let model = CompleteProfileViewModel(repository: repository, session: session, now: { Sample.now }, sleep: { _ in })
         return (model, repository, session)
     }
 
@@ -108,9 +108,11 @@ struct CompleteProfileViewModelTests {
     }
 
     @Test func ifItCannotTellItDoesNotBlock() async {
-        let (model, _, _) = makeModel(failing: true)
+        let (model, repository, _) = makeModel(failing: true)
         await model.check()
         #expect(!model.isRequired)
+        // Lo intentó al entrar y unas veces más.
+        #expect(await repository.requests == 5)
     }
 
     @Test func checkingAgainKeepsWhatWasWritten() async {
@@ -341,6 +343,7 @@ struct AccountViewModelTests {
 
     @Test func aFailedDeletionKeepsTheAccount() async {
         let (model, repository, session) = makeModel()
+        await model.load()
         await repository.setFailure(AppError(.offline))
         await model.deleteAccount()
         #expect(model.errorMessage == AppError(.offline).message)

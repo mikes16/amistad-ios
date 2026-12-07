@@ -4,6 +4,9 @@ import SwiftUI
 
 /// «Mi cuenta»: mis datos, el idioma, cerrar sesión y borrar la cuenta. Se llega desde «Más» y, en
 /// Servidores, desde la entrada.
+///
+/// «Cerrar sesión» está siempre, también mientras cargan mis datos o si no se pudieron cargar; «Borrar mi
+/// cuenta» necesita mis datos.
 public struct AccountScreen: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
@@ -73,8 +76,12 @@ public struct AccountScreen: View {
     private var content: some View {
         switch model.state {
         case .loading, .empty:
-            ProgressView()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: Space.s20) {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                signOutButton
+            }
+            .padding(Space.s20)
         case .failed(let error):
             VStack(spacing: Space.s14) {
                 Banner(error.message, tone: .warning)
@@ -82,12 +89,32 @@ public struct AccountScreen: View {
                     Task { await model.load() }
                 }
                 .buttonStyle(.amistad(.outline, height: .medium))
+                Spacer()
+                signOutButton
             }
             .padding(Space.s20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         case .loaded(let me):
             form(me)
         }
+    }
+
+    /// «Cerrar sesión», con lo que tarda la baja del teléfono a la vista.
+    private var signOutButton: some View {
+        Button {
+            isConfirmingSignOut = true
+        } label: {
+            HStack(spacing: Space.s8) {
+                if model.isSigningOut {
+                    ProgressView()
+                    Text("Cerrando sesión…")
+                } else {
+                    Text("Cerrar sesión")
+                }
+            }
+        }
+        .buttonStyle(.amistad(.outline, fullWidth: true))
+        .disabled(model.isSigningOut)
     }
 
     private func form(_ me: Me) -> some View {
@@ -134,7 +161,7 @@ public struct AccountScreen: View {
                         }
                     }
                     .buttonStyle(.amistad(.primary, fullWidth: true))
-                    .disabled(!model.canSave)
+                    .disabled(!model.canSave || model.isSigningOut)
                     if model.hasChanges {
                         Button("Deshacer cambios") { model.discardChanges() }
                             .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
@@ -145,8 +172,7 @@ public struct AccountScreen: View {
                     .fill(palette.border)
                     .frame(height: 1)
 
-                Button("Cerrar sesión") { isConfirmingSignOut = true }
-                    .buttonStyle(.amistad(.outline, fullWidth: true))
+                signOutButton
 
                 VStack(alignment: .leading, spacing: Space.s6) {
                     Button(role: .destructive) {
@@ -162,7 +188,7 @@ public struct AccountScreen: View {
                         .foregroundStyle(palette.warningText)
                         .frame(minHeight: Size.touchMin)
                     }
-                    .disabled(model.isDeleting)
+                    .disabled(model.isDeleting || model.isSigningOut)
                     Text("Se borran tu perfil y tus datos de contacto. No se puede mientras tengas lugares en eventos que no han terminado.")
                         .textStyle(.caption)
                         .foregroundStyle(palette.inkMuted)

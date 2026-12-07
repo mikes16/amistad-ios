@@ -95,10 +95,12 @@ La compilación automática falla si el manifiesto no está al día.
 
 ### Sesión
 
-Se entra con Apple o con Google, por Supabase Auth: el mismo proyecto que valida la API. `SupabaseAuthenticator` (en `Apps/Shared/Sources/`) es el único archivo que importa su SDK (`supabase-swift`, solo el producto `Auth`); Supabase guarda la sesión en el llavero, la restaura al abrir la app y renueva el token antes de cada llamada. Todo lo demás (el orden con el registro del teléfono, «Completar perfil», «Mi cuenta», la sesión vencida) vive en `AccountFeature` y está explicado en `docs/ARQUITECTURA.md`.
+Se entra con Apple o con Google, por Supabase Auth: el mismo proyecto que valida la API. `SupabaseAuthenticator` (en `Apps/Shared/Sources/`) es el único archivo que importa su SDK (`supabase-swift`, solo el producto `Auth`); Supabase guarda la sesión en el llavero, la restaura al abrir la app y renueva el token antes de cada llamada. La API nunca cierra la sesión: si rechaza el token, la app le pide a Supabase una renovación y solo cierra si Supabase dice que la sesión ya no existe. Todo lo demás (esa regla completa, el orden con el registro del teléfono, «Completar perfil», «Mi cuenta») vive en `AccountFeature` y está explicado en «Sesión», en `docs/ARQUITECTURA.md`.
 
 - **Apple:** el botón nativo de «Iniciar sesión con Apple». La app pide el token con un nonce y se lo pasa a Supabase.
-- **Google:** la hoja web del sistema (`ASWebAuthenticationSession`), sin el SDK de Google. Vuelve a la app por `org.somosamistad.amistad://auth-callback` o `org.somosamistad.servidores://auth-callback`.
+- **Google:** la hoja web del sistema (`ASWebAuthenticationSession`), sin el SDK de Google; Google siempre deja escoger la cuenta. Vuelve a la app por `org.somosamistad.amistad://auth-callback` o `org.somosamistad.servidores://auth-callback`, que recibe la hoja misma: la app no registra ese esquema en su Info.plist.
+
+Una instalación nueva empieza sin sesión: en la primera apertura la app borra lo que haya quedado en el llavero de una instalación anterior.
 
 Sin `SUPABASE_URL` y `SUPABASE_ANON_KEY` la app no ofrece Apple ni Google y funciona sin sesión, como antes. En compilaciones de desarrollo se sigue pudiendo entrar con un token `dev:<uuid>` contra una API local que tenga `AUTH_DEV_TOKENS=true`: desde «Más → Iniciar sesión» (o la entrada de Servidores), o con la variable de entorno `AMISTAD_DEV_TOKEN` en el esquema.
 

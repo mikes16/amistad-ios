@@ -11,6 +11,9 @@ public struct AppError: Error, Hashable, Sendable {
         case offline
         /// La sesión venció o la operación pide iniciar sesión (`unauthenticated`).
         case unauthenticated
+        /// Hay sesión, pero la API no aceptó su token y no se pudo confirmar con uno renovado (o no había
+        /// token en ese momento). La sesión sigue abierta: vale la pena reintentar en un momento.
+        case sessionUnverified
         /// La API está en mantenimiento (`maintenance`).
         case maintenance
         /// Esta versión de la app ya no se acepta: hay que actualizar (`update_required`).
@@ -48,6 +51,8 @@ public struct AppError: Error, Hashable, Sendable {
             return "No hay conexión. Revisa tu internet e inténtalo de nuevo."
         case .unauthenticated:
             return "Tu sesión terminó. Inicia sesión de nuevo."
+        case .sessionUnverified:
+            return "No pudimos verificar tu sesión. Inténtalo de nuevo en un momento."
         case .maintenance:
             return "Estamos haciendo ajustes. Vuelve en unos minutos."
         case .updateRequired:
