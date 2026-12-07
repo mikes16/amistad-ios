@@ -1,0 +1,94 @@
+import Foundation
+
+/// Un error como lo manda la API, tanto en `errors` de GraphQL como en las respuestas HTTP previas a ejecutar.
+public struct ServerError: Decodable, Hashable, Sendable {
+    /// Texto para registro. La app decide por `code`, nunca por el mensaje.
+    public let message: String
+    /// Código estable: `unauthenticated`, `maintenance`, `update_required`, `not_found`…
+    public let code: String?
+    /// Id de la petición, para buscarla en los registros del servidor.
+    public let requestId: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case message, extensions
+    }
+
+    private enum ExtensionKeys: String, CodingKey {
+        case code, requestId
+    }
+
+    public init(message: String, code: String?, requestId: String? = nil) {
+        self.message = message
+        self.code = code
+        self.requestId = requestId
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        message = (try? container.decode(String.self, forKey: .message)) ?? ""
+        if let extensions = try? container.nestedContainer(keyedBy: ExtensionKeys.self, forKey: .extensions) {
+            code = try? extensions.decode(String.self, forKey: .code)
+            requestId = try? extensions.decode(String.self, forKey: .requestId)
+        } else {
+            code = nil
+            requestId = nil
+        }
+    }
+}
+
+public enum APIError: Error, Sendable {
+    /// Falta el archivo `.graphql` de la operación en el paquete.
+    case missingDocument(String)
+    /// No hubo conexión o se cortó.
+    case transport(URLError)
+    /// El servidor contestó con un estado HTTP de error y sin cuerpo que se entienda.
+    case http(status: Int)
+    /// El servidor contestó con errores.
+    case server([ServerError])
+    /// La respuesta llegó sin `data`.
+    case emptyResponse
+    /// La respuesta no tiene la forma que la app espera.
+    case decoding(String)
+}
+
+public extension APIError {
+    /// Código del primer error del servidor.
+    var code: String? {
+        if case .server(let errors) = self {
+            return errors.compactMap(\.code).first
+        }
+        return nil
+    }
+
+    /// La sesión venció o la operación pide iniciar sesión.
+    var isUnauthenticated: Bool { code == "unauthenticated" }
+
+    /// La API está en mantenimiento.
+    var isMaintenance: Bool { code == "maintenance" }
+
+    /// Esta versión de la app ya no se acepta: hay que actualizar.
+    var isUpdateRequired: Bool { code == "update_required" }
+
+    /// Sin conexión: vale la pena reintentar.
+    var isOffline: Bool {
+        if case .transport = self { return true }
+        return false
+    }
+}
+
+extension APIError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .transport:
+            return "No hay conexión. Revisa tu internet e inténtalo de nuevo."
+        case .server where isUnauthenticated:
+            return "Tu sesión terminó. Inicia sesión de nuevo."
+        case .server where isMaintenance:
+            return "Estamos haciendo ajustes. Vuelve en unos minutos."
+        case .server where isUpdateRequired:
+            return "Actualiza la app para continuar."
+        case .missingDocument, .http, .server, .emptyResponse, .decoding:
+            return "No pudimos cargar esto. Inténtalo de nuevo."
+        }
+    }
+}

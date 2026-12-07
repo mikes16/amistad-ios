@@ -1,0 +1,51 @@
+query Events($first: Int!, $after: String, $from: Date) {
+  events(first: $first, after: $after, from: $from) {
+    nodes {
+      id
+      title {
+        es
+        en
+      }
+      summary {
+        es
+        en
+      }
+      imageUrl
+      startsOn
+      endsOn
+      status
+      type
+      category {
+        id
+        name {
+          es
+          en
+        }
+      }
+      location {
+        name {
+          es
+          en
+        }
+        room {
+          es
+          en
+        }
+        address
+        mapsUrl
+      }
+      days {
+        id
+        date
+        startTime
+        secondStartTime
+        endTime
+        isGeneralMeeting
+      }
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+}

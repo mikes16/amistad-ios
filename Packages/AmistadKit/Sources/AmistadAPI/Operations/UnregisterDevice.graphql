@@ -1,0 +1,3 @@
+mutation UnregisterDevice($installationId: String!) {
+  unregisterDevice(installationId: $installationId)
+}

@@ -1,0 +1,3 @@
+mutation MarkAnnouncementOpened($id: ID!) {
+  markAnnouncementOpened(id: $id)
+}

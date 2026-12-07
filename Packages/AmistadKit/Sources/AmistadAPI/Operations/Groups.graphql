@@ -1,0 +1,18 @@
+query Groups($first: Int!, $after: String) {
+  groups(first: $first, after: $after) {
+    nodes {
+      id
+      name
+      type
+      zone
+      weekday
+      time
+      place
+      leaderName
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+}

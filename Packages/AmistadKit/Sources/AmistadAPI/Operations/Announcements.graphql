@@ -1,0 +1,29 @@
+query Announcements($first: Int!, $after: String) {
+  announcements(first: $first, after: $after) {
+    unreadCount
+    nodes {
+      id
+      title {
+        es
+        en
+      }
+      body {
+        es
+        en
+      }
+      categoryId
+      categoryName {
+        es
+        en
+      }
+      eventId
+      link
+      read
+      sentAt
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+}

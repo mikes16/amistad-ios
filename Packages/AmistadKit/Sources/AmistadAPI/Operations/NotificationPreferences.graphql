@@ -1,0 +1,13 @@
+query NotificationPreferences {
+  notificationPreferences {
+    eventReminders
+    categories {
+      categoryId
+      enabled
+      name {
+        es
+        en
+      }
+    }
+  }
+}

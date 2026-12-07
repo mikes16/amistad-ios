@@ -1,0 +1,13 @@
+mutation UpdateNotificationPreferences($input: UpdateNotificationPreferencesInput!) {
+  updateNotificationPreferences(input: $input) {
+    eventReminders
+    categories {
+      categoryId
+      enabled
+      name {
+        es
+        en
+      }
+    }
+  }
+}

@@ -1,0 +1,33 @@
+query HomeMine {
+  me {
+    personId
+    name
+    email
+    phone
+    language
+    hasStaffAccess
+    hasPanelAccess
+  }
+  registrations(scope: upcoming) {
+    id
+    status
+    balanceDue
+    event {
+      id
+      startsOn
+      endsOn
+      cancelled
+      title {
+        es
+        en
+      }
+    }
+    tickets {
+      id
+      kind
+      status
+      code
+      sessionStartsAt
+    }
+  }
+}

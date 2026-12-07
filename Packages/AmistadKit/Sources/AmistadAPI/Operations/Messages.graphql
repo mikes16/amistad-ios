@@ -1,0 +1,18 @@
+query Messages($first: Int!, $after: String, $kind: MessageKind) {
+  messages(first: $first, after: $after, kind: $kind) {
+    nodes {
+      id
+      title
+      kind
+      thumbnailUrl
+      durationSeconds
+      publishedAt
+      url
+      youtubeVideoId
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+}

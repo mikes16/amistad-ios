@@ -1,0 +1,11 @@
+query Me {
+  me {
+    personId
+    name
+    email
+    phone
+    language
+    hasStaffAccess
+    hasPanelAccess
+  }
+}

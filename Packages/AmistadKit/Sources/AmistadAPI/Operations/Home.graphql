@@ -1,0 +1,187 @@
+query Home($from: Date!) {
+  live {
+    isLive
+    watchUrl
+    youtubeVideoId
+    nextGathering {
+      eventId
+      startsAt
+      title {
+        es
+        en
+      }
+    }
+  }
+  announcements(first: 1) {
+    unreadCount
+    nodes {
+      id
+      title {
+        es
+        en
+      }
+      body {
+        es
+        en
+      }
+      categoryId
+      categoryName {
+        es
+        en
+      }
+      eventId
+      link
+      read
+      sentAt
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+  messages(first: 6, kind: message) {
+    nodes {
+      id
+      title
+      kind
+      thumbnailUrl
+      durationSeconds
+      publishedAt
+      url
+      youtubeVideoId
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+  seriesList(first: 1) {
+    nodes {
+      id
+      title
+      coverUrl
+      itemCount
+      youtubePlaylistId
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+  events(first: 8, from: $from) {
+    nodes {
+      id
+      title {
+        es
+        en
+      }
+      summary {
+        es
+        en
+      }
+      imageUrl
+      startsOn
+      endsOn
+      status
+      type
+      category {
+        id
+        name {
+          es
+          en
+        }
+      }
+      location {
+        name {
+          es
+          en
+        }
+        room {
+          es
+          en
+        }
+        address
+        mapsUrl
+      }
+      days {
+        id
+        date
+        startTime
+        secondStartTime
+        endTime
+        isGeneralMeeting
+      }
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+  groups(first: 100) {
+    nodes {
+      id
+      name
+      type
+      zone
+      weekday
+      time
+      place
+      leaderName
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+  }
+  config {
+    version
+    maintenance {
+      active
+      message {
+        es
+        en
+      }
+    }
+    update {
+      required
+      recommended
+      minVersion
+      recommendedVersion
+      latestVersion
+      remindAfterDays
+      storeUrl
+      message {
+        es
+        en
+      }
+    }
+    features {
+      familySharing
+      giving
+      groups
+      guestRegistration
+      registration
+      wallet
+    }
+    home {
+      sections
+      shortcuts {
+        icon
+        link
+        label {
+          es
+          en
+        }
+      }
+    }
+    texts {
+      privacyUrl
+      termsUrl
+      supportPhone
+    }
+    settings {
+      key
+      value
+    }
+  }
+}

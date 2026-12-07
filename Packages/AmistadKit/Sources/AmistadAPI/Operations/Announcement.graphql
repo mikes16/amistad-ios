@@ -1,0 +1,22 @@
+query Announcement($id: ID!) {
+  announcement(id: $id) {
+    id
+    title {
+      es
+      en
+    }
+    body {
+      es
+      en
+    }
+    categoryId
+    categoryName {
+      es
+      en
+    }
+    eventId
+    link
+    read
+    sentAt
+  }
+}

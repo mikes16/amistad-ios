@@ -1,0 +1,16 @@
+.DS_Store
+
+# El proyecto, los Info.plist y los permisos los genera XcodeGen a partir de project.yml
+*.xcodeproj
+Apps/*/Info.plist
+Apps/*/*.entitlements
+
+# Xcode y Swift Package Manager
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+*.xcresult
+
+# Configuración de Firebase de cada app: se baja de la consola de Firebase
+GoogleService-Info.plist

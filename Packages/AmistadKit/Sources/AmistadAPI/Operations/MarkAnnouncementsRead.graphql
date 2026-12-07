@@ -1,0 +1,6 @@
+mutation MarkAnnouncementsRead($upToId: ID) {
+  markAnnouncementsRead(upToId: $upToId) {
+    lastReadAt
+    unreadCount
+  }
+}

@@ -1,0 +1,90 @@
+{
+  "format": "apollo-persisted-query-manifest",
+  "version": 1,
+  "operations": [
+    {
+      "id": "1d3d7640ff3f4cbe2251475c9be323a6679b028a7a1f06244c9f15b1b25aefb2",
+      "name": "Announcement",
+      "type": "query",
+      "body": "query Announcement($id: ID!) {\n  announcement(id: $id) {\n    id\n    title {\n      es\n      en\n    }\n    body {\n      es\n      en\n    }\n    categoryId\n    categoryName {\n      es\n      en\n    }\n    eventId\n    link\n    read\n    sentAt\n  }\n}"
+    },
+    {
+      "id": "324822a75e450a33d0db177167edb60433472b98bfd881a03915ea0fbab2d032",
+      "name": "Announcements",
+      "type": "query",
+      "body": "query Announcements($first: Int!, $after: String) {\n  announcements(first: $first, after: $after) {\n    unreadCount\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      body {\n        es\n        en\n      }\n      categoryId\n      categoryName {\n        es\n        en\n      }\n      eventId\n      link\n      read\n      sentAt\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
+    },
+    {
+      "id": "3af0747af387c7bca59cac723b7d66264cde98a15aa0be1c76eb7e3da5632d44",
+      "name": "Events",
+      "type": "query",
+      "body": "query Events($first: Int!, $after: String, $from: Date) {\n  events(first: $first, after: $after, from: $from) {\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      summary {\n        es\n        en\n      }\n      imageUrl\n      startsOn\n      endsOn\n      status\n      type\n      category {\n        id\n        name {\n          es\n          en\n        }\n      }\n      location {\n        name {\n          es\n          en\n        }\n        room {\n          es\n          en\n        }\n        address\n        mapsUrl\n      }\n      days {\n        id\n        date\n        startTime\n        secondStartTime\n        endTime\n        isGeneralMeeting\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
+    },
+    {
+      "id": "a7119bc5110703ca920dc4a98bead391841f18cd9f3e28dbfff869250668eaff",
+      "name": "Groups",
+      "type": "query",
+      "body": "query Groups($first: Int!, $after: String) {\n  groups(first: $first, after: $after) {\n    nodes {\n      id\n      name\n      type\n      zone\n      weekday\n      time\n      place\n      leaderName\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
+    },
+    {
+      "id": "272108aec4c34bd1720f086c1a89e271077f360979b064e919a1cc3190913d17",
+      "name": "Home",
+      "type": "query",
+      "body": "query Home($from: Date!) {\n  live {\n    isLive\n    watchUrl\n    youtubeVideoId\n    nextGathering {\n      eventId\n      startsAt\n      title {\n        es\n        en\n      }\n    }\n  }\n  announcements(first: 1) {\n    unreadCount\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      body {\n        es\n        en\n      }\n      categoryId\n      categoryName {\n        es\n        en\n      }\n      eventId\n      link\n      read\n      sentAt\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  messages(first: 6, kind: message) {\n    nodes {\n      id\n      title\n      kind\n      thumbnailUrl\n      durationSeconds\n      publishedAt\n      url\n      youtubeVideoId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  seriesList(first: 1) {\n    nodes {\n      id\n      title\n      coverUrl\n      itemCount\n      youtubePlaylistId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  events(first: 8, from: $from) {\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      summary {\n        es\n        en\n      }\n      imageUrl\n      startsOn\n      endsOn\n      status\n      type\n      category {\n        id\n        name {\n          es\n          en\n        }\n      }\n      location {\n        name {\n          es\n          en\n        }\n        room {\n          es\n          en\n        }\n        address\n        mapsUrl\n      }\n      days {\n        id\n        date\n        startTime\n        secondStartTime\n        endTime\n        isGeneralMeeting\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  groups(first: 100) {\n    nodes {\n      id\n      name\n      type\n      zone\n      weekday\n      time\n      place\n      leaderName\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  config {\n    version\n    maintenance {\n      active\n      message {\n        es\n        en\n      }\n    }\n    update {\n      required\n      recommended\n      minVersion\n      recommendedVersion\n      latestVersion\n      remindAfterDays\n      storeUrl\n      message {\n        es\n        en\n      }\n    }\n    features {\n      familySharing\n      giving\n      groups\n      guestRegistration\n      registration\n      wallet\n    }\n    home {\n      sections\n      shortcuts {\n        icon\n        link\n        label {\n          es\n          en\n        }\n      }\n    }\n    texts {\n      privacyUrl\n      termsUrl\n      supportPhone\n    }\n    settings {\n      key\n      value\n    }\n  }\n}"
+    },
+    {
+      "id": "6e57ccfb0c71733914504375b8d5ea4e5af703dd1382f5913d1d53710ba36c53",
+      "name": "HomeMine",
+      "type": "query",
+      "body": "query HomeMine {\n  me {\n    personId\n    name\n    email\n    phone\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n  registrations(scope: upcoming) {\n    id\n    status\n    balanceDue\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n  }\n}"
+    },
+    {
+      "id": "5bf144813f9e8bda7a3098764253561a24095f9953ac4202eefe0b0e9ffa2bd6",
+      "name": "MarkAnnouncementOpened",
+      "type": "mutation",
+      "body": "mutation MarkAnnouncementOpened($id: ID!) {\n  markAnnouncementOpened(id: $id)\n}"
+    },
+    {
+      "id": "4a2d489f36293c7338b9d13ba7c2fad27fe80ade993c774d530bb62b987d764e",
+      "name": "MarkAnnouncementsRead",
+      "type": "mutation",
+      "body": "mutation MarkAnnouncementsRead($upToId: ID) {\n  markAnnouncementsRead(upToId: $upToId) {\n    lastReadAt\n    unreadCount\n  }\n}"
+    },
+    {
+      "id": "52af0131436ba650d1f2c485695e798b40196f499b96330d77e539c8721afcc6",
+      "name": "Me",
+      "type": "query",
+      "body": "query Me {\n  me {\n    personId\n    name\n    email\n    phone\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n}"
+    },
+    {
+      "id": "6962455b6acb353877c61e70002b6a2f9d2dafc22236b19b30933bc0d99544dc",
+      "name": "Messages",
+      "type": "query",
+      "body": "query Messages($first: Int!, $after: String, $kind: MessageKind) {\n  messages(first: $first, after: $after, kind: $kind) {\n    nodes {\n      id\n      title\n      kind\n      thumbnailUrl\n      durationSeconds\n      publishedAt\n      url\n      youtubeVideoId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
+    },
+    {
+      "id": "1a0b093164188c6b531ee0a8bdd4fd8c0e2b4b5b443d6a866a5d57054e61e9a6",
+      "name": "NotificationPreferences",
+      "type": "query",
+      "body": "query NotificationPreferences {\n  notificationPreferences {\n    eventReminders\n    categories {\n      categoryId\n      enabled\n      name {\n        es\n        en\n      }\n    }\n  }\n}"
+    },
+    {
+      "id": "a3c76a8572a8e9d66d40195b0c167de23702028082f127dc0d65dc0455a21f28",
+      "name": "RegisterDevice",
+      "type": "mutation",
+      "body": "mutation RegisterDevice($input: RegisterDeviceInput!) {\n  registerDevice(input: $input) {\n    id\n    installationId\n    hasPushToken\n  }\n}"
+    },
+    {
+      "id": "5bb0af9822c0b4027dc326973ccbf5e0806a12e70ecaa779188e3c1ab39754b3",
+      "name": "UnregisterDevice",
+      "type": "mutation",
+      "body": "mutation UnregisterDevice($installationId: String!) {\n  unregisterDevice(installationId: $installationId)\n}"
+    },
+    {
+      "id": "920be54eabc5943c98c76ef9436ffd14cae2129f6fc8a41efd25557ab661ddde",
+      "name": "UpdateNotificationPreferences",
+      "type": "mutation",
+      "body": "mutation UpdateNotificationPreferences($input: UpdateNotificationPreferencesInput!) {\n  updateNotificationPreferences(input: $input) {\n    eventReminders\n    categories {\n      categoryId\n      enabled\n      name {\n        es\n        en\n      }\n    }\n  }\n}"
+    }
+  ]
+}
