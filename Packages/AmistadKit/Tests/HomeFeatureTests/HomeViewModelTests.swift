@@ -213,6 +213,17 @@ struct HomeHeldRegistrationTests {
         #expect(next.opensRegistration)
     }
 
+    @Test func aHoldPastItsDeadlineDoesNotSayPayBefore() async throws {
+        let held = MyRegistration.samples[1]
+        let late = MyRegistration(
+            id: held.id, status: held.status, balanceDue: held.balanceDue, event: held.event, tickets: [],
+            payBy: Sample.date("2026-12-12T16:00:00Z")
+        )
+        let next = try #require(try await content([late]).nextEvent)
+        #expect(next.detail == "Apartado · venció el plazo de pago", "La fecha ya pasó aunque la API no lo marque vencido")
+        #expect(next.opensRegistration)
+    }
+
     @Test func aConfirmedOneKeepsItsTickets() async throws {
         let next = try #require(try await content(MyRegistration.samples).nextEvent)
         #expect(next.registration.id == "r_1")

@@ -31,18 +31,22 @@ public final class RegistrationDetailViewModel {
     private let session: any SessionStatus
     private let changes: any RegistrationChanges
     private let cancel: CancelRegistration
+    private let now: @Sendable () -> Date
 
     /// - Parameters:
     ///   - registration: el registro como venía en la lista, si se llegó desde una.
     ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
+    ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
         id: MyRegistration.ID,
         registration: MyRegistration? = nil,
         repository: any MyRegistrationsRepository,
         session: any SessionStatus,
         changes: any RegistrationChanges,
-        makeKey: @escaping () -> UUID = { UUID() }
+        makeKey: @escaping () -> UUID = { UUID() },
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
+        self.now = now
         self.id = id
         initialTitle = registration?.event.title.localized
         self.repository = repository
@@ -71,7 +75,7 @@ public final class RegistrationDetailViewModel {
         do {
             let registration = try await repository.registration(id: id)
             guard session.generation == generation, changes.version == version else { return }
-            loaded = (.loaded(RegistrationContent(registration)), generation)
+            loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
         } catch {
             guard session.generation == generation, changes.version == version else { return }
             state.fail(with: error)
@@ -113,7 +117,7 @@ public final class RegistrationDetailViewModel {
             guard session.generation == generation else { return }
             switch outcome {
             case .cancelled(let refund, let registration):
-                loaded = (.loaded(RegistrationContent(registration)), generation)
+                loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
                 changes.record()
                 dialog = .notice(
                     title: "Cancelamos tu registro",
@@ -181,7 +185,8 @@ public struct RegistrationContent: Equatable, Sendable {
     public let paid: String?
     /// Lo que falta, «$250», si falta. La pantalla lo pone junto a «Por pagar».
     public let balance: String?
-    /// «Paga antes del sábado 12 de diciembre, 6:00 p.m.», si es un apartado.
+    /// «Paga antes del sábado 12 de diciembre, 6:00 p.m.», si es un apartado; si ya pasó la fecha y la API
+    /// todavía no lo marca vencido, «Venció el plazo de pago (era el …)».
     public let payBy: String?
     /// «En efectivo en la iglesia».
     public let paymentMethod: String?
@@ -195,7 +200,7 @@ public struct RegistrationContent: Equatable, Sendable {
     public let canCancel: Bool
     let amountPaid: Int
 
-    init(_ details: RegistrationDetails) {
+    init(_ details: RegistrationDetails, now: Date) {
         let event = details.event
         title = event.title.localized
         if let start = event.startsOn.date {
@@ -217,7 +222,11 @@ public struct RegistrationContent: Equatable, Sendable {
         paid = details.amountPaid > 0 ? Fmt.money(details.amountPaid) : nil
         balance = details.balanceDue > 0 ? Fmt.money(details.balanceDue) : nil
         let pending = details.status == .pendingPayment
-        payBy = pending ? details.payBy.map { "Paga antes del \(Fmt.dayAndTimeInSentence($0))" } : nil
+        payBy = pending ? details.payBy.map { date in
+            date <= now
+                ? "Venció el plazo de pago (era el \(Fmt.dayAndTimeInSentence(date)))"
+                : "Paga antes del \(Fmt.dayAndTimeInSentence(date))"
+        } : nil
         paymentMethod = details.paymentMethod.flatMap { method in
             switch method {
             case .cash: return "En efectivo en la iglesia"

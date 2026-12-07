@@ -14,11 +14,19 @@ public final class MyEventsViewModel {
     private let repository: any MyRegistrationsRepository
     private let session: any SessionStatus
     private let changes: any RegistrationChanges
+    private let now: @Sendable () -> Date
 
-    public init(repository: any MyRegistrationsRepository, session: any SessionStatus, changes: any RegistrationChanges) {
+    /// - Parameter now: la hora de ahora; las pruebas la fijan.
+    public init(
+        repository: any MyRegistrationsRepository,
+        session: any SessionStatus,
+        changes: any RegistrationChanges,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
         self.repository = repository
         self.session = session
         self.changes = changes
+        self.now = now
     }
 
     public var isSignedIn: Bool { session.isSignedIn }
@@ -49,7 +57,8 @@ public final class MyEventsViewModel {
             let registrations = try await repository.registrations(scope)
             // De otra sesión, o pedida antes de registrarme o cancelar: ya viene lo nuevo.
             guard session.generation == generation, changes.version == version else { return }
-            let rows = registrations.map(MyEventRow.init)
+            let now = now()
+            let rows = registrations.map { MyEventRow($0, now: now) }
             lists[scope] = (rows.isEmpty ? .empty : .loaded(rows), generation)
         } catch {
             guard session.generation == generation, changes.version == version else { return }
@@ -65,21 +74,26 @@ public struct MyEventRow: Identifiable, Equatable, Sendable {
     public let month: String?
     public let day: String
     public let title: String
-    /// «Falta pagar $250», si falta.
+    /// «Falta pagar $250», si falta; «Venció el plazo de pago» si ya pasó la fecha y la API todavía no lo
+    /// marca vencido.
     public let detail: String?
     /// El estado del registro; `nil` si la API mandó uno que la app no conoce.
     public let badge: StatusBadge?
 
     public var id: MyRegistration.ID { registration.id }
 
-    init(_ registration: MyRegistration) {
+    init(_ registration: MyRegistration, now: Date) {
         self.registration = registration
         month = registration.event.startsOn.date.map(Fmt.shortMonth)
         day = String(registration.event.startsOn.day)
         title = registration.event.title.localized
-        detail = registration.status == .pendingPayment && registration.balanceDue > 0
-            ? "Falta pagar \(Fmt.money(registration.balanceDue))"
-            : nil
+        if registration.status == .pendingPayment, registration.balanceDue > 0 {
+            detail = registration.payBy.map { $0 <= now } == true
+                ? "Venció el plazo de pago"
+                : "Falta pagar \(Fmt.money(registration.balanceDue))"
+        } else {
+            detail = nil
+        }
         badge = StatusBadge(registration)
     }
 }

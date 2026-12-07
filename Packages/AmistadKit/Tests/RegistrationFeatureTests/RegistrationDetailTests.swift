@@ -66,7 +66,8 @@ struct RegistrationDetailTests {
             repository: repository,
             session: session,
             changes: changes,
-            makeKey: keys.make
+            makeKey: keys.make,
+            now: { Sample.now }
         )
     }
 
@@ -116,6 +117,17 @@ struct RegistrationDetailTests {
         ])
         #expect(content.canCancel)
         #expect(content.ticketCount == 0)
+    }
+
+    @Test func aHoldPastItsDeadlineSaysSo() async throws {
+        let model = RegistrationDetailViewModel(
+            id: "r_2", registration: MyRegistration.samples[1], repository: FakeRegistrationRepository(),
+            session: session, changes: changes, makeKey: keys.make, now: { Sample.date("2026-12-16T06:00:00Z") }
+        )
+        await model.load()
+        let content = try #require(model.state.value)
+        #expect(content.payBy == "Venció el plazo de pago (era el miércoles 16 de diciembre, 12:00 a.m.)")
+        #expect(content.balance == "$250")
     }
 
     @Test func aFailureAndAnotherSession() async {
@@ -281,7 +293,7 @@ struct RegistrationDetailTests {
                 id: base.id, status: status, total: 50000, amountPaid: paid, balanceDue: 50000 - paid, payBy: nil,
                 paymentMethod: .cash, attendees: base.attendees, terms: terms, tickets: [], event: base.event,
                 sessionId: nil, createdAt: Sample.now, cancelledAt: nil
-            ))
+            ), now: Sample.now)
         }
         func terms(byAttendee: Bool, steps: [(Int, Int)]) -> RegistrationDetails.Terms {
             RegistrationDetails.Terms(

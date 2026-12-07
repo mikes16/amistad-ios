@@ -329,7 +329,8 @@ public extension MyEventsViewModel {
                 failing: scenario == .offline
             ),
             session: FixedSession(isSignedIn: true),
-            changes: RegistrationChangeCounter()
+            changes: RegistrationChangeCounter(),
+            now: { Sample.now }
         )
     }
 }
@@ -344,7 +345,8 @@ public extension RegistrationDetailViewModel {
             registration: registration,
             repository: FakeRegistrationRepository(failing: scenario == .offline),
             session: FixedSession(isSignedIn: true),
-            changes: RegistrationChangeCounter()
+            changes: RegistrationChangeCounter(),
+            now: { Sample.now }
         )
     }
 }

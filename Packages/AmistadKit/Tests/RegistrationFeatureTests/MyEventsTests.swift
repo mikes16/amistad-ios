@@ -32,7 +32,7 @@ struct MyEventsTests {
     private let changes = RegistrationChangeCounter()
 
     private func myEvents(_ repository: any MyRegistrationsRepository) -> MyEventsViewModel {
-        MyEventsViewModel(repository: repository, session: session, changes: changes)
+        MyEventsViewModel(repository: repository, session: session, changes: changes, now: { Sample.now })
     }
 
     @Test func upcomingAndPast() async {
@@ -113,6 +113,18 @@ struct MyEventsTests {
         await loading.value
 
         #expect(model.state == .loading)
+    }
+
+    @Test func aHoldPastItsDeadlineSaysSo() async {
+        let held = MyRegistration.samples[1]
+        let late = MyRegistration(
+            id: "r_3", status: .pendingPayment, balanceDue: 25000, event: held.event, tickets: [],
+            payBy: Sample.date("2026-12-12T15:59:00Z")
+        )
+        let model = myEvents(FakeRegistrationRepository(upcoming: [held, late]))
+        await model.load()
+        #expect(model.state.value?.map(\.detail) == ["Falta pagar $250", "Venció el plazo de pago"],
+                "La API todavía no lo marca vencido, pero la fecha ya pasó")
     }
 
     @Test func theListOfThePreviousAccountIsNotShown() async {

@@ -7,7 +7,7 @@ public struct HomeContent: Equatable, Sendable {
     public let announcement: AnnouncementHighlight?
     /// La reunión general: en vivo o la próxima.
     public let gathering: GatheringCard?
-    /// Mi próximo evento confirmado, con sesión.
+    /// Mi próximo evento, confirmado o apartado, con sesión.
     public let nextEvent: NextEventCard?
     public let messages: MessagesShelf?
     /// Los eventos que se anuncian: hasta cuatro.
@@ -21,7 +21,7 @@ public struct HomeContent: Equatable, Sendable {
             AnnouncementHighlight(announcement: $0, unreadCount: feed.announcements.unreadCount ?? 0)
         }
         gathering = GatheringCard(live: feed.live, event: feed.gatheringEvent, now: now)
-        nextEvent = mine?.nextRegistration.map(NextEventCard.init)
+        nextEvent = mine?.nextRegistration.map { NextEventCard(registration: $0, now: now) }
         messages = feed.messages.nodes.isEmpty
             ? nil
             : MessagesShelf(messages: feed.messages.nodes, series: feed.seriesList.nodes.first, now: now)
@@ -125,14 +125,15 @@ public struct NextEventCard: Equatable, Sendable {
     public let month: String?
     public let day: String
     public let title: String
-    /// «Vie · 6:00 p.m. · 2 boletos», o «Apartado · paga antes del viernes 18 de diciembre, 6:00 p.m.».
+    /// «Vie · 6:00 p.m. · 2 boletos», o «Apartado · paga antes del viernes 18 de diciembre, 6:00 p.m.» (si ya
+    /// pasó la fecha y la API todavía no lo marca vencido: «Apartado · venció el plazo de pago»).
     public let detail: String
     /// «Boleto» o «Boletos»; `nil` si todavía no tiene (un apartado no tiene).
     public let ticketsButton: String?
     /// Un apartado: tocar la tarjeta abre mi registro, donde dice cuánto falta y hasta cuándo.
     public let opensRegistration: Bool
 
-    init(registration: MyRegistration) {
+    init(registration: MyRegistration, now: Date) {
         self.registration = registration
         let event = registration.event
         month = event.startsOn.date.map(Fmt.shortMonth)
@@ -140,7 +141,12 @@ public struct NextEventCard: Equatable, Sendable {
         title = event.title.localized
 
         if registration.status == .pendingPayment {
-            let payBy = registration.payBy.map { " · paga antes del \(Self.inSentence(Fmt.dayAndTime($0)))" } ?? " · falta pagar"
+            let payBy: String
+            switch registration.payBy {
+            case let date? where date <= now: payBy = " · venció el plazo de pago"
+            case let date?: payBy = " · paga antes del \(Self.inSentence(Fmt.dayAndTime(date)))"
+            case nil: payBy = " · falta pagar"
+            }
             detail = "Apartado\(payBy)"
             ticketsButton = nil
             opensRegistration = true

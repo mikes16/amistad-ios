@@ -35,6 +35,27 @@ private struct HeldRegistration: RegistrationRepository {
     }
 }
 
+/// Mis registros, que contesta la prueba.
+private struct HeldPlaces: MyRegistrationsRepository {
+    let lists = Gate<[MyRegistration]>()
+
+    func registrations(_ scope: RegistrationScope) async throws -> [MyRegistration] {
+        try await lists.wait()
+    }
+
+    func registration(id: MyRegistration.ID) async throws -> RegistrationDetails {
+        throw AppError(.failed)
+    }
+
+    func cancellationQuote(for id: MyRegistration.ID) async throws -> CancellationQuote {
+        throw AppError(.failed)
+    }
+
+    func cancel(_ id: MyRegistration.ID, idempotencyKey: UUID) async throws -> CancellationOutcome {
+        throw AppError(.failed)
+    }
+}
+
 /// Sin registros míos: nadie de la familia tiene lugar todavía.
 private func fresh(
     _ pricing: FakeRegistrationRepository.Pricing = .retreat,
@@ -277,22 +298,116 @@ struct RegistrationFlowTests {
         #expect(await repository.registerRequests.map(\.request.quote.personIds) == [["p_2"], ["p_1", "p_2"], ["p_1"]])
     }
 
-    @Test func alreadyRegisteredWithoutItsIds() async {
+    @Test func alreadyRegisteredWithoutThePersonMarksWhoHasAPlace() async throws {
+        // La API no dice quién (choque de índice); mis registros, al volver a pedirlos, sí.
+        let repository = fresh()
+        let places = fresh()
+        await repository.enqueue(.alreadyRegistered(personId: nil, registrationId: "r_9"))
+        let model = flow(repository: repository, registrations: places)
+        await model.loadFamily()
+        model.toggle("p_2")
+        await model.continueFromPeople()
+        _ = try await places.register(
+            RegistrationRequest(quote: QuoteRequest(eventId: "ev_2", sessionId: nil, personIds: ["p_2"]), expectedTotal: 25000,
+                                payment: .payLater(.cash)),
+            idempotencyKey: UUID()
+        )
+
+        await model.confirm()
+
+        #expect(model.step == .people, "Regresa a elegir")
+        #expect(model.problem == .init(
+            message: "Alguien de los que elegiste ya tiene lugar en este evento. Revisa quién va.",
+            actions: [.openRegistration("r_9")]
+        ))
+        #expect(model.people.first { $0.id == "p_2" }?.detail == "Ya tiene lugar")
+        #expect(model.selected == ["p_1"])
+        #expect(model.canContinueFromPeople)
+        #expect(changes.version == 1)
+    }
+
+    @Test func alreadyRegisteredWithoutThePersonDoesNotSendTheSameAgain() async {
         let repository = fresh()
         await repository.enqueue(.alreadyRegistered(personId: nil, registrationId: nil))
         let model = await summary(repository: repository)
 
         await model.confirm()
 
-        #expect(model.problem == .init(message: "Alguien de los que elegiste ya tiene lugar en este evento.", actions: [.changePeople]))
-        #expect(model.selected == ["p_1", "p_2"])
-        #expect(changes.version == 1)
+        #expect(model.problem == .init(message: "Alguien de los que elegiste ya tiene lugar en este evento. Revisa quién va."))
+        #expect(model.step == .people)
+        #expect(model.selected == ["p_1", "p_2"], "Mis registros no dicen quién")
+        #expect(!model.canContinueFromPeople, "Las mismas personas darían el mismo rechazo")
+        #expect(!model.canConfirm)
 
-        let withSessions = fresh(.free)
-        await withSessions.enqueue(.alreadyRegistered(personId: "p_1", registrationId: nil))
-        let play = await summary(.play, repository: withSessions, adding: [])
-        await play.confirm()
-        #expect(play.problem == .init(message: "Ana López ya tiene lugar en esta función.", actions: [.changePeople]))
+        model.toggle("p_2")
+        #expect(model.canContinueFromPeople)
+        model.toggle("p_2")
+        #expect(!model.canContinueFromPeople)
+        model.toggle("p_2")
+        await model.continueFromPeople()
+        await model.confirm()
+        #expect(model.step == .done)
+        #expect(await repository.registerRequests.map(\.request.quote.personIds) == [["p_1", "p_2"], ["p_1"]])
+    }
+
+    @Test func aRefusalIsRememberedForItsSessionOnly() async {
+        let sessions = [eventSession("se_1", at: "2026-12-20T00:00:00Z"), eventSession("se_2", at: "2026-12-21T00:00:00Z")]
+        let repository = fresh(.free)
+        await repository.enqueue(.alreadyRegistered(personId: "p_1", registrationId: nil))
+        let model = flow(retreat(sessions: sessions), repository: repository, registrations: fresh())
+        await model.loadFamily()
+        model.selectSession("se_1")
+        model.continueFromSession()
+        await model.continueFromPeople()
+        await model.confirm()
+
+        #expect(model.problem == .init(message: "Ana López ya tiene lugar en esta función.", actions: [.changePeople]))
+        #expect(model.selected.isEmpty, "Ana sale de lo elegido")
+        #expect(model.hasPlace("p_1"), "Aunque mis registros no lo digan, la API sí")
+
+        model.changePeople()
+        model.back()
+        model.selectSession("se_2")
+        model.continueFromSession()
+        #expect(!model.hasPlace("p_1"), "En la otra función no tiene lugar")
+        #expect(model.canSelect("p_1"))
+    }
+
+    @Test func refusedIsUnselectedEvenIfMyRegistrationsFail() async {
+        let repository = fresh()
+        let places = fresh()
+        await repository.enqueue(.alreadyRegistered(personId: "p_2", registrationId: nil))
+        let model = flow(repository: repository, registrations: places)
+        await model.loadFamily()
+        model.toggle("p_2")
+        await model.continueFromPeople()
+        await places.setFailure(AppError(.offline))
+
+        await model.confirm()
+
+        #expect(model.selected == ["p_1"])
+        #expect(model.hasPlace("p_2"))
+    }
+
+    @Test func placesRefreshedInAnotherSessionAreDiscarded() async throws {
+        let repository = fresh()
+        let places = HeldPlaces()
+        await repository.enqueue(.alreadyRegistered(personId: "p_2", registrationId: nil))
+        let model = flow(repository: repository, registrations: places)
+        let loading = Task { await model.loadFamily() }
+        await places.lists.requested()
+        await places.lists.answer([])
+        await loading.value
+        model.toggle("p_2")
+        await model.continueFromPeople()
+
+        let confirming = Task { await model.confirm() }
+        await places.lists.requested()
+        session.switchAccount()
+        await places.lists.answer([registration("r_1", people: ["p_3"])])
+        await confirming.value
+
+        #expect(!model.hasPlace("p_3"), "Los registros eran de la otra cuenta")
     }
 
     // MARK: - Resumen

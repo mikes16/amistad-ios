@@ -141,6 +141,9 @@ struct PaymentOptionsTests {
         #expect(rules([.cash], payLater: true, deposit: .percent).inAppPaymentBlock(cardAvailable: false, now: now) == .payAtChurch)
         #expect(rules([.cash], payLater: true, payBy: Sample.date("2026-12-01T00:00:00Z")).inAppPaymentBlock(cardAvailable: false, now: now)
             == .payLaterClosed)
+        // Como la API: se aparta solo antes de la hora límite, no en la hora misma.
+        #expect(rules([.cash], payLater: true, payBy: now).inAppPaymentBlock(cardAvailable: false, now: now) == .payLaterClosed)
+        #expect(rules([.cash], payLater: true, payBy: now.addingTimeInterval(1)).inAppPaymentBlock(cardAvailable: false, now: now) == nil)
         #expect(rules([.card, .cash]).inAppPaymentBlock(cardAvailable: false, now: now) == .needsCard)
         #expect(rules([.card, .cash], payLater: true, deposit: .fixed).inAppPaymentBlock(cardAvailable: false, now: now) == .needsCard)
         #expect(rules([.card, .cash], payLater: true, deposit: .fixed).inAppPaymentBlock(cardAvailable: true, now: now) == nil)

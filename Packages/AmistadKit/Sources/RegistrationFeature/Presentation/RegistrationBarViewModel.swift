@@ -168,7 +168,12 @@ public final class RegistrationBarViewModel {
         }
         async let upcoming = registrations.registrations(.upcoming)
         async let members = try? familyMembers.family()
-        guard let mine = try? await upcoming else { return }
+        guard let mine = try? await upcoming else {
+            // Sin mis registros no se sabe si ya tengo lugar: no se sigue solo al registro, ni ahora ni cuando
+            // otra carga funcione más tarde. La persona ve «Registrarme» y decide.
+            if session.generation == generation, case .signedIn = continuation { continuation = nil }
+            return
+        }
         let family = await members
         // De otra sesión, o pedida antes de registrarme o cancelar: ya viene lo nuevo.
         guard session.generation == generation, changes.version == version else { return }
@@ -179,6 +184,8 @@ public final class RegistrationBarViewModel {
     /// «Registrarme» o «Registrar a alguien más». Sin sesión, primero «Entrar».
     public func register() {
         if session.isSignedIn {
+            // Lo pidió ella misma: ya no hay nada que seguir después.
+            continuation = nil
             sheet = .register
         } else {
             continuation = .waitingForSignIn

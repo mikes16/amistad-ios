@@ -469,6 +469,41 @@ struct RegistrationBarTests {
         #expect(model.sheet == nil)
     }
 
+    @Test func ifMyRegistrationsFailItDoesNotOpenLater() async {
+        session.isSignedIn = false
+        let repository = FakeRegistrationRepository(upcoming: [], failing: true)
+        let model = bar(registrations: repository)
+        model.register()
+        session.isSignedIn = true
+        model.sheet = nil
+        model.accountReadinessChanged(true)
+        await model.load()
+        #expect(model.sheet == nil, "Sin mis registros no se sabe si ya tengo lugar")
+
+        // Minutos después, cualquier cambio vuelve a cargar la barra: no se abre una hoja que nadie pidió.
+        await repository.setFailure(nil)
+        changes.record()
+        await model.load()
+        #expect(model.sheet == nil)
+        #expect(model.status == .open, "Ve «Registrarme» y decide ella")
+    }
+
+    @Test func tappingRegisterItselfEndsTheWait() async {
+        session.isSignedIn = false
+        let model = bar()
+        model.register()
+        session.isSignedIn = true
+        model.sheet = nil
+        // Antes de que la cuenta quede lista, toca «Registrarme» y cierra la hoja.
+        model.register()
+        #expect(model.sheet == .register)
+        model.sheet = nil
+
+        await model.load()
+        model.accountReadinessChanged(true)
+        #expect(model.sheet == nil, "Ya no queda nada que seguir")
+    }
+
     @Test func anOpenSheetIsNotReplaced() async {
         session.isSignedIn = false
         let model = bar()

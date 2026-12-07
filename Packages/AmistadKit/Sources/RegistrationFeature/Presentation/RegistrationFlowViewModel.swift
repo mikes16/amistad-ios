@@ -80,6 +80,8 @@ public final class RegistrationFlowViewModel {
     private var refused: Set<Place> = []
     /// Ya se eligió a quien abre (la primera vez que se ve la lista).
     private var didPreselect = false
+    /// Lo que la API rechazó con «ya registrado» sin decir quién: esas mismas personas no se vuelven a mandar.
+    private var rejected: QuoteRequest?
 
     private struct Place: Hashable {
         let sessionId: String?
@@ -243,6 +245,7 @@ public final class RegistrationFlowViewModel {
 
     public var canContinueFromPeople: Bool {
         !selected.isEmpty && selected.count <= (maxPartySize ?? .max) && !selected.contains(where: hasPlace)
+            && selection != rejected
     }
 
     /// «Continuar»: al resumen, con la cotización.
@@ -300,7 +303,8 @@ public final class RegistrationFlowViewModel {
     /// Se puede confirmar lo que se ve: la cotización es de lo elegido ahora, tiene precio, está abierta y hay
     /// una forma de pago que esta versión cobra.
     public var canConfirm: Bool {
-        guard let current, current.request == selection, current.quote.total != nil, current.quote.open,
+        guard let current, current.request == selection, current.request != rejected, current.quote.total != nil,
+              current.quote.open,
               let payment, isAvailable(payment) else {
             return false
         }
@@ -380,16 +384,26 @@ public final class RegistrationFlowViewModel {
             // Mis registros cambiaron (o no los tenía al día): lo que los muestra vuelve a cargar.
             changes.record()
             let scope = event.sessions.isEmpty ? "en este evento" : "en esta función"
-            let name = personId.flatMap { id in family.value?.first { $0.id == id }?.name }
-            if let personId {
-                refused.insert(Place(sessionId: sessionId, personId: personId))
-                selected.removeAll { $0 == personId }
+            // Esta selección ya no se vuelve a mandar tal cual: daría el mismo rechazo.
+            rejected = selection
+            guard let personId else {
+                // La API no dijo quién (choque de índice): con mis registros al día se marca quién ya tiene
+                // lugar, y se regresa a elegir.
+                problem = Problem(
+                    message: "Alguien de los que elegiste ya tiene lugar \(scope). Revisa quién va.",
+                    actions: registrationId.map { [.openRegistration($0)] } ?? []
+                )
+                step = .people
+                await refreshPlaces()
+                return
             }
+            let name = family.value?.first { $0.id == personId }?.name
+            refused.insert(Place(sessionId: sessionId, personId: personId))
+            selected.removeAll { $0 == personId }
             var actions: [Problem.Action] = [.changePeople]
             if let registrationId { actions.append(.openRegistration(registrationId)) }
             problem = Problem(
-                message: name.map { "\($0) ya tiene lugar \(scope)." }
-                    ?? "Alguien de los que elegiste ya tiene lugar \(scope).",
+                message: name.map { "\($0) ya tiene lugar \(scope)." } ?? "Alguien de los que elegiste ya tiene lugar \(scope).",
                 actions: actions
             )
             await refreshPlaces()
