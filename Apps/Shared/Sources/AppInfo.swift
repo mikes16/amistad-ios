@@ -25,6 +25,16 @@ enum AppInfo {
         url(forKey: "AmistadSiteURL") ?? URL(string: "https://somosamistad.org")!
     }
 
+    /// En compilaciones de desarrollo se puede entrar con un token `dev:<uuid>` contra una API local que
+    /// tenga `AUTH_DEV_TOKENS=true`. En las de la tienda, no.
+    static var allowsDevToken: Bool {
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
+    }
+
     private static func url(forKey key: String) -> URL? {
         guard let text = Bundle.main.object(forInfoDictionaryKey: key) as? String,
               let url = URL(string: text), url.scheme != nil else {
@@ -32,14 +42,6 @@ enum AppInfo {
         }
         return url
     }
-}
-
-/// Convierte un texto de la API en dirección, si lo es.
-func webURL(_ text: String?) -> URL? {
-    guard let text, !text.isEmpty, let url = URL(string: text), url.scheme != nil else {
-        return nil
-    }
-    return url
 }
 
 /// Id de esta instalación: se genera una vez y no cambia. Con él la API reconoce el teléfono.

@@ -8,9 +8,7 @@ struct AmistadApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environmentObject(appDelegate.environment)
-                .environmentObject(appDelegate.environment.session)
-                .environmentObject(appDelegate.environment.push)
+                .environment(appDelegate.container)
                 .amistadTheme(.amistad)
         }
     }
