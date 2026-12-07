@@ -1,0 +1,325 @@
+# Arquitectura de las apps de iPhone
+
+Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
+
+Estado: **propuesta**. El código de hoy todavía no sigue esta estructura; el plan para pasarlo está al final.
+
+## En una página
+
+| Tema | Decisión |
+|---|---|
+| Interfaz | SwiftUI. UIKit solo donde SwiftUI no llega (cámara, hoja de pago, pase de billetera) |
+| Patrón de pantalla | MVVM: una vista y un view model por pantalla, con `@Observable` |
+| Arquitectura | Clean Architecture en tres capas por funcionalidad: dominio, datos y presentación |
+| Módulos | Un módulo de Swift Package por funcionalidad. Ninguna funcionalidad importa a otra |
+| Inyección de dependencias | Por inicializador, con protocolos, armada en un solo lugar (`AppContainer`). Sin librería |
+| Navegación | `NavigationStack` con rutas tipadas. La app decide a dónde se va; las funcionalidades solo avisan |
+| Concurrencia | `async/await`. Los view models viven en el hilo principal (`@MainActor`) |
+| Red | `URLSession` con el cliente de GraphQL propio que ya existe |
+| Librerías externas | Solo donde Apple no trae la pieza: Nuke, YouTubePlayerKit, Supabase, Stripe y Firebase |
+| iOS mínimo | iOS 17. Se compila con Xcode 27 |
+
+## Las tres capas
+
+Las dependencias siempre apuntan hacia el dominio. El dominio no sabe que existen SwiftUI, GraphQL ni ninguna librería.
+
+```mermaid
+flowchart LR
+    P["Presentación<br/>vistas y view models"] --> D["Dominio<br/>entidades, protocolos<br/>y casos de uso"]
+    X["Datos<br/>operaciones GraphQL,<br/>DTOs y repositorios"] --> D
+    A["App<br/>AppContainer y rutas"] --> P
+    A --> X
+```
+
+| Capa | Qué contiene | Puede importar | No puede importar |
+|---|---|---|---|
+| Dominio | Entidades, protocolos de repositorio, casos de uso | `Foundation`, `AmistadCore` | SwiftUI, `AmistadAPI`, librerías externas |
+| Datos | Operaciones `.graphql`, DTOs, mapeo a entidades, repositorios reales | `AmistadAPI`, `AmistadCore` | SwiftUI |
+| Presentación | Pantallas, componentes de esa funcionalidad y view models | SwiftUI, `AmistadDesign`, `AmistadCore` | `AmistadAPI` |
+
+Así se cumplen los principios SOLID sin ceremonia:
+
+- **Una sola responsabilidad.** La vista dibuja, el view model decide qué se muestra, el caso de uso aplica una regla, el repositorio trae y guarda.
+- **Abierto a extensión.** Una funcionalidad nueva es un módulo nuevo; no se toca el de otra.
+- **Sustitución e interfaces chicas.** Cada repositorio es un protocolo corto, propio de quien lo usa. En pruebas y en vistas previas se cambia por uno falso.
+- **Inversión de dependencias.** La presentación y los casos de uso dependen del protocolo; la implementación con GraphQL se conecta desde fuera.
+
+### Dónde se es pragmático
+
+- **Caso de uso solo cuando hay una regla.** Si el view model solo pide una lista, llama al repositorio. Se escribe un caso de uso cuando combina repositorios o decide algo (registrarse a un evento, validar un boleto sin conexión, armar la cola de entradas).
+- **Un DTO por operación, privado de la capa de datos.** El dominio nunca es `Decodable`. Cuesta un mapeo por operación y a cambio la API puede cambiar de forma sin tocar pantallas.
+- **Las reglas de negocio viven en la API.** Cupo, precios y permisos no se recalculan en el teléfono. El dominio de la app es chico a propósito.
+
+## Módulos
+
+Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación.
+
+```
+Packages/AmistadKit/Sources/
+  AmistadDesign/            Design system: tokens, componentes, RemoteImage
+  AmistadCore/              Dominio compartido: Event, Message, Group, Announcement, Person,
+                            LocalizedText, CalendarDay, Page, AppError, ViewState
+  AmistadAPI/               Transporte de GraphQL: cliente, encabezados, errores,
+                            operaciones registradas. Sin modelos de negocio
+  HomeFeature/
+  EventsFeature/            Lista y detalle de eventos
+  RegistrationFeature/      Registro, pago, boletos y billetera
+  MessagesFeature/          Mensajes, series y reproductor
+  GroupsFeature/            Directorio de grupos y «Quiero unirme»
+  AnnouncementsFeature/     Buzón de avisos y preferencias de notificación
+  AccountFeature/           Sesión, perfil y familia
+  StaffFeature/             Servidores: hoy, escanear, taquilla
+Apps/
+  Shared/                   Lo que comparten las dos apps: arranque, notificaciones, llavero
+  Amistad/                  AppContainer, rutas y barra inferior de Amistad
+  Servidores/               AppContainer, rutas y barra inferior de Servidores
+```
+
+Reglas entre módulos:
+
+- Una funcionalidad depende de `AmistadCore`, `AmistadDesign` y `AmistadAPI`, nunca de otra funcionalidad.
+- Una entidad que usan dos funcionalidades vive en `AmistadCore`. Si solo la usa una, vive en esa.
+- Una librería externa se importa en **un solo archivo** que la envuelve. El resto de la app usa el envoltorio, no la librería.
+
+## Anatomía de una funcionalidad
+
+Todas se ven igual. El ejemplo es Avisos.
+
+```
+AnnouncementsFeature/
+  Domain/
+    AnnouncementsRepository.swift          protocolo
+  Data/
+    Operations/Announcements.graphql
+    AnnouncementDTO.swift                  Decodable, interno
+    GraphQLAnnouncementsRepository.swift   implementación real
+  Presentation/
+    AnnouncementsViewModel.swift           estado y acciones
+    Views/
+      AnnouncementsScreen.swift            vista: lo único que importa SwiftUI
+  Preview/
+    FakeAnnouncementsRepository.swift      datos de ejemplo para vistas previas y pruebas
+  AnnouncementsFeature.swift               lo único público hacia la app
+```
+
+**Dominio.** Un protocolo que dice qué se necesita, no cómo se consigue.
+
+```swift
+public protocol AnnouncementsRepository: Sendable {
+    func inbox(after cursor: String?) async throws -> Page<Announcement>
+    func markRead(upTo id: Announcement.ID) async throws
+}
+```
+
+**Datos.** La única capa que conoce GraphQL. Decodifica a un DTO y lo convierte a la entidad.
+
+```swift
+struct GraphQLAnnouncementsRepository: AnnouncementsRepository {
+    let api: GraphQLClient
+
+    func inbox(after cursor: String?) async throws -> Page<Announcement> {
+        var variables: [String: JSONValue] = ["first": .int(20)]
+        if let cursor { variables["after"] = .string(cursor) }
+        let data = try await api.perform(Operations.announcements, variables: variables)
+        return data.announcements.toDomain()
+    }
+}
+
+enum Operations {
+    static let announcements = GraphQLOperation<AnnouncementsDTO>("Announcements", bundle: .module)
+}
+```
+
+`GraphQLClient` y `GraphQLOperation` son los que ya existen en `AmistadAPI`. Lo único que cambia es que la operación dice de qué módulo sale su archivo `.graphql`.
+
+**Presentación.** El view model recibe el protocolo por el inicializador y expone un solo estado.
+
+```swift
+@MainActor @Observable
+public final class AnnouncementsViewModel {
+    public private(set) var state: ViewState<[Announcement]> = .loading
+    private let repository: AnnouncementsRepository
+
+    public init(repository: AnnouncementsRepository) {
+        self.repository = repository
+    }
+
+    public func load() async {
+        do {
+            state = .loaded(try await repository.inbox(after: nil).nodes)
+        } catch {
+            state = .failed(AppError(error))
+        }
+    }
+}
+```
+
+```swift
+public struct AnnouncementsScreen: View {
+    @State private var model: AnnouncementsViewModel
+
+    public init(model: AnnouncementsViewModel) {
+        _model = State(initialValue: model)
+    }
+
+    public var body: some View {
+        content.task { await model.load() }
+    }
+}
+```
+
+Reglas de la presentación:
+
+- La vista no llama a repositorios ni a la API. Solo lee `model.state` y llama métodos del view model.
+- El view model no importa SwiftUI. Expone datos ya listos para pintar: textos, fechas con formato, qué botones se ven.
+- Las vistas viven en `Presentation/Views/`. Es la única carpeta de una funcionalidad que importa SwiftUI.
+- Un solo `ViewState` por pantalla: cargando, con datos, vacío o con error. Nada de tres banderas sueltas.
+- Colores, tamaños y componentes salen de `AmistadDesign`. Ninguna pantalla escribe un color a mano.
+
+## Inyección de dependencias
+
+La inyección de dependencias es práctica normal en iOS. Lo que no es común es un contenedor como los de Android (Hilt, Koin): Apple no trae uno, y con SwiftUI no hace falta. Aquí se hace a mano, en tres piezas:
+
+1. **Por inicializador.** Cada clase recibe lo que necesita como protocolo. No hay singletons ni `shared`.
+2. **Un solo lugar que arma todo.** `AppContainer`, en cada app, crea el cliente, la sesión y los repositorios reales, y fabrica los view models.
+3. **El entorno de SwiftUI para entregarlo.** El contenedor viaja por `@Environment`; es el mecanismo de Apple.
+
+```swift
+@MainActor
+final class AppContainer {
+    let api: GraphQLClient
+    let session: SessionStore
+
+    private(set) lazy var announcements: AnnouncementsRepository =
+        AnnouncementsFeature.liveRepository(api: api)
+
+    func makeAnnouncementsViewModel() -> AnnouncementsViewModel {
+        AnnouncementsViewModel(repository: announcements)
+    }
+}
+```
+
+Para vistas previas y pruebas existe `AppContainer.preview`, armado con los repositorios falsos de cada funcionalidad. Una pantalla se puede ver y probar sin red.
+
+No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son buenas, pero funcionan como un registro global: esconden de qué depende cada clase, que es justo lo que el inicializador deja a la vista. Con menos de veinte repositorios, hacerlo a mano es más corto que configurarlas. Si el grafo crece, Factory se puede meter después sin tocar las funcionalidades.
+
+## Navegación
+
+- Cada pestaña tiene su `NavigationStack` con una lista de rutas tipadas.
+- Las rutas de toda la app viven en la app (`AppRoute`), no en las funcionalidades.
+- Una funcionalidad no sabe a dónde lleva un toque: avisa con un closure («tocaron este evento») y la app decide.
+- Los enlaces de una notificación y los del sitio (`/a/<id>`, `/e/<id>`) se convierten a `AppRoute` en un solo lugar.
+- Elegir, confirmar y pagar van en hoja inferior (`.sheet`), como marca el design system.
+
+## Datos
+
+- **GraphQL.** Cada operación es un archivo `.graphql` dentro de la carpeta `Data/Operations` de su funcionalidad. La app manda ese texto exacto y `scripts/trusted_documents.py` recorre todas esas carpetas para armar el manifiesto que la API necesita.
+- **Errores.** La capa de datos convierte los errores de la API a `AppError`. La app decide por el `code` (`unauthenticated`, `maintenance`, `update_required`), nunca por el mensaje.
+- **Reintentos.** Las mutaciones que registran, cobran o marcan una entrada llevan `Idempotency-Key`; la llave se crea en el caso de uso y se repite en el reintento.
+- **Caché.** Cada repositorio guarda en memoria lo último que trajo, para pintar de inmediato al volver a la pantalla. Los boletos y la última configuración se guardan en disco, porque deben abrir sin señal.
+- **Sin conexión en Servidores.** La lista de asistentes y la cola de entradas pendientes se guardan en una base local. Se decide entre SwiftData y GRDB al construir esa parte.
+
+### Por qué no Apollo
+
+Apollo iOS es la librería de GraphQL más usada y genera los tipos de Swift a partir del schema. No se adopta por ahora por tres razones: su generador de código solo corre en macOS, así que cada cambio de operación pediría un paso en una Mac; trae una caché normalizada que esta app no necesita; y el cliente propio ya manda las operaciones registradas como la API las espera.
+
+Lo que se pierde es la revisión automática de tipos: si un DTO escrito a mano no coincide con la API, la app compila y falla al leer la respuesta. Se compensa con dos revisiones automáticas:
+
+- `scripts/check_operations.mjs` valida cada operación contra el schema de la API.
+- El mismo script genera dos respuestas de ejemplo por operación a partir del schema —una con todo lleno y otra con cada campo opcional vacío— y una prueba decodifica las dos con el DTO. Un campo mal escrito o un opcional mal declarado truena en la prueba, no en el teléfono.
+
+Lo que protege a las versiones ya instaladas no es Apollo: es que la API no rompa las operaciones registradas en `trusted-documents/`.
+
+Como el cliente queda detrás de los repositorios, cambiar a Apollo más adelante toca solo la capa de datos.
+
+## Librerías
+
+Primero lo de Apple. Una librería externa entra solo si Apple no trae la pieza y escribirla a mano sería peor.
+
+| Para qué | Qué se usa | De quién | Por qué |
+|---|---|---|---|
+| Interfaz | SwiftUI | Apple | |
+| Estado de pantalla | Observation (`@Observable`) | Apple | Reemplaza a `ObservableObject` desde iOS 17 |
+| Red | `URLSession` | Apple | |
+| Imágenes | Nuke (`LazyImage`) | Externa | `AsyncImage` de Apple no guarda en disco con control, no precarga ni reduce la imagen al tamaño en que se pinta; en estantes con muchas fotos se nota |
+| Video | YouTubePlayerKit | Externa | Los mensajes son videos de YouTube y sus condiciones obligan a usar su reproductor oficial. `AVPlayer` de Apple no puede reproducirlos |
+| Inicio de sesión | Supabase (`Auth`) y `AuthenticationServices` | Externa y Apple | La API valida tokens de Supabase. «Iniciar sesión con Apple» es nativo |
+| Pago | Stripe (`PaymentSheet`) con Apple Pay | Externa | La API crea el cobro en Stripe y entrega su `clientSecret` |
+| Notificaciones | Firebase Messaging | Externa | La API envía por Firebase |
+| Billetera | PassKit | Apple | |
+| Mapas | MapKit | Apple | |
+| Leer el QR | VisionKit o AVFoundation | Apple | |
+| Verificar boletos sin señal | CryptoKit | Apple | Los boletos van firmados con Ed25519 |
+| Llavero | Security | Apple | |
+| Pruebas | Swift Testing y XCTest | Apple | |
+| Formato del código | `swift format` | Apple | Viene con Xcode |
+
+Lo que **no** se usa y por qué:
+
+- **Alamofire o Moya.** `URLSession` con `async/await` ya cubre lo que hacían.
+- **The Composable Architecture (TCA).** Es una arquitectura completa, con curva de aprendizaje alta; MVVM con casos de uso da lo mismo para una app de este tamaño.
+- **Combine o RxSwift.** `async/await` y `@Observable` los reemplazan.
+- **Kingfisher o SDWebImage.** Hacen lo mismo que Nuke; se elige una.
+
+Límite a saber: YouTube no permite seguir reproduciendo el audio con la app en segundo plano. No es una limitación de la librería, es de sus condiciones.
+
+## Pruebas
+
+| Qué | Cómo | Dónde corre |
+|---|---|---|
+| View models y casos de uso | Con repositorios falsos, sin red | Linux y macOS |
+| Mapeo de DTO a entidad | Decodificando las respuestas de ejemplo generadas del schema | Linux y macOS |
+| Cliente de GraphQL | Encabezados, errores e idempotencia | Linux y macOS |
+| Operaciones GraphQL | Validadas contra el schema de la API | Donde esté el schema |
+| Pantallas y las dos apps | Compilan para el simulador | macOS (compilación automática) |
+
+Cada funcionalidad nueva llega con las pruebas de su view model y de su mapeo.
+
+### Compilar y probar sin Mac
+
+Todo lo que no es SwiftUI compila y se prueba en Linux: `AmistadCore`, `AmistadAPI` y, de cada funcionalidad, el dominio, los datos y los view models. Eso es posible justo porque los view models no importan SwiftUI.
+
+```sh
+sudo bash scripts/install_swift_linux.sh
+swift test --package-path Packages/AmistadKit
+```
+
+Cómo se logra:
+
+- En Linux, `Package.swift` deja fuera `AmistadDesign` y la carpeta `Presentation/Views/` de cada funcionalidad.
+- Donde Apple y Linux difieren se importa con condición: `CryptoKit` o `Crypto` (swift-crypto), y `FoundationNetworking` para `URLSession`.
+- Las pantallas, las vistas previas y las dos apps solo compilan en macOS; eso lo cubre la compilación automática de GitHub.
+
+## Herramientas y versiones
+
+- **iOS mínimo: 17.** Es lo que pide `@Observable`.
+- **Xcode 27.** Desde abril de 2027 Apple solo acepta en el App Store apps compiladas con el SDK de iOS 27. La compilación automática pasa a correr con Xcode 27.
+- **Swift.** Modo de lenguaje 5 con las advertencias de concurrencia encendidas; cada módulo pasa a modo 6 cuando compile limpio.
+- **Proyecto.** Se sigue generando con XcodeGen a partir de `project.yml`.
+- **Idioma.** Código, tipos y nombres de archivo en inglés. Textos de la app, comentarios y documentación en español.
+
+## Reglas que revisa la compilación automática
+
+Un script (`scripts/check_architecture.py`) falla la compilación si:
+
+- un archivo de `Domain/` importa algo que no sea `Foundation` o `AmistadCore`;
+- un archivo de `Presentation/` importa `AmistadAPI`;
+- una funcionalidad importa a otra;
+- un archivo importa SwiftUI fuera de `AmistadDesign` o de una carpeta `Presentation/Views/`;
+- una librería externa se importa fuera de su archivo envoltorio.
+
+## Plan
+
+1. **Pasar el código actual a esta estructura**, sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27.
+2. **Sesión real** con Supabase, «Iniciar sesión con Apple» y Google, y completar el perfil.
+3. **Eventos completos:** detalle, registro, pago, boletos y billetera.
+4. **Mensajes:** reproductor y «Seguir viendo».
+5. **Grupos:** detalle y «Quiero unirme».
+6. **Familia.**
+7. **Servidores:** hoy, escanear sin señal y taquilla.
+
+## Decisiones abiertas
+
+- **Copia del schema en este repositorio.** `scripts/check_operations.mjs` recibe la ruta del `schema.graphql` de la API y deja aquí solo las respuestas de ejemplo. Para que la compilación automática también valide las operaciones haría falta una copia del schema aquí; este repositorio es público, así que conviene agregarla cuando sea privado.
+- **Base local de Servidores:** SwiftData o GRDB. Se decide al llegar al paso 7.
+- **Inicio de sesión con Google:** por la hoja web del sistema (sin librería extra) o con el SDK de Google (más pulido, una dependencia más). Se decide en el paso 2.

@@ -1,0 +1,32 @@
+# Amistad para iPhone
+
+Antes de escribir código lee `docs/ARQUITECTURA.md`. Es la referencia; si un cambio la contradice, cambia el documento en el mismo PR y explica por qué.
+
+El código anterior a ese documento todavía no sigue la estructura: se pasa en el paso 1 de su plan. Todo código nuevo sí la sigue.
+
+## Reglas que no se rompen
+
+- SwiftUI y MVVM: una vista y un view model `@Observable` por pantalla. La vista no llama a repositorios ni a la API.
+- Solo `AmistadDesign` y las carpetas `Presentation/Views/` importan SwiftUI. Los view models no: así compilan y se prueban en Linux.
+- Tres capas por funcionalidad: `Domain/`, `Data/`, `Presentation/`. El dominio solo importa `Foundation` y `AmistadCore`; la presentación nunca importa `AmistadAPI`.
+- Una funcionalidad no importa a otra. Lo compartido vive en `AmistadCore` (dominio) o `AmistadDesign` (interfaz).
+- Dependencias por inicializador, como protocolos, armadas en `AppContainer`. Sin singletons y sin librería de inyección.
+- Primero lo de Apple. Una librería externa nueva se propone antes de agregarla y se importa en un solo archivo envoltorio.
+- Colores, tamaños y componentes salen de `AmistadDesign`; ninguna pantalla los escribe a mano.
+- Cada operación de GraphQL es un archivo `.graphql`; después de tocar una, corre `python3 scripts/trusted_documents.py`.
+
+## Idioma
+
+Código, tipos y nombres de archivo en inglés. Textos de la app, comentarios, commits y documentación en español.
+
+## Cómo verificar
+
+```sh
+python3 scripts/trusted_documents.py --check
+swift test --package-path Packages/AmistadKit
+xcodegen generate && xcodebuild build -project Amistad.xcodeproj -scheme Amistad \
+  -destination 'generic/platform=iOS Simulator' \
+  -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO
+```
+
+Sin una Mac: `sudo bash scripts/install_swift_linux.sh` instala Swift en Linux, y `swift test` compila y prueba ahí todo lo que no es SwiftUI. Las pantallas y las dos apps solo las compila la compilación automática de GitHub (`.github/workflows/ci.yml`).

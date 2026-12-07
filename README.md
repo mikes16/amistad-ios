@@ -23,6 +23,8 @@ Cada vez que agregues o muevas archivos, vuelve a correr `xcodegen generate`.
 
 ## Cómo está armado
 
+La arquitectura a la que va el código (capas, módulos por funcionalidad, inyección de dependencias y librerías) está en [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md). Lo de abajo describe el código como está hoy.
+
 ```
 project.yml                      Las dos apps, sus Info.plist y sus dependencias
 Apps/
