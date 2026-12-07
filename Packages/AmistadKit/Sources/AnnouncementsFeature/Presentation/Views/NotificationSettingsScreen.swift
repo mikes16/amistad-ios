@@ -71,8 +71,8 @@ public struct NotificationSettingsScreen: View {
 
     @ViewBuilder
     private var permissionSection: some View {
-        switch model.permission {
-        case .notDetermined:
+        switch model.permissionAction {
+        case .enable:
             Section {
                 Button("Activar notificaciones") {
                     Task { await model.requestPermission() }
@@ -80,7 +80,7 @@ public struct NotificationSettingsScreen: View {
             } footer: {
                 Text("Para enterarte de avisos de la iglesia y de cambios en tus eventos.")
             }
-        case .denied:
+        case .openSettings:
             Section {
                 Button("Abrir Ajustes") {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -90,7 +90,7 @@ public struct NotificationSettingsScreen: View {
             } footer: {
                 Text("Las notificaciones están apagadas para Amistad. Enciéndelas en Ajustes.")
             }
-        case .authorized:
+        case nil:
             EmptyView()
         }
     }

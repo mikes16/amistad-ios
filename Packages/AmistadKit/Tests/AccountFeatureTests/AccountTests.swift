@@ -135,6 +135,17 @@ struct StaffWelcomeViewModelTests {
         #expect(!model.offersNotifications)
     }
 
+    @Test func aPermissionTheAppDoesNotKnowIsNotOffered() async {
+        let model = StaffWelcomeViewModel(
+            repository: FakeAccountRepository(),
+            session: FakeAccountSession(isSignedIn: true),
+            permissions: FixedNotificationPermissions(.unknown),
+            now: { Sample.now }
+        )
+        await model.load()
+        #expect(!model.offersNotifications)
+    }
+
     @Test func withoutAccessOrWithError() async {
         let me = Me(personId: "p", name: "Luis", email: nil, phone: nil, language: "es", hasStaffAccess: false, hasPanelAccess: false)
         let missing = StaffWelcomeViewModel(

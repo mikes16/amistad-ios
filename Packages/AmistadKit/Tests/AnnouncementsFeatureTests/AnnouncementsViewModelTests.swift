@@ -151,9 +151,22 @@ struct NotificationSettingsViewModelTests {
         await model.refresh()
         #expect(model.state == .loading)
         #expect(model.permission == .notDetermined)
+        #expect(model.permissionAction == .enable)
 
         await model.requestPermission()
         #expect(model.permission == .authorized)
+        #expect(model.permissionAction == nil)
+    }
+
+    @Test func aPermissionTheAppDoesNotKnowOffersNothing() async {
+        let denied = makeModel(permissions: FixedNotificationPermissions(.denied))
+        await denied.refresh()
+        #expect(denied.permissionAction == .openSettings)
+
+        // Ni «Abrir Ajustes» ni el texto de notificaciones apagadas.
+        let unknown = makeModel(permissions: FixedNotificationPermissions(.unknown))
+        await unknown.refresh()
+        #expect(unknown.permissionAction == nil)
     }
 
     @Test func togglesAreSaved() async {

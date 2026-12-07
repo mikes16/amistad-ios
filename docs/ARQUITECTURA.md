@@ -345,6 +345,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - Servidores tiene una sola pantalla y todavía no tiene `AppRoute`; llega con sus pantallas en el paso 7.
 - Diferencia visible mínima: las listas empiezan con el indicador de carga en lugar de mostrar un instante el estado vacío. Al jalar para refrescar se queda como antes: sin datos en pantalla (vacía o con error) vuelve el indicador (`ViewState.startLoading()`); con datos, se quedan mientras llega lo nuevo.
 - Todavía sin caché: la app no la tenía y este paso no cambia comportamiento.
+- `NotificationPermission` tiene un caso `.unknown` para un estado de permiso que iOS agregue después: como antes, en Notificaciones no se muestra nada (ni «Abrir Ajustes» ni el texto de notificaciones apagadas), Servidores no ofrece activarlas y no se manda el token. Qué ofrecer lo decide el view model (`permissionAction`), así que tiene prueba.
 
 **Revisiones y pruebas**
 

@@ -8,6 +8,8 @@ public enum NotificationPermission: Hashable, Sendable {
     case denied
     /// Hay permiso (también el provisional y el temporal).
     case authorized
+    /// Un estado que iOS agregó después y la app no conoce: no se ofrece nada ni se manda el token.
+    case unknown
 }
 
 /// El permiso de notificaciones. Lo implementa `PushManager` en la app; lo usan Avisos y Servidores.

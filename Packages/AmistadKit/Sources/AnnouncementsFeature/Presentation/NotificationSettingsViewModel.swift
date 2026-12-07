@@ -2,6 +2,14 @@ import AmistadCore
 import Foundation
 import Observation
 
+/// Lo que la pantalla de notificaciones ofrece sobre el permiso del teléfono.
+public enum PermissionAction: Equatable, Sendable {
+    /// «Activar notificaciones»: todavía no se ha preguntado.
+    case enable
+    /// «Abrir Ajustes»: la persona las apagó.
+    case openSettings
+}
+
 /// Qué notificaciones recibo. El permiso se pide aquí, cuando la persona lo decide.
 @MainActor
 @Observable
@@ -27,8 +35,21 @@ public final class NotificationSettingsViewModel {
 
     public var isSignedIn: Bool { session.isSignedIn }
 
-    /// El permiso del teléfono: decide si se ofrece activarlo o ir a Ajustes.
+    /// El permiso del teléfono.
     public var permission: NotificationPermission { permissions.permission }
+
+    /// Qué se ofrece sobre el permiso: activarlo, ir a Ajustes o nada (con permiso, o con un estado que la
+    /// app no conoce).
+    public var permissionAction: PermissionAction? {
+        switch permissions.permission {
+        case .notDetermined:
+            return .enable
+        case .denied:
+            return .openSettings
+        case .authorized, .unknown:
+            return nil
+        }
+    }
 
     /// El mensaje del aviso amarillo, si algo falló.
     public var errorMessage: String? {

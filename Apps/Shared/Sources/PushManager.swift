@@ -101,7 +101,8 @@ final class PushManager: NSObject, PushNotifications {
 }
 
 private extension NotificationPermission {
-    /// El permiso provisional y el temporal cuentan como permiso; uno que iOS todavía no tenga, como negado.
+    /// El permiso provisional y el temporal cuentan como permiso. Uno que iOS agregue después queda como
+    /// `.unknown`: no se ofrece «Abrir Ajustes» ni se manda el token (como antes).
     init(_ status: UNAuthorizationStatus) {
         switch status {
         case .authorized, .provisional, .ephemeral:
@@ -111,7 +112,7 @@ private extension NotificationPermission {
         case .denied:
             self = .denied
         @unknown default:
-            self = .denied
+            self = .unknown
         }
     }
 }
