@@ -91,12 +91,12 @@ public struct AppUpdate: Hashable, Sendable {
     /// El enlace a la tienda, si es una dirección que se puede abrir sin riesgo.
     public var storeLink: URL? { storeUrl.flatMap(Self.storeLink) }
 
-    /// Un enlace a la tienda como lo escribió el panel: solo `https` (o `itms-apps`) con su servidor; cualquier otra
-    /// cosa no se abre.
+    /// Un enlace a la tienda como lo escribió el panel o la llave de la app: solo `https` (o `itms-apps`) a un servidor
+    /// de Apple (`apps.apple.com`, `itunes.apple.com`, `testflight.apple.com`); cualquier otra cosa no se abre.
     public static func storeLink(_ text: String) -> URL? {
         guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
               let scheme = url.scheme?.lowercased(), ["https", "itms-apps"].contains(scheme),
-              let host = url.host, !host.isEmpty else {
+              let host = url.host?.lowercased(), host == "apple.com" || host.hasSuffix(".apple.com") else {
             return nil
         }
         return url

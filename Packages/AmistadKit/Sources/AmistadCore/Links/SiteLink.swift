@@ -59,6 +59,6 @@ public extension SiteLink {
               host == siteHost || host == "www." + siteHost || "www." + host == siteHost else {
             return false
         }
-        return url.path.split(separator: "/").first == "dar"
+        return url.path.split(separator: "/").first?.lowercased() == "dar"
     }
 }
