@@ -104,6 +104,8 @@ targets:
         product: MessagesFeature
       - package: AmistadKit
         product: GroupsFeature
+      - package: AmistadKit
+        product: FamilyFeature
       # Solo Amistad cobra con tarjeta.
       - package: Stripe
         product: StripePaymentSheet

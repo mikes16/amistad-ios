@@ -1,0 +1,13 @@
+{
+  "data": {
+    "updateFamilyMember": {
+      "personId": "familymember_1",
+      "name": "FamilyMember.name",
+      "role": "adult",
+      "relationship": "child",
+      "birthDate": null,
+      "hasAccount": true,
+      "invitation": null
+    }
+  }
+}

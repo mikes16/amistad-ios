@@ -9,39 +9,6 @@ public enum RegistrationScope: String, Hashable, Sendable {
     case upcoming, past
 }
 
-/// Una persona de mi familia, para elegir quién va.
-public struct FamilyMember: Identifiable, Hashable, Sendable {
-    public enum Role: String, Sendable {
-        case adult, child, unknown
-    }
-
-    /// Parentesco respecto a quien creó la familia.
-    public enum Relationship: String, Sendable {
-        case child, other, parent, relative, sibling, spouse, unknown
-        /// Quien creó la familia.
-        case founder = "self"
-    }
-
-    public let personId: String
-    public let name: String
-    public let role: Role
-    public let relationship: Relationship
-    public let birthDate: CalendarDay?
-    /// Soy yo: la persona de la cuenta con la que entré.
-    public let isMe: Bool
-
-    public init(personId: String, name: String, role: Role, relationship: Relationship, birthDate: CalendarDay?, isMe: Bool) {
-        self.personId = personId
-        self.name = name
-        self.role = role
-        self.relationship = relationship
-        self.birthDate = birthDate
-        self.isMe = isMe
-    }
-
-    public var id: String { personId }
-}
-
 /// Quiénes de mi familia ya tienen lugar en un evento, según mis registros.
 ///
 /// Es la regla con la que la API rechaza registrar dos veces a una persona (`AlreadyRegistered`, en

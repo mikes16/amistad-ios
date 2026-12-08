@@ -1,0 +1,14 @@
+mutation AddFamilyMember($input: AddFamilyMemberInput!) {
+  addFamilyMember(input: $input) {
+    personId
+    name
+    role
+    relationship
+    birthDate
+    hasAccount
+    invitation {
+      id
+      expiresAt
+    }
+  }
+}

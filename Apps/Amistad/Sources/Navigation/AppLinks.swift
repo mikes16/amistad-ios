@@ -22,7 +22,8 @@ enum AppLinks {
     }
 
     /// A dónde lleva un enlace: `/a/<id>` abre el aviso, `/eventos/<id>` el evento, `/registros/<id>` mi
-    /// registro (con sesión) y `/boleto/<token>` un boleto compartido; lo demás, el sitio.
+    /// registro (con sesión), `/boleto/<token>` un boleto compartido, `/familia` mi familia (con sesión) y
+    /// `/familia/invitacion/<token>` «¿Eres tú?»; lo demás, el sitio.
     static func destination(for url: URL, site: URL, isSignedIn: Bool) -> Destination {
         destination(LinkTarget(url: url, site: site, isSignedIn: isSignedIn))
     }
@@ -54,6 +55,10 @@ enum AppLinks {
             route = .registrationID(id)
         case .sharedTicket(let token):
             route = .sharedTicket(token: token)
+        case .family:
+            route = .family
+        case .familyInvitation(let token):
+            route = .familyInvitation(token: token)
         case .web(let url):
             return .web(url)
         }

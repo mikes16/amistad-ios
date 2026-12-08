@@ -2,16 +2,17 @@ import AmistadCore
 import AmistadDesign
 import SwiftUI
 
-/// «Más»: mi cuenta, avisos y notificaciones, y los textos legales.
+/// «Más»: mi cuenta, mi familia, avisos y notificaciones, y los textos legales.
 ///
-/// «Mi cuenta», «Avisos» y «Notificaciones» son filas de navegación del sistema. La pantalla no sabe a dónde
-/// llevan: la app le da el valor de ruta de cada una (`Route`) y su `NavigationStack` decide qué abrir.
-/// Sin sesión, la fila de la cuenta abre «Iniciar sesión».
+/// «Mi cuenta», «Mi familia», «Avisos» y «Notificaciones» son filas de navegación del sistema. La pantalla no sabe a
+/// dónde llevan: la app le da el valor de ruta de cada una (`Route`) y su `NavigationStack` decide qué abrir.
+/// Sin sesión, la fila de la cuenta abre «Iniciar sesión» y «Mi familia» no aparece.
 public struct MoreScreen<Route: Hashable>: View {
     @Environment(\.palette) private var palette
     @State private var model: MoreViewModel
     @State private var isSigningIn = false
     private let accountRoute: Route
+    private let familyRoute: Route?
     private let announcementsRoute: Route
     private let notificationsRoute: Route
     private let makeSignIn: () -> SignInViewModel
@@ -19,12 +20,14 @@ public struct MoreScreen<Route: Hashable>: View {
     public init(
         model: MoreViewModel,
         accountRoute: Route,
+        familyRoute: Route? = nil,
         announcementsRoute: Route,
         notificationsRoute: Route,
         makeSignIn: @escaping () -> SignInViewModel
     ) {
         _model = State(initialValue: model)
         self.accountRoute = accountRoute
+        self.familyRoute = familyRoute
         self.announcementsRoute = announcementsRoute
         self.notificationsRoute = notificationsRoute
         self.makeSignIn = makeSignIn
@@ -40,6 +43,9 @@ public struct MoreScreen<Route: Hashable>: View {
                         } trailing: {
                             EmptyView()
                         }
+                    }
+                    if let familyRoute, model.isSignedIn {
+                        NavigationLink("Mi familia", value: familyRoute)
                     }
                 } else {
                     Button("Iniciar sesión") {
@@ -86,7 +92,7 @@ public struct MoreScreen<Route: Hashable>: View {
 
 #Preview("Con sesión") {
     NavigationStack {
-        MoreScreen(model: .preview(), accountRoute: 0, announcementsRoute: 1, notificationsRoute: 2, makeSignIn: { .preview() })
+        MoreScreen(model: .preview(), accountRoute: 0, familyRoute: 3, announcementsRoute: 1, notificationsRoute: 2, makeSignIn: { .preview() })
     }
 }
 

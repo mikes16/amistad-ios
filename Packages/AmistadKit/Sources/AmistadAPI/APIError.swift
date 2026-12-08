@@ -9,19 +9,35 @@ public struct ServerError: Decodable, Hashable, Sendable {
     public let code: String?
     /// Id de la petición, para buscarla en los registros del servidor.
     public let requestId: String?
+    /// Con `validation_failed`: qué dato está mal y por qué (`extensions.fields`), en el orden de la API. El campo es
+    /// la ruta del argumento como lo escribió la app (`input.name`, `personId`); el mensaje es para mostrar junto a
+    /// ese dato.
+    public let fields: [FieldError]
+
+    /// Un dato que la API no aceptó.
+    public struct FieldError: Decodable, Hashable, Sendable {
+        public let field: String
+        public let message: String
+
+        public init(field: String, message: String) {
+            self.field = field
+            self.message = message
+        }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case message, extensions
     }
 
     private enum ExtensionKeys: String, CodingKey {
-        case code, requestId
+        case code, requestId, fields
     }
 
-    public init(message: String, code: String?, requestId: String? = nil) {
+    public init(message: String, code: String?, requestId: String? = nil, fields: [FieldError] = []) {
         self.message = message
         self.code = code
         self.requestId = requestId
+        self.fields = fields
     }
 
     public init(from decoder: Decoder) throws {
@@ -30,9 +46,21 @@ public struct ServerError: Decodable, Hashable, Sendable {
         if let extensions = try? container.nestedContainer(keyedBy: ExtensionKeys.self, forKey: .extensions) {
             code = try? extensions.decode(String.self, forKey: .code)
             requestId = try? extensions.decode(String.self, forKey: .requestId)
+            // Uno que no se entienda no tumba el error: sin campos, la pantalla muestra el error general.
+            fields = (try? extensions.decode([LossyFieldError].self, forKey: .fields))?.compactMap(\.value) ?? []
         } else {
             code = nil
             requestId = nil
+            fields = []
+        }
+    }
+
+    /// Un renglón de `fields` que puede venir incompleto: se ignora en lugar de tumbar los demás.
+    private struct LossyFieldError: Decodable {
+        let value: FieldError?
+
+        init(from decoder: Decoder) throws {
+            value = try? FieldError(from: decoder)
         }
     }
 }
@@ -64,6 +92,19 @@ public extension APIError {
             return errors.compactMap(\.code).first
         }
         return nil
+    }
+
+    /// Con `validation_failed`, el mensaje de cada dato que la API no aceptó, por la ruta del argumento
+    /// (`input.name`): el primero de cada dato, si trae varios. Vacío con cualquier otro error.
+    var fieldMessages: [String: String] {
+        guard case .server(let errors) = self else { return [:] }
+        var messages: [String: String] = [:]
+        for error in errors where error.code == "validation_failed" {
+            for field in error.fields where messages[field.field] == nil {
+                messages[field.field] = field.message
+            }
+        }
+        return messages
     }
 
     /// La sesión venció o la operación pide iniciar sesión.

@@ -83,6 +83,7 @@ public final class RegistrationBarViewModel {
     private let familyMembers: any FamilyMembersRepository
     private let session: any SessionStatus
     private let changes: any RegistrationChanges
+    private let familyChanges: (any FamilyChanges)?
     private let waitlist: (any WaitlistRepository)?
     private let isEnabled: @MainActor () -> Bool
     private let cardAvailable: Bool
@@ -99,6 +100,7 @@ public final class RegistrationBarViewModel {
     ///   - registrations: para saber si ya estoy registrado y quién de mi familia ya tiene lugar (mis
     ///     registros próximos).
     ///   - family: mi familia, para ofrecer «Registrar a alguien más» solo si queda alguien sin lugar.
+    ///   - familyChanges: los cambios a mi familia: al agregar o quitar a alguien, la barra vuelve a cargar.
     ///   - waitlist: la lista de espera; sin ella, la barra no la ofrece.
     ///   - isEnabled: si el registro está encendido en la configuración remota (`features.registration`).
     ///   - cardAvailable: si la app puede cobrar con tarjeta (tiene llave publicable).
@@ -109,6 +111,7 @@ public final class RegistrationBarViewModel {
         family: any FamilyMembersRepository,
         session: any SessionStatus,
         changes: any RegistrationChanges,
+        familyChanges: (any FamilyChanges)? = nil,
         waitlist: (any WaitlistRepository)? = nil,
         isEnabled: @escaping @MainActor () -> Bool = { true },
         cardAvailable: Bool = false,
@@ -119,6 +122,7 @@ public final class RegistrationBarViewModel {
         familyMembers = family
         self.session = session
         self.changes = changes
+        self.familyChanges = familyChanges
         self.waitlist = waitlist
         self.isEnabled = isEnabled
         self.cardAvailable = cardAvailable
@@ -136,8 +140,9 @@ public final class RegistrationBarViewModel {
         isEnabled() && event.rules.registration.enabled && !event.isCancelled
     }
 
-    /// Cambia al entrar o salir y cada vez que me registro o cancelo: la barra vuelve a cargar.
-    public var reloadKey: [Int] { [session.generation, changes.version, reloads] }
+    /// Cambia al entrar o salir, cada vez que me registro o cancelo y cada vez que cambia mi familia: la barra vuelve
+    /// a cargar.
+    public var reloadKey: [Int] { [session.generation, changes.version, familyChanges?.version ?? 0, reloads] }
 
     /// «$250 por persona» o «Sin costo». `nil` si no hay un precio vigente.
     public var price: String? {
@@ -192,6 +197,7 @@ public final class RegistrationBarViewModel {
         }
         let generation = session.generation
         let version = changes.version
+        let familyVersion = familyChanges?.version
         if case .signedIn(let signedIn, _) = continuation, signedIn != generation {
             // Salió o cambió de cuenta antes de quedar lista (cada entrada y cada salida cambian la generación):
             // ya no se sigue al registro.
@@ -208,8 +214,8 @@ public final class RegistrationBarViewModel {
         }
         let family = await members
         let entries = await waiting
-        // De otra sesión, o pedida antes de registrarme o cancelar: ya viene lo nuevo.
-        guard session.generation == generation, changes.version == version else { return }
+        // De otra sesión, o pedida antes de registrarme, cancelar o cambiar mi familia: ya viene lo nuevo.
+        guard session.generation == generation, changes.version == version, familyChanges?.version == familyVersion else { return }
         loaded = (mine, family, entries, generation)
         continueIfReady()
     }

@@ -1,0 +1,9 @@
+{
+  "data": {
+    "cancelFamilyInvitation": {
+      "__typename": "FamilyInvitation",
+      "id": "familyinvitation_1",
+      "cancelledAt": null
+    }
+  }
+}

@@ -9,6 +9,10 @@ public enum LinkTarget: Hashable, Sendable {
     case registration(id: String)
     /// Un boleto compartido: se ve sin sesión; guardarlo en mis boletos pide entrar.
     case sharedTicket(token: String)
+    /// «Mi familia»: solo con sesión.
+    case family
+    /// Una invitación a una familia («¿Eres tú?»): se ve sin sesión; aceptarla pide entrar.
+    case familyInvitation(token: String)
     /// Algo que la app no tiene, o que no puede abrir sin sesión: su página en el sitio, en el navegador.
     case web(URL)
 
@@ -23,8 +27,8 @@ public enum LinkTarget: Hashable, Sendable {
         }
     }
 
-    /// A dónde lleva un enlace: un aviso, un evento o un boleto compartido, en la app; un registro, en la app
-    /// si hay sesión (sin sesión, el sitio); lo demás, el sitio.
+    /// A dónde lleva un enlace: un aviso, un evento, un boleto compartido o una invitación a una familia, en la app;
+    /// un registro y mi familia, en la app si hay sesión (sin sesión, el sitio); lo demás, el sitio.
     public init(url: URL, site: URL, isSignedIn: Bool) {
         switch SiteLink(url, site: site) {
         case .announcement(let id):
@@ -35,6 +39,10 @@ public enum LinkTarget: Hashable, Sendable {
             self = isSignedIn ? .registration(id: id) : .web(url)
         case .sharedTicket(let token):
             self = .sharedTicket(token: token)
+        case .family:
+            self = isSignedIn ? .family : .web(url)
+        case .familyInvitation(let token):
+            self = .familyInvitation(token: token)
         case nil:
             self = .web(url)
         }
@@ -52,11 +60,11 @@ public enum LinkTarget: Hashable, Sendable {
         case browser
     }
 
-    /// Dónde se abre: un evento, un registro y un boleto compartido, en Inicio; un aviso, en una hoja; lo demás,
-    /// en el navegador.
+    /// Dónde se abre: un evento, un registro, un boleto compartido, mi familia y una invitación a una familia, en
+    /// Inicio; un aviso, en una hoja; lo demás, en el navegador.
     public var placement: Placement {
         switch self {
-        case .event, .registration, .sharedTicket: .home
+        case .event, .registration, .sharedTicket, .family, .familyInvitation: .home
         case .announcement: .sheet
         case .web: .browser
         }

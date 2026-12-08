@@ -327,6 +327,53 @@ final class DecodingTests: XCTestCase {
         }
     }
 
+    func testValidationFieldsComeWithTheError() {
+        // Como la manda la API (`AppError.validation`): los datos en `extensions.fields`, en su orden. Un renglón que
+        // no se entiende se ignora; el primero de cada dato es el que se muestra.
+        let json = #"""
+        {"errors":[{"message":"Datos inválidos","extensions":{"code":"validation_failed","requestId":"r1","fields":[
+          {"field":"input.name","message":"Escribe el nombre."},
+          {"field":"input.birthDate"},
+          {"field":"input.name","message":"El nombre es demasiado largo."},
+          {"field":"input.birthDate","message":"La fecha de nacimiento no es válida."}
+        ]}}]}
+        """#
+        XCTAssertThrowsError(try GraphQLClient.decode(PingData.self, from: Data(json.utf8), status: 200)) { error in
+            guard case .server(let errors)? = error as? APIError else {
+                return XCTFail("Se esperaba .server, llegó \(error)")
+            }
+            XCTAssertEqual(errors.first?.fields, [
+                ServerError.FieldError(field: "input.name", message: "Escribe el nombre."),
+                ServerError.FieldError(field: "input.name", message: "El nombre es demasiado largo."),
+                ServerError.FieldError(field: "input.birthDate", message: "La fecha de nacimiento no es válida."),
+            ])
+            XCTAssertEqual((error as? APIError)?.fieldMessages, [
+                "input.name": "Escribe el nombre.",
+                "input.birthDate": "La fecha de nacimiento no es válida.",
+            ])
+        }
+    }
+
+    func testOnlyValidationErrorsHaveFieldMessages() {
+        let fields = [ServerError.FieldError(field: "personId", message: "x")]
+        let other = APIError.server([ServerError(message: "x", code: "not_found", fields: fields)])
+        XCTAssertEqual(other.fieldMessages, [:])
+        XCTAssertEqual(APIError.transport(URLError(.timedOut)).fieldMessages, [:])
+        let validation = APIError.server([ServerError(message: "x", code: "validation_failed", fields: fields)])
+        XCTAssertEqual(validation.fieldMessages, ["personId": "x"])
+    }
+
+    func testAnErrorWithoutFieldsHasNone() throws {
+        let json = #"{"errors":[{"message":"x","extensions":{"code":"validation_failed","fields":"nada"}}]}"#
+        XCTAssertThrowsError(try GraphQLClient.decode(PingData.self, from: Data(json.utf8), status: 200)) { error in
+            guard case .server(let errors)? = error as? APIError else {
+                return XCTFail("Se esperaba .server, llegó \(error)")
+            }
+            XCTAssertEqual(errors.first?.code, "validation_failed")
+            XCTAssertEqual(errors.first?.fields, [])
+        }
+    }
+
     func testHttpErrorWithoutBody() {
         XCTAssertThrowsError(try GraphQLClient.decode(PingData.self, from: Data("<html>".utf8), status: 502)) { error in
             guard case .http(let status)? = error as? APIError else {

@@ -1,0 +1,9 @@
+{
+  "data": {
+    "leaveFamily": {
+      "__typename": "LastAdultInFamily",
+      "code": "LastAdultInFamily.code",
+      "message": "LastAdultInFamily.message"
+    }
+  }
+}

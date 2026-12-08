@@ -1,0 +1,9 @@
+{
+  "data": {
+    "acceptFamilyInvitation": {
+      "__typename": "InvitationExpired",
+      "code": "InvitationExpired.code",
+      "message": "InvitationExpired.message"
+    }
+  }
+}

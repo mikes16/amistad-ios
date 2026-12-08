@@ -1,0 +1,9 @@
+{
+  "data": {
+    "acceptFamilyInvitation": {
+      "__typename": "AlreadyInFamily",
+      "code": "AlreadyInFamily.code",
+      "message": "AlreadyInFamily.message"
+    }
+  }
+}

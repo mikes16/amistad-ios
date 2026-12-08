@@ -1,0 +1,7 @@
+query FamilyInvitation($token: String!) {
+  familyInvitation(token: $token) {
+    inviterName
+    invitedName
+    expiresAt
+  }
+}

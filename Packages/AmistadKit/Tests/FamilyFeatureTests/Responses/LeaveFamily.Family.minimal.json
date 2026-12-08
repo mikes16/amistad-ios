@@ -1,0 +1,8 @@
+{
+  "data": {
+    "leaveFamily": {
+      "__typename": "Family",
+      "id": "family_1"
+    }
+  }
+}
