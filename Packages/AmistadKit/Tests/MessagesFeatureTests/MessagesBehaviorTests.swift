@@ -1,10 +1,12 @@
+import AmistadAPI
 import AmistadCore
 import AmistadTestSupport
 import Foundation
 import Testing
 @testable import MessagesFeature
 
-/// Mensajes cuyas respuestas suelta la prueba; la primera página se puede cancelar como `URLSession`.
+/// Mensajes donde la primera búsqueda tarda y, si la cancelan, falla como el repositorio real: `URLSession` lanza
+/// `URLError.cancelled` y el cliente lo envuelve como `APIError.transport` (que la app leería como «Sin conexión»).
 private actor CancellableMessages: MessagesRepository {
     private(set) var calls = 0
     let all: [MessageSummary]
@@ -13,11 +15,15 @@ private actor CancellableMessages: MessagesRepository {
         self.all = all
     }
 
-    /// La primera petición tarda y, si la cancelan, falla con `CancellationError`.
+    /// La primera búsqueda tarda y, si la cancelan, falla con `APIError.transport(URLError(.cancelled))`.
     func messages(after cursor: String?, kind: MessageKind, search: String?) async throws -> Page<MessageSummary> {
         calls += 1
         if calls == 2 {
-            try await Task.sleep(for: .seconds(30))
+            do {
+                try await Task.sleep(for: .seconds(30))
+            } catch {
+                throw APIError.transport(URLError(.cancelled))
+            }
         }
         return Page(slicing: all.filter { search == nil || $0.title.localizedCaseInsensitiveContains(search!) }, first: 20, after: cursor)
     }
@@ -98,6 +104,13 @@ struct MessagesQueryTests {
         await sleeps.answer(())
         for _ in 0 ..< 100 { await Task.yield() }
         #expect(model.rows.map(\.id) == ["m_2"])
+    }
+
+    @Test func whatCountsAsCancelling() {
+        #expect(MessagesViewModel.isCancellation(CancellationError()))
+        #expect(MessagesViewModel.isCancellation(URLError(.cancelled)), "Lo que lanza `URLSession` al cancelar")
+        #expect(!MessagesViewModel.isCancellation(URLError(.notConnectedToInternet)))
+        #expect(!MessagesViewModel.isCancellation(AppError(.offline)))
     }
 
     @Test func anOldErrorOrPageDoesNotTouchTheNewList() async {

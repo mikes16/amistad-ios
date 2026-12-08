@@ -137,7 +137,8 @@ public final class MessagesViewModel {
         }
     }
 
-    /// Lo que lanza una petición cancelada: `CancellationError`, o `URLError.cancelled` de `URLSession`.
+    /// Lo que lanza una petición cancelada: `CancellationError`, `URLError.cancelled` de `URLSession`, o cualquier
+    /// error si la tarea ya se canceló (el cliente de la API envuelve el de `URLSession` como `APIError.transport`).
     static func isCancellation(_ error: any Error) -> Bool {
         if error is CancellationError { return true }
         if let url = error as? URLError, url.code == .cancelled { return true }
