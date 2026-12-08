@@ -127,6 +127,7 @@ targets:
         # El token de APNs se le pasa a Firebase a mano, en PushManager.
         FirebaseAppDelegateProxyEnabled: false
         AmistadApp: amistad
+        AmistadStoreURL: $(AMISTAD_STORE_URL)
         AmistadAPIURL: $(AMISTAD_API_URL)
         AmistadSiteURL: $(AMISTAD_SITE_URL)
         SupabaseURL: $(SUPABASE_URL)
@@ -150,6 +151,10 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.somosamistad.amistad
+        # La página de esta app en la tienda, para «Actualiza la app» cuando el servidor no manda la suya (las reglas
+        # de versión sembradas en la API la traen vacía). Una por app. Vacía hasta que la app tenga su ficha: la
+        # pantalla dice dónde buscarla. Solo enlaces de Apple (`https://apps.apple.com/…`).
+        AMISTAD_STORE_URL: ""
 
   Servidores:
     templates: [App]
@@ -177,6 +182,7 @@ targets:
         # Escanear boletos en la entrada (paso 7b). Si se niega, la app lo explica y ofrece Ajustes y buscar a mano.
         NSCameraUsageDescription: Servidores usa la cámara para leer el código QR de los boletos en la entrada.
         AmistadApp: servidores
+        AmistadStoreURL: $(AMISTAD_STORE_URL)
         AmistadAPIURL: $(AMISTAD_API_URL)
         AmistadSiteURL: $(AMISTAD_SITE_URL)
         SupabaseURL: $(SUPABASE_URL)
@@ -192,3 +198,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.somosamistad.servidores
+        # La página de Servidores en la tienda (ver la de Amistad).
+        AMISTAD_STORE_URL: ""

@@ -54,6 +54,7 @@ final class AppContainer {
         account: any AccountRepository,
         serviceStatus: any ServiceStatusRepository,
         updateReminders: any UpdateReminders,
+        storeURL: URL?,
         staff: any StaffAPI,
         rosterStore: any RosterStore,
         profileStore: any StaffProfileStore,
@@ -86,7 +87,11 @@ final class AppContainer {
         gate = ServiceGateViewModel(
             check: { try await serviceStatus.serviceStatus() },
             reminders: updateReminders,
-            reopened: { [scans] in Task { await scans.uploadAll() } }
+            reopened: { [scans] in Task { await scans.uploadAll() } },
+            fallbackStoreURL: storeURL,
+            appName: "Servidores",
+            maintenanceBanner: "En mantenimiento: lo que escanees se sube al terminar.",
+            updateBanner: "Actualiza la app: lo que escanees se sube cuando actualices."
         )
         // El plazo de un cobro sin confirmar se mide con la hora de la entrada, que no va hacia atrás (la entrada se
         // arma después: la caja la tiene en cuanto existe).
@@ -135,6 +140,7 @@ final class AppContainer {
             account: AccountFeature.liveRepository(api: services.api),
             serviceStatus: AccountFeature.liveServiceStatus(api: services.api),
             updateReminders: AccountFeature.updateReminders(defaults: .standard),
+            storeURL: AppInfo.storeURL,
             staff: StaffFeature.liveRepository(api: services.api),
             rosterStore: StaffFeature.rosterStore(directory: support.appendingPathComponent("Rosters", isDirectory: true)),
             profileStore: StaffFeature.profileStore(directory: support.appendingPathComponent("Staff", isDirectory: true)),
@@ -176,6 +182,7 @@ final class AppContainer {
             account: FakeAccountRepository(),
             serviceStatus: FakeServiceStatusRepository(),
             updateReminders: MemoryUpdateReminders(),
+            storeURL: nil,
             staff: FakeStaffRepository(),
             rosterStore: MemoryRosterStore(),
             profileStore: MemoryProfileStore(),
@@ -322,12 +329,6 @@ final class AppContainer {
 
     func makeScanHistory(eventId: String) -> ScanHistoryViewModel {
         ScanHistoryViewModel(eventId: eventId, scans: scans, session: staffSession, isOnline: { [connectivity] in connectivity.isOnline })
-    }
-
-    /// Hay entradas marcadas sin subir de esta cuenta: la cola no se tapa con mantenimiento ni con la versión.
-    var hasUnsentScans: Bool {
-        _ = scans.version
-        return scans.pendingTotal > 0
     }
 
     /// Hay entradas sin subir de otra cuenta en este teléfono (no se ven ni se suben con esta sesión), o en un archivo

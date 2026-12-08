@@ -88,6 +88,8 @@ public final class StaffEntryViewModel {
 
     private var loadedState: ViewState<StaffProfile> = .loading
     private var loadedSource: Source = .server
+    /// Por qué no contestó el servidor la última vez (sin red, mantenimiento, versión…).
+    private var noAnswerReason: AppError.Reason?
     private var loadedEmail: String?
     private var loadedGeneration: Int?
     /// Cuándo contestó el servidor lo que se ve, en esta sesión.
@@ -214,10 +216,15 @@ public final class StaffEntryViewModel {
         stage == .ready ? state.value : nil
     }
 
-    /// «Sin conexión · permisos de hace 3 h», si se entró con lo guardado.
+    /// «Sin conexión · permisos de hace 3 h», si se entró con lo guardado. Con mantenimiento o versión obligatoria el
+    /// aviso de la compuerta dice qué pasa; aquí solo de cuándo son los permisos.
     public var offlineNotice: String? {
         guard case .saved(let date)? = source else { return nil }
-        return "Sin conexión · permisos de \(StaffText.age(of: date, now: clock()))"
+        let age = StaffText.age(of: date, now: clock())
+        switch noAnswerReason {
+        case .maintenance?, .updateRequired?: return "Permisos guardados de \(age)"
+        default: return "Sin conexión · permisos de \(age)"
+        }
     }
 
     /// Mi nombre, o «Tu cuenta» si no lo tengo.
@@ -318,6 +325,7 @@ public final class StaffEntryViewModel {
             let profile = answer.confirmed(at: date)
             loadedState = .loaded(profile)
             loadedSource = .server
+            noAnswerReason = nil
             serverAnswers += 1
             answeredAt = date
             latest = date
@@ -333,6 +341,7 @@ public final class StaffEntryViewModel {
                 loadedState.fail(with: error)
                 return
             }
+            noAnswerReason = AppError(error).reason
             await continueWithoutAnswer(error, generation: generation)
         }
     }
@@ -370,18 +379,26 @@ public final class StaffEntryViewModel {
         await rosters.forget(profile.checkinLapsed(for: Self.lapsedListsLast, at: date))
     }
 
-    /// El servidor no contestó mis permisos: sin red, una falla suya o mantenimiento. No cuenta una respuesta que
-    /// diga algo (la sesión terminó, hay que actualizar, otro código de la API).
+    /// El servidor no contestó mis permisos: sin red, una falla suya, mantenimiento o una versión que ya no acepta (las
+    /// compuertas: lo que funciona sin red no se tapa, y se entra con lo guardado). No cuenta una respuesta que diga algo
+    /// de mis permisos o de la sesión (la sesión terminó, otro código de la API).
     static func serverDidNotAnswer(_ error: any Error) -> Bool {
         let error = AppError(error)
         switch error.reason {
-        case .offline, .maintenance, .sessionUnverified:
+        case .offline, .maintenance, .updateRequired, .sessionUnverified:
             return true
         case .failed:
             return error.code == nil || error.code == "internal_error"
-        case .unauthenticated, .updateRequired:
+        case .unauthenticated:
             return false
         }
+    }
+
+    /// En Servidores, mantenimiento y versión obligatoria no tapan lo que funciona sin red: entrar con lo guardado, el
+    /// turno, el escáner, la cola y el historial. Solo se tapa todo sin nada con qué trabajar (sin sesión, sin permisos,
+    /// sin perfil guardado). La raíz lo pasa a la compuerta (`serviceGate(keepsWorking:)`).
+    public var worksWithoutServer: Bool {
+        stage == .ready
     }
 
     /// El correo de mi cuenta; `nil` si no se pudo saber (no detiene la entrada).

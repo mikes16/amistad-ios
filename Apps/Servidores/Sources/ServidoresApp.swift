@@ -53,8 +53,8 @@ struct RootView: View {
             .modifier(StaffLinksListener(inbox: container.notifications.inbox, site: container.siteURL, open: open))
             .modifier(WhenReady(isReady: isReady, becameReady: showWaiting))
             .accountGate(container.profile)
-            // Mantenimiento y versión: no tapan el escáner (con su turno) ni la cola de entradas; entonces se avisa arriba.
-            .serviceGate(container.gate, keepsWorking: keepsWorking)
+            // Mantenimiento y versión no tapan lo que funciona sin red (lo decide la entrada): se avisa arriba.
+            .serviceGate(container.gate, keepsWorking: container.entry.worksWithoutServer)
     }
 
     /// Con permisos, las pestañas; sin sesión, sin permisos, cargando o si falló, la entrada.
@@ -139,19 +139,6 @@ struct RootView: View {
         }
         .padding(.horizontal, Space.s14)
         .padding(.bottom, Space.s6)
-    }
-
-    // MARK: - Lo que decide
-
-    /// Hay trabajo a la vista que mantenimiento y versión no tapan: el escáner (o su historial) en alguna pestaña, o
-    /// entradas de esta cuenta sin subir.
-    private var keepsWorking: Bool {
-        isScanning || container.hasUnsentScans
-    }
-
-    /// El escáner (o su historial) está abierto en alguna pestaña.
-    private var isScanning: Bool {
-        todayPath.contains(where: \.isScanner) || eventsPath.contains(where: \.isScanner)
     }
 
     /// Lo que abrió una notificación o un enlace y esperaba, ya con la app a la vista.

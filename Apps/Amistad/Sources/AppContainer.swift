@@ -77,6 +77,7 @@ final class AppContainer {
         watchStore: any WatchProgressStore,
         featuresMemory: any FeaturesMemory,
         updateReminders: any UpdateReminders,
+        storeURL: URL?,
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         repositories: Repositories,
@@ -110,7 +111,16 @@ final class AppContainer {
         self.allowsDevToken = allowsDevToken
         profile = CompleteProfileViewModel(repository: repositories.account, session: session)
         let serviceStatus = repositories.serviceStatus
-        let gate = ServiceGateViewModel(check: { try await serviceStatus.serviceStatus() }, reminders: updateReminders)
+        let gate = ServiceGateViewModel(
+            check: { try await serviceStatus.serviceStatus() },
+            reminders: updateReminders,
+            fallbackStoreURL: storeURL,
+            appName: "Amistad",
+            // En la puerta, sin servidor: los boletos guardados de la cuenta con sesión se ofrecen desde la compuerta.
+            savedTickets: { await offlineTickets.saved()?.tickets.isEmpty == false },
+            maintenanceBanner: "En mantenimiento: tus boletos guardados abren sin conexión.",
+            updateBanner: "Actualiza la app para seguir: tus boletos guardados abren sin conexión."
+        )
         self.gate = gate
         home = HomeViewModel(
             repository: repositories.home,
@@ -138,6 +148,7 @@ final class AppContainer {
             watchStore: MessagesFeature.watchProgressStore(defaults: .standard),
             featuresMemory: HomeFeature.featuresMemory(defaults: .standard),
             updateReminders: AccountFeature.updateReminders(defaults: .standard),
+            storeURL: AppInfo.storeURL,
             nonces: services.nonces,
             notifications: services.push,
             repositories: Repositories(
@@ -178,6 +189,7 @@ final class AppContainer {
             watchStore: MemoryWatchProgressStore(),
             featuresMemory: MemoryFeaturesMemory(),
             updateReminders: MemoryUpdateReminders(),
+            storeURL: nil,
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(),
             repositories: Repositories(

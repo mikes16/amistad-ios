@@ -17,15 +17,15 @@ final class GatesAndLimitsTests: XCTestCase {
     /// Lo que el cliente avisa de las compuertas, en orden.
     private final class Signals: @unchecked Sendable {
         private let lock = NSLock()
-        private var recorded: [AppError?] = []
+        private var recorded: [GateSignal] = []
 
-        func add(_ error: AppError?) {
+        func add(_ signal: GateSignal) {
             lock.lock()
-            recorded.append(error)
+            recorded.append(signal)
             lock.unlock()
         }
 
-        var all: [AppError?] {
+        var all: [GateSignal] {
             lock.lock()
             defer { lock.unlock() }
             return recorded
@@ -116,11 +116,56 @@ final class GatesAndLimitsTests: XCTestCase {
         let all = signals.all
         XCTAssertEqual(all.count, 3)
         guard all.count == 3 else { return }
-        XCTAssertEqual(all.first??.reason, .maintenance)
-        XCTAssertEqual(all.first??.serverMessage, "Volvemos a las 8")
+        XCTAssertEqual(all[0].error?.reason, .maintenance)
+        XCTAssertEqual(all[0].error?.serverMessage, "Volvemos a las 8")
         // Un error que no es de las compuertas y una respuesta buena: el servidor ya atiende.
-        XCTAssertNil(all[1])
-        XCTAssertNil(all[2])
+        XCTAssertNil(all[1].error)
+        XCTAssertNil(all[2].error)
+        // Cada una con el orden en que salió.
+        XCTAssertEqual(all.map(\.sent), [1, 2, 3])
+    }
+
+    /// El orden es el de cuando salió cada petición, no el de cuando llegó su respuesta: así la compuerta sabe que un
+    /// 503 que llega después de una respuesta buena es viejo.
+    func testTheOrderIsWhenTheRequestWentOutNotWhenItCameBack() async {
+        let signals = Signals()
+        let tokens = FirstTokenWaits()
+        let api = RecordingAPI(tokenProvider: tokens, gateObserver: { signals.add($0) }, respondFile: { request in
+            request.header("Authorization") == "Bearer primera"
+                ? RecordedResponse(status: 503, body: Self.maintenance)
+                : RecordedResponse(body: Self.pong)
+        })
+        let first = Task { () -> AppError? in
+            do {
+                _ = try await api.client.perform(ping)
+                return nil
+            } catch {
+                return AppError(error)
+            }
+        }
+        // La primera salió y espera su token; la segunda sale después y contesta antes.
+        await tokens.first.requested()
+        let second = await failure(api)
+        XCTAssertNil(second)
+        await tokens.first.answer(true)
+        let late = await first.value
+        XCTAssertEqual(late?.reason, .maintenance)
+        let all = signals.all
+        XCTAssertEqual(all.map(\.sent), [2, 1])
+        XCTAssertEqual(all.map { $0.error?.reason }, [nil, .maintenance])
+    }
+
+    func testARequiredVersionIsReportedWithItsStore() async {
+        let signals = Signals()
+        let api = RecordingAPI(gateObserver: { signals.add($0) }, respondFile: { _ in
+            RecordedResponse(status: 426, body: Self.updateRequired(store: "https://apps.apple.com/app/id9"))
+        })
+        _ = await failure(api)
+        let all = signals.all
+        XCTAssertEqual(all.count, 1)
+        XCTAssertEqual(all.first?.error?.reason, .updateRequired)
+        XCTAssertEqual(all.first?.error?.storeURL, URL(string: "https://apps.apple.com/app/id9"))
+        XCTAssertEqual(all.first?.error?.message, "Ya salió la versión 2")
     }
 
     func testWithoutAnAnswerTheGatesAreNotReported() async {
@@ -131,6 +176,23 @@ final class GatesAndLimitsTests: XCTestCase {
     }
 
     /// Respuestas en orden, una por petición.
+    /// La primera petición espera su token hasta que la prueba lo suelta; las demás lo tienen de inmediato.
+    private final class FirstTokenWaits: AccessTokenProviding, @unchecked Sendable {
+        let first = Gate<Bool>()
+        private let lock = NSLock()
+        private var calls = 0
+
+        func accessToken() async -> AccessToken {
+            let isFirst = lock.withLock {
+                calls += 1
+                return calls == 1
+            }
+            guard isFirst else { return .bearer("otra") }
+            _ = try? await first.wait()
+            return .bearer("primera")
+        }
+    }
+
     private final class Answers: @unchecked Sendable {
         private let lock = NSLock()
         private var pending: [(Int, Data)]

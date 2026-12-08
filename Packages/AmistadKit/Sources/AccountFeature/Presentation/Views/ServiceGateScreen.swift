@@ -7,10 +7,12 @@ public extension View {
     /// una pantalla que tapa todo con el mensaje del servidor y «Reintentar» o el botón a la tienda; con versión
     /// recomendada, un aviso arriba que se puede cerrar. Pregunta el estado al abrir y al volver al frente.
     ///
-    /// - Parameter keepsWorking: hay trabajo a la vista que no se debe tapar (en Servidores, el escáner con el turno
-    ///   abierto y la cola de entradas): entonces se avisa arriba.
-    func serviceGate(_ model: ServiceGateViewModel, keepsWorking: Bool = false) -> some View {
-        modifier(ServiceGate(model: model, keepsWorking: keepsWorking))
+    /// - Parameters:
+    ///   - keepsWorking: hay trabajo que no se debe tapar (en Servidores, todo lo que funciona sin red): entonces se
+    ///     avisa arriba. Lo decide el paquete (`StaffEntryViewModel.worksWithoutServer`); la vista solo lo pinta.
+    ///   - openSavedTickets: abre «Mis boletos» (Amistad). Con la app tapada y boletos guardados, la pantalla lo ofrece.
+    func serviceGate(_ model: ServiceGateViewModel, keepsWorking: Bool = false, openSavedTickets: (() -> Void)? = nil) -> some View {
+        modifier(ServiceGate(model: model, keepsWorking: keepsWorking, openSavedTickets: openSavedTickets))
     }
 }
 
@@ -20,6 +22,7 @@ private struct ServiceGate: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     let model: ServiceGateViewModel
     let keepsWorking: Bool
+    let openSavedTickets: (() -> Void)?
 
     func body(content: Content) -> some View {
         let presentation = model.presentation(keepsWorking: keepsWorking)
@@ -34,10 +37,18 @@ private struct ServiceGate: ViewModifier {
                     ServiceGateScreen(
                         block: block,
                         isChecking: model.isChecking,
+                        storeHint: model.storeHint,
                         retry: { Task { await model.refresh() } },
-                        openStore: { openURL($0) }
+                        openStore: { openURL($0) },
+                        savedTickets: savedTicketsAction()
                     )
                 }
+            }
+            // Tapada, si hay boletos guardados se ofrecen. Con mantenimiento (tapando o arriba) se vuelve a preguntar sola
+            // cada minuto.
+            .task(id: presentation) {
+                if case .cover = presentation { await model.checkSavedTickets() }
+                await model.keepChecking()
             }
             .task { await model.refresh() }
             .onChange(of: scenePhase) { _, phase in
@@ -45,11 +56,20 @@ private struct ServiceGate: ViewModifier {
             }
     }
 
+    /// «Ver mis boletos guardados», si la app lo ofrece y hay boletos guardados.
+    private func savedTicketsAction() -> (() -> Void)? {
+        guard let openSavedTickets, model.offersSavedTickets else { return nil }
+        return {
+            model.showSavedTickets()
+            openSavedTickets()
+        }
+    }
+
     @ViewBuilder
     private func notice(_ presentation: ServiceGateViewModel.Presentation) -> some View {
         if case .banner(let block) = presentation {
             HStack(alignment: .top, spacing: Space.s8) {
-                Banner(Self.bannerText(block), tone: .warning)
+                Banner(model.bannerText(block), tone: .warning)
                 if case .updateRequired(_, let url?) = block {
                     Button("Tienda") { openURL(url) }
                         .buttonStyle(AmistadButtonStyle(.outline, height: .small))
@@ -73,24 +93,18 @@ private struct ServiceGate: ViewModifier {
             .padding(.bottom, Space.s6)
         }
     }
-
-    private static func bannerText(_ block: ServiceGateViewModel.Block) -> String {
-        switch block {
-        case .maintenance(let message):
-            "\(message) Lo que marques se guarda en el teléfono y se sube cuando vuelva el servicio."
-        case .updateRequired(let message, _):
-            "\(message) Lo que marques se guarda en el teléfono y se sube al actualizar."
-        }
-    }
 }
 
-/// La pantalla que tapa la app: mantenimiento («Reintentar») o versión obligatoria (la tienda).
+/// La pantalla que tapa la app: mantenimiento («Reintentar») o versión obligatoria (la tienda y «Ya actualicé»), y «Ver
+/// mis boletos guardados» si hay.
 struct ServiceGateScreen: View {
     @Environment(\.palette) private var palette
     let block: ServiceGateViewModel.Block
     let isChecking: Bool
+    let storeHint: String
     let retry: () -> Void
     let openStore: (URL) -> Void
+    let savedTickets: (() -> Void)?
 
     var body: some View {
         ScrollView {
@@ -109,6 +123,10 @@ struct ServiceGateScreen: View {
                     .foregroundStyle(palette.inkMuted)
                     .multilineTextAlignment(.center)
                 action
+                if let savedTickets {
+                    Button("Ver mis boletos guardados", action: savedTickets)
+                        .buttonStyle(AmistadButtonStyle(.outline, fullWidth: true))
+                }
             }
             .padding(Space.s28)
             .frame(maxWidth: .infinity)
@@ -124,25 +142,32 @@ struct ServiceGateScreen: View {
     private var action: some View {
         switch block {
         case .maintenance:
-            Button(action: retry) {
-                if isChecking {
-                    ProgressView()
-                } else {
-                    Text("Reintentar")
-                }
-            }
-            .buttonStyle(AmistadButtonStyle(.primary, fullWidth: true))
-            .disabled(isChecking)
+            retryButton("Reintentar", kind: .primary)
         case .updateRequired(_, let url):
             if let url {
                 Button("Ir a la tienda") { openStore(url) }
                     .buttonStyle(AmistadButtonStyle(.primary, fullWidth: true))
             } else {
-                Text("Búscala en la App Store.")
+                Text(storeHint)
                     .textStyle(.callout)
                     .foregroundStyle(palette.inkMuted)
+                    .multilineTextAlignment(.center)
+            }
+            // Ya actualizada desde la tienda, vuelve a preguntar.
+            retryButton("Ya actualicé", kind: .outline)
+        }
+    }
+
+    private func retryButton(_ title: String, kind: AmistadButtonStyle.Kind) -> some View {
+        Button(action: retry) {
+            if isChecking {
+                ProgressView()
+            } else {
+                Text(title)
             }
         }
+        .buttonStyle(AmistadButtonStyle(kind, fullWidth: true))
+        .disabled(isChecking)
     }
 
     private var title: String {

@@ -28,8 +28,8 @@ struct LiveServices {
         let api = GraphQLClient(
             configuration: APIConfiguration(endpoint: AppInfo.apiURL, app: AppInfo.app, appVersion: AppInfo.version),
             tokenProvider: AccountFeature.tokenProvider(for: session),
-            gateObserver: { [gates] error in
-                Task { @MainActor in gates.gate?.observed(error) }
+            gateObserver: { [gates] signal in
+                Task { @MainActor in gates.gate?.observed(signal) }
             }
         )
         let push = PushManager(devices: AnnouncementsFeature.liveDeviceRegistry(api: api), session: session)
