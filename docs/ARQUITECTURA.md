@@ -390,6 +390,8 @@ Y cuatro revisiones por nombre (heurísticas; comentarios y texto entre comillas
 - ningún archivo de `Presentation/Views/` nombra un tipo `…Repository`: la vista solo habla con su view model, y un `#Preview` usa la fábrica `.preview` del view model (con `PreviewScenario`: ejemplos, vacío o sin conexión);
 - la carpeta de pruebas de cada funcionalidad tiene al menos una prueba (`@Test` o `func test…`).
 
+Y una más de nombres de archivo (del 8a): dentro de un mismo módulo (cada carpeta de `Sources/` y de `Tests/`, y cada app junto con `Apps/Shared/Sources`) no hay dos archivos `.swift` con el mismo nombre, estén en la carpeta que estén, sin importar mayúsculas. Xcode no compila ese módulo («Filename used twice») y en Linux no se ve, porque ahí las vistas no se compilan.
+
 El script trae su propia autoprueba (`python3 scripts/check_architecture.py --self-test`), que la compilación automática corre antes: arma un árbol de ejemplo en una carpeta temporal y revisa que cada forma de romper una regla se detecte y que lo permitido pase.
 
 ## Cómo quedó el paso 1
@@ -1409,6 +1411,8 @@ El 8a cierra las dos apps en lo que ve la gente: lo que una auditoría de todo e
 11. **Lo pendiente de otra cuenta**: arriba.
 12. **«Mi cuenta» lleva al cobro sin confirmar**: un botón por evento («Revisar el cobro sin confirmar · <evento>», `AccountViewModel.pendingReviews`) que abre el evento en «Hoy».
 13. **Lo que se pedía y no se usaba** ya no se pide: `home.sections`, `shortcuts.icon`, `texts.supportPhone`, `config.settings`, `me.hasStaffAccess`, `me.hasPanelAccess`, `me.language` y `seriesList.youtubePlaylistId`. `config.update` y `config.maintenance` los usa el punto 3. Una operación nueva (`ServiceStatus`): 61 en el manifiesto.
+
+**El nombre de archivo repetido** (revisión del PR #13). `AccountFeature` tenía `Domain/ServiceGate.swift` y `Presentation/Views/ServiceGate.swift`: en Linux compilaba (las vistas no entran) y Xcode lo rechazó. La vista se llama ahora `ServiceGateScreen.swift`, y `check_architecture.py` revisa que ningún módulo repita un nombre de archivo (con sus casos en la autoprueba), para que lo detenga Linux antes del simulador.
 
 **Lo que no se hizo, y por qué**
 

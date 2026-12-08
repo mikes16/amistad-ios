@@ -90,7 +90,6 @@ public struct AnnouncementDetailScreen: View {
             case .link(let shown, let url):
                 var link = AttributedString(shown)
                 link.link = url
-                link.underlineStyle = .single
                 text += link
             }
         }
