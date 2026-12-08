@@ -140,6 +140,7 @@ struct HomeViewModelTests {
         #expect(gathering.subtitle == Fmt.times(of: EventCard.samples[0].days[0]))
         #expect(gathering.mapsURL?.absoluteString == "https://maps.example.org/amistad")
         #expect(gathering.watchURL != nil)
+        #expect(gathering.liveVideoId == nil, "Fuera del aire no hay video en vivo")
 
         // Mi próximo evento confirmado.
         let next = try #require(content.nextEvent)
@@ -155,7 +156,8 @@ struct HomeViewModelTests {
         #expect(messages.others.map(\.id) == ["m_2"])
         #expect(messages.others[0].isNew == false)
         #expect(messages.series?.subtitle == "6 mensajes")
-        #expect(messages.series?.playlistURL.absoluteString == "https://www.youtube.com/playlist?list=PL0000000000")
+        #expect(messages.series?.id == SeriesSummary.sample.id, "La serie se ve en la app")
+        #expect(messages.latest.message.id == "m_1", "El mensaje se ve en la app")
 
         // Ni la reunión general ni lo cancelado se anuncian como próximo evento.
         #expect(content.events.map(\.id) == ["ev_2"])
@@ -254,5 +256,28 @@ struct HomeHeldRegistrationTests {
             tickets: [], payBy: held.payBy
         )
         #expect(try await content([cancelled]).nextEvent == nil)
+    }
+}
+
+@Suite("Inicio: en vivo")
+struct HomeLiveTests {
+    private func card(_ live: Live) -> GatheringCard? {
+        GatheringCard(live: live, event: nil, now: Sample.now)
+    }
+
+    @Test func withTheVideoItOpensInTheAppWithoutItTheAddress() {
+        let withVideo = card(Live(isLive: true, watchUrl: "https://youtube.com/live/x", youtubeVideoId: "vid_1", nextGathering: nil))
+        #expect(withVideo?.liveVideoId == "vid_1")
+
+        let withoutVideo = card(Live(isLive: true, watchUrl: "https://youtube.com/live/x", youtubeVideoId: nil, nextGathering: nil))
+        #expect(withoutVideo?.liveVideoId == nil)
+        #expect(withoutVideo?.watchURL?.absoluteString == "https://youtube.com/live/x", "Sin id, la dirección fuera de la app")
+
+        let empty = card(Live(isLive: true, watchUrl: nil, youtubeVideoId: "", nextGathering: nil))
+        #expect(empty?.liveVideoId == nil)
+
+        // Fuera del aire, aunque haya un id, no se abre ningún video en vivo.
+        let offAir = card(Live(isLive: false, watchUrl: nil, youtubeVideoId: "vid_viejo", nextGathering: Live.sample.nextGathering))
+        #expect(offAir?.liveVideoId == nil)
     }
 }

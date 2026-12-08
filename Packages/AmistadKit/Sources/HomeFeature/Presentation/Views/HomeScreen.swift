@@ -3,12 +3,15 @@ import AmistadDesign
 import SwiftUI
 
 /// Inicio: lo que pasa esta semana en la iglesia y la entrada a cada área.
-public struct HomeScreen: View {
+public struct HomeScreen<ContinueWatching: View>: View {
     @Environment(\.palette) private var palette
     @State private var model: HomeViewModel
     private let navigate: (HomeDestination) -> Void
+    private let continueWatching: ContinueWatching
 
-    public init(model: HomeViewModel, navigate: @escaping (HomeDestination) -> Void) {
+    /// - Parameter continueWatching: «Seguir viendo», que arma la app (es de Mensajes).
+    public init(model: HomeViewModel, navigate: @escaping (HomeDestination) -> Void, @ViewBuilder continueWatching: () -> ContinueWatching) {
+        self.continueWatching = continueWatching()
         _model = State(initialValue: model)
         self.navigate = navigate
     }
@@ -81,9 +84,12 @@ public struct HomeScreen: View {
         }
 
         if let gathering = content.gathering {
-            GatheringHero(card: gathering)
+            GatheringHero(card: gathering, navigate: navigate)
                 .padding(.horizontal, Space.s20)
         }
+
+        continueWatching
+            .padding(.horizontal, Space.s20)
 
         if let next = content.nextEvent {
             NextEventSection(card: next, navigate: navigate)
@@ -91,7 +97,7 @@ public struct HomeScreen: View {
         }
 
         if let messages = content.messages {
-            MessagesSection(shelf: messages, showAll: { navigate(.allMessages) })
+            MessagesSection(shelf: messages, showAll: { navigate(.allMessages) }, navigate: navigate)
         }
 
         if !content.events.isEmpty {
@@ -160,6 +166,7 @@ private struct GatheringHero: View {
     @Environment(\.palette) private var palette
     @Environment(\.openURL) private var openURL
     let card: GatheringCard
+    let navigate: (HomeDestination) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s16) {
@@ -191,7 +198,11 @@ private struct GatheringHero: View {
                     Button("Cómo llegar") { openURL(maps) }
                         .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
                 }
-                if let watch = card.watchURL {
+                // Con el video de la transmisión, en el reproductor de la app; sin él, la dirección fuera de la app.
+                if let videoId = card.liveVideoId {
+                    Button("Ver en vivo") { navigate(.live(videoId: videoId, title: card.title)) }
+                        .buttonStyle(.amistad(.accent, height: .medium, fullWidth: true))
+                } else if let watch = card.watchURL {
                     Button("Ver en vivo") { openURL(watch) }
                         .buttonStyle(.amistad(card.isLive ? .accent : .tonal, height: .medium, fullWidth: true))
                 }
@@ -273,6 +284,7 @@ private struct MessagesSection: View {
     @Environment(\.openURL) private var openURL
     let shelf: MessagesShelf
     let showAll: () -> Void
+    let navigate: (HomeDestination) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s12) {
@@ -341,7 +353,7 @@ private struct MessagesSection: View {
 
             if let series = shelf.series {
                 Button {
-                    openURL(series.playlistURL)
+                    navigate(.series(id: series.id))
                 } label: {
                     ListRow(title: series.title, subtitle: series.subtitle) {
                         StatusTag("Serie actual", tone: .brand)
@@ -357,9 +369,7 @@ private struct MessagesSection: View {
     }
 
     private func open(_ message: MessageCard) {
-        if let url = message.url {
-            openURL(url)
-        }
+        navigate(.message(message.message))
     }
 }
 
@@ -515,5 +525,12 @@ private struct DiscoverSection: View {
 #Preview("Con error") {
     NavigationStack {
         HomeScreen(model: .preview(.offline), navigate: { _ in })
+    }
+}
+
+public extension HomeScreen where ContinueWatching == EmptyView {
+    /// Sin «Seguir viendo» (vistas previas).
+    init(model: HomeViewModel, navigate: @escaping (HomeDestination) -> Void) {
+        self.init(model: model, navigate: navigate) { EmptyView() }
     }
 }

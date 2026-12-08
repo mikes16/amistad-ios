@@ -1,0 +1,16 @@
+{
+  "data": {
+    "message": {
+      "id": "message_1",
+      "title": "Message.title",
+      "kind": "message",
+      "thumbnailUrl": null,
+      "durationSeconds": null,
+      "publishedAt": null,
+      "url": "https://example.org/message/url",
+      "youtubeVideoId": "Message.youtubeVideoId",
+      "description": null,
+      "views": null
+    }
+  }
+}

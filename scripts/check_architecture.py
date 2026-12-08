@@ -52,6 +52,8 @@ WRAPPERS = {
     "StripeApplePay": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
     "StripeUICore": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
     "Stripe": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
+    # YouTubePlayerKit: el reproductor de los mensajes, solo en Amistad. Mensajes deja el hueco; lo llena este archivo.
+    "YouTubePlayerKit": "Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift",
     # swift-crypto, solo en Linux: la huella de las operaciones registradas.
     "Crypto": "Packages/AmistadKit/Sources/AmistadAPI/GraphQLOperation.swift",
     # CryptoKit es de Apple, pero no existe en Linux: va en el mismo archivo que su reemplazo.
@@ -453,6 +455,7 @@ DEMO_TESTS = f"{TESTS}/DemoFeatureTests/ThingsTests.swift"
 APP = "Apps/Amistad/Sources/AmistadApp.swift"
 AUTHENTICATOR = "Apps/Shared/Sources/SupabaseAuthenticator.swift"
 CARD_SHEET = "Apps/Amistad/Sources/Payments/StripeCardSheet.swift"
+PLAYER = "Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift"
 
 
 def feature_tree(feature: str, thing: str) -> dict[str, str]:
@@ -520,6 +523,7 @@ def base_tree() -> dict[str, str]:
         "Apps/Shared/Sources/PushManager.swift": "import FirebaseCore\nimport FirebaseMessaging\nimport UserNotifications\n",
         AUTHENTICATOR: "import Auth\nimport AuthenticationServices\nimport DemoFeature\n",
         CARD_SHEET: "import Observation\nimport DemoFeature\nimport StripePaymentSheet\nimport SwiftUI\n",
+        PLAYER: "import Combine\nimport DemoFeature\nimport SwiftUI\nimport YouTubePlayerKit\n",
         APP: "import DemoFeature\nimport SwiftUI\n",
     }
     tree |= feature_tree("DemoFeature", "Thing")
@@ -579,6 +583,9 @@ CASES = [
     ("las pruebas importan Stripe", before(DEMO_TESTS, "import StripePaymentSheet\n"), "las pruebas importan la librería externa StripePaymentSheet"),
     ("Servidores importa Stripe", replace("Apps/Servidores/Sources/ServidoresApp.swift", "import StripePaymentSheet\nimport SwiftUI\n"),
      "solo se importa en Apps/Amistad/Sources/Payments/StripeCardSheet.swift"),
+    ("la app importa el reproductor fuera de su archivo", before(APP, "import YouTubePlayerKit\n"),
+     "solo se importa en Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift"),
+    ("una funcionalidad importa el reproductor", before(SCREEN, "import YouTubePlayerKit\n"), "es una librería externa"),
     ("una pantalla importa PassKit fuera de su archivo", before(SCREEN, "import PassKit\n"),
      "solo se importa en Packages/AmistadKit/Sources/RegistrationFeature/Presentation/Views/WalletPass.swift"),
     ("la app importa EventKit", before(APP, "import EventKit\n"),

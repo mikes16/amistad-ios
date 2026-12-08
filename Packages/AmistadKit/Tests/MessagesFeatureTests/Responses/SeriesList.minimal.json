@@ -1,0 +1,18 @@
+{
+  "data": {
+    "seriesList": {
+      "nodes": [
+        {
+          "id": "series_1",
+          "title": "Series.title",
+          "coverUrl": null,
+          "itemCount": 1
+        }
+      ],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": true
+      }
+    }
+  }
+}

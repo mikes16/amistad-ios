@@ -53,6 +53,12 @@ packages:
   Stripe:
     url: https://github.com/stripe/stripe-ios
     exactVersion: "27.0.0"
+  # Solo en Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift. Versión fija: ese archivo usa el tiempo del
+  # reproductor por un evento que la librería marca como no oficial (`currentTimePublisher`, `.videoProgress`) y
+  # sus parámetros de privacidad; antes de subirla, revisar esas APIs en su código (ver «Cómo quedó el paso 4»).
+  YouTubePlayerKit:
+    url: https://github.com/SvenTiigi/YouTubePlayerKit
+    exactVersion: "2.0.5"
 
 targetTemplates:
   App:
@@ -101,6 +107,9 @@ targets:
       # Solo Amistad cobra con tarjeta.
       - package: Stripe
         product: StripePaymentSheet
+      # El reproductor de los mensajes.
+      - package: YouTubePlayerKit
+        product: YouTubePlayerKit
     info:
       path: Apps/Amistad/Info.plist
       properties:

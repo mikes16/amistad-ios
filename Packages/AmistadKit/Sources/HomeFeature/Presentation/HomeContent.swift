@@ -83,7 +83,10 @@ public struct GatheringCard: Equatable, Sendable {
     /// Los horarios del día de la reunión; si no vienen, la hora en que empieza.
     public let subtitle: String?
     public let mapsURL: URL?
+    /// Sin el video de la transmisión, «Ver en vivo» abre esta dirección fuera de la app.
     public let watchURL: URL?
+    /// El video de la transmisión, si viene: «Ver en vivo» lo abre en el reproductor de la app.
+    public let liveVideoId: String?
 
     /// `nil` si no hay transmisión ni reunión próxima.
     init?(live: Live, event: EventCard?, now: Date) {
@@ -114,6 +117,7 @@ public struct GatheringCard: Equatable, Sendable {
         }
         mapsURL = webURL(event?.location?.mapsUrl)
         watchURL = webURL(live.watchUrl)
+        liveVideoId = live.isLive ? live.youtubeVideoId.flatMap { $0.isEmpty ? nil : $0 } : nil
     }
 }
 
@@ -219,34 +223,31 @@ public struct MessageCard: Identifiable, Equatable, Sendable {
     public let published: String?
     /// Lleva la etiqueta «Nuevo» durante los primeros siete días.
     public let isNew: Bool
-    /// Se abre en YouTube.
-    public let url: URL?
+    /// Se ve en la app.
+    public let message: MessageSummary
 
     init(message: MessageSummary, now: Date) {
+        self.message = message
         id = message.id
         title = message.title
         thumbnailURL = webURL(message.thumbnailUrl)
         duration = message.durationSeconds.map(Fmt.duration(seconds:))
         published = message.publishedAt.map { Fmt.relative($0, now: now) }
         isNew = message.publishedAt.map { now.timeIntervalSince($0) < 7 * 24 * 60 * 60 } ?? false
-        url = webURL(message.url)
     }
 }
 
 public struct SeriesRow: Equatable, Sendable {
+    /// La serie: se ve en la app.
+    public let id: String
     public let title: String
     /// «6 mensajes»
     public let subtitle: String
-    /// La lista de reproducción en YouTube.
-    public let playlistURL: URL
 
     init?(series: SeriesSummary) {
-        guard let playlist = URL(string: "https://www.youtube.com/playlist?list=\(series.youtubePlaylistId)") else {
-            return nil
-        }
+        id = series.id
         title = series.title
         subtitle = series.itemCount == 1 ? "1 mensaje" : "\(series.itemCount) mensajes"
-        playlistURL = playlist
     }
 }
 
