@@ -15,6 +15,7 @@ extension AppContainer {
             account: FakeAccountRepository(),
             serviceStatus: FakeServiceStatusRepository(),
             updateReminders: MemoryUpdateReminders(),
+            storeURL: nil,
             staff: FakeStaffRepository(),
             rosterStore: MemoryRosterStore(),
             profileStore: MemoryProfileStore(),

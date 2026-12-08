@@ -328,10 +328,11 @@ public final class ScanQueue {
         return result
     }
 
-    /// Borra lo de esas otras cuentas (nunca lo de la sesión), ya confirmado a mano. Regresa cuántas entradas eran.
+    /// Borra lo de esas otras cuentas (nunca lo de la sesión), ya confirmado a mano por quien tiene sesión. Sin sesión
+    /// no borra nada. Regresa cuántas entradas eran.
     public func discardOthers(_ owners: Set<String>) async -> Int {
         await checkSession()
-        let mine = session.isSignedIn ? session.accountKey : nil
+        guard session.isSignedIn, let mine = session.accountKey else { return 0 }
         let owners = owners.filter { $0 != mine }
         var count = 0
         for key in await queue.value({ [store] in await store.keys() }) where owners.contains(key.owner) {

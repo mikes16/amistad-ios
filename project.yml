@@ -138,6 +138,7 @@ targets:
         # código de cámara va en la app aunque no se use, y la tienda pide el texto de todo lo que la app enlaza.
         NSCameraUsageDescription: Amistad usa la cámara solo si eliges escanear tu tarjeta al pagar.
         AmistadApp: amistad
+        AmistadStoreURL: $(AMISTAD_STORE_URL)
         AmistadAPIURL: $(AMISTAD_API_URL)
         AmistadSiteURL: $(AMISTAD_SITE_URL)
         AmistadPrivacyURL: $(AMISTAD_PRIVACY_URL)
@@ -163,6 +164,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.somosamistad.amistad
+        # La página de esta app en la tienda: su valor está en Config/Shared.xcconfig.
+        AMISTAD_STORE_URL: $(AMISTAD_STORE_URL_AMISTAD)
 
   Servidores:
     templates: [App]
@@ -190,6 +193,7 @@ targets:
         # Escanear boletos en la entrada (paso 7b). Si se niega, la app lo explica y ofrece Ajustes y buscar a mano.
         NSCameraUsageDescription: Servidores usa la cámara para leer el código QR de los boletos en la entrada.
         AmistadApp: servidores
+        AmistadStoreURL: $(AMISTAD_STORE_URL)
         AmistadAPIURL: $(AMISTAD_API_URL)
         AmistadSiteURL: $(AMISTAD_SITE_URL)
         AmistadPrivacyURL: $(AMISTAD_PRIVACY_URL)
@@ -207,3 +211,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.somosamistad.servidores
+        # La página de esta app en la tienda: su valor está en Config/Shared.xcconfig.
+        AMISTAD_STORE_URL: $(AMISTAD_STORE_URL_SERVIDORES)

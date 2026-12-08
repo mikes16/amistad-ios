@@ -174,10 +174,26 @@ jobs:
             -quiet \
             CODE_SIGNING_ALLOWED=NO
       # Las versiones con que se compiló. Si difiere de Apps/Package.resolved (o falta), este es el que se commitea.
+      # Xcode lo escribe en el proyecto al resolver; si no está ahí, se le pide que resuelva (sin bajar otras
+      # versiones si ya compiló) y se busca también en DerivedData.
       - name: Las versiones de los paquetes
         if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
         run: |
           resolved=Amistad.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          if [ ! -f "$resolved" ]; then
+            xcodebuild -resolvePackageDependencies -project Amistad.xcodeproj -scheme Amistad \
+              -skipPackagePluginValidation -skipMacroValidation ${{ steps.proyecto.outputs.resolucion }} -quiet || true
+          fi
+          if [ ! -f "$resolved" ]; then
+            echo "No está en $resolved. Los que hay:"
+            find Amistad.xcodeproj "$HOME/Library/Developer/Xcode/DerivedData" -name Package.resolved \
+              -not -path '*/checkouts/*' -not -path '*/repositories/*' 2>/dev/null | tee "$RUNNER_TEMP/encontrados.txt"
+            found=$(head -n 1 "$RUNNER_TEMP/encontrados.txt")
+            [ -n "$found" ] || { echo "::error::Xcode no escribió Package.resolved."; exit 1; }
+            resolved="$found"
+          fi
+          echo "Package.resolved: $resolved"
+          cp "$resolved" "$RUNNER_TEMP/Package.resolved"
           cat "$resolved"
           if [ -f Apps/Package.resolved ] && ! diff -u Apps/Package.resolved "$resolved"; then
             echo "::error::Xcode resolvió otras versiones que las de Apps/Package.resolved."
@@ -188,7 +204,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Package.resolved
-          path: Amistad.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          path: ${{ runner.temp }}/Package.resolved
+          if-no-files-found: warn
 
   # Lo que se publica: las dos apps en Release, para iPhone (no el simulador), sin firmar y con llaves de relleno
   # propias del CI (nunca reales). Corre después de «Apps» para no pedir tres runners `xcode-27` a la vez.

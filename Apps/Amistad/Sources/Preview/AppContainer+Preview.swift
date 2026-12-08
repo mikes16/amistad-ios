@@ -23,6 +23,7 @@ extension AppContainer {
             watchStore: MemoryWatchProgressStore(),
             featuresMemory: MemoryFeaturesMemory(),
             updateReminders: MemoryUpdateReminders(),
+            storeURL: nil,
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(),
             repositories: Repositories(

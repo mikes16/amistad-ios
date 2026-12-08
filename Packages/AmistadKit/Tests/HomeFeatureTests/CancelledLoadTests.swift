@@ -60,4 +60,25 @@ struct HomeSavedTicketsTests {
         await signedOut.load()
         #expect(!signedOut.offersSavedTickets)
     }
+
+    /// Los boletos guardados que se revisaron con otra sesión (salió, o entró otra cuenta mientras se revisaban) no se
+    /// ofrecen: serían de otra cuenta.
+    @Test func ifTheSessionChangesWhileCheckingNothingIsOffered() async {
+        let repository = FakeHomeRepository()
+        await repository.setFailure(URLError(.notConnectedToInternet))
+        for change in [{ (session: FixedSession) in session.switchAccount() }, { $0.isSignedIn = false }] {
+            let session = FixedSession(isSignedIn: true)
+            let model = HomeViewModel(
+                repository: repository, session: session, registrationChanges: RegistrationChangeCounter(),
+                inviteURL: URL(string: "https://somosamistad.org")!,
+                hasSavedTickets: {
+                    change(session)
+                    return true
+                },
+                now: { Sample.now }
+            )
+            await model.load()
+            #expect(!model.offersSavedTickets)
+        }
+    }
 }

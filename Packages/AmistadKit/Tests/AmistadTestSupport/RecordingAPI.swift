@@ -62,7 +62,7 @@ public final class RecordingAPI: @unchecked Sendable {
         app: ClientApp = .amistad,
         appVersion: String = "1.2.3",
         tokenProvider: (any AccessTokenProviding)? = nil,
-        gateObserver: (@Sendable (AppError?) -> Void)? = nil,
+        gateObserver: (@Sendable (GateSignal) -> Void)? = nil,
         respondFile: @escaping @Sendable (RecordedRequest) -> RecordedResponse
     ) {
         self.respond = respondFile

@@ -64,16 +64,18 @@ public final class GraphQLClient: @unchecked Sendable {
     public let configuration: APIConfiguration
     private let session: URLSession
     private let tokenProvider: AccessTokenProviding?
-    private let gateObserver: (@Sendable (AppError?) -> Void)?
+    private let gateObserver: (@Sendable (GateSignal) -> Void)?
+    private let sequence = RequestSequence()
 
     /// - Parameter gateObserver: se entera de lo que dicen las compuertas de la API en cada respuesta: el error con
-    ///   mantenimiento (`maintenance`) o con versión obligatoria (`update_required`), y `nil` cuando una respuesta pasó
-    ///   las compuertas. Sin respuesta (sin red) no se entera de nada. Se llama desde la tarea que hizo la petición.
+    ///   mantenimiento (`maintenance`) o con versión obligatoria (`update_required`), o que la respuesta pasó, con el
+    ///   orden en que salió su petición. Sin respuesta (sin red) no se entera de nada. Se llama desde la tarea que hizo
+    ///   la petición.
     public init(
         configuration: APIConfiguration,
         session: URLSession = .shared,
         tokenProvider: AccessTokenProviding? = nil,
-        gateObserver: (@Sendable (AppError?) -> Void)? = nil
+        gateObserver: (@Sendable (GateSignal) -> Void)? = nil
     ) {
         self.configuration = configuration
         self.session = session
@@ -135,16 +137,17 @@ public final class GraphQLClient: @unchecked Sendable {
         makeRequest: (AccessToken) throws -> URLRequest,
         send: (URLRequest) async throws -> Result
     ) async throws -> Result {
+        let sent = sequence.next()
         do {
             let result = try await withToken(makeRequest: makeRequest, send: send)
-            gateObserver?(nil)
+            gateObserver?(GateSignal(error: nil, sent: sent))
             return result
         } catch let error as APIError {
             if error.isMaintenance || error.isUpdateRequired {
-                gateObserver?(error.appError)
+                gateObserver?(GateSignal(error: error.appError, sent: sent))
             } else if case .server = error {
                 // El servidor contestó la llamada: pasó las compuertas.
-                gateObserver?(nil)
+                gateObserver?(GateSignal(error: nil, sent: sent))
             }
             throw error
         }
@@ -375,5 +378,18 @@ private extension ServerError {
         var copy = self
         copy.retryAfter = seconds
         return copy
+    }
+}
+
+/// El orden en que salen las peticiones de un cliente: uno más cada vez, sin repetirse entre tareas.
+private final class RequestSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: UInt64 = 0
+
+    func next() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        last += 1
+        return last
     }
 }

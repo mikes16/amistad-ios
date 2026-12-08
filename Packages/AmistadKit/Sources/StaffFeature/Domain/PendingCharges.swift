@@ -277,10 +277,10 @@ public final class PendingCharges {
         return result
     }
 
-    /// Borra los cobros sin confirmar de esas otras cuentas (nunca los de la sesión), ya confirmado a mano. Regresa
-    /// cuántos eran.
+    /// Borra los cobros sin confirmar de esas otras cuentas (nunca los de la sesión), ya confirmado a mano por quien
+    /// tiene sesión. Sin sesión no borra nada. Regresa cuántos eran.
     public func discardOthers(_ owners: Set<String>) async -> Int {
-        let mine = session.isSignedIn ? session.accountKey : nil
+        guard session.isSignedIn, let mine = session.accountKey else { return 0 }
         var count = 0
         for owner in owners.sorted() where owner != mine {
             for eventId in await store.eventIds(owner: owner) {

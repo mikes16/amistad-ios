@@ -24,6 +24,7 @@ public struct NotificationSettingsScreen: View {
                             get: { choices.eventReminders },
                             set: { value in Task { await model.setEventReminders(value) } }
                         ))
+                        .amistadSwitch()
                     } footer: {
                         Text("Te avisamos antes de los eventos a los que te registraste.")
                     }
@@ -34,6 +35,7 @@ public struct NotificationSettingsScreen: View {
                                 get: { category.isOn },
                                 set: { value in Task { await model.setCategory(category.id, enabled: value) } }
                             ))
+                            .amistadSwitch()
                         }
                     } header: {
                         Text("Avisos por área")

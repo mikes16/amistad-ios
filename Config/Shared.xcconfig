@@ -12,6 +12,12 @@ AMISTAD_SITE_URL = https:/$()/somosamistad.org
 AMISTAD_PRIVACY_URL = $(AMISTAD_SITE_URL)/privacidad
 AMISTAD_TERMS_URL =
 
+// La página de cada app en la tienda, para «Actualiza la app» cuando la regla de versión del panel no trae `storeUrl`
+// (las sembradas en la API la traen vacía). Vacías hasta que cada app tenga su ficha: la pantalla dice dónde buscarla.
+// Solo enlaces de Apple (`https:/$()/apps.apple.com/…`).
+AMISTAD_STORE_URL_AMISTAD =
+AMISTAD_STORE_URL_SERVIDORES =
+
 // Supabase Auth y Stripe: van en Config/Local.xcconfig (no se commitea; ver Local.example.xcconfig). Vacías, Debug
 // funciona con tokens de desarrollo y sin cobro con tarjeta; Release no compila (scripts/check_release.py).
 SUPABASE_URL =

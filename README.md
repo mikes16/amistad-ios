@@ -108,7 +108,7 @@ Por ahora los textos usan la fuente del sistema. Para empaquetar Inter, Inter Ti
 
 La compilación automática falla si el manifiesto no está al día.
 
-**Direcciones.** `AMISTAD_API_URL` y `AMISTAD_SITE_URL` están en `Config/Shared.xcconfig`. Para probar contra una API local, ponlas en `Config/Local.xcconfig` (por ejemplo `AMISTAD_API_URL = http:/$()/localhost:4000/graphql`; Debug acepta `http`, Release no).
+**Direcciones.** `AMISTAD_API_URL` y `AMISTAD_SITE_URL` están en `Config/Shared.xcconfig`. Para probar contra una API local, ponlas en `Config/Local.xcconfig` (por ejemplo `AMISTAD_API_URL = http:/$()/localhost:4000/graphql`; Debug acepta `http`, Release no). `AMISTAD_STORE_URL_AMISTAD` y `AMISTAD_STORE_URL_SERVIDORES`, también ahí, son la página de cada app en la tienda para «Actualiza la app» cuando la regla de versión del panel no trae `storeUrl`; se llenan cuando cada app tenga su ficha (solo `https:/$()/apps.apple.com/…`). Vacías, la pantalla dice dónde buscar la app.
 
 ### Sesión
 

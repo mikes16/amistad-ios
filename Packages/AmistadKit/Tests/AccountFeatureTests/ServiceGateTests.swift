@@ -25,6 +25,14 @@ private func update(required: Bool = false, recommended: Bool = false, remindAft
     )
 }
 
+private let maintenance = AppError(.maintenance, code: "maintenance", serverMessage: "Volvemos a las 8")
+private let maintenanceStatus = ServiceStatus(maintenance: Maintenance(active: true, message: LocalizedText(es: "Ajustes")), update: nil)
+
+/// Lo que el cliente avisa de una respuesta: su error de compuerta (o que pasó) y el orden en que salió.
+private func answer(_ error: AppError?, sent: UInt64) -> GateSignal {
+    GateSignal(error: error, sent: sent)
+}
+
 @MainActor
 @Suite("Mantenimiento y versión: la compuerta de toda la app")
 struct ServiceGateTests {
@@ -32,66 +40,152 @@ struct ServiceGateTests {
     private let reminders = MemoryUpdateReminders()
     private let clock = TestClock()
     private let reopened = Counter()
+    private let checks = Counter()
 
-    private func gate() -> ServiceGateViewModel {
+    private func gate(
+        fallbackStoreURL: URL? = nil,
+        appName: String = "la app",
+        savedTickets: @escaping @MainActor () async -> Bool = { false },
+        wait: @escaping @Sendable (Duration) async throws -> Void = { _ in throw CancellationError() }
+    ) -> ServiceGateViewModel {
         ServiceGateViewModel(
-            check: { [repository] in try await repository.serviceStatus() },
+            check: { [repository, checks] in
+                checks.count += 1
+                return try await repository.serviceStatus()
+            },
             reminders: reminders,
             now: { [clock] in clock.now },
-            reopened: { [reopened] in reopened.count += 1 }
+            reopened: { [reopened] in reopened.count += 1 },
+            fallbackStoreURL: fallbackStoreURL,
+            appName: appName,
+            savedTickets: savedTickets,
+            wait: wait
         )
     }
 
     @Test func maintenanceFromTheAPICoversWithThePanelMessageUntilAnAnswerGetsThrough() {
         let gate = gate()
-        gate.observed(AppError(.maintenance, code: "maintenance", serverMessage: "Volvemos a las 8"))
+        gate.observed(answer(maintenance, sent: 1))
         #expect(gate.presentation(keepsWorking: false) == .cover(.maintenance(message: "Volvemos a las 8")))
 
         // Un error que no es de las compuertas, sin respuesta: sigue tapada.
-        gate.observed(AppError(.offline))
+        gate.observed(answer(AppError(.offline), sent: 2))
         #expect(gate.block != nil)
         #expect(reopened.count == 0)
 
-        gate.observed(nil)
+        gate.observed(answer(nil, sent: 3))
         #expect(gate.presentation(keepsWorking: false) == .none)
         #expect(reopened.count == 1, "Al destaparse, lo pendiente se sube")
-        gate.observed(nil)
+        gate.observed(answer(nil, sent: 4))
         #expect(reopened.count == 1)
     }
 
     @Test func updateRequiredCoversWithTheStore() {
         let gate = gate()
         let store = URL(string: "https://apps.apple.com/app/id1")
-        gate.observed(AppError(.updateRequired, code: "update_required", serverMessage: "Ya salió la 2", storeURL: store))
+        gate.observed(answer(AppError(.updateRequired, code: "update_required", serverMessage: "Ya salió la 2", storeURL: store), sent: 1))
         #expect(gate.presentation(keepsWorking: false) == .cover(.updateRequired(message: "Ya salió la 2", storeURL: store)))
     }
 
     @Test func workThatMustNotBeCoveredOnlyGetsABanner() {
         let gate = gate()
-        gate.observed(AppError(.maintenance, code: "maintenance"))
+        gate.observed(answer(AppError(.maintenance, code: "maintenance"), sent: 1))
         #expect(gate.presentation(keepsWorking: true) == .banner(.maintenance(message: "Estamos haciendo ajustes. Vuelve en unos minutos.")))
         #expect(gate.presentation(keepsWorking: false) == .cover(.maintenance(message: "Estamos haciendo ajustes. Vuelve en unos minutos.")))
     }
 
-    @Test func theConfigurationAlsoCoversAndUncovers() {
+    /// Un 503 de una llamada que salió antes que otra que ya pasó llega tarde: no vuelve a tapar.
+    @Test func anAnswerOlderThanTheLastOneThatPassedDoesNotCover() {
         let gate = gate()
-        gate.received(ServiceStatus(maintenance: Maintenance(active: true, message: LocalizedText(es: "Ajustes")), update: nil))
+        gate.observed(answer(maintenance, sent: 1))
+        gate.observed(answer(nil, sent: 3))
+        #expect(gate.block == nil)
+        gate.observed(answer(maintenance, sent: 2))
+        #expect(gate.block == nil, "Salió antes que la que pasó")
+        gate.observed(answer(AppError(.updateRequired, code: "update_required"), sent: 3))
+        #expect(gate.block == nil, "Salió con la que pasó: tampoco es más nueva")
+        gate.observed(answer(maintenance, sent: 4))
+        #expect(gate.block == .maintenance(message: "Volvemos a las 8"), "Una más nueva sí tapa")
+    }
+
+    /// Y al revés: una que pasó pero salió antes de la que tapó no destapa.
+    @Test func aPassOlderThanTheOneThatCoveredDoesNotUncover() {
+        let gate = gate()
+        gate.observed(answer(maintenance, sent: 5))
+        gate.observed(answer(nil, sent: 4))
+        #expect(gate.block != nil)
+        #expect(reopened.count == 0)
+        gate.observed(answer(nil, sent: 5))
+        #expect(gate.block != nil)
+        gate.observed(answer(nil, sent: 6))
+        #expect(gate.block == nil)
+    }
+
+    /// La regla es la misma para la configuración: cuenta como lo más nuevo que se vio, y la destapa otra configuración
+    /// o una respuesta que salió después.
+    @Test func theConfigurationCoversAndTheNewestAnswerUncovers() {
+        let gate = gate()
+        gate.received(maintenanceStatus)
         #expect(gate.block == .maintenance(message: "Ajustes"))
         gate.received(open)
         #expect(gate.block == nil)
         #expect(reopened.count == 1)
 
+        // La configuración llegó con la respuesta 2; la 1 (que salió antes) llega tarde.
+        gate.observed(answer(nil, sent: 2))
         gate.received(ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(required: true)))
         #expect(gate.block == .updateRequired(message: "Ya salió la 2", storeURL: URL(string: "https://apps.apple.com/app/id1")))
-        // Una respuesta que pasa no quita lo que dijo la configuración: solo otra configuración.
-        gate.observed(nil)
-        #expect(gate.block != nil)
+        gate.observed(answer(nil, sent: 1))
+        gate.observed(answer(nil, sent: 2))
+        #expect(gate.block != nil, "Salieron antes que la configuración")
+        // Una que salió después y pasó: la API ya acepta esta versión.
+        gate.observed(answer(nil, sent: 3))
+        #expect(gate.block == nil)
+        #expect(reopened.count == 2)
+    }
+
+    /// Y con lo de la API: 426, luego una que pasa (salió después) destapa; la configuración vieja no vuelve sola.
+    @Test func aRequiredVersionFromTheAPIIsUncoveredByANewerPass() {
+        let gate = gate()
+        gate.received(ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(required: true)))
+        gate.observed(answer(AppError(.updateRequired, code: "update_required"), sent: 1))
+        gate.observed(answer(nil, sent: 2))
+        #expect(gate.block == nil)
     }
 
     @Test func aStoreLinkThatIsNotTheWebIsNotOffered() {
         let gate = gate()
         gate.received(ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(required: true, store: "javascript:alert(1)")))
         #expect(gate.block == .updateRequired(message: "Ya salió la 2", storeURL: nil))
+    }
+
+    /// Sin tienda del servidor, la de la app (`AMISTAD_STORE_URL`); sin ninguna, sin botón y con dónde buscarla.
+    @Test func withoutTheServersStoreItUsesTheAppsOrSaysWhereToLook() {
+        let fallback = URL(string: "https://apps.apple.com/mx/app/amistad/id7")
+        let gate = gate(fallbackStoreURL: fallback, appName: "Amistad")
+        gate.observed(answer(AppError(.updateRequired, code: "update_required", serverMessage: "Ya salió la 2"), sent: 1))
+        #expect(gate.block == .updateRequired(message: "Ya salió la 2", storeURL: fallback))
+        for store in [nil, "", "javascript:alert(1)", "https://evil.example/app"] {
+            gate.received(ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(required: true, store: store)))
+            #expect(gate.block == .updateRequired(message: "Ya salió la 2", storeURL: fallback), "\(store ?? "nil")")
+        }
+        gate.received(ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(required: true)))
+        #expect(gate.block == .updateRequired(message: "Ya salió la 2", storeURL: URL(string: "https://apps.apple.com/app/id1")), "Gana la del servidor")
+        #expect(gate.storeHint == "Busca «Amistad» en la App Store y actualízala.")
+
+        let recommended = self.gate(fallbackStoreURL: fallback)
+        recommended.received(ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(recommended: true, store: nil)))
+        #expect(recommended.recommendation?.storeURL == fallback)
+    }
+
+    @Test func theBannerSaysWhatEachAppPassesIn() {
+        let gate = ServiceGateViewModel(
+            check: { open }, reminders: reminders, maintenanceBanner: "En mantenimiento: sigue escaneando.", updateBanner: "Actualiza la app."
+        )
+        #expect(gate.bannerText(.maintenance(message: "x")) == "En mantenimiento: sigue escaneando.")
+        #expect(gate.bannerText(.updateRequired(message: "x", storeURL: URL(string: "https://apps.apple.com/app/id1"))) == "Actualiza la app.")
+        #expect(gate.bannerText(.updateRequired(message: "x", storeURL: nil)) == "Actualiza la app. Busca «la app» en la App Store y actualízala.",
+                "Sin enlace a la tienda, dónde buscarla")
     }
 
     @Test func aRecommendedVersionIsANoticeThatComesBackAfterItsDays() {
@@ -135,6 +229,168 @@ struct ServiceGateTests {
         #expect(!gate.isChecking)
     }
 
+    /// Al destaparse vuelve a pedir la configuración: lo que no se supo mientras estaba tapada (el aviso de versión
+    /// recomendada) llega sin esperar a la siguiente.
+    @Test func whenItUncoversItAsksForTheConfigurationAgain() async {
+        let gate = gate()
+        repository.set(ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(recommended: true)))
+        gate.observed(answer(maintenance, sent: 1))
+        #expect(gate.recommendation == nil)
+        gate.observed(answer(nil, sent: 2))
+        #expect(gate.block == nil)
+        await gate.reopenRefresh?.value
+        #expect(checks.count == 1)
+        #expect(gate.recommendation?.message == "Ya salió la 2")
+
+        // Si la destapó la configuración misma, ya está al día: no vuelve a preguntar.
+        let byConfig = self.gate()
+        byConfig.received(maintenanceStatus)
+        byConfig.received(open)
+        #expect(byConfig.reopenRefresh == nil)
+        #expect(checks.count == 1)
+    }
+
+    /// Con la app tapada no hay aviso de versión recomendada; al destaparse vuelve el que había.
+    @Test func theRecommendationIsNotShownWhileCovered() {
+        let gate = gate()
+        let status = ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(recommended: true))
+        repository.set(status)
+        gate.received(status)
+        #expect(gate.recommendation != nil)
+        gate.observed(answer(maintenance, sent: 1))
+        #expect(gate.recommendation == nil)
+        #expect(gate.presentation(keepsWorking: true) == .banner(.maintenance(message: "Volvemos a las 8")))
+        #expect(gate.recommendation == nil, "Tampoco con el aviso arriba")
+        gate.observed(answer(AppError(.updateRequired, code: "update_required"), sent: 2))
+        #expect(gate.recommendation == nil)
+        gate.observed(answer(nil, sent: 3))
+        #expect(gate.recommendation?.version == "2.0.0")
+    }
+
+    /// Una configuración que tapa no trae aviso de recomendada, ni para después de destaparse.
+    @Test func aConfigurationThatCoversBringsNoRecommendation() {
+        for status in [
+            ServiceStatus(maintenance: Maintenance(active: true, message: nil), update: update(recommended: true)),
+            ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(required: true, recommended: true)),
+        ] {
+            let gate = gate()
+            gate.received(status)
+            #expect(gate.block != nil)
+            gate.observed(answer(nil, sent: 1))
+            #expect(gate.block == nil)
+            #expect(gate.recommendation == nil, "\(status)")
+        }
+    }
+
+    /// Una pregunta a la vez: «Reintentar» mientras se pregunta no manda otra.
+    @Test func onlyOneQuestionAtATime() async {
+        let answers = Gate<ServiceStatus>()
+        let gate = ServiceGateViewModel(
+            check: { [checks] in
+                checks.count += 1
+                return try await answers.wait()
+            },
+            reminders: reminders
+        )
+        let first = Task { await gate.refresh() }
+        await answers.requested()
+        #expect(gate.isChecking)
+        await gate.refresh()
+        #expect(checks.count == 1)
+        await answers.answer(maintenanceStatus)
+        await first.value
+        #expect(!gate.isChecking)
+        #expect(gate.block == .maintenance(message: "Ajustes"))
+        let second = Task { await gate.refresh() }
+        await answers.requested()
+        #expect(checks.count == 2, "Ya contestó: la siguiente sí sale")
+        await answers.answer(open)
+        await second.value
+        #expect(gate.block == nil)
+    }
+
+    /// Con el mantenimiento a la vista vuelve a preguntar cada minuto, hasta que termina.
+    @Test func duringMaintenanceItAsksAgainEveryMinuteUntilItEnds() async {
+        let waits = Waits(allowed: 10) { [repository] count in
+            if count == 3 { repository.set(open) }
+        }
+        let gate = gate(wait: { try waits.wait($0) })
+        repository.set(maintenanceStatus)
+        await gate.refresh()
+        await gate.keepChecking()
+        #expect(waits.all == Array(repeating: .seconds(60), count: 3))
+        #expect(checks.count == 4)
+        #expect(gate.block == nil)
+        #expect(reopened.count == 1)
+    }
+
+    /// Deja de preguntar cuando la espera se cancela (la pantalla dejó de verse), y no pregunta con otra cosa tapando.
+    @Test func itStopsAskingWhenTheWaitIsCancelledAndOnlyAsksDuringMaintenance() async {
+        let waits = Waits(allowed: 2)
+        let gate = gate(wait: { try waits.wait($0) })
+        repository.set(maintenanceStatus)
+        await gate.refresh()
+        await gate.keepChecking()
+        #expect(waits.all.count == 3, "La tercera se canceló")
+        #expect(checks.count == 3)
+        #expect(gate.block != nil)
+
+        let required = self.gate(wait: { try waits.wait($0) })
+        required.received(ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: update(required: true)))
+        await required.keepChecking()
+        #expect(waits.all.count == 3, "Con versión obligatoria no se pregunta sola: se espera «Ya actualicé»")
+        let uncovered = self.gate(wait: { try waits.wait($0) })
+        await uncovered.keepChecking()
+        #expect(waits.all.count == 3)
+        #expect(checks.count == 3)
+    }
+
+    /// Con la app tapada y boletos guardados de la cuenta con sesión, se ofrecen; al elegirlos se avisa arriba en vez
+    /// de tapar, hasta que termina el bloqueo.
+    @Test func withTheAppCoveredItOffersTheSavedTickets() async {
+        let gate = gate(savedTickets: { true })
+        await gate.checkSavedTickets()
+        #expect(!gate.offersSavedTickets, "Destapada no hay nada que ofrecer")
+        gate.showSavedTickets()
+        #expect(!gate.isShowingSavedTickets)
+
+        gate.observed(answer(maintenance, sent: 1))
+        await gate.checkSavedTickets()
+        #expect(gate.offersSavedTickets)
+        #expect(gate.presentation(keepsWorking: false) == .cover(.maintenance(message: "Volvemos a las 8")))
+        gate.showSavedTickets()
+        #expect(gate.presentation(keepsWorking: false) == .banner(.maintenance(message: "Volvemos a las 8")))
+
+        gate.observed(answer(nil, sent: 2))
+        #expect(!gate.offersSavedTickets)
+        #expect(!gate.isShowingSavedTickets)
+        // La siguiente vez vuelve a tapar hasta que se elijan.
+        gate.observed(answer(maintenance, sent: 3))
+        #expect(gate.presentation(keepsWorking: false) == .cover(.maintenance(message: "Volvemos a las 8")))
+    }
+
+    @Test func withoutSavedTicketsThereIsNothingToOffer() async {
+        let gate = gate(savedTickets: { false })
+        gate.observed(answer(maintenance, sent: 1))
+        await gate.checkSavedTickets()
+        #expect(!gate.offersSavedTickets)
+        gate.showSavedTickets()
+        #expect(gate.presentation(keepsWorking: false) == .cover(.maintenance(message: "Volvemos a las 8")))
+    }
+
+    /// Se destapó mientras se revisaban los boletos guardados: ya no se ofrecen.
+    @Test func ifItUncoversWhileCheckingTheTicketsAreNotOffered() async {
+        let saved = Gate<Bool>()
+        let gate = gate(savedTickets: { (try? await saved.wait()) ?? false })
+        gate.observed(answer(maintenance, sent: 1))
+        let checking = Task { await gate.checkSavedTickets() }
+        await saved.requested()
+        gate.observed(answer(nil, sent: 2))
+        await saved.answer(true)
+        await checking.value
+        #expect(!gate.offersSavedTickets)
+    }
+
     @Test func theOperationAsksOnlyForMaintenanceAndVersion() async throws {
         let api = RecordingAPI(responding: try sample("ServiceStatus.full"), app: .servidores)
         let status = try await AccountFeature.liveServiceStatus(api: api.client).serviceStatus()
@@ -144,7 +400,9 @@ struct ServiceGateTests {
         #expect(request.header("X-App") == "servidores")
         #expect(status.maintenance.active)
         #expect(status.update?.required == true)
-        #expect(status.update?.storeLink == URL(string: "https://example.org/appupdate/storeUrl"))
+        // La tienda solo es de Apple: el ejemplo del schema (`example.org`) no se abre.
+        #expect(status.update?.storeUrl == "https://example.org/appupdate/storeUrl")
+        #expect(status.update?.storeLink == nil)
         #expect(!request.query.contains("features") && !request.query.contains("settings") && !request.query.contains("home"))
         // Servidores no tiene otra configuración: el aviso de privacidad del panel llega por aquí.
         #expect(status.texts == LegalTexts(privacyUrl: "https://example.org/legaltexts/privacyUrl", termsUrl: "https://example.org/legaltexts/termsUrl"))
@@ -187,4 +445,31 @@ private final class TestClock {
 @MainActor
 private final class Counter {
     var count = 0
+}
+
+/// Las esperas entre preguntas durante el mantenimiento: anota cada una, avisa cuántas van (`then`) y, pasadas
+/// `allowed`, se cancela (como cuando la pantalla deja de verse).
+private final class Waits: @unchecked Sendable {
+    private let lock = NSLock()
+    private var durations: [Duration] = []
+    private let allowed: Int
+    private let then: @Sendable (Int) -> Void
+
+    init(allowed: Int, then: @escaping @Sendable (Int) -> Void = { _ in }) {
+        self.allowed = allowed
+        self.then = then
+    }
+
+    func wait(_ duration: Duration) throws {
+        let count = lock.withLock {
+            durations.append(duration)
+            return durations.count
+        }
+        guard count <= allowed else { throw CancellationError() }
+        then(count)
+    }
+
+    var all: [Duration] {
+        lock.withLock { durations }
+    }
 }

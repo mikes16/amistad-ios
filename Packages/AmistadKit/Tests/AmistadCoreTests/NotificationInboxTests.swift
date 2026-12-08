@@ -27,6 +27,10 @@ struct NotificationInboxTests {
         inbox.received(announcement)
         inbox.received(event)
         #expect(opened == [announcement, event])
+        // Ya se entregaron: al dejar de escuchar y volver, no se repiten.
+        inbox.stopListening()
+        inbox.listen { opened.append($0) }
+        #expect(opened == [announcement, event])
     }
 
     @Test func withoutARootItWaitsForTheNextOneAndKeepsTheLastTap() {
