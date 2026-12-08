@@ -43,7 +43,8 @@ Apps/
   Servidores/Sources/              AppContainer, rutas (StaffRoute), enlaces (StaffLinks) y pestañas;
                                    Preview/
   Servidores/Resources/            Igual que en Amistad
-  Package.resolved                 Las versiones fijas de los paquetes, también las transitivas
+  Package.resolved                 (Cuando exista) las versiones de todos los paquetes, también las
+                                   transitivas; hoy solo las directas son exactas (project.yml)
 Packages/AmistadKit/
   Sources/AmistadCore/             Dominio compartido: entidades, CalendarDay, LocalizedText, Page,
                                    ViewState, AppError, enlaces, formato de fechas y los archivos de
@@ -207,7 +208,7 @@ Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 - **Reglas y archivos generados** (Linux): `check_architecture.py` y `check_privacy.py` (antes, sus autopruebas), la autoprueba de `check_release.py`, que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
 - **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI, con las versiones de su `Package.resolved`.
 - **Paquete en el simulador** (macOS, Xcode 27): las mismas pruebas, más las pantallas, en un iPhone del simulador.
-- **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner, con las versiones de `Apps/Package.resolved` (sin resolver otras; imprime y sube el archivo). Servidores se compila aunque Amistad falle, para ver los dos resultados.
+- **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner, con las versiones exactas de `project.yml` (y las de `Apps/Package.resolved`, sin resolver otras, cuando ese archivo exista); imprime y sube las versiones que resolvió, también las transitivas. Servidores se compila aunque Amistad falle, para ver los dos resultados.
 - **Release para iPhone** (macOS, después de «Apps»): las dos apps en Release para `generic/platform=iOS`, sin firmar y con llaves de relleno propias del CI (nunca reales), y revisa que cada una lleve su manifiesto de privacidad.
 
 Lo mismo a mano:

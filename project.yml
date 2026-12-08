@@ -14,7 +14,8 @@ options:
     iOS: "17.0"
   developmentLanguage: es
   createIntermediateGroups: true
-  # Las versiones fijas de los paquetes (también las transitivas): Apps/Package.resolved, al proyecto recién generado.
+  # Las versiones de todos los paquetes (también las transitivas): Apps/Package.resolved, cuando exista, al proyecto
+  # recién generado.
   # Un cambio de versión es siempre un commit de ese archivo.
   postGenCommand: sh scripts/copy_package_resolved.sh
 
@@ -41,7 +42,8 @@ settings:
 packages:
   AmistadKit:
     path: Packages/AmistadKit
-  # Versiones exactas (las que resolvía el CI al fijarlas, paso 8b); las transitivas, en Apps/Package.resolved.
+  # Versiones exactas (las que resolvía el CI al fijarlas, paso 8b); las transitivas, en Apps/Package.resolved cuando
+  # exista (todavía no: ver docs/ARQUITECTURA.md, paso 8b).
   Firebase:
     url: https://github.com/firebase/firebase-ios-sdk
     exactVersion: "12.19.3"

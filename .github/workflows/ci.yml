@@ -155,6 +155,7 @@ jobs:
             -project Amistad.xcodeproj \
             -scheme Amistad \
             -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/apps" \
             -skipPackagePluginValidation \
             -skipMacroValidation \
             ${{ steps.proyecto.outputs.resolucion }} \
@@ -168,43 +169,47 @@ jobs:
             -project Amistad.xcodeproj \
             -scheme Servidores \
             -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/apps" \
             -skipPackagePluginValidation \
             -skipMacroValidation \
             ${{ steps.proyecto.outputs.resolucion }} \
             -quiet \
             CODE_SIGNING_ALLOWED=NO
-      # Las versiones con que se compiló. Si difiere de Apps/Package.resolved (o falta), este es el que se commitea.
-      # Xcode lo escribe en el proyecto al resolver; si no está ahí, se le pide que resuelva (sin bajar otras
-      # versiones si ya compiló) y se busca también en DerivedData.
+      # Las versiones con que se compiló, todas (también las transitivas). Si Xcode escribió Package.resolved (en el
+      # proyecto o en DerivedData), se imprime, se compara con Apps/Package.resolved si ya está commiteado y se guarda
+      # para commitearlo. Xcode 27 en el CI no lo escribió en dos corridas (8b): entonces las versiones salen de lo que
+      # resolvió (`workspace-state.json`) y el paso solo avisa.
       - name: Las versiones de los paquetes
         if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
         run: |
-          resolved=Amistad.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-          if [ ! -f "$resolved" ]; then
-            xcodebuild -resolvePackageDependencies -project Amistad.xcodeproj -scheme Amistad \
-              -skipPackagePluginValidation -skipMacroValidation ${{ steps.proyecto.outputs.resolucion }} -quiet || true
+          mkdir -p "$RUNNER_TEMP/versiones"
+          resolved=$(find Amistad.xcodeproj "$RUNNER_TEMP/apps" -name Package.resolved \
+            -not -path '*/checkouts/*' -not -path '*/repositories/*' 2>/dev/null | head -n 1)
+          if [ -n "$resolved" ]; then
+            echo "Package.resolved: $resolved"
+            cp "$resolved" "$RUNNER_TEMP/versiones/Package.resolved"
+            cat "$resolved"
+            if [ -f Apps/Package.resolved ] && ! diff -u Apps/Package.resolved "$resolved"; then
+              echo "::error::Xcode resolvió otras versiones que las de Apps/Package.resolved."
+              exit 1
+            fi
+          else
+            echo "::warning::Xcode no escribió Package.resolved; las versiones resueltas salen de workspace-state.json."
           fi
-          if [ ! -f "$resolved" ]; then
-            echo "No está en $resolved. Los que hay:"
-            find Amistad.xcodeproj "$HOME/Library/Developer/Xcode/DerivedData" -name Package.resolved \
-              -not -path '*/checkouts/*' -not -path '*/repositories/*' 2>/dev/null | tee "$RUNNER_TEMP/encontrados.txt"
-            found=$(head -n 1 "$RUNNER_TEMP/encontrados.txt")
-            [ -n "$found" ] || { echo "::error::Xcode no escribió Package.resolved."; exit 1; }
-            resolved="$found"
+          state=$(find "$RUNNER_TEMP/apps" -name workspace-state.json -not -path '*/checkouts/*' 2>/dev/null | head -n 1)
+          if [ -n "$state" ]; then
+            cp "$state" "$RUNNER_TEMP/versiones/workspace-state.json"
+            python3 -c 'import json, sys
+          for dep in json.load(open(sys.argv[1]))["object"]["dependencies"]:
+              ref, state = dep["packageRef"], dep.get("state", {}).get("checkoutState", {})
+              print(ref.get("identity"), state.get("version") or state.get("branch") or "-", state.get("revision", "-"), ref.get("location"))' "$state"
           fi
-          echo "Package.resolved: $resolved"
-          cp "$resolved" "$RUNNER_TEMP/Package.resolved"
-          cat "$resolved"
-          if [ -f Apps/Package.resolved ] && ! diff -u Apps/Package.resolved "$resolved"; then
-            echo "::error::Xcode resolvió otras versiones que las de Apps/Package.resolved."
-            exit 1
-          fi
-      - name: Guardar Package.resolved
+      - name: Guardar las versiones
         if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
-          name: Package.resolved
-          path: ${{ runner.temp }}/Package.resolved
+          name: versiones-de-los-paquetes
+          path: ${{ runner.temp }}/versiones
           if-no-files-found: warn
 
   # Lo que se publica: las dos apps en Release, para iPhone (no el simulador), sin firmar y con llaves de relleno
