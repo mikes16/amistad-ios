@@ -6,7 +6,8 @@ import Observation
 /// subido, corregido por el servidor, retenido) y cuántas faltan por registrar. Lo que la API contestó distinto de lo
 /// que decidió la puerta se dice aquí: «ya había entrado a las 5:42 p.m., con Laura», el aviso de otro teléfono o del
 /// reloj mal puesto, y por qué quedó retenida una entrada. «Subir ahora» también vuelve a mandar lo retenido; lo
-/// retenido solo se quita sin subir con «Descartar», confirmado.
+/// retenido solo se quita sin subir con «Descartar», confirmado. Lo de una versión anterior que no se pudo leer también
+/// se puede descartar así.
 @MainActor
 @Observable
 public final class ScanHistoryViewModel {
@@ -83,6 +84,26 @@ public final class ScanHistoryViewModel {
     /// «Descartar», ya confirmado: quita lo retenido sin subirlo.
     public func discardHeld() async {
         _ = await scans.discardHeld(eventId: eventId)
+        await load()
+    }
+
+    /// Cuántas entradas parece traer lo que no se pudo leer de esta cuenta (se puede descartar a mano).
+    public var setAsideCount: Int {
+        _ = scans.version
+        return scans.setAsideCount
+    }
+
+    /// Lo que pregunta «Descartar» lo que no se pudo leer.
+    public var discardSetAsideQuestion: String? {
+        let count = setAsideCount
+        guard count > 0 else { return nil }
+        let what = count == 1 ? "al menos 1 entrada" : "unas \(count) entradas"
+        return "Se borran de este teléfono \(what) de una versión anterior que no se pudieron leer: la API no las registró y ya no se suben."
+    }
+
+    /// «Descartar» lo que no se pudo leer, ya confirmado.
+    public func discardSetAside() async {
+        _ = await scans.discardSetAside()
         await load()
     }
 

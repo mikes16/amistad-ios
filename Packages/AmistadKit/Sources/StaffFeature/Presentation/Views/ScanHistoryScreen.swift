@@ -8,6 +8,7 @@ public struct ScanHistoryScreen: View {
     @Environment(\.palette) private var palette
     @State private var model: ScanHistoryViewModel
     @State private var isConfirmingDiscard = false
+    @State private var isConfirmingDiscardAside = false
 
     public init(model: ScanHistoryViewModel) {
         _model = State(initialValue: model)
@@ -37,6 +38,12 @@ public struct ScanHistoryScreen: View {
                 }
                 if let aside = model.setAsideNotice {
                     Banner(aside, tone: .warning)
+                }
+                if model.setAsideCount > 0 {
+                    Button("Descartar lo que no se pudo leer", role: .destructive) {
+                        isConfirmingDiscardAside = true
+                    }
+                    .buttonStyle(.amistad(.outline, height: .small))
                 }
                 if model.heldCount > 0 {
                     Button(model.heldCount == 1 ? "Descartar la retenida" : "Descartar las \(model.heldCount) retenidas", role: .destructive) {
@@ -86,6 +93,13 @@ public struct ScanHistoryScreen: View {
             }
         } message: {
             Text(model.discardQuestion ?? "")
+        }
+        .confirmationDialog("¿Descartar sin subir?", isPresented: $isConfirmingDiscardAside, titleVisibility: .visible) {
+            Button("Descartar", role: .destructive) {
+                Task { await model.discardSetAside() }
+            }
+        } message: {
+            Text(model.discardSetAsideQuestion ?? "")
         }
         .task(id: model.reloadKey) { await model.load() }
     }

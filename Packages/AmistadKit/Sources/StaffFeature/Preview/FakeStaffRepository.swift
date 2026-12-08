@@ -308,6 +308,12 @@ public actor MemoryScanStore: ScanStore {
     public func setAside() async -> [SetAsideScans] { aside }
 
     public func retrySetAside() async { retriedAside += 1 }
+
+    public func discardSetAside(owner: String) async -> Int {
+        let mine = aside.filter { $0.key?.owner == owner }
+        aside.removeAll { $0.key?.owner == owner }
+        return mine.reduce(0) { $0 + $1.entries }
+    }
 }
 
 /// Una criptografía de mentira para vistas previas: toda firma vale y la huella es el texto mismo.
@@ -475,7 +481,8 @@ public extension ScannerViewModel {
             scans: scans,
             session: session,
             profile: { .sample },
-            refreshProfile: {},
+            refreshProfile: { false },
+            permissionTime: now,
             crypto: PreviewTicketCrypto(),
             isOnline: { true },
             now: now

@@ -530,6 +530,23 @@ struct ScanQueueTests {
         #expect(ScanText.unsentBeforeSignOut(2, setAside: true)?.hasSuffix(ScanText.setAside) == true)
     }
 
+    @Test func whatCouldNotBeReadIsDiscardedByHandWithTheSameConfirmation() async {
+        await store.setAside([
+            SetAsideScans(key: ScanFileKey(owner: "cuenta-1", eventId: "ev_9"), entries: 2),
+            SetAsideScans(key: ScanFileKey(owner: "cuenta-7", eventId: "ev_9"), entries: 1),
+        ])
+        let queue = queue(FakeStaffRepository())
+        await queue.refreshCounts()
+        let history = ScanHistoryViewModel(eventId: "ev_1", scans: queue, session: session, isOnline: { true })
+        #expect(history.setAsideCount == 2)
+        #expect(history.discardSetAsideQuestion == "Se borran de este teléfono unas 2 entradas de una versión anterior que no se pudieron leer: la API no las registró y ya no se suben.")
+        await history.discardSetAside()
+        #expect(history.setAsideCount == 0)
+        #expect(history.discardSetAsideQuestion == nil)
+        #expect(queue.pendingTotal == 0)
+        #expect(queue.othersPending == 1, "Lo de otra cuenta se queda")
+    }
+
     @Test func aFailureThatIsNotAnAnswerKeepsTheBatch() async throws {
         let repository = GatedCheckins()
         let queue = queue(repository)
@@ -679,6 +696,148 @@ struct ScanQueueTests {
         #expect(setup.shift == ScanShift(point: "Puerta 1", sessionId: "se_6"))
         session.switchAccount()
         #expect(await reopened.setup(eventId: "ev_1").shift == nil)
+    }
+
+    // MARK: - Segunda revisión del PR #11
+
+    /// Un archivo con estas entradas de la cuenta 1 en el evento 1.
+    func holding(_ scans: [DoorScan]) -> MemoryScanStore {
+        MemoryScanStore([StoredScans(owner: "cuenta-1", eventId: "ev_1", scans: scans)])
+    }
+
+    /// Lo que contesta la API cuando mi permiso no alcanza lo que el teléfono dejó pasar.
+    static let disputed = CheckinOutcome(
+        clientId: "scan-1", attendeeId: "a1", result: .wrongSession, checkinId: nil, message: "Tu permiso es para otra función o día.",
+        firstScannedAt: nil, firstScannedBy: nil, replacedLaterScan: false, scannedAtAdjusted: false
+    )
+
+    @Test func aWrongSessionOnAnEntryThePhoneLetInIsADisagreementThatIsHeld() async throws {
+        let repository = GatedCheckins()
+        let queue = queue(repository)
+        #expect(await queue.record(doorScan(1)))
+        let upload = Task { await queue.upload(eventId: "ev_1") }
+        await repository.batches.requested()
+        // El teléfono la dio por buena; la API dice que no me toca (o que el boleto es de otra función: no se distingue).
+        await repository.batches.answer([Self.disputed])
+        #expect(await upload.value == .done)
+        let held = try #require(await queue.scans(eventId: "ev_1").first)
+        #expect(held.answer == .held(.disagreement, "Tu permiso es para otra función o día."), "No se pierde como contestada")
+        #expect(queue.pendingCount(eventId: "ev_1") == 1)
+        #expect(queue.heldCount(eventId: "ev_1") == 1)
+        #expect(ScanHistoryViewModel.row(held).state == .held)
+        #expect(ScanHistoryViewModel.row(held).detail == "Tu permiso es para otra función o día.")
+
+        // El ciclo no la martilla.
+        await queue.uploadAll()
+        #expect(await repository.log.batches.count == 1)
+
+        // `staffMe` contesta con Entrada vigente en el evento: se vuelve a mandar, en un lote nuevo con otra llave.
+        let answered = Task { await queue.permissionsAnswered(profile([staffEvent("ev_1", grants: [grant(.checkin)])]), at: doorNow) }
+        await repository.batches.requested()
+        let retry = try #require(await repository.log.batches.last)
+        #expect(retry.ids == ["scan-1"])
+        #expect(retry.key != KeyMaker.key(1))
+        await repository.batches.answer([Self.disputed])
+        await answered.value
+        #expect(queue.heldCount(eventId: "ev_1") == 1, "Sigue el desacuerdo: retenida otra vez")
+
+        // «Subir ahora» también la manda.
+        let now = Task { await queue.upload(eventId: "ev_1", retryingHeld: true) }
+        await repository.batches.requested()
+        #expect(await repository.log.batches.count == 3)
+        await repository.batches.answer([Self.disputed])
+        #expect(await now.value == .done)
+
+        // Solo sale con «Descartar».
+        #expect(await queue.discardHeld(eventId: "ev_1") == 1)
+        #expect(await queue.scans(eventId: "ev_1").isEmpty)
+    }
+
+    @Test func aStaffMeAnswerWithoutEntryInTheEventReleasesNothing() async {
+        let repository = ScriptedCheckins(nil)
+        let held = doorScan(1).answered(.held(.permission, ScanQueue.permissionHeld), at: doorNow)
+        let queue = queue(repository, store: holding([held]))
+        // Sin el evento en mis permisos, o con el evento sin Entrada: nada se suelta ni se manda.
+        await queue.permissionsAnswered(profile([]), at: doorNow)
+        await queue.permissionsAnswered(profile([staffEvent("ev_1", grants: [grant(.totals)])]), at: doorNow)
+        #expect(await repository.keys.isEmpty)
+        #expect(queue.heldCount(eventId: "ev_1") == 1)
+        #expect(await queue.scans(eventId: "ev_1").first?.answer == .held(.permission, ScanQueue.permissionHeld))
+    }
+
+    @Test func aStaffMeAnswerReleasesWhatWasHeldForPermissionButNotWhatWasRejectedForItsData() async {
+        let repository = ScriptedCheckins(nil)
+        let queue = queue(repository, store: holding([
+            doorScan(1).answered(.held(.permission, ScanQueue.permissionHeld), at: doorNow),
+            doorScan(2).answered(.held(.rejected, "Fecha inválida."), at: doorNow),
+            doorScan(3).answered(.held(.disagreement, "Tu permiso es para otra función o día."), at: doorNow),
+        ]))
+        await queue.permissionsAnswered(profile([staffEvent("ev_1", grants: [grant(.checkin)])]), at: doorNow)
+        #expect(await repository.keys.count == 1, "Un lote nuevo")
+        let after = await queue.scans(eventId: "ev_1")
+        #expect(after.map(\.isHeld) == [false, true, false])
+        #expect(after[1].answer == .held(.rejected, "Fecha inválida."), "Lo rechazado por sus datos sale solo con «Subir ahora»")
+    }
+
+    @Test func discardingRemovesOnlyWhatIsHeld() async {
+        let queue = queue(ScriptedCheckins(nil), store: holding([
+            doorScan(1).answered(.held(.rejected, "Fecha inválida."), at: doorNow),
+            doorScan(2),
+        ]))
+        #expect(await queue.discardHeld(eventId: "ev_1") == 1)
+        #expect(await queue.scans(eventId: "ev_1").map(\.id) == ["scan-2"], "La pendiente se queda")
+        #expect(queue.pendingCount(eventId: "ev_1") == 1)
+    }
+
+    @Test func anEventTheAPIDoesNotFindIsHeldWithItsReason() async {
+        let queue = queue(FailingCheckins(AppError(.failed, code: "not_found")))
+        #expect(await queue.record(doorScan(1)))
+        #expect(await queue.upload(eventId: "ev_1") == .done)
+        let scans = await queue.scans(eventId: "ev_1")
+        #expect(scans.map(\.id) == ["scan-1"], "No se pierde")
+        #expect(scans.first?.answer == .held(.rejected, "No encontramos ese evento."))
+        #expect(queue.pendingCount(eventId: "ev_1") == 1)
+    }
+
+    @Test func uploadNowInTheHistorySendsWhatIsHeld() async {
+        let repository = ScriptedCheckins(nil)
+        let queue = queue(repository, store: holding([doorScan(1).answered(.held(.rejected, "Fecha inválida."), at: doorNow)]))
+        let history = ScanHistoryViewModel(eventId: "ev_1", scans: queue, session: session, isOnline: { true })
+        await history.load()
+        #expect(history.heldCount == 1)
+        await history.upload()
+        #expect(await repository.keys.count == 1)
+        #expect(history.heldCount == 0)
+        #expect(history.visibleRows.first?.state == .uploaded)
+    }
+
+    @Test func whenTheServerCorrectsTheTimeTheListTakesWhatTheServerSays() async throws {
+        // El reloj del teléfono estaba mal: la API registró la entrada con su hora (y su día). La de aquí no se anota:
+        // se pide la lista al día.
+        let roster = doorRoster([doorRegistration("r_1"), doorRegistration("r_2")])
+        let lists = MemoryRosterStore([roster])
+        let server = FakeStaffRepository(registrations: [])
+        await server.setFailure(AppError(.offline))
+        let rosters = OfflineRosters(store: lists, session: session, repository: server)
+        let first = doorScan(1, people: ["r_1_a0"])
+        let queue = queue(ScriptedCheckins(outcomes([first, doorScan(2, people: ["r_2_a0"])], adjusted: true)), rosters: rosters)
+        #expect(await queue.record(first))
+        #expect(await queue.upload(eventId: "ev_1") == .done)
+        #expect(await server.rosterRequests.map(\.since) == [roster.since], "Se pidió la lista al día")
+        #expect(try #require(await lists.load(eventId: "ev_1")).registrations[0].checkins.isEmpty, "Sin respuesta, nada con la hora de aquí")
+        #expect(await queue.marked(eventId: "ev_1").isEmpty, "Dónde cuenta lo dice la lista")
+
+        // Con respuesta, lo que diga el servidor.
+        let byServer = RosterCheckin(
+            id: "ci_r_2_a0", attendeeId: "r_2_a0", sessionId: nil, dayId: "d_13", point: "Puerta 1",
+            scannedAt: doorNow.addingTimeInterval(-7_200), scannedBy: "Daniel Ramírez"
+        )
+        await server.setFailure(nil)
+        await server.setChanges([doorRegistration("r_2", checkins: [byServer])], serverTime: doorNow)
+        #expect(await queue.record(doorScan(2, people: ["r_2_a0"])))
+        #expect(await queue.upload(eventId: "ev_1") == .done)
+        let saved = try #require(await lists.load(eventId: "ev_1"))
+        #expect(saved.registrations.first { $0.id == "r_2" }?.checkins == [byServer])
     }
 }
 

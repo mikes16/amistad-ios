@@ -21,6 +21,7 @@ actor GatedScanStore: ScanStore {
     func keys() async -> [ScanFileKey] { await inner.keys() }
     func setAside() async -> [SetAsideScans] { await inner.setAside() }
     func retrySetAside() async { await inner.retrySetAside() }
+    func discardSetAside(owner: String) async -> Int { await inner.discardSetAside(owner: owner) }
 }
 
 /// El tope de «Revisando en el servidor…»: se acaba cuando la prueba lo dice (o al minuto, para no colgar la corrida).
@@ -75,6 +76,18 @@ final class Online {
     var value = true
 }
 
+/// La hora que cuenta para mis permisos, como la lleva la entrada de Servidores (`StaffEntryViewModel.permissionTime`):
+/// una para todos los escáneres de la prueba, y nunca va hacia atrás.
+@MainActor
+final class SeenTime {
+    private(set) var latest = Date.distantPast
+
+    func time(_ now: Date) -> Date {
+        latest = max(latest, now)
+        return latest
+    }
+}
+
 /// Los `clientId` en orden: 00000000-…-000000000001, …
 final class IdMaker: @unchecked Sendable {
     private let lock = NSLock()
@@ -109,6 +122,7 @@ struct ScannerViewModelTests {
     let online = Online()
     let ids = IdMaker()
     let timeout = Timeout()
+    let seen = SeenTime()
     let me: ProfileBox
 
     /// r_1: una persona, con el boleto `dev`. r_2: dos personas, con el boleto `k2`.
@@ -149,7 +163,7 @@ struct ScannerViewModelTests {
     func scanner(
         _ repository: FakeStaffRepository,
         uploads: (any CheckinRepository)? = nil,
-        refreshProfile: @escaping @MainActor () async -> Void = {}
+        refreshProfile: @escaping @MainActor () async -> Bool = { true }
     ) -> (ScannerViewModel, ScanQueue) {
         let clock = clock
         let ids = ids
@@ -161,6 +175,7 @@ struct ScannerViewModelTests {
             deviceId: nil, now: { clock.now }
         )
         let timeout = timeout
+        let seen = seen
         let model = ScannerViewModel(
             eventId: "ev_1",
             search: RosterViewModel(eventId: "ev_1", title: "", repository: repository, rosters: rosters, session: session, profile: { me.value }),
@@ -170,6 +185,7 @@ struct ScannerViewModelTests {
             session: session,
             profile: { me.value },
             refreshProfile: refreshProfile,
+            permissionTime: { seen.time(clock.now) },
             crypto: SystemTicketCrypto(),
             isOnline: { online.value },
             now: { clock.now },
@@ -454,6 +470,7 @@ struct ScannerViewModelTests {
         let (model, _) = scanner(repository, refreshProfile: {
             refreshed.value += 1
             me.value = StaffProfile(personId: "p_1", name: "Daniel Ramírez", events: me.value!.events, accessRequests: [], ticketKeys: [Vectors.devKey, Vectors.rotatedKey])
+            return true
         })
         await model.open()
         model.draftPoint = "Puerta 1"

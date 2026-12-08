@@ -140,22 +140,22 @@ struct StaffEventTests {
         let model = screen([event], repository: repository)
         #expect(model.entryRules == nil)
         await model.loadDetails()
-        // Desde hoy (el 12): el día que ya pasó no se pide.
-        #expect(await repository.assignmentRequests == [12, 13].map { CalendarDay(year: 2026, month: 12, day: $0) })
-        #expect(model.details?.days.map(\.id) == ["d_13"])
+        // Desde ayer (hoy es el 12): el que empezó antes ya no se pide.
+        #expect(await repository.assignmentRequests == [11, 12, 13].map { CalendarDay(year: 2026, month: 12, day: $0) })
+        #expect(model.details?.days.map(\.id) == ["d_11", "d_13"])
         #expect(model.details?.sessions.map(\.id) == ["se_a", "se_b"])
         #expect(model.isCancelled)
         #expect(model.entryRules == "Una entrada por día · Se permite reingreso · Se entrega: gafete, pulsera")
     }
 
-    @Test func aLongEventAsksForTwoWeeksFromTodayAtMostAndAFailureLeavesNoDetails() async {
+    @Test func aLongEventAsksForTwoWeeksFromYesterdayAtMostAndAFailureLeavesNoDetails() async {
         let long = staffEvent(grants: [grant(.checkin)], startsOn: CalendarDay(year: 2026, month: 11, day: 1), endsOn: CalendarDay(year: 2027, month: 1, day: 31))
         let repository = FakeStaffRepository()
         await screen([long], repository: repository).loadDetails()
         let asked = await repository.assignmentRequests
         #expect(asked.count == 14)
-        #expect(asked.first == CalendarDay(year: 2026, month: 12, day: 12), "Desde hoy, no desde que empezó")
-        #expect(asked.last == CalendarDay(year: 2026, month: 12, day: 25))
+        #expect(asked.first == CalendarDay(year: 2026, month: 12, day: 11), "Desde ayer, no desde que empezó")
+        #expect(asked.last == CalendarDay(year: 2026, month: 12, day: 24), "Hasta hoy + 12")
 
         let failing = screen([staffEvent(grants: [grant(.checkin)])], repository: FakeStaffRepository(failing: true))
         await failing.loadDetails()
@@ -167,10 +167,15 @@ struct StaffEventTests {
         func day(_ month: Int, _ day: Int, _ year: Int = 2026) -> CalendarDay { CalendarDay(year: year, month: month, day: day) }
         // Cruza de año.
         #expect(DoorRules.window(startsOn: day(12, 30), endsOn: day(1, 2, 2027), today: day(12, 1)) == [day(12, 30), day(12, 31), day(1, 1, 2027), day(1, 2, 2027)])
-        // Un curso de 31 días, el día 21: desde hoy hasta el final.
-        #expect(DoorRules.window(startsOn: day(11, 18), endsOn: day(12, 18), today: day(12, 8)) == (8 ... 18).map { day(12, $0) })
-        // Dos semanas como mucho, desde hoy.
-        #expect(DoorRules.window(startsOn: day(11, 1), endsOn: day(3, 1, 2027), today: day(12, 20)) == (20 ... 31).map { day(12, $0) } + [day(1, 1, 2027), day(1, 2, 2027)])
+        // Un curso de 31 días, el día 21: desde ayer hasta el final.
+        #expect(DoorRules.window(startsOn: day(11, 18), endsOn: day(12, 18), today: day(12, 8)) == (7 ... 18).map { day(12, $0) })
+        // Dos semanas como mucho: de ayer a hoy + 12.
+        #expect(DoorRules.window(startsOn: day(11, 1), endsOn: day(3, 1, 2027), today: day(12, 20)) == (19 ... 31).map { day(12, $0) } + [day(1, 1, 2027)])
+        // El primer día no pide el de antes; ayer cruza de año.
+        #expect(DoorRules.window(startsOn: day(12, 12), endsOn: day(12, 13), today: day(12, 12)) == [day(12, 12), day(12, 13)])
+        #expect(DoorRules.window(startsOn: day(12, 30), endsOn: day(1, 2, 2027), today: day(1, 1, 2027)) == [day(12, 31), day(1, 1, 2027), day(1, 2, 2027)])
+        // El día siguiente al último: ese último (ayer).
+        #expect(DoorRules.window(startsOn: day(12, 12), endsOn: day(12, 13), today: day(12, 14)) == [day(12, 12), day(12, 13)])
         // Antes de empezar, sus primeros días; ya terminado, los últimos.
         #expect(DoorRules.window(startsOn: day(12, 20), endsOn: day(12, 21), today: day(12, 1)) == [day(12, 20), day(12, 21)])
         #expect(DoorRules.window(startsOn: day(11, 1), endsOn: day(11, 30), today: day(12, 8)) == (17 ... 30).map { day(11, $0) })

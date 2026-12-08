@@ -186,7 +186,8 @@ final class AppContainer {
             scans: scans,
             session: staffSession,
             profile: { [entry] in entry.profile },
-            refreshProfile: { [entry] in await entry.recheck() },
+            refreshProfile: { [entry] in await entry.askServer() },
+            permissionTime: { [entry] in entry.permissionTime() },
             crypto: crypto,
             isOnline: { [connectivity] in connectivity.isOnline }
         )

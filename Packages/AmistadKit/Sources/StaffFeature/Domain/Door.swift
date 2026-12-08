@@ -75,13 +75,15 @@ public struct DoorRules: Hashable, Sendable {
     /// Cuántos días se piden las reglas (`staffAssignments` es por fecha).
     public static let windowDays = 14
 
-    /// Las fechas cuyas reglas se piden: desde hoy (la fecha de la iglesia) hasta `windowDays` días, dentro del evento,
-    /// dure lo que dure. Con red se vuelven a pedir, así el teléfono puede escanear sin red cualquier día de las dos
-    /// semanas siguientes a la última vez que tuvo señal. Antes del evento, sus primeros días; si ya terminó, los últimos.
+    /// Las fechas cuyas reglas se piden: de ayer a hoy + 12 (14 días, la fecha de la iglesia), dentro del evento, dure
+    /// lo que dure. Ayer, para decir bien «es de ayer» y para seguir en una función que empezó antes de la medianoche.
+    /// Con red se vuelven a pedir, así el teléfono puede escanear sin red cualquier día hasta 12 días después de la
+    /// última vez que tuvo señal. Antes del evento, sus primeros días; si ya terminó, los últimos.
     public static func window(startsOn: CalendarDay, endsOn: CalendarDay, today: CalendarDay, days count: Int = windowDays) -> [CalendarDay] {
         guard startsOn <= endsOn, let end = endsOn.date else { return [startsOn] }
         let calendar = ChurchTime.calendar
-        var first = max(startsOn, min(today, endsOn))
+        let yesterday = today.date.flatMap { calendar.date(byAdding: .day, value: -1, to: $0) }.map(CalendarDay.init) ?? today
+        var first = max(startsOn, min(yesterday, endsOn))
         if today > endsOn, let back = calendar.date(byAdding: .day, value: -(count - 1), to: end) {
             first = max(startsOn, CalendarDay(back))
         }
@@ -104,25 +106,36 @@ public struct DoorRules: Hashable, Sendable {
         return days.first { $0.date == today }
     }
 
-    /// Las funciones de la fecha de `date` (por su día o por la fecha en que empiezan), sin las canceladas.
+    /// Hasta cuándo se puede escanear en una función: 2 h después de que termina o, si no se sabe cuándo termina, 6 h
+    /// después de que empieza.
+    public static func closing(of session: StaffSession) -> Date {
+        session.endsAt.map { $0.addingTimeInterval(2 * 3_600) } ?? session.startsAt.addingTimeInterval(6 * 3_600)
+    }
+
+    /// Las funciones en que se puede escanear a esa hora, sin las canceladas: las de la fecha (por su día o por la fecha
+    /// en que empiezan) y las que empezaron antes y siguen (una de ayer que pasa de la medianoche).
     public func sessions(on date: Date) -> [StaffSession] {
         let today = CalendarDay(date)
         let day = self.day(at: date)
         return sessions.filter { session in
-            !session.cancelled && (CalendarDay(session.startsAt) == today || (day != nil && session.dayId == day?.id))
+            !session.cancelled && (
+                CalendarDay(session.startsAt) == today || (day != nil && session.dayId == day?.id)
+                    || (session.startsAt <= date && date <= Self.closing(of: session))
+            )
         }
     }
 }
 
-/// Dónde estoy escaneando: lo que se elige al empezar el turno y queda a la vista. Un turno es de una fecha de la
-/// iglesia: con otra fecha se vuelve a elegir.
+/// Dónde estoy escaneando: lo que se elige al empezar el turno y queda a la vista. Con función, el turno es de esa
+/// función y sirve mientras no termine (`DoorRules.closing(of:)`), aunque cambie la fecha; sin función, es de una fecha
+/// de la iglesia: con otra fecha se vuelve a elegir.
 public struct ScanShift: Hashable, Sendable {
     /// El punto de entrada o mesa; `nil` si el evento no tiene.
     public let point: String?
     /// La función donde escaneo. Obligatoria con una entrada por función; en los demás modos, solo si mis permisos son
     /// de funciones (la API la necesita para saber que me toca).
     public let sessionId: String?
-    /// La fecha de la iglesia en que se eligió; `nil` si no se sabe (entonces no sirve para escanear).
+    /// La fecha de la iglesia en que se eligió; `nil` si no se sabe (entonces, sin función, no sirve para escanear).
     public let day: CalendarDay?
 
     public init(point: String?, sessionId: String?, day: CalendarDay? = nil) {
@@ -452,6 +465,11 @@ public struct Door: Sendable {
         }
         if let chosen = shift.sessionId, let regSession, chosen != regSession {
             return .failure(Message("El boleto es de otra función."))
+        }
+        // Las reglas traen las funciones de ayer a dentro de 12 días dentro de mi alcance: una que no conozco no es de
+        // hoy (ni me toca). Nunca pasa: no se sabe su día ni si se canceló.
+        if let regSession, rules.session(regSession) == nil {
+            return .failure(Message("El boleto es de otro día o función."))
         }
         let scanDay = rules.day(at: scannedAt)
         switch rules.checkinMode {

@@ -731,6 +731,30 @@ struct StaffEntryOfflineTests {
         #expect(cold.offlineNotice == "Sin conexión · permisos de hace 2 h")
     }
 
+    @Test func askingTheServerSaysWhetherItAnswered() async {
+        // El escáner pide mis permisos por una llave que no tiene: solo si el servidor contestó, lo que no traiga es que
+        // no lo da.
+        let repository = FakeStaffRepository()
+        let model = entry(repository)
+        #expect(await model.askServer())
+        for error in [AppError(.offline), AppError(.failed, code: "internal_error")] {
+            await repository.setFailure(error)
+            #expect(await model.askServer() == false, "\(error)")
+            #expect(model.stage == .ready, "Sigue con lo que tenía")
+        }
+    }
+
+    @Test func theScannerCountsWithTheSameTimeAsTheEntryAndItIsSaved() async {
+        let model = entry(FakeStaffRepository())
+        await model.load()
+        clock.now = december12.addingTimeInterval(3_600)
+        #expect(model.permissionTime() == december12.addingTimeInterval(3_600))
+        clock.now = december12
+        #expect(model.permissionTime() == december12.addingTimeInterval(3_600), "No va hacia atrás")
+        await model.noteTime()
+        #expect(await profiles.contents?.seenAt == december12.addingTimeInterval(3_600), "Se guarda con mis permisos")
+    }
+
     @Test func goingToTheBackgroundNotesTheTime() async {
         let event = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(3_600))])
         await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([event]), savedAt: december12))

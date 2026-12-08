@@ -235,6 +235,26 @@ public final class OfflineRosters {
         changed(eventId)
     }
 
+    /// Pone al día la lista guardada del evento con lo que diga el servidor, con los mismos permisos y llaves con que
+    /// se pidió (o se guardó) la última vez. Sin lista ni petición anterior, no hace nada (`nil`). Lo usa la fila de
+    /// entradas cuando el servidor corrigió la hora de una entrada: el día lo decide él.
+    public func update(eventId: String) async -> Result? {
+        await checkSession()
+        guard session.isSignedIn, let owner = session.accountKey else { return nil }
+        if let request = requests[eventId] {
+            return await sync(eventId: eventId, scope: request.scope, keys: request.keys)
+        }
+        let generation = session.generation
+        let stored: StoredRoster?
+        if let cached = cache[eventId] {
+            stored = cached
+        } else {
+            stored = await queue.value { [store] in await store.load(eventId: eventId) }
+        }
+        guard session.generation == generation, let stored, stored.owner == owner else { return nil }
+        return await sync(eventId: eventId, scope: stored.scope, keys: stored.ticketKeys)
+    }
+
     /// Cuántos registros lleva una bajada completa en camino (o cortada); `nil` si no hay.
     public func downloading(eventId: String) -> Int? {
         partials[eventId].map(\.registrations.count)

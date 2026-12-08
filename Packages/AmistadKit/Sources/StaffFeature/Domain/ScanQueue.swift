@@ -32,9 +32,14 @@ public protocol ScanChanges: AnyObject {
 ///
 /// **Retenidas.** Si la API rechaza un lote por permiso, sus entradas quedan **retenidas**: no se registraron, cuentan
 /// como pendientes en todos los avisos, no se borran solas y se vuelven a mandar cuando `staffMe` contesta con Entrada
-/// vigente en el evento (`permissionsAnswered`) o con «Subir ahora». Si la rechaza por sus datos, sus entradas se
-/// mandan de una en una: la que la API no acepta queda retenida con su motivo y las demás suben. La única salida sin
-/// subir es descartarlas a mano (`discardHeld`).
+/// vigente en el evento (`permissionsAnswered`) o con «Subir ahora». Igual una entrada que el teléfono dejó pasar y
+/// la API contesta `wrong_session` (un desacuerdo: mi permiso se redujo, o el boleto es de otra función; la API no los
+/// distingue): queda retenida con lo que dijo la API. Si la rechaza por sus datos, sus entradas se mandan de una en
+/// una: la que la API no acepta queda retenida con su motivo (solo vuelve con «Subir ahora») y las demás suben. La
+/// única salida sin subir es descartarlas a mano (`discardHeld`).
+///
+/// **Hora corregida.** Si la API registró una entrada con su propia hora (`scannedAtAdjusted`), lo de aquí no se anota
+/// en la lista guardada: se pide la lista al día y se toma lo que diga el servidor.
 @MainActor
 public final class ScanQueue {
     /// Cómo terminó una subida.
@@ -173,6 +178,9 @@ public final class ScanQueue {
     /// Hay entradas en un archivo que esta versión no pudo leer (de esta cuenta o de otra).
     public var hasSetAside: Bool { setAsideMine + setAsideOthers > 0 }
 
+    /// Cuántas entradas parece traer lo apartado de la cuenta con sesión (se puede descartar a mano).
+    public var setAsideCount: Int { setAsideMine }
+
     /// Lee todos los archivos para saber cuántas sin registrar hay (de esta cuenta y de otras, y en lo apartado).
     public func refreshCounts() async {
         await checkSession()
@@ -276,7 +284,8 @@ public final class ScanQueue {
         }
     }
 
-    /// `staffMe` contestó: lo retenido por permiso en los eventos donde ahora tengo Entrada vigente se vuelve a mandar.
+    /// `staffMe` contestó: lo retenido por permiso (o por un desacuerdo de alcance) en los eventos donde ahora tengo
+    /// Entrada vigente se vuelve a mandar, en un lote nuevo. Lo rechazado por sus datos no: solo con «Subir ahora».
     public func permissionsAnswered(_ profile: StaffProfile, at date: Date) async {
         await refreshCounts()
         guard session.isSignedIn, let owner = session.accountKey else { return }
@@ -285,24 +294,35 @@ public final class ScanQueue {
                 && profile.event(key.eventId)?.canCheckIn(at: date) == true
         }.map(\.key).sorted { $0.eventId < $1.eventId }
         for key in events {
-            await release(key, only: .permission)
+            await release(key, only: Self.permissionHolds)
             _ = await upload(eventId: key.eventId)
         }
     }
 
+    /// «Descartar» lo apartado de la cuenta con sesión, ya confirmado. Regresa cuántas entradas parecía traer.
+    public func discardSetAside() async -> Int {
+        guard session.isSignedIn, let owner = session.accountKey else { return 0 }
+        let count = await queue.value { [store] in await store.discardSetAside(owner: owner) }
+        await refreshCounts()
+        return count
+    }
+
     // MARK: - Privado
 
+    /// Lo que se suelta cuando vuelve la Entrada.
+    private static let permissionHolds: Set<ScanHold> = [.permission, .disagreement]
+
     private static func isPermissionHold(_ answer: ScanAnswer) -> Bool {
-        if case .held(.permission, _) = answer { return true }
+        if case .held(let kind, _) = answer { return permissionHolds.contains(kind) }
         return false
     }
 
-    /// Lo retenido (por un motivo, o todo) vuelve a estar pendiente.
-    private func release(_ key: ScanFileKey, only hold: ScanHold?) async {
+    /// Lo retenido (por esos motivos, o todo) vuelve a estar pendiente.
+    private func release(_ key: ScanFileKey, only holds: Set<ScanHold>?) async {
         guard isOwner(key), files[key]?.scans.contains(where: \.isHeld) ?? true else { return }
         _ = await change(key) { file in
             file.scans = file.scans.map { scan in
-                guard case .held(let kind, _) = scan.answer, hold == nil || kind == hold else { return scan }
+                guard case .held(let kind, _) = scan.answer, holds?.contains(kind) ?? true else { return scan }
                 return scan.released()
             }
         }
@@ -403,6 +423,11 @@ public final class ScanQueue {
             file.batch = nil
             file.scans = file.scans.map { scan in
                 guard scan.isPending, let results = byScan[scan.id], !results.isEmpty else { return scan }
+                // El teléfono la dio por buena y la API dice que no me toca (o que es de otra función): es un
+                // desacuerdo, no se pierde. Queda retenida con lo que dijo la API.
+                if let disputed = results.first(where: { $0.result == .wrongSession }) {
+                    return scan.answered(.held(.disagreement, disputed.message), at: date)
+                }
                 return scan.answered(.answered(results), at: date)
             }
         }
@@ -411,9 +436,15 @@ public final class ScanQueue {
         guard let rosters else { return }
         var checkins: [RosterCheckin] = []
         var credentials: [RosterCredential] = []
+        var serverDecidesTheDay = false
         for scan in scans {
             for outcome in byScan[scan.id] ?? [] {
                 guard let attendeeId = outcome.attendeeId, let checkinId = outcome.checkinId else { continue }
+                // Con la hora corregida, el día (y la hora) los decidió el servidor: no se anotan los de aquí.
+                if outcome.scannedAtAdjusted {
+                    serverDecidesTheDay = true
+                    continue
+                }
                 switch outcome.result {
                 case .accepted:
                     checkins.append(RosterCheckin(
@@ -437,6 +468,10 @@ public final class ScanQueue {
         }
         if !checkins.isEmpty || !credentials.isEmpty {
             await rosters.record(checkins: checkins, credentials: credentials, eventId: key.eventId)
+        }
+        if serverDecidesTheDay {
+            // Se pide la lista al día y se toma lo que diga el servidor.
+            _ = await rosters.update(eventId: key.eventId)
         }
     }
 

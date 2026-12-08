@@ -4,10 +4,13 @@ import Observation
 
 /// Escanear en la puerta, con o sin señal.
 ///
-/// **El turno.** Al empezar se eligen el punto y, si hace falta, la función (de las de hoy dentro de mi alcance); el
-/// día sale de la fecha de la iglesia. Quedan a la vista y cambiarlos es explícito («Cambiar»). Al abrir se baja la
-/// lista completa (no solo lo que cambió) y las reglas del evento (`staffAssignments`), que se guardan para escanear
-/// sin red; a la vista, la lista se actualiza cada cierto tiempo.
+/// **El turno.** Al empezar se eligen el punto y, si hace falta, la función (de las de hoy dentro de mi alcance, y las
+/// de ayer que siguen abiertas); el día sale de la fecha de la iglesia. Quedan a la vista y cambiarlos es explícito
+/// («Cambiar»). Con función, el turno es de esa función y sirve mientras no termine (hasta 2 h después de su fin, o 6 h
+/// después de su inicio si no tiene fin), aunque cambie la fecha. Sin función, es de una fecha: al cambiar la fecha se
+/// avisa y se vuelve a elegir; nunca se deja de leer sin decir por qué. Al abrir se baja la lista completa (no solo lo
+/// que cambió) y las reglas del evento (`staffAssignments`), que se guardan para escanear sin red; a la vista, la lista
+/// se actualiza cada cierto tiempo.
 ///
 /// **Cada código.** El teléfono decide en el momento, sin esperar a la red (`Door`): la forma, la firma con la llave de
 /// su `keyId`, la huella en la lista guardada y las reglas del evento. Si la huella no está en la lista (o no hay
@@ -26,8 +29,9 @@ import Observation
 /// detiene por una red mala.
 ///
 /// **Permisos.** Si mi Entrada se quita o vence a medio turno, se deja de escanear; lo pendiente se sigue subiendo. El
-/// vencimiento se mide con la hora que cuenta (la del teléfono, nunca antes de la más tarde que ya se vio), como en el
-/// resto de Servidores: atrasar el reloj no revive un permiso.
+/// vencimiento (y el fin del turno) se mide con la hora que cuenta en la entrada de Servidores (`permissionTime`: la del
+/// teléfono, nunca antes de la más tarde que ya se vio, guardada con mis permisos): atrasar el reloj no revive un
+/// permiso, ni volviendo a abrir el escáner.
 @MainActor
 @Observable
 public final class ScannerViewModel {
@@ -41,7 +45,8 @@ public final class ScannerViewModel {
         case noRules
         /// El evento tiene un modo de entrada que esta versión no conoce: hay que actualizar la app.
         case needsUpdate
-        /// Hay que elegir punto o función (también si el turno guardado es de otra fecha).
+        /// Hay que elegir punto o función (también si el turno guardado ya no sirve: cambió la fecha o terminó su
+        /// función; `shiftNotice` dice por qué).
         case choosingShift
         case scanning
     }
@@ -110,6 +115,10 @@ public final class ScannerViewModel {
     public static let quietAfterResult: TimeInterval = 10
     /// La lista se actualiza sola cada tanto con el escáner a la vista.
     public static let syncEvery: Duration = .seconds(120)
+    /// El turno sin función era de otra fecha.
+    public static let dateChanged = "Cambió la fecha: elige otra vez dónde estás sirviendo para seguir escaneando."
+    /// La función del turno ya terminó.
+    public static let sessionEnded = "La función de tu turno ya terminó: elige otra vez dónde estás sirviendo para seguir escaneando."
 
     public let eventId: String
     /// La búsqueda de la lista (7a), para marcar a mano.
@@ -149,14 +158,15 @@ public final class ScannerViewModel {
     /// Para dejar de esperar al servidor.
     private var stopWaiting: AsyncStream<Bool>.Continuation?
     private var signals = 0
-    /// La hora más tarde que ya se vio en este escáner: los permisos se comparan contra ella.
-    @ObservationIgnored private var latestSeen = Date.distantPast
+    /// Si mis permisos recién pedidos llegaron del servidor (al revisar una llave que no tengo).
+    @ObservationIgnored private var profileAnswered = false
     private let repository: any StaffRepository
     private let rosters: OfflineRosters
     private let scans: ScanQueue
     private let session: any SessionStatus
     private let profile: @MainActor () -> StaffProfile?
-    private let refreshProfile: @MainActor () async -> Void
+    private let refreshProfile: @MainActor () async -> Bool
+    private let sharedTime: @MainActor () -> Date
     private let crypto: any TicketCrypto
     private let isOnline: @MainActor () -> Bool
     private let now: @Sendable () -> Date
@@ -167,7 +177,9 @@ public final class ScannerViewModel {
     /// - Parameters:
     ///   - search: la lista del evento, para buscar y marcar a mano.
     ///   - profile: mis permisos (de la entrada): de ahí salen mi Entrada, mi nombre y las llaves.
-    ///   - refreshProfile: vuelve a pedir mis permisos (un código con una llave que no tengo).
+    ///   - refreshProfile: vuelve a pedir mis permisos (un código con una llave que no tengo); `true` si el servidor
+    ///     contestó.
+    ///   - permissionTime: la hora que cuenta para mis permisos, la misma de la entrada (`StaffEntryViewModel`).
     ///   - isOnline: si hay red ahora (para `offline` y para revisar en el servidor).
     ///   - newId: el `clientId` de cada entrada; las pruebas lo fijan.
     ///   - checkTimeout: cuánto se espera al revisar en el servidor (termina cuando se acaba el tiempo).
@@ -179,7 +191,8 @@ public final class ScannerViewModel {
         scans: ScanQueue,
         session: any SessionStatus,
         profile: @escaping @MainActor () -> StaffProfile?,
-        refreshProfile: @escaping @MainActor () async -> Void,
+        refreshProfile: @escaping @MainActor () async -> Bool,
+        permissionTime: @escaping @MainActor () -> Date,
         crypto: any TicketCrypto,
         isOnline: @escaping @MainActor () -> Bool,
         now: @escaping @Sendable () -> Date = { Date() },
@@ -195,6 +208,7 @@ public final class ScannerViewModel {
         self.session = session
         self.profile = profile
         self.refreshProfile = refreshProfile
+        sharedTime = permissionTime
         self.crypto = crypto
         self.isOnline = isOnline
         self.now = now
@@ -209,12 +223,10 @@ public final class ScannerViewModel {
 
     public var title: String { event?.title.localized ?? "Escanear" }
 
-    /// La hora contra la que se miden mis permisos: la del teléfono, nunca antes de la más tarde que ya se vio aquí
-    /// (los permisos de la entrada ya traen la que se vio allá). Las entradas llevan la del teléfono tal cual.
+    /// La hora contra la que se miden mis permisos y el turno: la de la entrada de Servidores (nunca antes de la más
+    /// tarde que ya se vio, y se guarda con mis permisos). Las entradas llevan la del teléfono tal cual.
     private func permissionTime() -> Date {
-        let date = max(now(), latestSeen)
-        latestSeen = date
-        return date
+        max(now(), sharedTime())
     }
 
     /// Mis permisos de Entrada vigentes en el evento.
@@ -230,6 +242,12 @@ public final class ScannerViewModel {
         guard rules.checkinMode != .unknown else { return .needsUpdate }
         guard !choosingShift, let shift, isValid(shift, rules) else { return .choosingShift }
         return .scanning
+    }
+
+    /// Por qué hay que volver a elegir el turno: cambió la fecha (sin función) o terminó su función. `nil` si no es eso.
+    public var shiftNotice: String? {
+        guard let shift, let rules else { return nil }
+        return expiry(shift, rules)
     }
 
     /// La huella de mi Entrada ahora; `nil` sin Entrada.
@@ -268,10 +286,12 @@ public final class ScannerViewModel {
         guard let shift, let rules else { return nil }
         var parts: [String] = []
         if let point = shift.point { parts.append(point) }
-        if let sessionId = shift.sessionId, let session = rules.session(sessionId) {
+        let session = shift.sessionId.flatMap(rules.session)
+        if let session {
             parts.append("Función \(Fmt.time(session.startsAt))" + (session.title.map { " · \($0.localized)" } ?? ""))
         }
-        if let day = rules.day(at: now()) {
+        // Con función, el día es el de la función (pasada la medianoche sigue siendo ese).
+        if let day = rules.day(at: session?.startsAt ?? now()) {
             parts.append(StaffText.dayInSentence(day.date).capitalizedFirst)
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -283,11 +303,11 @@ public final class ScannerViewModel {
     /// Los puntos del evento, para elegir.
     public var pointOptions: [String] { rules?.points ?? [] }
 
-    /// Las funciones de hoy dentro de mi alcance, para elegir.
+    /// Las funciones de hoy dentro de mi alcance (y las de ayer que siguen abiertas), para elegir.
     public var sessionOptions: [StaffSession] {
         guard let rules else { return [] }
         let grants = grants
-        return rules.sessions(on: now()).filter { session in
+        return rules.sessions(on: permissionTime()).filter { session in
             grants.contains { $0.isEventWide || $0.sessionId == session.id || ($0.dayId != nil && $0.dayId == session.dayId) }
         }
     }
@@ -331,7 +351,7 @@ public final class ScannerViewModel {
         rules = setup.rules ?? rules
         shift = setup.shift
         draftPoint = shift?.point
-        draftSession = shift?.day == CalendarDay(now()) ? shift?.sessionId : nil
+        draftSession = openSession(of: shift)
         await refresh()
         loadedGeneration = generation
         async let loadingRules: Void = loadRules()
@@ -351,14 +371,14 @@ public final class ScannerViewModel {
         updateArrivals()
     }
 
-    /// Las reglas del evento: `staffAssignments` de hoy (la fecha de la iglesia) a 14 días, dentro del evento, juntas
-    /// y guardadas para escanear sin red. Con red se vuelven a pedir; un evento largo se puede escanear sin red
-    /// cualquier día de las dos semanas siguientes a la última vez que hubo señal.
+    /// Las reglas del evento: `staffAssignments` de ayer a hoy + 12 (14 días, la fecha de la iglesia), dentro del
+    /// evento, juntas y guardadas para escanear sin red. Con red se vuelven a pedir; un evento largo se puede escanear
+    /// sin red cualquier día hasta 12 días después de la última vez que hubo señal.
     public func loadRules() async {
         guard let event, session.isSignedIn else { return }
         let generation = session.generation
         var assignments: [StaffAssignment] = []
-        for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: CalendarDay(now())) {
+        for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: CalendarDay(permissionTime())) {
             do {
                 assignments += try await repository.assignments(on: day)
             } catch {
@@ -402,6 +422,7 @@ public final class ScannerViewModel {
             } catch {
                 return
             }
+            restartExpiredShift()
             await sync()
             if isOnline() { _ = await scans.upload(eventId: eventId) }
         }
@@ -412,7 +433,7 @@ public final class ScannerViewModel {
     /// Empieza el turno de hoy con lo elegido; queda guardado.
     public func startShift() async {
         guard canStartShift else { return }
-        let chosen = ScanShift(point: draftPoint, sessionId: needsSession ? draftSession : nil, day: CalendarDay(now()))
+        let chosen = ScanShift(point: draftPoint, sessionId: needsSession ? draftSession : nil, day: CalendarDay(permissionTime()))
         shift = chosen
         choosingShift = false
         await scans.save(shift: chosen, eventId: eventId)
@@ -422,7 +443,7 @@ public final class ScannerViewModel {
     /// «Cambiar»: volver a elegir punto y función (explícito, a medio turno).
     public func changeShift() {
         draftPoint = shift?.point
-        draftSession = shift?.day == CalendarDay(now()) ? shift?.sessionId : nil
+        draftSession = openSession(of: shift)
         choosingShift = true
         dismiss()
     }
@@ -450,6 +471,9 @@ public final class ScannerViewModel {
             lastRead = (text, at)
             return
         }
+        // El turno ya no sirve (cambió la fecha, terminó su función): se dice y se vuelve a elegir, no se deja de leer
+        // en silencio.
+        restartExpiredShift()
         // Ocupado o tapado: no se lee, y tampoco cuenta para el antirrebote (se lee en cuanto se pueda).
         guard isOnScreen, result == nil, !isBusy, stage == .scanning else { return }
         lastRead = (text, at)
@@ -461,6 +485,7 @@ public final class ScannerViewModel {
     /// Elegido en la búsqueda: marcar a mano a las personas de un registro (las que pueden entrar, por omisión). Todas
     /// van a la puerta, como las mandaría la API: un registro cancelado dice «Registro cancelado».
     public func manual(_ registration: RosterRegistration) async {
+        restartExpiredShift()
         guard stage == .scanning, !isBusy, let door = door() else { return }
         isBusy = true
         defer { isBusy = false }
@@ -496,13 +521,35 @@ public final class ScannerViewModel {
     // MARK: - Privado
 
     private func isValid(_ shift: ScanShift, _ rules: DoorRules) -> Bool {
-        // Un turno es de una fecha: otro día se vuelve a elegir.
-        guard shift.day == CalendarDay(now()) else { return false }
+        guard expiry(shift, rules) == nil else { return false }
         if !rules.points.isEmpty, shift.point.map(rules.points.contains) != true { return false }
         if ScanShift.needsSession(rules, grants: grants) {
             guard let sessionId = shift.sessionId, rules.session(sessionId) != nil else { return false }
         }
         return true
+    }
+
+    /// Por qué el turno ya no sirve por la hora. Con función, es de esa función: sirve mientras no termine, aunque cambie
+    /// la fecha. Sin función, es de una fecha (la de la iglesia).
+    private func expiry(_ shift: ScanShift, _ rules: DoorRules) -> String? {
+        let date = permissionTime()
+        if let sessionId = shift.sessionId, let session = rules.session(sessionId) {
+            return date <= DoorRules.closing(of: session) ? nil : Self.sessionEnded
+        }
+        return shift.day == CalendarDay(date) ? nil : Self.dateChanged
+    }
+
+    /// La función del turno, si sigue abierta (para proponerla al volver a elegir).
+    private func openSession(of shift: ScanShift?) -> String? {
+        guard let shift, let sessionId = shift.sessionId, let session = rules?.session(sessionId) else { return nil }
+        return permissionTime() <= DoorRules.closing(of: session) ? sessionId : nil
+    }
+
+    /// Si el turno guardado ya no sirve por la hora, se vuelve a elegir a la vista (con `shiftNotice`), sin quedarse en
+    /// un escáner que ya no lee.
+    private func restartExpiredShift() {
+        guard isCurrent, !choosingShift, let shift, let rules, expiry(shift, rules) != nil else { return }
+        changeShift()
     }
 
     /// La puerta de ahora: reglas, turno, mis permisos, la lista y lo marcado aquí.
@@ -528,8 +575,9 @@ public final class ScannerViewModel {
                 kind: .checking, tone: .caution, title: "Revisando en el servidor…", subtitle: nil, detail: nil,
                 people: [], credentials: nil, registration: nil, offersSearch: true
             )
+            profileAnswered = false
             let arrived = await waitForServer {
-                if unverifiable { await self.refreshProfile() } else { await self.sync() }
+                if unverifiable { self.profileAnswered = await self.refreshProfile() } else { await self.sync() }
                 await self.refresh()
             }
             guard session.generation == generation, let fresh = self.door() else {
@@ -540,8 +588,13 @@ public final class ScannerViewModel {
             if !arrived {
                 reach = .timedOut
             } else if case .unverifiable = decision.verdict {
-                // Con mis permisos recién pedidos, una llave que la API no da no es suya: el código es falso.
-                decision = fresh.check(.forged, at: scannedAt)
+                if profileAnswered {
+                    // El servidor contestó mis permisos y no trae esa llave: no es de Amistad, el código es falso.
+                    decision = fresh.check(.forged, at: scannedAt)
+                } else {
+                    // El servidor no contestó (sin red, falló): no se sabe. Se busca a mano.
+                    reach = .timedOut
+                }
             }
         }
         await present(decision, generation: generation, immediate: true, reach: reach)

@@ -118,12 +118,13 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
     }
 
     /// Las personas cuya entrada cuenta en la puerta: todas mientras no la registra la API (pendiente o retenida: ya
-    /// pasaron); con respuesta, las que la API registró.
+    /// pasaron); con respuesta, las que la API registró, salvo las que registró con su propia hora (el reloj del
+    /// teléfono estaba mal: dónde cuenta lo dice la lista al actualizarse, no la hora de aquí).
     public var counted: [Person] {
         switch answer {
         case nil, .held: return people
         case .answered(let outcomes):
-            let accepted = Set(outcomes.filter { $0.result == .accepted }.compactMap(\.attendeeId))
+            let accepted = Set(outcomes.filter { $0.result == .accepted && !$0.scannedAtAdjusted }.compactMap(\.attendeeId))
             return people.filter { accepted.contains($0.id) }
         }
     }
@@ -134,6 +135,10 @@ public enum ScanHold: String, Hashable, Sendable {
     /// La API la rechazó por permiso (`permission_denied`): se vuelve a mandar cuando `staffMe` contesta con Entrada
     /// vigente en el evento, o con «Subir ahora».
     case permission
+    /// El teléfono la dio por buena y la API contestó `wrong_session` («Tu permiso es para otra función o día», o un
+    /// boleto de otra función: no se distinguen). Es un desacuerdo, no una respuesta: se vuelve a mandar como una de
+    /// permiso.
+    case disagreement
     /// La API no aceptó sus datos (`validation_failed`) o el evento (`not_found`): solo con «Subir ahora».
     case rejected
 }
@@ -255,7 +260,8 @@ public struct ScanFileKey: Hashable, Sendable {
 /// a quién se entrega y cuándo se borra lo decide `ScanQueue`.
 public protocol ScanStore: Sendable {
     /// `nil` si no hay. Uno que no se entiende (cortado, de otra versión, con otro dueño adentro) no se entrega, pero
-    /// **no se borra**: puede traer entradas sin subir. Se aparta (`setAside()`).
+    /// **no se borra**: puede traer entradas sin subir. Se aparta (`setAside()`). Lo apartado de esa cuenta y evento
+    /// que ya se entiende se entrega junto (ver `retrySetAside()`).
     func load(_ key: ScanFileKey) async -> StoredScans?
     /// De una vez (escritura atómica): una escritura que se corta deja la anterior. `false` si no se pudo.
     func save(_ scans: StoredScans) async -> Bool
@@ -267,8 +273,11 @@ public protocol ScanStore: Sendable {
     /// respuesta parecen traer (al menos una).
     func setAside() async -> [SetAsideScans]
     /// Vuelve a intentar leer los apartados (al arrancar: una versión nueva de la app puede entenderlos). Los que ya se
-    /// entienden, y cuyo lugar está libre, vuelven a su lugar.
+    /// entienden se juntan con lo que ocupe su lugar (sin repetir ninguna entrada por su `clientId`) y dejan de estar
+    /// apartados. `load` también lo hace, antes de entregar un archivo.
     func retrySetAside() async
+    /// Borra los apartados de esa cuenta (a mano, ya confirmado). Regresa cuántas entradas parecían traer.
+    func discardSetAside(owner: String) async -> Int
 }
 
 /// Un archivo de entradas apartado porque no se entendía.

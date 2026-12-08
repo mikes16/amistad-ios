@@ -236,6 +236,17 @@ struct DoorPerDayTests {
         #expect(decision.verdict == .wrongPlace("El boleto es de otro día."))
     }
 
+    @Test func aTicketOfASessionTheRulesDoNotKnowNeverPasses() {
+        // Las reglas traen las funciones de ayer a hoy + 12 dentro de mi alcance: la de otra fecha (o fuera de mi alcance)
+        // no se conoce. No se sabe su día ni si se canceló: nunca «Pasa», en ningún modo.
+        let registration = doorRegistration(sessionId: "se_de_antier")
+        for mode in [CheckinMode.perDay, .singleUse, .perSession] {
+            let decision = door([registration], rules: doorRules(mode)).check(signed("hash-r_1"), at: doorNow)
+            #expect(decision.verdict == .wrongPlace("El boleto es de otro día o función."), "\(mode)")
+            #expect(decision.admissible.isEmpty)
+        }
+    }
+
     @Test func yesterdaysEntryDoesNotCountTodaysDoes() {
         let yesterday = doorRegistration(checkins: [checkin("r_1_a0", day: "d_12", at: doorNow)])
         let tomorrow = doorNow.addingTimeInterval(24 * 3_600)

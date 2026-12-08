@@ -199,9 +199,9 @@ public final class StaffEventViewModel {
 
     // MARK: - Cargar
 
-    /// Cómo es la entrada, y los días y funciones del evento: `staffAssignments` de hoy (la fecha de la iglesia) a 14
-    /// días, dentro del evento, como el escáner (`DoorRules.window`). Si no llega, los permisos se describen sin
-    /// nombres de días ni funciones (tampoco los de más allá de esas dos semanas).
+    /// Cómo es la entrada, y los días y funciones del evento: `staffAssignments` de ayer a hoy + 12 (la fecha de la
+    /// iglesia), dentro del evento, como el escáner (`DoorRules.window`). Si no llega, los permisos se describen sin
+    /// nombres de días ni funciones (tampoco los de fuera de esos 14 días).
     public func loadDetails() async {
         guard let event, session.isSignedIn else { return }
         let generation = session.generation

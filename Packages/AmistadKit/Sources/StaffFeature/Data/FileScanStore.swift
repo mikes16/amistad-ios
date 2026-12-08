@@ -8,8 +8,10 @@ import Foundation
 /// fuera de los respaldos), lleva la llave de la cuenta dueña y las fechas en milisegundos enteros, y lee y escribe en
 /// su propia cola (`FileQueue`). A diferencia de la lista, **un archivo que no se entiende no se borra**: puede traer
 /// entradas sin subir. Se aparta (`…json.<hora>.unreadable`), se cuenta (`setAside()`) para avisar, el siguiente
-/// guardado empieza uno nuevo y al arrancar se vuelve a intentar leer (`retrySetAside()`). Qué se guarda, a quién se
-/// entrega y cuándo se borra lo decide `ScanQueue`.
+/// guardado empieza uno nuevo y al arrancar se vuelve a intentar leer (`retrySetAside()`): el que ya se entiende se
+/// junta con lo que ocupe su lugar (sin repetir entradas) y deja de estar apartado. El que sigue sin entenderse solo
+/// sale a mano (`discardSetAside(owner:)`, con confirmación). Qué se guarda, a quién se entrega y cuándo se borra lo
+/// decide `ScanQueue`.
 final class FileScanStore: ScanStore, @unchecked Sendable {
     private let files: ProtectedFiles
     private let queue = FileQueue(label: "org.somosamistad.staff.scans")
@@ -45,17 +47,61 @@ final class FileScanStore: ScanStore, @unchecked Sendable {
 
     func retrySetAside() async {
         await queue.run {
-            for (url, key) in self.setAsideNow() {
-                guard let key, let target = self.file(for: key), !self.files.exists(target),
-                      let data = self.files.read(url), self.decode(data, as: key) != nil else { continue }
-                try? FileManager.default.moveItem(at: url, to: target)
+            // Leer cada archivo con apartados los junta (ver `loadNow`).
+            for key in Set(self.setAsideNow().compactMap(\.1)) {
+                _ = self.loadNow(key)
             }
         }
     }
 
+    func discardSetAside(owner: String) async -> Int {
+        await queue.run {
+            var count = 0
+            for (url, key) in self.setAsideNow() where key?.owner == owner {
+                let entries = Self.unsentEntries(in: self.files.read(url))
+                if (try? FileManager.default.removeItem(at: url)) != nil { count += entries }
+            }
+            return count
+        }
+    }
+
+    /// Lo apartado junto con lo que ocupa su lugar: las entradas de los dos (las del apartado primero: se marcaron
+    /// antes), cada una una vez; las reglas, el turno y el lote en camino, los del que ocupa su lugar (si no tiene
+    /// lote, el del apartado: sus entradas siguen ahí).
+    static func merging(_ aside: StoredScans, into current: StoredScans) -> StoredScans {
+        let known = Set(current.scans.map(\.id))
+        var merged = current
+        merged.scans = aside.scans.filter { !known.contains($0.id) } + current.scans
+        merged.rules = current.rules ?? aside.rules
+        merged.shift = current.shift ?? aside.shift
+        if merged.batch == nil, let batch = aside.batch, batch.scanIds.allSatisfy({ id in !known.contains(id) }) {
+            merged.batch = batch
+        }
+        return merged
+    }
+
     // MARK: - En la cola
 
+    /// Lo guardado, con lo apartado de esa cuenta y evento que ya se entiende junto (y ya no apartado). Juntarlo al leer
+    /// hace que `ScanQueue`, que lee cada archivo una vez por sesión y desde ahí lo tiene en memoria, nunca tenga una
+    /// copia sin lo apartado que después pise lo juntado. (Un apartado no se vuelve legible a media ejecución: lo que
+    /// esta versión no entiende, no lo entiende hasta que se actualiza la app.)
     private func loadNow(_ key: ScanFileKey) -> StoredScans? {
+        var current = readNow(key)
+        for (url, asideKey) in setAsideNow() where asideKey == key {
+            guard let data = files.read(url), let aside = decode(data, as: key) else { continue }
+            // Su lugar puede estar ocupado (el siguiente guardado empezó uno nuevo): se juntan, sin repetir ninguna
+            // entrada (`clientId`).
+            let merged = current.map { Self.merging(aside, into: $0) } ?? aside
+            guard saveNow(merged) else { continue }
+            try? FileManager.default.removeItem(at: url)
+            current = merged
+        }
+        return current
+    }
+
+    /// El archivo de esa cuenta y evento. Uno que no se entiende se aparta.
+    private func readNow(_ key: ScanFileKey) -> StoredScans? {
         guard let file = file(for: key), let data = files.read(file) else { return nil }
         if let scans = decode(data, as: key) { return scans }
         // Uno vacío es el que deja un borrado que no pudo quitar el archivo: no trae nada.

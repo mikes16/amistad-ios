@@ -111,7 +111,7 @@ enum DoorText {
             case .offline:
                 "Este código se firmó con una llave que este teléfono no conoce. Conéctate para actualizar tus permisos."
             case .checked, .timedOut:
-                "Este código se firmó con una llave que este teléfono no conoce y el servidor no contestó a tiempo."
+                "Este código se firmó con una llave que este teléfono no conoce y el servidor no contestó."
             }
             (tone, title, detail, search) = (.caution, "No se puede comprobar", "\(why) Búscalo a mano.", true)
         case .malformed:

@@ -307,7 +307,8 @@ public struct ScannerScreen: View {
     }
 }
 
-/// Elegir dónde se escanea al empezar el turno: el punto y, si hace falta, la función de hoy. El día sale de la fecha.
+/// Elegir dónde se escanea al empezar el turno: el punto y, si hace falta, la función (las de hoy y las de ayer que
+/// siguen). El día sale de la fecha. Si se vuelve aquí porque cambió la fecha o terminó la función, se dice.
 private struct ShiftSetupView: View {
     @Environment(\.palette) private var palette
     @Bindable var model: ScannerViewModel
@@ -318,6 +319,9 @@ private struct ShiftSetupView: View {
                 Text("¿Dónde estás sirviendo?")
                     .textStyle(.titleSm)
                     .foregroundStyle(palette.ink)
+                if let notice = model.shiftNotice {
+                    Banner(notice, tone: .warning)
+                }
                 if !model.pointOptions.isEmpty {
                     Text("Punto")
                         .overlineStyle()
@@ -329,7 +333,7 @@ private struct ShiftSetupView: View {
                     }
                 }
                 if model.needsSession {
-                    Text("Función de hoy")
+                    Text("Función")
                         .overlineStyle()
                         .foregroundStyle(palette.inkMuted)
                     if model.sessionOptions.isEmpty {

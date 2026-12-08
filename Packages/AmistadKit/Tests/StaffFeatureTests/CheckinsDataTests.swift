@@ -234,6 +234,48 @@ struct FileScanStoreTests {
         #expect(FileManager.default.fileExists(atPath: file.path))
     }
 
+    @Test func aFileSetAsideThatIsUnderstoodLaterJoinsTheOneThatTookItsPlace() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileScanStore(files: ProtectedFiles(directory: directory))
+        let key = ScanFileKey(owner: "cuenta-1", eventId: "ev_1")
+        #expect(await store.save(stored()))
+        let file = directory.appendingPathComponent("scans-ev_1-6375656e74612d31.json")
+        let original = try Data(contentsOf: file)
+        // Esta versión no lo entiende: se aparta…
+        try Data("no es json".utf8).write(to: file)
+        #expect(await store.load(key) == nil)
+        // …y se sigue escaneando: su lugar lo ocupa uno nuevo (con una entrada que también está en el apartado).
+        let newer = StoredScans(owner: "cuenta-1", eventId: "ev_1", scans: [doorScan(1), doorScan(5)])
+        #expect(await store.save(newer))
+        // Una versión que lo entiende (aquí: se arregla el apartado) los junta en cuanto lee ese archivo (la cola lo lee
+        // una vez y lo tiene en memoria: nunca sin lo apartado), sin repetir ninguna entrada.
+        let aside = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.path).first { $0.hasSuffix(".unreadable") })
+        try original.write(to: directory.appendingPathComponent(aside))
+        let merged = try #require(await store.load(key))
+        #expect(merged.scans.map(\.id) == ["scan-2", "scan-3", "scan-4", "scan-1", "scan-5"])
+        #expect(merged.scans.filter(\.isUnsent).count == 4, "La pendiente, las dos retenidas y la nueva")
+        #expect(merged.rules == stored().rules)
+        #expect(merged.shift == stored().shift)
+        #expect(merged.batch == nil, "Su lote llevaba una entrada que ya está en el nuevo: se arma otro")
+        #expect(await store.setAside().isEmpty, "Ya no está apartado")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".unreadable") }.isEmpty)
+        #expect(await store.load(key) == merged, "Quedó escrito")
+    }
+
+    @Test func aFileThatIsStillNotUnderstoodLeavesOnlyByHandAndOnlyThatAccounts() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileScanStore(files: ProtectedFiles(directory: directory))
+        for (owner, hex) in [("cuenta-1", "6375656e74612d31"), ("cuenta-2", "6375656e74612d32")] {
+            #expect(await store.save(stored(owner: owner)))
+            try Data("no es json".utf8).write(to: directory.appendingPathComponent("scans-ev_1-\(hex).json"))
+            #expect(await store.load(ScanFileKey(owner: owner, eventId: "ev_1")) == nil)
+        }
+        await store.retrySetAside()
+        #expect(await store.setAside().count == 2, "Sigue sin entenderse: se queda")
+        #expect(await store.discardSetAside(owner: "cuenta-1") == 1)
+        #expect(await store.setAside().map(\.key?.owner) == ["cuenta-2"], "Lo de otra cuenta no se toca")
+    }
+
     @Test func aFileWhoseOwnerInsideIsNotTheOneOfItsNameIsNotDelivered() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileScanStore(files: ProtectedFiles(directory: directory))

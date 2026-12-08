@@ -92,8 +92,10 @@ public final class StaffEntryViewModel {
     private var loadedGeneration: Int?
     /// Cuándo contestó el servidor lo que se ve, en esta sesión.
     private var answeredAt: Date?
-    /// La hora más tarde que se vio en esta sesión con estos permisos.
-    private var latest: Date?
+    /// La hora más tarde que se vio en esta sesión con estos permisos (también desde el escáner: `permissionTime()`).
+    @ObservationIgnored private var latest: Date?
+    /// Cuántas veces contestó el servidor mis permisos en esta sesión (para saber si una petición llegó).
+    @ObservationIgnored private var serverAnswers = 0
     /// Lo guardado ya no sirve: más de 7 días sin respuesta del servidor.
     private var savedTooOld = false
     /// La carga en camino (una por sesión) y si se pidió otra mientras tanto.
@@ -168,6 +170,23 @@ public final class StaffEntryViewModel {
     /// La hora que cuenta: la del teléfono, nunca antes de la más tarde que ya se vio con estos permisos.
     private func clock() -> Date {
         max(now(), latest ?? .distantPast)
+    }
+
+    /// La hora que cuenta, para otras pantallas que miden mis permisos (el escáner): la misma de la entrada, y se anota
+    /// como vista (al irse la app al fondo se guarda con lo guardado, `noteTime()`). Así un escáner que se vuelve a
+    /// abrir con el reloj atrasado no revive una Entrada vencida.
+    public func permissionTime() -> Date {
+        let date = clock()
+        if session.isSignedIn, date > (latest ?? .distantPast) { latest = date }
+        return date
+    }
+
+    /// Vuelve a pedir mis permisos al servidor (como «Revisar de nuevo»). `true` si el servidor contestó: entonces lo
+    /// que no traiga es que no lo da (una llave de boleto, por ejemplo).
+    public func askServer() async -> Bool {
+        let before = serverAnswers
+        await load()
+        return serverAnswers > before
     }
 
     /// El texto del error: si lo guardado ya no sirve, lo dice.
@@ -293,6 +312,7 @@ public final class StaffEntryViewModel {
             let profile = answer.confirmed(at: date)
             loadedState = .loaded(profile)
             loadedSource = .server
+            serverAnswers += 1
             answeredAt = date
             latest = date
             savedTooOld = false

@@ -1,6 +1,7 @@
 import AmistadCore
 import AmistadTestSupport
 import Foundation
+import Observation
 import Testing
 @testable import StaffFeature
 
@@ -106,7 +107,8 @@ struct ScannerDoorTests {
         let gated = ScannerViewModel(
             eventId: "ev_1", search: model.search, repository: fake, rosters: rosters,
             scans: ScanQueue(store: t.store, session: t.session, repository: fake, rosters: rosters, changes: ScanLog(), deviceId: nil),
-            session: t.session, profile: { t.me.value }, refreshProfile: {}, crypto: SystemTicketCrypto(), isOnline: { true },
+            session: t.session, profile: { t.me.value }, refreshProfile: { true }, permissionTime: { t.seen.time(t.clock.now) },
+            crypto: SystemTicketCrypto(), isOnline: { true },
             now: { t.clock.now }, sleep: { _ in throw CancellationError() }, checkTimeout: { await t.timeout.wait() }
         )
         gated.isOnScreen = true
@@ -158,7 +160,10 @@ struct ScannerDoorTests {
             personId: "p_1", name: "Daniel Ramírez", events: t.me.value!.events, accessRequests: [], ticketKeys: [Vectors.devKey]
         )
         let asked = CallCount()
-        let (model, _) = t.scanner(repository(), refreshProfile: { asked.value += 1 })
+        let (model, _) = t.scanner(repository(), refreshProfile: {
+            asked.value += 1
+            return true
+        })
         await model.open()
         model.draftPoint = "Puerta 1"
         await model.startShift()
@@ -192,7 +197,7 @@ struct ScannerDoorTests {
         #expect(model.result == nil)
     }
 
-    @Test func aShiftIsOfADate() async {
+    @Test func aShiftOfASessionEndsWithItsSession() async {
         let t = ScannerViewModelTests()
         let repository = repository(mode: .perSession)
         let (first, _) = t.scanner(repository)
@@ -201,13 +206,15 @@ struct ScannerDoorTests {
         first.draftSession = "se_8"
         await first.startShift()
         #expect(first.stage == .scanning)
-        // Al día siguiente no se terminó el turno: se vuelve a elegir, con el punto de ayer ya puesto.
+        // Al día siguiente no se terminó el turno, pero su función ya terminó: se vuelve a elegir, con el punto de ayer
+        // ya puesto y diciendo por qué.
         t.clock.now = ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 18)) ?? Date()
         let (next, _) = t.scanner(repository)
         await next.open()
         #expect(next.stage == .choosingShift)
+        #expect(next.shiftNotice == ScannerViewModel.sessionEnded)
         #expect(next.draftPoint == "Puerta 1")
-        #expect(next.draftSession == nil, "La función de ayer no es de hoy")
+        #expect(next.draftSession == nil, "La función de ayer ya terminó")
         #expect(first.stage == .choosingShift, "Tampoco con el escáner abierto desde ayer")
     }
 
@@ -255,7 +262,7 @@ struct ScannerDoorTests {
         )
         let (model, _) = t.scanner(repository)
         await model.open()
-        #expect(await repository.assignmentRequests.first == CalendarDay(year: 2026, month: 12, day: 8))
+        #expect(await repository.assignmentRequests.first == CalendarDay(year: 2026, month: 12, day: 7), "Desde ayer")
         #expect(model.sessionOptions.map(\.id) == ["se_hoy"])
         model.draftSession = "se_hoy"
         await model.startShift()
@@ -274,5 +281,160 @@ struct ScannerDoorTests {
         await model.confirm()
         let scan = try #require(await t.saved()?.scans.first)
         #expect(scan.target == CheckinTarget(sessionId: nil, dayId: "d_12"))
+    }
+
+    // MARK: - Segunda revisión del PR #11
+
+    /// Una hora del 12 o 13 de diciembre en la iglesia.
+    func church(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute)) ?? Date()
+    }
+
+    @Test func aKeyStillUnknownBecauseMyPermissionsDidNotArriveCannotBeCheckedItIsNotForged() async {
+        let t = ScannerViewModelTests()
+        // El teléfono solo tiene la llave `dev`; la API ya firma con `k2`.
+        t.me.value = StaffProfile(
+            personId: "p_1", name: "Daniel Ramírez", events: t.me.value!.events, accessRequests: [], ticketKeys: [Vectors.devKey]
+        )
+        let asked = CallCount()
+        // Pedir mis permisos falló (red mala): la entrada sigue con lo que tenía, pero el servidor no contestó.
+        let (model, _) = t.scanner(repository(), refreshProfile: {
+            asked.value += 1
+            return false
+        })
+        await model.open()
+        model.draftPoint = "Puerta 1"
+        await model.startShift()
+        t.online.value = true
+        await model.scanned(Vectors.rotated)
+        #expect(asked.value == 1)
+        #expect(model.result?.title == "No se puede comprobar", "Un boleto legítimo no es «Código falso» porque falló la red")
+        #expect(model.result?.tone == .caution)
+        #expect(model.result?.offersSearch == true, "Buscar a mano")
+        #expect(model.result?.detail == "Este código se firmó con una llave que este teléfono no conoce y el servidor no contestó. Búscalo a mano.")
+        #expect(await t.saved()?.scans.isEmpty != false)
+    }
+
+    @Test func aTicketOfYesterdaysSessionDoesNotPassToday() async {
+        // Una entrada por día; hoy es el 13 y el boleto es de la función de ayer a las 6 p.m.
+        let t = ScannerViewModelTests()
+        t.clock.now = church(13, 19)
+        let yesterdays = RosterRegistration(
+            id: "r_y", status: .confirmed, sessionId: "se_6", contactName: "Ana Torres", phoneLast4: nil, paymentState: .paid,
+            amountDueCents: 0, attendees: [RosterAttendee(id: "a_y", name: "Ana Torres", isActive: true)],
+            tickets: [RosterTicket(id: "t_y", kind: .ticket, status: .active, codeHash: Vectors.devHash, attendeeId: nil)],
+            checkins: [], credentials: []
+        )
+        let repository = repository([yesterdays], mode: .perDay)
+        let (model, _) = await t.ready(repository)
+        #expect(await repository.assignmentRequests == [12, 13].map { CalendarDay(year: 2026, month: 12, day: $0) }, "Desde ayer")
+        t.online.value = false
+        await model.scanned(Vectors.dev)
+        #expect(model.result?.title == "No pasa")
+        #expect(model.result?.detail == "El boleto es de otro día.", "Como la API")
+        #expect(await t.saved()?.scans.isEmpty != false)
+    }
+
+    @Test func pastMidnightTheShiftOfASessionThatIsStillOnKeepsScanning() async throws {
+        let t = ScannerViewModelTests()
+        t.clock.now = church(12, 20, 30)
+        let (model, _) = t.scanner(repository(mode: .perSession))
+        await model.open()
+        model.draftPoint = "Puerta 1"
+        model.draftSession = "se_8"
+        await model.startShift()
+        #expect(model.stage == .scanning)
+        // La función de las 8 p.m. cruza la medianoche: el turno sigue y alguien llega tarde.
+        t.clock.now = church(13, 0, 30)
+        t.online.value = false
+        #expect(model.stage == .scanning)
+        await model.scanned(Vectors.dev)
+        #expect(model.result?.kind == .entered)
+        #expect(try #require(await t.saved()?.scans.first).target == CheckinTarget(sessionId: "se_8", dayId: nil))
+        #expect(model.shiftSummary?.hasSuffix(StaffText.dayInSentence(CalendarDay(year: 2026, month: 12, day: 12)).capitalizedFirst) == true, "El día de su función")
+        model.dismiss()
+        // Terminó (6 h después de empezar, sin hora de fin): se dice y se vuelve a elegir.
+        t.clock.now = church(13, 2, 1)
+        await model.scanned(Vectors.rotated)
+        #expect(model.result == nil)
+        #expect(model.stage == .choosingShift)
+        #expect(model.shiftNotice == ScannerViewModel.sessionEnded)
+        #expect(model.draftSession == nil, "Ya terminó: no se propone")
+    }
+
+    @Test func reopenedPastMidnightTheSessionStillOnContinuesAndIsOffered() async {
+        let t = ScannerViewModelTests()
+        t.clock.now = church(12, 20, 30)
+        let repository = repository(mode: .perSession)
+        let (first, _) = t.scanner(repository)
+        await first.open()
+        first.draftPoint = "Puerta 1"
+        first.draftSession = "se_8"
+        await first.startShift()
+        // Se vuelve a abrir el escáner a las 12:05 a.m.
+        t.clock.now = church(13, 0, 5)
+        let (next, _) = t.scanner(repository)
+        await next.open()
+        #expect(next.stage == .scanning, "El turno guardado es de una función que sigue")
+        next.changeShift()
+        #expect(next.draftSession == "se_8")
+        #expect(next.sessionOptions.map(\.id) == ["se_8"], "La de las 8 p.m. sigue; la de las 6 p.m. ya terminó")
+    }
+
+    @Test func withoutASessionTheDateChangeIsSaidAndTheShiftIsChosenAgain() async {
+        let t = ScannerViewModelTests()
+        t.clock.now = church(12, 23, 59)
+        let (model, _) = await t.ready(repository())
+        #expect(model.stage == .scanning)
+        t.clock.now = church(13, 0, 1)
+        t.online.value = false
+        let told = Notified()
+        withObservationTracking { _ = model.stage } onChange: { told.value = true }
+        await model.scanned(Vectors.dev)
+        #expect(told.value, "La pantalla se entera: nunca se deja de leer en silencio")
+        #expect(model.result == nil)
+        #expect(model.stage == .choosingShift)
+        #expect(model.shiftNotice == ScannerViewModel.dateChanged)
+        #expect(model.draftPoint == "Puerta 1")
+        await model.startShift()
+        #expect(model.stage == .scanning)
+        #expect(model.shiftNotice == nil)
+        await model.scanned(Vectors.dev)
+        #expect(model.result?.kind == .entered)
+    }
+
+    @Test func aScannerOpenedAgainWithTheClockBackDoesNotReviveAnExpiredPermission() async {
+        let t = ScannerViewModelTests()
+        let expires = doorNow.addingTimeInterval(3_600)
+        t.me.value = StaffProfile(
+            personId: "p_1", name: "Daniel Ramírez",
+            events: [staffEvent("ev_1", grants: [grant(.checkin, expiresAt: expires)], endsOn: CalendarDay(year: 2026, month: 12, day: 13))],
+            accessRequests: [], ticketKeys: [Vectors.devKey, Vectors.rotatedKey]
+        )
+        let repository = repository()
+        let (first, _) = await t.ready(repository)
+        #expect(first.stage == .scanning)
+        t.clock.now = expires.addingTimeInterval(600)
+        #expect(first.stage == .noPermission)
+        // Se sale del escáner, atrasan el reloj y se vuelve a abrir sin red: otro escáner, la misma hora que cuenta.
+        t.clock.now = doorNow
+        t.online.value = false
+        let (again, _) = t.scanner(repository)
+        await again.open()
+        #expect(again.stage == .noPermission)
+        await again.scanned(Vectors.dev)
+        #expect(again.result == nil)
+        #expect(await t.saved()?.scans.isEmpty != false)
+    }
+}
+
+/// Si algo avisó (desde cualquier hilo).
+final class Notified: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    var value: Bool {
+        get { lock.withLock { flag } }
+        set { lock.withLock { flag = newValue } }
     }
 }
