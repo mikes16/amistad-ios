@@ -7,6 +7,8 @@ import Observation
 @Observable
 public final class SeriesListViewModel {
     public private(set) var state: ViewState<PagedItems<SeriesSummary>> = .loading
+    /// La página que seguía no llegó: «No se pudo cargar más · Reintentar».
+    public private(set) var loadMoreFailed = false
     private let repository: any MessagesRepository
     private var isLoadingMore = false
 
@@ -16,7 +18,14 @@ public final class SeriesListViewModel {
 
     public var hasMore: Bool { state.value?.hasMore ?? false }
 
+    /// La primera vez; al volver a la pantalla se queda donde iba.
+    public func loadIfNeeded() async {
+        guard state.value == nil else { return }
+        await load()
+    }
+
     public func load() async {
+        loadMoreFailed = false
         state.startLoading()
         do {
             state.replace(with: try await repository.seriesList(after: nil))
@@ -28,9 +37,12 @@ public final class SeriesListViewModel {
     public func loadMore() async {
         guard !isLoadingMore, let cursor = state.value?.nextCursor else { return }
         isLoadingMore = true
+        loadMoreFailed = false
         defer { isLoadingMore = false }
         if let page = try? await repository.seriesList(after: cursor) {
             state.append(page, after: cursor)
+        } else {
+            loadMoreFailed = true
         }
     }
 }
@@ -57,6 +69,11 @@ public final class SeriesViewModel {
 
     public var title: String { state.value?.title ?? "" }
 
+    /// «Esta serie todavía no tiene episodios.», si llegó vacía.
+    public var emptyText: String? {
+        state.value.map { $0.episodes.isEmpty ? "Esta serie todavía no tiene episodios." : nil } ?? nil
+    }
+
     public var episodes: [EpisodeRow] {
         let next = nextEpisode?.id
         return (state.value?.episodes ?? []).enumerated().map { index, message in
@@ -74,13 +91,20 @@ public final class SeriesViewModel {
         return episodes[after...].first { !finished.contains($0.id) } ?? episodes.first { !finished.contains($0.id) }
     }
 
+    /// La serie se pide una vez; al volver (o cuando cambia lo visto), solo se vuelven a marcar los episodios.
+    public func loadIfChanged() async {
+        guard state.value != nil else {
+            await load()
+            return
+        }
+        await mark()
+    }
+
     public func load() async {
         if state.value == nil {
             state.startLoading()
         }
-        let progress = await history.all()
-        finished = Set(progress.filter(\.finished).map(\.messageId))
-        started = Set(progress.filter { !$0.finished }.map(\.messageId))
+        await mark()
         do {
             state = .loaded(try await repository.series(id: id))
         } catch {
@@ -88,6 +112,13 @@ public final class SeriesViewModel {
                 state.fail(with: error)
             }
         }
+    }
+
+    /// Lo visto sale del historial del teléfono (sin pedir nada a la red).
+    private func mark() async {
+        let progress = await history.all()
+        finished = Set(progress.filter(\.finished).map(\.messageId))
+        started = Set(progress.filter { !$0.finished }.map(\.messageId))
     }
 }
 

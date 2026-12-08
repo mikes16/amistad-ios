@@ -22,18 +22,26 @@ public final class MessageViewModel {
     private let messageId: MessageSummary.ID?
     private let videoId: String?
     private let liveTitle: String?
-    private let seriesId: Series.ID?
+    /// La serie desde la que se abrió: los episodios siguientes se abren con ella, para seguir la cadena.
+    public let seriesId: Series.ID?
     private let repository: (any MessagesRepository)?
     private let history: WatchHistory?
+    /// La sesión con que se abrió: si cambia, ya no se guarda avance (el historial de la anterior se borró).
+    private let generation: Int?
     private let now: @Sendable () -> Date
     private var resumedAt: Double?
     private var time: Double = 0
     private var duration: Double?
     private var lastSaved: Double?
     private var isPlaying = false
+    /// El último estado que avisó el reproductor: uno repetido no vuelve a guardar.
+    private var lastState: PlaybackEvent?
     private var keys = 0
+    private var isVisible = true
+    private var isInForeground = true
+    private var loaded = false
 
-    /// Un mensaje. Con `summary`, se pinta mientras llega el completo.
+    /// Un mensaje. Con `summary` (lo que traía la lista), el reproductor arranca sin esperar al mensaje completo.
     public init(
         messageId: MessageSummary.ID,
         summary: MessageSummary?,
@@ -48,20 +56,22 @@ public final class MessageViewModel {
         self.seriesId = seriesId
         self.repository = repository
         self.history = history
+        generation = history.generation
         self.now = now
         isLive = false
         state = summary.map { .loaded(MessageDetail(summary: $0, description: nil, views: nil)) } ?? .loading
-        duration = summary?.durationSeconds.map(Double.init)
+        duration = summary?.durationSeconds.flatMap { $0 > 0 ? Double($0) : nil }
     }
 
-    /// La reunión en vivo: el video de la transmisión, sin avance.
-    public init(liveVideoId: String, title: String) {
+    /// La reunión en vivo: el video de la transmisión, sin avance (aunque haya historial, no se escribe en él).
+    public init(liveVideoId: String, title: String, history: WatchHistory? = nil) {
         messageId = nil
         videoId = liveVideoId
         liveTitle = title
         seriesId = nil
         repository = nil
-        history = nil
+        self.history = history
+        generation = history?.generation
         now = { Date() }
         isLive = true
         state = .loading
@@ -101,6 +111,11 @@ public final class MessageViewModel {
         return id.flatMap { URL(string: "https://www.youtube.com/watch?v=\($0)") }
     }
 
+    /// Mientras se sabe desde dónde empezar: un indicador en el lugar del reproductor (no si el mensaje falló).
+    public var showsPlayerPlaceholder: Bool {
+        playback == nil && !playerFailed && state.error == nil
+    }
+
     /// «Retomas en 12:34», con «Empezar de nuevo» a la mano.
     public var resumeNote: String? {
         guard let resumedAt, playback?.startSeconds == resumedAt else { return nil }
@@ -112,30 +127,56 @@ public final class MessageViewModel {
         ended ? nextEpisodes.first : nil
     }
 
-    /// Pide el mensaje completo, la serie (si se abrió desde una) y desde dónde retomar.
+    /// Lo que se abre al tocar un episodio de la serie: con la serie, para que siga la cadena.
+    public func destination(for episode: MessageSummary) -> MessagesDestination {
+        .message(episode, seriesId: seriesId)
+    }
+
+    /// La primera vez que se ve: arranca el reproductor con lo que ya se sabe, y pide el mensaje completo y la
+    /// serie. Al volver a la pantalla no se vuelve a pedir.
+    public func loadIfNeeded() async {
+        guard !loaded else { return }
+        loaded = true
+        await load()
+    }
+
+    /// Arranca el reproductor (desde donde iba) y pide el mensaje completo y la serie (si se abrió desde una).
     public func load() async {
         guard let messageId, let repository, let history else { return }
+        if let videoId, playback == nil {
+            await start(videoId: videoId, messageId: messageId, history: history)
+        }
         if state.value == nil {
             state.startLoading()
         }
         do {
             let message = try await repository.message(id: messageId)
             state = .loaded(message)
-            duration = duration ?? message.summary.durationSeconds.map(Double.init)
+            if duration == nil, let seconds = message.summary.durationSeconds, seconds > 0 {
+                duration = Double(seconds)
+            }
         } catch {
             if state.value == nil {
                 state.fail(with: error)
                 return
             }
         }
-        if playback == nil, let videoId = state.value?.summary.youtubeVideoId {
-            resumedAt = await history.resumePoint(for: messageId)
-            playback = PlaybackRequest(videoId: videoId, startSeconds: resumedAt ?? 0, key: keys)
+        // Sin lo de la lista, arranca con el mensaje completo (`start` no rearma uno que ya está).
+        if let videoId = state.value?.summary.youtubeVideoId {
+            await start(videoId: videoId, messageId: messageId, history: history)
         }
         if let seriesId, let series = try? await repository.series(id: seriesId),
            let index = series.episodes.firstIndex(where: { $0.id == messageId }) {
             nextEpisodes = Array(series.episodes[(index + 1)...])
         }
+    }
+
+    private func start(videoId: String, messageId: MessageSummary.ID, history: WatchHistory) async {
+        let resumePoint = await history.resumePoint(for: messageId)
+        // Ya hay reproductor (recargar, o llegó el mensaje completo): no se rearma ni cambia desde dónde retomó.
+        guard playback == nil else { return }
+        resumedAt = resumePoint
+        playback = PlaybackRequest(videoId: videoId, startSeconds: resumePoint ?? 0, key: keys, paused: !isActive)
     }
 
     /// «Empezar de nuevo»: el reproductor vuelve al principio.
@@ -144,24 +185,70 @@ public final class MessageViewModel {
         keys += 1
         resumedAt = nil
         ended = false
-        playback = PlaybackRequest(videoId: current.videoId, startSeconds: 0, key: keys)
+        lastSaved = nil
+        time = 0
+        playback = PlaybackRequest(videoId: current.videoId, startSeconds: 0, key: keys, paused: !isActive)
+    }
+
+    /// «Reintentar» después de un error del reproductor: se vuelve a armar desde donde iba.
+    public func retryPlayer() {
+        guard playerFailed, let current = playback else { return }
+        playerFailed = false
+        keys += 1
+        playback = PlaybackRequest(videoId: current.videoId, startSeconds: time, key: keys, paused: !isActive)
+    }
+
+    /// La pantalla se ve o deja de verse (otra pantalla encima, otra pestaña). Al dejar de verse se pausa y se
+    /// guarda dónde iba.
+    public func visibilityChanged(_ visible: Bool) async {
+        isVisible = visible
+        await activeChanged()
+    }
+
+    /// La app pasa a segundo plano o vuelve. En segundo plano se pausa y se guarda.
+    public func foregroundChanged(_ foreground: Bool) async {
+        isInForeground = foreground
+        await activeChanged()
+    }
+
+    private var isActive: Bool { isVisible && isInForeground }
+
+    private func activeChanged() async {
+        if let current = playback, current.paused == isActive {
+            playback = PlaybackRequest(videoId: current.videoId, startSeconds: current.startSeconds, key: current.key, paused: !isActive)
+        }
+        if !isActive {
+            isPlaying = false
+            await save()
+        }
     }
 
     /// Lo que avisa el reproductor. Mientras se reproduce, el avance se guarda cada pocos segundos; al pausar o
-    /// terminar, también.
+    /// terminar, también. Un estado repetido no cuenta dos veces.
     public func handle(_ event: PlaybackEvent) async {
         switch event {
         case .time(let seconds):
             time = seconds
+            // Si volvió atrás (otro punto del video), se cuenta desde ahí.
+            if let last = lastSaved, seconds < last {
+                lastSaved = seconds
+            }
             if isPlaying, seconds - (lastSaved ?? 0) >= WatchHistory.saveInterval {
                 await save()
             }
+            return
         case .duration(let seconds):
             if seconds > 0 { duration = seconds }
+            return
+        default:
+            break
+        }
+        guard event != lastState else { return }
+        lastState = event
+        switch event {
         case .playing:
             isPlaying = true
             ended = false
-            playerFailed = false
         case .paused:
             isPlaying = false
             await save()
@@ -169,24 +256,26 @@ public final class MessageViewModel {
             isPlaying = false
             ended = true
             if let duration { time = duration }
-            await save()
+            await save(ended: true)
         case .failed:
             isPlaying = false
             playerFailed = true
+            lastState = nil
+        case .time, .duration:
+            break
         }
     }
 
     /// Se sale de la pantalla: se guarda dónde iba.
     public func disappear() async {
-        isPlaying = false
-        await save()
+        await visibilityChanged(false)
     }
 
-    private func save() async {
+    private func save(ended: Bool = false) async {
         // En vivo no hay mensaje ni historial: no se guarda nada.
-        guard let messageId, let history, time > 0 else { return }
+        guard let messageId, let history, let generation, time > 0 || ended else { return }
         lastSaved = time
-        await history.record(messageId: messageId, seconds: time, duration: duration)
+        await history.record(messageId: messageId, seconds: time, duration: duration, ended: ended, generation: generation)
     }
 
     /// «12,345».

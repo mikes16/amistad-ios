@@ -12,10 +12,12 @@ import YouTubePlayerKit
 /// descargar nada, y con datos del sitio que no se guardan entre sesiones (`useNonPersistentWebsiteDataStore`). La
 /// librería no ofrece el dominio de privacidad mejorada (`youtube-nocookie.com`) en esta versión.
 struct YouTubePlayerSlot: View {
+    let request: PlaybackRequest
     let events: (PlaybackEvent) -> Void
     @StateObject private var player: YouTubePlayer
 
     init(request: PlaybackRequest, events: @escaping (PlaybackEvent) -> Void) {
+        self.request = request
         self.events = events
         _player = StateObject(wrappedValue: YouTubePlayer(
             source: .video(id: request.videoId),
@@ -35,23 +37,42 @@ struct YouTubePlayerSlot: View {
 
     var body: some View {
         YouTubePlayerView(player)
-            .onReceive(player.currentTimePublisher.receive(on: DispatchQueue.main)) { time in
-                events(.time(time.converted(to: .seconds).value))
-            }
-            .onReceive(player.durationPublisher.receive(on: DispatchQueue.main)) { duration in
-                events(.duration(duration.converted(to: .seconds).value))
-            }
-            .onReceive(player.playbackStatePublisher) { state in
-                switch state {
-                case .playing: events(.playing)
-                case .paused: events(.paused)
-                case .ended: events(.ended)
-                default: break
+            // Una suscripción por aparición (no en cada evaluación de `body`), en el hilo principal.
+            .task {
+                await withTaskGroup(of: Void.self) { group in
+                    group.addTask { @MainActor in
+                        for await time in player.currentTimePublisher.receive(on: DispatchQueue.main).values {
+                            events(.time(time.converted(to: .seconds).value))
+                        }
+                    }
+                    group.addTask { @MainActor in
+                        for await duration in player.durationPublisher.receive(on: DispatchQueue.main).values {
+                            events(.duration(duration.converted(to: .seconds).value))
+                        }
+                    }
+                    group.addTask { @MainActor in
+                        for await state in player.playbackStatePublisher.values {
+                            switch state {
+                            case .playing: events(.playing)
+                            case .paused: events(.paused)
+                            case .ended: events(.ended)
+                            default: break
+                            }
+                        }
+                    }
+                    group.addTask { @MainActor in
+                        for await state in player.statePublisher.values {
+                            if case .error = state {
+                                events(.failed)
+                            }
+                        }
+                    }
                 }
             }
-            .onReceive(player.statePublisher) { state in
-                if case .error = state {
-                    events(.failed)
+            // El view model pide la pausa (la pantalla dejó de verse, la app pasó a segundo plano).
+            .onChange(of: request.paused) { _, paused in
+                if paused {
+                    Task { try? await player.pause() }
                 }
             }
     }

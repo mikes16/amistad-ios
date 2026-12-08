@@ -5,7 +5,8 @@ import Observation
 /// La pestaña Mensajes: mensajes o alabanza, buscar por texto y la página que sigue al llegar al final.
 ///
 /// Buscar espera un momento después de la última tecla (`searchDelay`) y cancela la búsqueda anterior; una
-/// respuesta vieja que llega tarde no pisa la nueva.
+/// respuesta vieja que llega tarde no pisa la nueva, y cancelar una búsqueda no es un error. Al cambiar de tipo o
+/// de texto, lo de antes deja de verse (se ve cargando, y si falla, el error con «Reintentar»).
 @MainActor
 @Observable
 public final class MessagesViewModel {
@@ -14,6 +15,8 @@ public final class MessagesViewModel {
     public private(set) var kind: MessageKind = .message
     /// Lo que se busca, tal como se escribió.
     public private(set) var searchText = ""
+    /// La página que seguía no llegó: el final de la lista dice «No se pudo cargar más · Reintentar».
+    public private(set) var loadMoreFailed = false
 
     static let searchDelay: Duration = .milliseconds(350)
 
@@ -53,17 +56,24 @@ public final class MessagesViewModel {
         return kind == .worship ? "Todavía no hay alabanza" : "Todavía no hay mensajes"
     }
 
-    /// Pide la primera página y reemplaza lo que había.
-    public func load() async {
-        searchTask?.cancel()
-        await reload()
+    /// La primera vez que se ve. Al volver a la pantalla (de un mensaje) no se pide de nuevo: se queda donde iba.
+    public func loadIfNeeded() async {
+        guard state.value == nil, !state.isLoading || loads == 0 else { return }
+        await load()
     }
 
-    /// Mensajes o alabanza: vuelve a pedir.
+    /// Pide la primera página y reemplaza lo que había (refrescar).
+    public func load() async {
+        searchTask?.cancel()
+        await reload(resetting: false)
+    }
+
+    /// Mensajes o alabanza: lo de antes deja de verse y se vuelve a pedir.
     public func select(_ kind: MessageKind) async {
         guard kind != self.kind else { return }
         self.kind = kind
-        await load()
+        searchTask?.cancel()
+        await reload(resetting: true)
     }
 
     /// Cambió el texto: busca después de un momento, y cancela lo que se estaba por buscar.
@@ -79,7 +89,7 @@ public final class MessagesViewModel {
                 return
             }
             guard !Task.isCancelled else { return }
-            await self?.reload()
+            await self?.reload(resetting: true)
         }
     }
 
@@ -88,9 +98,15 @@ public final class MessagesViewModel {
         guard !isLoadingMore, let cursor = state.value?.nextCursor else { return }
         let load = loads
         isLoadingMore = true
+        loadMoreFailed = false
         defer { isLoadingMore = false }
-        if let page = try? await repository.messages(after: cursor, kind: kind, search: query), load == loads {
+        do {
+            let page = try await repository.messages(after: cursor, kind: kind, search: query)
+            guard load == loads else { return }
             state.append(page, after: cursor)
+        } catch {
+            guard load == loads, !Self.isCancellation(error) else { return }
+            loadMoreFailed = true
         }
     }
 
@@ -100,18 +116,32 @@ public final class MessagesViewModel {
         return trimmed.isEmpty ? nil : trimmed
     }
 
-    private func reload() async {
+    /// - Parameter resetting: otra consulta (otro tipo u otro texto): lo de antes deja de verse.
+    private func reload(resetting: Bool) async {
         loads += 1
         let load = loads
-        state.startLoading()
+        loadMoreFailed = false
+        if resetting {
+            state = .loading
+        } else {
+            state.startLoading()
+        }
         do {
             let page = try await repository.messages(after: nil, kind: kind, search: query)
             guard load == loads else { return }
             state.replace(with: page)
         } catch {
-            guard load == loads else { return }
+            // Una búsqueda cancelada (ya viene otra) no es un error.
+            guard load == loads, !Self.isCancellation(error) else { return }
             state.fail(with: error)
         }
+    }
+
+    /// Lo que lanza una petición cancelada: `CancellationError`, o `URLError.cancelled` de `URLSession`.
+    static func isCancellation(_ error: any Error) -> Bool {
+        if error is CancellationError { return true }
+        if let url = error as? URLError, url.code == .cancelled { return true }
+        return Task.isCancelled
     }
 }
 

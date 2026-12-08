@@ -81,24 +81,27 @@ public extension MessagesViewModel {
 
 /// El avance de «Seguir viendo» en memoria. Para vistas previas y pruebas.
 public actor MemoryWatchProgressStore: WatchProgressStore {
-    public private(set) var entries: [WatchProgress]
+    public private(set) var saved: SavedWatchProgress?
     public private(set) var saves = 0
     public private(set) var clears = 0
 
-    public init(entries: [WatchProgress] = []) {
-        self.entries = entries
+    /// - Parameter owner: de quién es lo guardado (`nil`, de «nadie»).
+    public init(entries: [WatchProgress] = [], owner: String? = nil) {
+        saved = entries.isEmpty && owner == nil ? nil : SavedWatchProgress(owner: owner, entries: entries)
     }
 
-    public func load() async -> [WatchProgress] { entries }
+    public var entries: [WatchProgress] { saved?.entries ?? [] }
 
-    public func save(_ entries: [WatchProgress]) async {
+    public func load() async -> SavedWatchProgress? { saved }
+
+    public func save(_ saved: SavedWatchProgress) async {
         saves += 1
-        self.entries = entries
+        self.saved = saved
     }
 
     public func clear() async {
         clears += 1
-        entries = []
+        saved = nil
     }
 }
 

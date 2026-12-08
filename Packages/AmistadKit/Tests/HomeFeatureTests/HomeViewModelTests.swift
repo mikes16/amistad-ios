@@ -275,5 +275,9 @@ struct HomeLiveTests {
 
         let empty = card(Live(isLive: true, watchUrl: nil, youtubeVideoId: "", nextGathering: nil))
         #expect(empty?.liveVideoId == nil)
+
+        // Fuera del aire, aunque haya un id, no se abre ningún video en vivo.
+        let offAir = card(Live(isLive: false, watchUrl: nil, youtubeVideoId: "vid_viejo", nextGathering: Live.sample.nextGathering))
+        #expect(offAir?.liveVideoId == nil)
     }
 }

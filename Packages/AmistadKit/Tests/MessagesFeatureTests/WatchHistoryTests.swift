@@ -1,12 +1,30 @@
 import AmistadCore
 import AmistadTestSupport
 import Foundation
+import Observation
 import Testing
 @testable import MessagesFeature
 
 /// Una hora que la prueba mueve.
 final class TestClock: @unchecked Sendable {
     var now = Sample.now
+}
+
+/// Cuenta los avisos de cambio de un valor observable.
+@MainActor
+final class Changes {
+    var count = 0
+
+    func watch(_ read: @escaping @MainActor () -> Void) {
+        withObservationTracking {
+            read()
+        } onChange: {
+            Task { @MainActor in
+                self.count += 1
+                self.watch(read)
+            }
+        }
+    }
 }
 
 @MainActor
@@ -20,37 +38,60 @@ struct WatchHistoryTests {
         return WatchHistory(store: store, session: session, now: { clock.now })
     }
 
+    private func record(_ model: WatchHistory, _ id: String, _ seconds: Double, duration: Double? = 2520, ended: Bool = false) async {
+        await model.record(messageId: id, seconds: seconds, duration: duration, ended: ended, generation: model.generation)
+    }
+
     @Test func barelyStartedDoesNotEnter() async {
         let store = MemoryWatchProgressStore()
         let model = history(store)
-        await model.record(messageId: "m_1", seconds: 12, duration: 2520)
+        await record(model, "m_1", 12)
         #expect(await model.continueWatching().isEmpty)
         #expect(await store.saves == 0)
 
-        await model.record(messageId: "m_1", seconds: 30, duration: 2520)
+        await record(model, "m_1", 30)
         #expect(await model.continueWatching().map(\.messageId) == ["m_1"])
     }
 
-    @Test func almostCompleteCountsAsWatched() async {
+    @Test func almostCompleteCountsAsWatchedAndStaysWatched() async {
         let model = history()
-        await model.record(messageId: "m_1", seconds: 600, duration: 2520)
-        await model.record(messageId: "m_1", seconds: 2400, duration: 2520)
+        await record(model, "m_1", 600)
+        await record(model, "m_1", 2400)
         #expect(await model.continueWatching().isEmpty, "Sale de «Seguir viendo»")
         #expect(await model.finishedIds() == ["m_1"])
         #expect(await model.resumePoint(for: "m_1") == nil, "Ya visto: empieza desde el principio")
 
-        // A un minuto del final también, aunque sea menos del 95 %.
-        #expect(WatchHistory.isFinished(seconds: 1150, duration: 1200))
-        #expect(!WatchHistory.isFinished(seconds: 1000, duration: 1200))
-        #expect(!WatchHistory.isFinished(seconds: 5000, duration: nil), "Sin duración no se sabe")
-        // Al 95 % de algo largo.
+        // Volver a verlo (también con «Empezar de nuevo») no lo desmarca.
+        await record(model, "m_1", 45)
+        #expect(await model.finishedIds() == ["m_1"])
+        #expect(await model.continueWatching().isEmpty)
+    }
+
+    @Test func theBordersOfWatched() {
+        // Al 95 %.
         #expect(WatchHistory.isFinished(seconds: 9500, duration: 10000))
         #expect(!WatchHistory.isFinished(seconds: 9400, duration: 10000))
+        // A un minuto del final, solo en videos de 10 minutos o más.
+        #expect(WatchHistory.isFinished(seconds: 541, duration: 600))
+        #expect(!WatchHistory.isFinished(seconds: 539, duration: 600))
+        #expect(!WatchHistory.isFinished(seconds: 481, duration: 540), "En algo corto, un minuto sería casi todo")
+        #expect(!WatchHistory.isFinished(seconds: 1, duration: 60))
+        #expect(!WatchHistory.isFinished(seconds: 60, duration: 120))
+        #expect(WatchHistory.isFinished(seconds: 57, duration: 60))
+        // Sin duración (o en 0) no se sabe.
+        #expect(!WatchHistory.isFinished(seconds: 5000, duration: nil))
+        #expect(!WatchHistory.isFinished(seconds: 5000, duration: 0))
+    }
+
+    @Test func endingCountsAsWatchedWithoutADuration() async {
+        let model = history()
+        await record(model, "m_1", 10, duration: nil, ended: true)
+        #expect(await model.finishedIds() == ["m_1"])
     }
 
     @Test func itResumesWhereItWas() async {
         let model = history()
-        await model.record(messageId: "m_1", seconds: 754, duration: 2520)
+        await record(model, "m_1", 754)
         #expect(await model.resumePoint(for: "m_1") == 754)
         #expect(await model.resumePoint(for: "m_2") == nil)
     }
@@ -60,7 +101,7 @@ struct WatchHistoryTests {
         let model = history(store)
         for index in 0 ... WatchHistory.limit {
             clock.now = Sample.now.addingTimeInterval(Double(index))
-            await model.record(messageId: "m_\(index)", seconds: 60, duration: 2000)
+            await record(model, "m_\(index)", 60, duration: 2000)
         }
         let all = await model.all()
         #expect(all.count == WatchHistory.limit)
@@ -68,9 +109,8 @@ struct WatchHistoryTests {
         #expect(!all.contains { $0.messageId == "m_0" }, "Lo más viejo se descarta")
         #expect(await store.entries.count == WatchHistory.limit)
 
-        // Volver a ver uno lo pone primero, una sola vez.
         clock.now = Sample.now.addingTimeInterval(1000)
-        await model.record(messageId: "m_10", seconds: 90, duration: 2000)
+        await record(model, "m_10", 90, duration: 2000)
         #expect(await model.all().first?.messageId == "m_10")
         #expect(await model.all().filter { $0.messageId == "m_10" }.count == 1)
     }
@@ -86,32 +126,80 @@ struct WatchHistoryTests {
     @Test func endingASessionClearsButSigningInDoesNot() async {
         let store = MemoryWatchProgressStore()
         let model = history(store)
-        await model.record(messageId: "m_1", seconds: 100, duration: 2000)
+        await record(model, "m_1", 100)
 
-        // Entra la misma persona que estaba viendo: se queda.
         session.isSignedIn = true
         await model.sessionChanged()
-        #expect(await model.continueWatching().count == 1)
+        #expect(await model.continueWatching().count == 1, "La misma persona que ya estaba viendo")
 
-        // Sale: lo de esa sesión se borra, para quien entre después.
         session.isSignedIn = false
         #expect(await model.continueWatching().isEmpty, "Aunque el aviso llegue tarde, la lectura revisa la sesión")
         #expect(await store.clears == 1)
 
-        // Otra cuenta, también.
         session.isSignedIn = true
-        await model.record(messageId: "m_2", seconds: 100, duration: 2000)
+        await record(model, "m_2", 100)
         session.switchAccount()
         await model.sessionChanged()
         #expect(await model.all().isEmpty)
     }
 
-    @Test func clearingByHandAndRemovingOne() async {
+    @Test func whatIsSavedSaysWhoseItIs() async {
         let store = MemoryWatchProgressStore()
         let model = history(store)
-        await model.record(messageId: "m_1", seconds: 100, duration: 2000)
-        await model.record(messageId: "m_2", seconds: 100, duration: 2000)
-        let version = model.version
+        await record(model, "m_1", 100)
+        #expect(await store.saved?.owner == nil, "Sin sesión, de «nadie»")
+
+        session.isSignedIn = true
+        await record(model, "m_2", 100)
+        #expect(await store.saved?.owner == "cuenta-1", "Con sesión se adopta")
+        #expect(await store.entries.map(\.messageId) == ["m_2", "m_1"])
+    }
+
+    @Test func whatAnotherAccountSavedIsNotShownAndIsCleared() async {
+        // La sesión terminó con la app cerrada: lo guardado es de otra cuenta.
+        session.isSignedIn = true
+        let other = MemoryWatchProgressStore(entries: [WatchProgress(messageId: "m_1", seconds: 100, duration: 2000, watchedAt: Sample.now, finished: false)], owner: "otra-cuenta")
+        #expect(await history(other).all().isEmpty)
+        #expect(await other.saved == nil)
+
+        // De una cuenta, y ahora sin sesión: tampoco.
+        session.isSignedIn = false
+        let account = MemoryWatchProgressStore(entries: [WatchProgress(messageId: "m_1", seconds: 100, duration: 2000, watchedAt: Sample.now, finished: false)], owner: "cuenta-1")
+        #expect(await history(account).all().isEmpty)
+        #expect(await account.saved == nil)
+    }
+
+    @Test func whatNobodySavedIsAdoptedWithASession() async {
+        session.isSignedIn = true
+        let store = MemoryWatchProgressStore(entries: [WatchProgress(messageId: "m_1", seconds: 100, duration: 2000, watchedAt: Sample.now, finished: false)], owner: nil)
+        let model = history(store)
+        #expect(await model.continueWatching().map(\.messageId) == ["m_1"])
+        #expect(await store.clears == 0)
+
+        // Lo de esta misma cuenta, también.
+        let mine = MemoryWatchProgressStore(entries: [WatchProgress(messageId: "m_2", seconds: 100, duration: 2000, watchedAt: Sample.now, finished: false)], owner: "cuenta-1")
+        #expect(await history(mine).continueWatching().map(\.messageId) == ["m_2"])
+    }
+
+    @Test func aRecordFromASessionThatEndedIsNotSaved() async {
+        let store = MemoryWatchProgressStore()
+        let model = history(store)
+        let opened = model.generation
+        session.isSignedIn = true
+        await model.record(messageId: "m_1", seconds: 100, duration: 2000, generation: opened)
+        #expect(await store.saves == 0)
+    }
+
+    @Test func clearingByHandAndRemovingOneTellObservers() async {
+        let store = MemoryWatchProgressStore()
+        let model = history(store)
+        let changes = Changes()
+        changes.watch { _ = model.version }
+
+        await record(model, "m_1", 100)
+        await record(model, "m_2", 100)
+        for _ in 0 ..< 20 { await Task.yield() }
+        #expect(changes.count == 2, "Cada guardado avisa")
 
         await model.remove("m_1")
         #expect(await model.all().map(\.messageId) == ["m_2"])
@@ -119,23 +207,31 @@ struct WatchHistoryTests {
         #expect(await store.saves == 3, "Quitar lo que no está no escribe")
 
         await model.clear()
+        for _ in 0 ..< 20 { await Task.yield() }
         #expect(await model.all().isEmpty)
         #expect(await store.clears == 1)
-        #expect(model.version > version)
+        #expect(changes.count == 4, "Quitar y «Borrar lo que vi» también avisan")
     }
 
-    @Test func theDefaultsStoreKeepsWhatItSaves() async throws {
+    @Test func theDefaultsStoreKeepsWhatItSavesWithItsOwner() async throws {
         let defaults = try #require(UserDefaults(suiteName: "watch-\(UUID().uuidString)"))
         let store = MessagesFeature.watchProgressStore(defaults: defaults)
-        #expect(await store.load().isEmpty)
+        #expect(await store.load() == nil)
         let entry = WatchProgress(messageId: "m_1", seconds: 754.5, duration: 2520, watchedAt: Sample.now, finished: false)
-        await store.save([entry])
-        #expect(await MessagesFeature.watchProgressStore(defaults: defaults).load() == [entry], "Otra instancia lee lo mismo")
+        await store.save(SavedWatchProgress(owner: "cuenta-1", entries: [entry]))
+        #expect(await MessagesFeature.watchProgressStore(defaults: defaults).load() == SavedWatchProgress(owner: "cuenta-1", entries: [entry]))
+        await store.save(SavedWatchProgress(owner: nil, entries: [entry]))
+        #expect(await store.load()?.owner == nil)
 
-        defaults.set(Data(#"{"version": 99, "entries": []}"#.utf8), forKey: DefaultsWatchProgressStore.key)
-        #expect(await store.load().isEmpty, "De otra versión, nada")
-        await store.save([entry])
+        // El formato viejo (versión 1, sin dueño) o de otra versión no se lee.
+        let old = #"{"version": 1, "entries": [{"messageId": "m_1", "seconds": 10, "watchedAt": 0, "finished": false}]}"#
+        defaults.set(Data(old.utf8), forKey: DefaultsWatchProgressStore.key)
+        #expect(await store.load() == nil)
+        let readable = old.replacingOccurrences(of: #""version": 1,"#, with: #""version": 2, "owner": null,"#)
+        defaults.set(Data(readable.utf8), forKey: DefaultsWatchProgressStore.key)
+        #expect(await store.load()?.entries.map(\.messageId) == ["m_1"], "Lo mismo con versión 2 sí se lee: lo que lo descarta es la versión")
+
         await store.clear()
-        #expect(await store.load().isEmpty)
+        #expect(await store.load() == nil)
     }
 }

@@ -1,11 +1,20 @@
 import Foundation
 
-/// Lo que se le pide al reproductor que pone la app en el hueco de `MessageScreen`: qué video y desde qué segundo.
-/// Cuando cambia `key` («Empezar de nuevo», otro episodio), el reproductor se vuelve a armar.
+/// Lo que se le pide al reproductor que pone la app en el hueco de `MessageScreen`: qué video, desde qué segundo y
+/// si debe quedarse en pausa. Cuando cambia `key` («Empezar de nuevo», «Reintentar»), el reproductor se vuelve a
+/// armar. Cuando `paused` se vuelve `true` (la pantalla dejó de verse, la app pasó a segundo plano), se pausa.
 public struct PlaybackRequest: Hashable, Sendable {
     public let videoId: String
     public let startSeconds: Double
     public let key: Int
+    public let paused: Bool
+
+    public init(videoId: String, startSeconds: Double, key: Int, paused: Bool = false) {
+        self.videoId = videoId
+        self.startSeconds = startSeconds
+        self.key = key
+        self.paused = paused
+    }
 }
 
 /// Lo que avisa el reproductor de la app. Sin lógica del lado de la app: lo que significa lo decide el view model.
@@ -35,8 +44,9 @@ public enum TextPart: Hashable, Sendable {
                 parts.append(.text(String(rest[rest.startIndex ..< range.lowerBound])))
             }
             var link = String(rest[range])
-            // Lo que cierra la frase no es parte del enlace.
-            while let last = link.last, ".,;:)!?".contains(last) {
+            // Lo que cierra la frase no es parte del enlace; un paréntesis, solo si sobra.
+            while let last = link.last, ".,;:!?)".contains(last) {
+                if last == ")", link.filter({ $0 == "(" }).count >= link.filter({ $0 == ")" }).count { break }
                 link.removeLast()
             }
             let end = rest.index(range.lowerBound, offsetBy: link.count)

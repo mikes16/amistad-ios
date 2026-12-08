@@ -8,6 +8,7 @@ import SwiftUI
 public struct MessageScreen<Player: View>: View {
     @Environment(\.palette) private var palette
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model: MessageViewModel
     private let player: (PlaybackRequest, @escaping (PlaybackEvent) -> Void) -> Player
     private let open: (MessagesDestination) -> Void
@@ -41,7 +42,7 @@ public struct MessageScreen<Player: View>: View {
                 }
                 if let next = model.nextEpisode {
                     Button {
-                        open(.message(next, seriesId: nil))
+                        open(model.destination(for: next))
                     } label: {
                         ListRow(title: next.title, subtitle: "Ver el siguiente episodio") {
                             Image(systemName: "play.circle.fill")
@@ -80,7 +81,7 @@ public struct MessageScreen<Player: View>: View {
                     SectionHeader("Siguen en la serie")
                     ForEach(model.nextEpisodes) { episode in
                         Button {
-                            open(.message(episode, seriesId: nil))
+                            open(model.destination(for: episode))
                         } label: {
                             MessageRowView(row: MessageRow(episode, now: Date()))
                         }
@@ -93,8 +94,14 @@ public struct MessageScreen<Player: View>: View {
         .background(palette.bg)
         .navigationTitle(model.isLive ? "En vivo" : "Mensaje")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await model.load() }
-        .onDisappear { Task { await model.disappear() } }
+        .task { await model.loadIfNeeded() }
+        // Al dejar de verse (otra pantalla encima, otra pestaña) o pasar a segundo plano se pausa y se guarda. La
+        // pantalla completa del sistema no cambia ninguna de las dos: no pausa.
+        .onAppear { Task { await model.visibilityChanged(true) } }
+        .onDisappear { Task { await model.visibilityChanged(false) } }
+        .onChange(of: scenePhase) { _, phase in
+            Task { await model.foregroundChanged(phase != .background) }
+        }
     }
 
     @ViewBuilder
@@ -102,9 +109,13 @@ public struct MessageScreen<Player: View>: View {
         if model.playerFailed {
             VStack(alignment: .leading, spacing: Space.s10) {
                 Banner("Este video no se puede ver aquí.", tone: .warning)
-                if let url = model.youtubeURL {
-                    Button("Abrir en YouTube") { openURL(url) }
-                        .buttonStyle(.amistad(.primary, fullWidth: true))
+                HStack(spacing: Space.s10) {
+                    Button("Reintentar") { model.retryPlayer() }
+                        .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
+                    if let url = model.youtubeURL {
+                        Button("Abrir en YouTube") { openURL(url) }
+                            .buttonStyle(.amistad(.primary, height: .medium, fullWidth: true))
+                    }
                 }
             }
         } else if let request = model.playback {
@@ -114,7 +125,7 @@ public struct MessageScreen<Player: View>: View {
             .aspectRatio(16 / 9, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
             .id(request.key)
-        } else {
+        } else if model.showsPlayerPlaceholder {
             ProgressView()
                 .frame(maxWidth: .infinity)
                 .aspectRatio(16 / 9, contentMode: .fit)

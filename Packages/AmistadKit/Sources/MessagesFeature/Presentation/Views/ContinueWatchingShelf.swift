@@ -48,6 +48,7 @@ public struct ContinueWatchingShelf: View {
                 }
             }
         }
-        .task(id: model.reloadKey) { await model.load() }
+        // Al aparecer y cuando cambia lo guardado; si nada cambió, no se vuelve a pedir.
+        .task(id: model.reloadKey) { await model.loadIfChanged() }
     }
 }

@@ -3,7 +3,8 @@ import Foundation
 import Observation
 
 /// «Seguir viendo» (en Inicio y en la pestaña Mensajes): lo empezado en este teléfono y no terminado, con su barra
-/// de avance. Los datos de cada video salen de la API; uno que ya no existe se quita sin decir nada.
+/// de avance. Los datos de cada video salen de la API (de uno en uno: no hay `messages(ids:)`); uno que ya no
+/// existe se quita sin decir nada. Solo se vuelven a pedir cuando cambia lo guardado, no en cada aparición.
 @MainActor
 @Observable
 public final class ContinueWatchingViewModel {
@@ -15,6 +16,8 @@ public final class ContinueWatchingViewModel {
     private let repository: any MessagesRepository
     private let history: WatchHistory
     private var loads = 0
+    /// La versión del historial que ya se mostró.
+    private var shownVersion: Int?
 
     public init(repository: any MessagesRepository, history: WatchHistory) {
         self.repository = repository
@@ -24,7 +27,14 @@ public final class ContinueWatchingViewModel {
     /// Cambia cuando cambia el historial: la vista vuelve a cargar.
     public var reloadKey: Int { history.version }
 
+    /// Carga si cambió lo guardado desde la última vez (o nunca cargó).
+    public func loadIfChanged() async {
+        guard shownVersion != history.version else { return }
+        await load()
+    }
+
     public func load() async {
+        shownVersion = history.version
         loads += 1
         let load = loads
         let entries = Array(await history.continueWatching().prefix(Self.shown))
@@ -75,8 +85,8 @@ public struct ContinueRow: Identifiable, Equatable, Sendable {
         self.message = message
         title = message.title
         thumbnailURL = webURL(message.thumbnailUrl)
-        let duration = progress.duration ?? message.durationSeconds.map(Double.init)
-        fraction = duration.map { $0 > 0 ? min(1, max(0, progress.seconds / $0)) : 0 } ?? 0
+        let duration = (progress.duration ?? message.durationSeconds.map(Double.init)).flatMap { $0 > 0 ? $0 : nil }
+        fraction = duration.map { min(1, max(0, progress.seconds / $0)) } ?? 0
         remaining = duration.map { "Quedan \(Fmt.duration(seconds: max(60, Int($0 - progress.seconds))))" }
     }
 }

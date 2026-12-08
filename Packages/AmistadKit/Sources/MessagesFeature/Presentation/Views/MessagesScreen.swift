@@ -64,7 +64,9 @@ public struct MessagesScreen: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if model.hasMore {
+                    if model.loadMoreFailed {
+                        LoadMoreFailedRow { Task { await model.loadMore() } }
+                    } else if model.hasMore {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                             .task { await model.loadMore() }
@@ -96,7 +98,24 @@ public struct MessagesScreen: View {
             Text("«Seguir viendo» y los episodios vistos se borran de este teléfono.")
         }
         .refreshable { await model.load() }
-        .task { await model.load() }
+        .task { await model.loadIfNeeded() }
+    }
+}
+
+/// «No se pudo cargar más · Reintentar», al final de una lista cuya página siguiente no llegó.
+struct LoadMoreFailedRow: View {
+    @Environment(\.palette) private var palette
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: Space.s8) {
+            Text("No se pudo cargar más")
+                .textStyle(.caption)
+                .foregroundStyle(palette.inkMuted)
+            Button("Reintentar", action: retry)
+                .buttonStyle(.amistad(.tint, height: .medium))
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

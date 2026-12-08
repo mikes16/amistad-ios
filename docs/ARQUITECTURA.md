@@ -711,18 +711,20 @@ Mensajes con reproductor: ver un mensaje o una alabanza dentro de la app, seguir
 - YouTubePlayerKit **2.0.5**, la versión estable más reciente, con la API confirmada en su código. Vive en un solo archivo de la app (`Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift`, en `WRAPPERS` de `check_architecture.py`, con sus casos en la autoprueba). `MessagesFeature` no la importa: `MessageScreen` deja un hueco (`player`, como el de registro en el detalle de evento) que la app llena. El hueco recibe `PlaybackRequest` (video, segundo de inicio y una llave que cambia con «Empezar de nuevo») y avisa con `PlaybackEvent` (segundo, duración, reproduciendo, en pausa, terminó, falló). El archivo no decide nada: pasa los avisos al view model.
 - **Versión fija**, como Stripe: el tiempo actual llega por `currentTimePublisher`, que la librería marca como no oficial (el evento `.videoProgress`). Antes de subirla hay que volver a revisar en su código esa API, `durationPublisher`, `playbackStatePublisher`, `statePublisher` (los errores) y los parámetros (`startTime`, `Configuration`).
 - Privacidad y reglas de YouTube: el iframe oficial, sin reproducción en segundo plano, sin imagen en imagen, sin descargas, pantalla completa del sistema y datos del sitio que no se guardan entre sesiones (`useNonPersistentWebsiteDataStore`). La 2.0.5 no ofrece el dominio de privacidad mejorada (`youtube-nocookie.com`): queda anotado. La app no registra lo que se ve en ningún lado; el avance solo se guarda en el teléfono.
-- Si el reproductor falla (no se permite embebido, no existe, falló la página), se dice «Este video no se puede ver aquí.» y se ofrece «Abrir en YouTube».
+- Si el reproductor falla (no se permite embebido, no existe, falló la página), se dice «Este video no se puede ver aquí.» y se ofrece «Reintentar» (se vuelve a armar desde donde iba) y «Abrir en YouTube».
+- **Pausa** (revisión del PR #7): la librería solo pausa al desmontar su vista, y una pantalla que queda en la pila (otra encima, otra pestaña, «En vivo» desde Inicio) seguiría sonando debajo, o habría dos reproductores a la vez. El view model lo decide: cuando la pantalla deja de verse (`onDisappear`) o la app pasa a segundo plano, `PlaybackRequest.paused` se vuelve `true`, el archivo de la app pausa y se guarda dónde iba. Con `fullscreenMode: .system` la pantalla completa la presenta el sistema sobre la misma vista (en la 2.0.5 el modo `.system` apaga el fullscreen del elemento HTML, `YouTubePlayerWebView.swift`): no hay `onDisappear` ni cambio de `scenePhase`, así que no pausa. Volver a la pantalla no reanuda sola.
+- Las suscripciones del archivo de la app van en una sola `.task` (con `values` de cada publicador), no en `body`: no se vuelven a suscribir en cada evaluación. Un estado repetido (`playbackStatePublisher` repite el último al suscribirse) no guarda dos veces: lo filtra el view model.
 - El arnés de tipos revisa el archivo contra stubs de Combine, SwiftUI y YouTubePlayerKit con las firmas de la 2.0.5.
 
 **Pantallas**
 
-- **La pestaña Mensajes** (`MessagesViewModel`) tiene «Seguir viendo», la entrada a «Series», mensajes o alabanza (`kind`), buscar por texto (`search`) y la página que sigue al llegar al final. Buscar espera un momento después de la última tecla y cancela la búsqueda anterior; una respuesta vieja que llega tarde no pisa la nueva (cada carga lleva su número). Si no hay nada: «No encontramos nada con «…».», «Todavía no hay mensajes» o «Todavía no hay alabanza».
-- **Un mensaje** (`MessageViewModel`, `MessageScreen`) muestra el reproductor arriba, el título, la fecha y las vistas, la descripción con enlaces tocables (`TextPart`) y «Compartir» (la dirección de YouTube, con la hoja del sistema). Si se abrió desde una serie, muestra los episodios que siguen. Al terminar ofrece el siguiente episodio, sin reproducirlo solo. Mientras llega el mensaje completo se pinta lo que traía la lista; si falla (o ya no existe), se queda con eso.
+- **La pestaña Mensajes** (`MessagesViewModel`) tiene «Seguir viendo», la entrada a «Series», mensajes o alabanza (`kind`), buscar por texto (`search`) y la página que sigue al llegar al final (si no llega, «No se pudo cargar más · Reintentar»). Buscar espera un momento después de la última tecla y cancela la búsqueda anterior; una respuesta vieja que llega tarde no pisa la nueva (cada carga lleva su número), y cancelar no es un error (`CancellationError`, `URLError.cancelled`). Al cambiar de tipo o de texto, lo de antes deja de verse: se ve cargando y, si falla, el error con «Reintentar». Al volver de un mensaje no se recarga desde la primera página: se queda donde iba; recargar es deslizar hacia abajo. Si no hay nada: «No encontramos nada con «…».», «Todavía no hay mensajes» o «Todavía no hay alabanza».
+- **Un mensaje** (`MessageViewModel`, `MessageScreen`) muestra el reproductor arriba, el título, la fecha y las vistas, la descripción con enlaces tocables (`TextPart`) y «Compartir» (la dirección de YouTube, con la hoja del sistema). Si se abrió desde una serie, muestra los episodios que siguen, y cada uno se abre con la misma serie (la cadena sigue episodio tras episodio). Al terminar ofrece el siguiente episodio, sin reproducirlo solo. El reproductor arranca con lo que traía la lista, sin esperar al mensaje completo, y volver a la pantalla no vuelve a pedir nada. Mientras llega el mensaje completo se pinta lo que traía la lista; si falla (o ya no existe), se queda con eso.
 - **Series**: la lista (`SeriesListViewModel`, paginada) y una serie (`SeriesViewModel`) con sus episodios en orden, cuáles ya se vieron en este teléfono y cuál sigue: el que va a medias o, si no hay, el primero sin ver después del último visto.
 - **Inicio**:
   - El estante de mensajes y la serie actual ya no abren YouTube: se ven en la app (`HomeDestination.message` y `.series`).
   - «Seguir viendo» aparece debajo de la reunión. Es un hueco de `HomeScreen` que la app llena con `ContinueWatchingShelf`, porque Inicio no conoce Mensajes.
-  - La tarjeta en vivo abre el reproductor con `live.youtubeVideoId` cuando viene (`.live`), y sin id abre `watchUrl` fuera de la app. En vivo no se guarda avance.
+  - La tarjeta en vivo abre el reproductor con `live.youtubeVideoId` solo si la API dice que está en vivo (`isLive`) y el id viene (`.live`); si no, abre `watchUrl` fuera de la app. Es decisión de la app: fuera del aire, un id que quedó de antes no se abre. En vivo no se guarda avance.
 - Pantallas que no estaban en el lienzo: la lista de series y el aviso de error del reproductor.
 
 **«Seguir viendo» es del teléfono**
@@ -730,11 +732,13 @@ Mensajes con reproductor: ver un mensaje o una alabanza dentro de la app, seguir
 - La API no guarda el avance. `WatchHistory` (dominio, probado en Linux) tiene las reglas y guarda detrás de `WatchProgressStore`:
   - Mientras se reproduce se guarda cada 10 segundos, y también al pausar, al terminar y al salir de la pantalla.
   - Menos de 30 segundos no entra.
-  - Desde el 95 %, o a menos de un minuto del final, cuenta como visto: sale de «Seguir viendo» y la serie lo marca.
+  - Desde el 95 % cuenta como visto, y en un video de 10 minutos o más también a menos de un minuto del final (en algo más corto, un minuto sería casi todo). Terminar de reproducirse cuenta aunque no se sepa la duración; una duración 0 no se usa. Sale de «Seguir viendo» y la serie lo marca. Visto se queda visto: volver a verlo, también con «Empezar de nuevo», no lo regresa a «Seguir viendo» ni lo desmarca.
+  - El guardado cada 10 segundos se cuenta desde el último guardado; después de «Empezar de nuevo» o de regresar en el video, desde ahí.
   - Al abrir un mensaje con avance retoma donde iba («Retomas en 12:34», con «Empezar de nuevo»).
   - Se guardan los 50 más recientes y lo viejo se descarta.
-- «Seguir viendo» (en Inicio y en la pestaña, un solo `ContinueWatchingViewModel`) pide cada video a la API (`message(id)`). Si ya no existe (`not_found`), se quita sin decir nada; sin red no se quita nada.
+- «Seguir viendo» (en Inicio y en la pestaña, un solo `ContinueWatchingViewModel`) pide cada video a la API (`message(id)`, a lo más 10), solo cuando cambió lo guardado (`WatchHistory.version`, observable): no en cada aparición. Si ya no existe (`not_found`), se quita sin decir nada; sin red no se quita nada. `WatchHistory` vive en la presentación porque es observable (el dominio no importa Observation); sus tipos y `WatchProgressStore` están en el dominio.
 - **Al cerrar sesión o cambiar de cuenta se borra**, para que quien entre después no vea lo que veía otra persona. La raíz avisa cada cambio de generación y además cada lectura lo revisa. Entrar sin haber tenido sesión no borra: es la misma persona que ya estaba viendo. «Borrar lo que vi» está en el menú de la pestaña Mensajes.
+- **Lo guardado lleva de quién es** (revisión del PR #7), como los boletos sin señal: la llave de la cuenta (`SessionAccount.accountKey`), o «nadie» si se guardó sin sesión. Al leer, lo de una cuenta que no es la de ahora (o si ahora no hay sesión) no se entrega y se borra: así no aparece aunque la sesión haya terminado con la app cerrada. Lo de «nadie» con sesión se adopta. El formato anterior (versión 1, sin dueño) se descarta. Un mensaje abierto antes de que terminara la sesión no vuelve a escribir después del borrado: guarda con la generación con que se abrió.
 - **Desviación:** el almacén (`DefaultsWatchProgressStore`, en `UserDefaults` con un formato con versión) vive en `MessagesFeature/Data` y no en la app, para probarlo en Linux. La app solo le da el `UserDefaults`.
 
 **Enlaces**: `PublicLinksService` de la API no manda enlaces a mensajes ni a series, así que `SiteLink` y `LinkTarget` no cambian.
@@ -752,6 +756,7 @@ Solo se pueden comprobar en un teléfono:
 - Que el tiempo llegue mientras se reproduce: es un evento no oficial.
 - Que un video sin permiso para embebido muestre «Abrir en YouTube».
 - Que no siga sonando en segundo plano.
+- Que al cambiar de pestaña, tocar otro episodio o abrir «En vivo» desde Inicio, el audio de la pantalla anterior se detenga (no dos reproductores a la vez), y que la pantalla completa del sistema no lo pause.
 
 Lo que le falta a la API:
 
@@ -759,6 +764,8 @@ Lo que le falta a la API:
 - `Message` no dice a qué serie pertenece: los episodios que siguen solo se ofrecen si se abrió desde la serie.
 - No hay enlaces públicos a mensajes ni a series (`PublicLinksService`).
 - `views` llega como `Float`.
+- `live.youtubeVideoId` es un ajuste manual del panel e `isLive` se enciende por horario: con un id viejo, la app abriría la transmisión anterior. La API no dice si el id es de la transmisión actual.
+- No hay `messages(ids:)`: «Seguir viendo» pide los videos de uno en uno (a lo más 10, solo cuando cambia lo guardado).
 
 ## Plan
 

@@ -40,7 +40,9 @@ public struct SeriesListScreen: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if model.hasMore {
+                    if model.loadMoreFailed {
+                        LoadMoreFailedRow { Task { await model.loadMore() } }
+                    } else if model.hasMore {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                             .task { await model.loadMore() }
@@ -61,7 +63,7 @@ public struct SeriesListScreen: View {
         .background(palette.bg)
         .navigationTitle("Series")
         .refreshable { await model.load() }
-        .task { await model.load() }
+        .task { await model.loadIfNeeded() }
     }
 }
 
@@ -80,6 +82,11 @@ public struct SeriesScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.s12) {
                 if let series = model.state.value {
+                    if let empty = model.emptyText {
+                        Text(empty)
+                            .textStyle(.body)
+                            .foregroundStyle(palette.inkMuted)
+                    }
                     if let next = model.nextEpisode {
                         Button("Ver el que sigue") {
                             open(.message(next, seriesId: series.id))
@@ -121,6 +128,7 @@ public struct SeriesScreen: View {
         .background(palette.bg)
         .navigationTitle(model.title)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: model.reloadKey) { await model.load() }
+        .refreshable { await model.load() }
+        .task(id: model.reloadKey) { await model.loadIfChanged() }
     }
 }

@@ -6,9 +6,12 @@ import Foundation
 actor DefaultsWatchProgressStore: WatchProgressStore {
     static let key = "messages.watchProgress"
 
+    /// La versión 1 no llevaba de quién es: se descarta.
     private struct Stored: Codable {
-        static let currentVersion = 1
+        static let currentVersion = 2
         let version: Int
+        /// La llave de la cuenta; `nil`, de «nadie».
+        let owner: String?
         let entries: [Entry]
     }
 
@@ -39,15 +42,16 @@ actor DefaultsWatchProgressStore: WatchProgressStore {
         self.defaults = defaults
     }
 
-    func load() async -> [WatchProgress] {
+    func load() async -> SavedWatchProgress? {
         guard let data = defaults.data(forKey: Self.key),
               let stored = try? JSONDecoder().decode(Stored.self, from: data),
-              stored.version == Stored.currentVersion else { return [] }
-        return stored.entries.map(\.progress)
+              stored.version == Stored.currentVersion else { return nil }
+        return SavedWatchProgress(owner: stored.owner, entries: stored.entries.map(\.progress))
     }
 
-    func save(_ entries: [WatchProgress]) async {
-        guard let data = try? JSONEncoder().encode(Stored(version: Stored.currentVersion, entries: entries.map(Entry.init))) else { return }
+    func save(_ saved: SavedWatchProgress) async {
+        let stored = Stored(version: Stored.currentVersion, owner: saved.owner, entries: saved.entries.map(Entry.init))
+        guard let data = try? JSONEncoder().encode(stored) else { return }
         defaults.set(data, forKey: Self.key)
     }
 
