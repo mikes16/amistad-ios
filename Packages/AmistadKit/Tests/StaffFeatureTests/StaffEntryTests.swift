@@ -1,3 +1,4 @@
+import AmistadAPI
 import AmistadCore
 import AmistadTestSupport
 import Foundation
@@ -469,6 +470,21 @@ struct StaffEntryOfflineTests {
             await model.load()
             #expect(model.stage == .ready, "\(error)")
         }
+    }
+
+    @Test func authUnavailableIsAServerThatDidNotAnswer() async {
+        // HTTP 503 `auth_unavailable`: la API no pudo comprobar el token. No dice nada de mis permisos ni de la sesión:
+        // se entra con lo guardado, como sin red.
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: .sample, savedAt: december12))
+        let error = APIError.server([ServerError(message: "No se pudo verificar.", code: "auth_unavailable")])
+        #expect(StaffEntryViewModel.serverDidNotAnswer(error))
+        let repository = FakeStaffRepository()
+        await repository.setFailure(error)
+        let model = entry(repository)
+        await model.load()
+        #expect(model.stage == .ready)
+        #expect(model.source == .saved(at: december12))
+        #expect(session.isSignedIn)
     }
 
     @Test func anAnswerThatSaysSomethingDoesNotUseWhatIsSaved() async {

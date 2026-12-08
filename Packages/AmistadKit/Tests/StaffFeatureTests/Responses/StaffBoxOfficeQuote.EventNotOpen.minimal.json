@@ -1,0 +1,9 @@
+{
+  "data": {
+    "staffBoxOfficeQuote": {
+      "__typename": "EventNotOpen",
+      "code": "EventNotOpen.code",
+      "message": "EventNotOpen.message"
+    }
+  }
+}

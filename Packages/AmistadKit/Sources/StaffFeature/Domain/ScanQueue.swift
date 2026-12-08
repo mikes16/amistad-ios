@@ -94,6 +94,10 @@ public final class ScanQueue {
     /// Lotes contestados sin resultados: cuántas veces y hasta cuándo no se vuelven a mandar.
     private var invalid: [UUID: (attempts: Int, until: Date)] = [:]
 
+    /// La huella de mi Entrada en un evento ahora (`StaffEvent.checkinFingerprint`), de mis permisos; `nil` si no se
+    /// sabe. Se guarda con cada entrada retenida por desacuerdo. La pone la app (la cola se arma antes que la entrada).
+    public var checkinFingerprint: @MainActor (String) -> String? = { _ in nil }
+
     /// - Parameters:
     ///   - rosters: dónde se anota lo que contesta la API (las listas guardadas).
     ///   - deviceId: este teléfono, como se registró en la API (`installationId`).
@@ -261,7 +265,7 @@ public final class ScanQueue {
             repeat {
                 again.remove(key)
                 let force = releasing.remove(key) != nil
-                if force { await release(key, only: nil) }
+                if force { await release(key) }
                 let next = await uploadOnce(key, force: force)
                 // Si la vuelta de más ya no encontró nada, lo que cuenta es que la anterior subió todo.
                 status = next == .nothing && status == .done ? .done : next
@@ -284,18 +288,24 @@ public final class ScanQueue {
         }
     }
 
-    /// `staffMe` contestó: lo retenido por permiso (o por un desacuerdo de alcance) en los eventos donde ahora tengo
-    /// Entrada vigente se vuelve a mandar, en un lote nuevo. Lo rechazado por sus datos no: solo con «Subir ahora».
+    /// `staffMe` contestó: en los eventos donde ahora tengo Entrada vigente se vuelve a mandar, en un lote nuevo, lo
+    /// retenido por permiso y lo retenido por un desacuerdo, este solo si mi Entrada cambió desde que se retuvo (su
+    /// huella): el mismo permiso daría el mismo desacuerdo en cada respuesta. Lo rechazado por sus datos no: solo
+    /// con «Subir ahora».
     public func permissionsAnswered(_ profile: StaffProfile, at date: Date) async {
         await refreshCounts()
         guard session.isSignedIn, let owner = session.accountKey else { return }
-        let events = files.filter { key, file in
-            key.owner == owner && file.scans.contains { $0.answer.map(Self.isPermissionHold) ?? false }
-                && profile.event(key.eventId)?.canCheckIn(at: date) == true
-        }.map(\.key).sorted { $0.eventId < $1.eventId }
-        for key in events {
-            await release(key, only: Self.permissionHolds)
-            _ = await upload(eventId: key.eventId)
+        var retries: [(key: ScanFileKey, fingerprint: String)] = []
+        for (key, file) in files where key.owner == owner {
+            guard let event = profile.event(key.eventId), event.canCheckIn(at: date) else { continue }
+            let fingerprint = event.checkinFingerprint(at: date)
+            if file.scans.contains(where: { Self.isRetried($0, fingerprint: fingerprint) }) {
+                retries.append((key, fingerprint))
+            }
+        }
+        for retry in retries.sorted(by: { $0.key.eventId < $1.key.eventId }) {
+            await release(retry.key) { Self.isRetried($0, fingerprint: retry.fingerprint) }
+            _ = await upload(eventId: retry.key.eventId)
         }
     }
 
@@ -309,20 +319,22 @@ public final class ScanQueue {
 
     // MARK: - Privado
 
-    /// Lo que se suelta cuando vuelve la Entrada.
-    private static let permissionHolds: Set<ScanHold> = [.permission, .disagreement]
-
-    private static func isPermissionHold(_ answer: ScanAnswer) -> Bool {
-        if case .held(let kind, _) = answer { return permissionHolds.contains(kind) }
-        return false
+    /// Lo que se suelta cuando `staffMe` contesta con Entrada vigente: lo retenido por permiso, y por desacuerdo si mi
+    /// Entrada cambió desde que se retuvo.
+    private static func isRetried(_ scan: DoorScan, fingerprint: String) -> Bool {
+        switch scan.answer {
+        case .held(.permission, _)?: true
+        case .held(.disagreement, _)?: scan.heldFingerprint != fingerprint
+        default: false
+        }
     }
 
-    /// Lo retenido (por esos motivos, o todo) vuelve a estar pendiente.
-    private func release(_ key: ScanFileKey, only holds: Set<ScanHold>?) async {
+    /// Lo retenido que cumple `which` (o todo) vuelve a estar pendiente.
+    private func release(_ key: ScanFileKey, _ which: ((DoorScan) -> Bool)? = nil) async {
         guard isOwner(key), files[key]?.scans.contains(where: \.isHeld) ?? true else { return }
         _ = await change(key) { file in
             file.scans = file.scans.map { scan in
-                guard case .held(let kind, _) = scan.answer, holds?.contains(kind) ?? true else { return scan }
+                guard scan.isHeld, which?(scan) ?? true else { return scan }
                 return scan.released()
             }
         }
@@ -419,6 +431,7 @@ public final class ScanQueue {
     private func apply(_ outcomes: [CheckinOutcome], to scans: [DoorScan], key: ScanFileKey) async {
         let byScan = Dictionary(grouping: outcomes, by: \.clientId)
         let date = now()
+        let fingerprint = checkinFingerprint(key.eventId)
         _ = await change(key) { file in
             file.batch = nil
             file.scans = file.scans.map { scan in
@@ -426,7 +439,7 @@ public final class ScanQueue {
                 // El teléfono la dio por buena y la API dice que no me toca (o que es de otra función): es un
                 // desacuerdo, no se pierde. Queda retenida con lo que dijo la API.
                 if let disputed = results.first(where: { $0.result == .wrongSession }) {
-                    return scan.answered(.held(.disagreement, disputed.message), at: date)
+                    return scan.answered(.held(.disagreement, disputed.message), at: date, fingerprint: fingerprint)
                 }
                 return scan.answered(.answered(results), at: date)
             }

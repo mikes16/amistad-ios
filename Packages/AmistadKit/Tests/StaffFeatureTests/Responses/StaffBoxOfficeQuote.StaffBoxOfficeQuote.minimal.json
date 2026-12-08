@@ -1,0 +1,22 @@
+{
+  "data": {
+    "staffBoxOfficeQuote": {
+      "__typename": "StaffBoxOfficeQuote",
+      "totalCents": 1,
+      "currency": "StaffBoxOfficeQuote.currency",
+      "lines": [
+        {
+          "personId": null,
+          "name": "StaffBoxOfficeQuoteLine.name",
+          "priceLabel": null,
+          "amountCents": 1
+        }
+      ],
+      "methods": [
+        "card"
+      ],
+      "places": 1,
+      "placesLeft": null
+    }
+  }
+}

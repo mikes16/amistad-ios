@@ -16,17 +16,27 @@ enum StaffRoute: Hashable {
     /// La lista de un evento, con buscar. Las funciones del evento (las que se conocen) son para nombrar la de cada
     /// registro.
     case roster(eventId: String, sessions: [StaffSession])
-    /// Un registro de la lista, solo para ver.
-    case registration(RosterRegistration, sessions: [StaffSession])
-    /// Escanear en un evento (el turno, la cámara y marcar a mano).
-    case scan(eventId: String)
+    /// Un registro de la lista (y cobrarle, con Taquilla).
+    case registration(eventId: String, RosterRegistration, sessions: [StaffSession])
+    /// Escanear en un evento (el turno, la cámara y marcar a mano). Con `admit`, un registro recién vendido en
+    /// taquilla para marcar su entrada.
+    case scan(eventId: String, admit: RosterRegistration? = nil)
     /// El historial del turno: lo marcado en este teléfono y su estado.
     case scanHistory(eventId: String)
+    /// Vender en puerta (Taquilla).
+    case boxOffice(eventId: String)
+    /// Cobrar lo que le falta a un registro (Taquilla).
+    case payment(eventId: String, RosterRegistration)
+    /// Los totales del evento (Totales).
+    case totals(eventId: String)
+    /// El equipo del evento (Coordinación).
+    case team(eventId: String)
 }
 
 /// La pantalla de cada ruta, armada con los view models del contenedor.
 struct StaffRouteView: View {
     @Environment(AppContainer.self) private var container
+    @Environment(\.dismiss) private var dismiss
     let route: StaffRoute
     /// Abre otra ruta encima, en la misma pila.
     let push: (StaffRoute) -> Void
@@ -37,20 +47,44 @@ struct StaffRouteView: View {
             StaffEventScreen(
                 model: container.makeEvent(id: id),
                 openRoster: { push(.roster(eventId: id, sessions: $0)) },
-                openScanner: { push(.scan(eventId: id)) }
+                openScanner: { push(.scan(eventId: id)) },
+                openBoxOffice: { push(.boxOffice(eventId: id)) },
+                openTotals: { push(.totals(eventId: id)) },
+                openTeam: { push(.team(eventId: id)) }
             )
         case .roster(let eventId, let sessions):
-            RosterScreen(model: container.makeRoster(eventId: eventId), open: { push(.registration($0, sessions: sessions)) })
-        case .registration(let registration, let sessions):
-            RosterEntryScreen(model: container.makeRosterEntry(registration, sessions: sessions))
-        case .scan(let eventId):
+            RosterScreen(model: container.makeRoster(eventId: eventId), open: { push(.registration(eventId: eventId, $0, sessions: sessions)) })
+        case .registration(let eventId, let registration, let sessions):
+            RosterEntryScreen(
+                model: container.makeRosterEntry(eventId: eventId, registration: registration, sessions: sessions),
+                refreshKey: container.rosterKey(eventId),
+                collect: { push(.payment(eventId: eventId, $0)) }
+            )
+        case .scan(let eventId, let admit):
             ScannerScreen(
                 model: container.makeScanner(eventId: eventId),
                 openHistory: { push(.scanHistory(eventId: eventId)) },
-                openRegistration: { push(.registration($0, sessions: $1)) }
+                openRegistration: { push(.registration(eventId: eventId, $0, sessions: $1)) },
+                makePayment: { container.makePayment(eventId: eventId, registration: $0, sessionDayId: $1) },
+                admit: admit
             )
         case .scanHistory(let eventId):
             ScanHistoryScreen(model: container.makeScanHistory(eventId: eventId))
+        case .boxOffice(let eventId):
+            BoxOfficeScreen(
+                model: container.makeBoxOffice(eventId: eventId),
+                canCheckIn: container.canCheckIn(eventId),
+                admit: { push(.scan(eventId: eventId, admit: $0)) },
+                openRoster: { push(.roster(eventId: eventId, sessions: [])) }
+            )
+        case .payment(let eventId, let registration):
+            CollectPaymentScreen(model: container.makePayment(eventId: eventId, registration: registration, sessionDayId: nil)) { _ in
+                dismiss()
+            }
+        case .totals(let eventId):
+            TotalsScreen(model: container.makeTotals(eventId: eventId))
+        case .team(let eventId):
+            TeamScreen(model: container.makeTeam(eventId: eventId))
         }
     }
 }

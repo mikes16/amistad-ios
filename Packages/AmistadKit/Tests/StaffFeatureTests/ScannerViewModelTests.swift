@@ -163,13 +163,14 @@ struct ScannerViewModelTests {
     func scanner(
         _ repository: FakeStaffRepository,
         uploads: (any CheckinRepository)? = nil,
+        rosters: OfflineRosters? = nil,
         refreshProfile: @escaping @MainActor () async -> Bool = { true }
     ) -> (ScannerViewModel, ScanQueue) {
         let clock = clock
         let ids = ids
         let online = online
         let me = me
-        let rosters = OfflineRosters(store: lists, session: session, repository: repository, now: { clock.now })
+        let rosters = rosters ?? OfflineRosters(store: lists, session: session, repository: repository, now: { clock.now })
         let queue = ScanQueue(
             store: store, session: session, repository: uploads ?? repository, rosters: rosters, changes: ScanLog(),
             deviceId: nil, now: { clock.now }

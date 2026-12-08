@@ -123,6 +123,30 @@ public struct StaffEvent: Identifiable, Hashable, Sendable {
         StaffEvent.scope(of: grants(.checkin, at: date))
     }
 
+    /// Tengo un permiso de ese tipo que alcanza la función (o, sin función, el día): uno de todo el evento, el de esa
+    /// función o el de su día (`canStaff` en la API).
+    public func allows(_ permission: StaffPermission, sessionId: String?, dayId: String?, at date: Date) -> Bool {
+        let grants = grants(permission, at: date)
+        if grants.contains(where: \.isEventWide) { return true }
+        if let sessionId, grants.contains(where: { $0.sessionId == sessionId }) { return true }
+        if let dayId, grants.contains(where: { $0.dayId == dayId }) { return true }
+        return false
+    }
+
+    /// Puedo cobrarle a un registro (Taquilla): uno para todo el evento está en cualquier alcance; uno de una función,
+    /// en el de esa función o el de su día (`seesRegistration` en la API).
+    public func canCollect(sessionId: String?, sessionDayId: String?, at date: Date) -> Bool {
+        guard sessionId != nil else { return !grants(.boxOffice, at: date).isEmpty }
+        return allows(.boxOffice, sessionId: sessionId, dayId: sessionDayId, at: date)
+    }
+
+    /// La huella de mis permisos de Entrada vigentes, permiso por permiso: cambia si me quitan, me dan o me devuelven
+    /// uno (cada vez que la iglesia cambia un permiso, es otro). Con otra huella, una entrada retenida por desacuerdo
+    /// vuelve a mandarse sola.
+    public func checkinFingerprint(at date: Date) -> String {
+        grants(.checkin, at: date).map(\.id).sorted().joined(separator: ",")
+    }
+
     /// La huella de un conjunto de permisos: todo el evento, o los días y funciones que alcanza.
     public static func scope(of grants: [StaffGrant]) -> String {
         if grants.contains(where: \.isEventWide) { return "event" }

@@ -121,6 +121,28 @@ struct StaffEventTests {
         #expect(await repository.rosterRequests.last?.since == nil)
     }
 
+    @Test func eachSectionOnlyWithItsPermissionAndItsScope() async {
+        let onlyCheckin = screen([staffEvent(grants: [grant(.checkin)])])
+        #expect(!onlyCheckin.canSell)
+        #expect(!onlyCheckin.canSeeTotals)
+        #expect(!onlyCheckin.canCoordinate)
+        #expect(onlyCheckin.scope(of: .boxOffice) == nil)
+
+        let all = screen([staffEvent(grants: [
+            grant(.boxOffice, sessionId: "se_6"), grant(.boxOffice, sessionId: "se_8"), grant(.totals), grant(.coordination, dayId: "d_12"),
+        ])])
+        #expect(all.canSell)
+        #expect(all.canSeeTotals)
+        #expect(all.canCoordinate)
+        #expect(all.scope(of: .totals) == "Todo el evento")
+        #expect(all.scope(of: .boxOffice) == "Una función del evento", "Sin los nombres todavía")
+        #expect(all.scope(of: .coordination) == "Un día del evento")
+
+        // Uno que vence a medio uso deja de mostrarse en ese momento.
+        let expiring = screen([staffEvent(grants: [grant(.checkin), grant(.totals, expiresAt: december12.addingTimeInterval(-1))])])
+        #expect(!expiring.canSeeTotals)
+    }
+
     @Test func theDetailsComeFromEachDayOfTheEvent() async {
         let event = staffEvent(grants: [grant(.checkin)], startsOn: CalendarDay(year: 2026, month: 12, day: 11), endsOn: CalendarDay(year: 2026, month: 12, day: 13))
         let first = function("se_a", at: at(18, day: 11))

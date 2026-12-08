@@ -133,7 +133,7 @@ Sin el `GoogleService-Info.plist` la app funciona igual; solo no recibe notifica
 
 ### Pago con tarjeta
 
-Solo Amistad cobra (Servidores cobra en taquilla en el paso 7). La hoja de pago es la de Stripe (`stripe-ios`, solo el producto `StripePaymentSheet`), y `Apps/Amistad/Sources/Payments/StripeCardSheet.swift` es el único archivo que la importa. Lo demás vive en `RegistrationFeature`: crear el registro (que queda apartado unos minutos), abrir la hoja con el `clientSecret` que da la API y, al cerrarse, preguntarle a la API hasta que el registro cambie. La hoja nunca decide si se pagó: lo decide el registro, que la API cambia cuando Stripe le avisa. Detalle en «Cómo quedó el paso 3b», en `docs/ARQUITECTURA.md`.
+Solo Amistad cobra con tarjeta (Servidores cobra en taquilla, en efectivo o con terminal: ver «Taquilla, totales y equipo»). La hoja de pago es la de Stripe (`stripe-ios`, solo el producto `StripePaymentSheet`), y `Apps/Amistad/Sources/Payments/StripeCardSheet.swift` es el único archivo que la importa. Lo demás vive en `RegistrationFeature`: crear el registro (que queda apartado unos minutos), abrir la hoja con el `clientSecret` que da la API y, al cerrarse, preguntarle a la API hasta que el registro cambie. La hoja nunca decide si se pagó: lo decide el registro, que la API cambia cuando Stripe le avisa. Detalle en «Cómo quedó el paso 3b», en `docs/ARQUITECTURA.md`.
 
 Sin `STRIPE_PUBLISHABLE_KEY` la app funciona como antes: la tarjeta se ve sin poder elegirse («El pago con tarjeta todavía no está disponible») y se puede apartar para pagar en la iglesia. La API no entrega la llave publicable: va en la app.
 
@@ -180,6 +180,10 @@ Con el permiso de Entrada, Servidores guarda la lista de asistentes de cada even
 
 Servidores lee el QR del boleto con la cámara (pide permiso con el texto de `NSCameraUsageDescription` del target; si se niega, ofrece Ajustes y buscar a mano) y decide en el teléfono, sin red: revisa la firma Ed25519 del código con las llaves de mis permisos guardados y busca su huella en la lista guardada. Cada entrada marcada se escribe primero en el teléfono (`Application Support/Scans`, un archivo por cuenta y evento, protegido y fuera de los respaldos) y se sube por lotes cuando hay red; lo pendiente (y lo que la API rechazó, que queda retenido) **no** se borra al cerrar sesión: se sube cuando esa misma cuenta vuelva a entrar. Para escanear sin señal hace falta haber abierto el escáner del evento con red en los 12 días anteriores (baja la lista y las reglas de entrada de ayer a hoy + 12). Detalle en «Cómo quedó el paso 7b», en `docs/ARQUITECTURA.md`.
 
+### Taquilla, totales y equipo
+
+Con su permiso en el evento, Servidores vende en puerta y cobra lo que le falta a un registro (Taquilla: efectivo, o terminal con su folio), muestra cómo va el evento (Totales: inscritos, llegadas, gafetes y pagos por forma de pago) y deja dar y quitar permisos al equipo (Coordinación, dentro de su alcance; nunca Coordinación ni los propios). Todo esto pide red: cobrar mueve dinero y lugares, y no hay ventas sin señal ni cola de cobros. Cada venta y cada cobro llevan su `Idempotency-Key`: si no hubo respuesta, la pantalla queda en «No supimos si se cobró · Revisar» y se vuelve a preguntar con la misma llave, nunca con otra. Detalle en «Cómo quedó el paso 7c», en `docs/ARQUITECTURA.md`.
+
 ## Compilación automática
 
 Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
@@ -199,7 +203,6 @@ swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, c
 
 ## Lo que falta
 
-- El dominio asociado para que los enlaces del sitio abran la app (ver «Boletos, Apple Wallet y enlaces»); sin él, una invitación a la familia se abre en el sitio, no en la app.
-- Servidores: taquilla, totales y equipo (7c).
+- Lo que el dueño debe configurar y lo que solo se comprueba en un teléfono: la lista completa está en «Antes de publicar», en `docs/ARQUITECTURA.md`. Entre lo primero, el dominio asociado para que los enlaces del sitio abran la app (ver «Boletos, Apple Wallet y enlaces»); sin él, una invitación a la familia se abre en el sitio, no en la app.
 - Fuentes de la marca e icono de cada app.
 - Lo que el Inicio nuevo pide y la API todavía no trae (tipos de grupo con color, «Invita», tarjetas de «Conoce Amistad», serie actual): está descrito en el documento de contratos del backend.

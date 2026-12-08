@@ -5,8 +5,9 @@ import Observation
 /// La pantalla de un evento en Servidores, según mis permisos y mi alcance: qué permisos tengo (todo el evento, un
 /// día o una función: se dice cuál, y si vence), cómo es la entrada y, con Entrada, la lista guardada en el teléfono.
 ///
-/// Se ofrece lo que ya funciona: con Entrada, escanear (7b), la lista y buscar. Taquilla, totales y equipo (7c) entran
-/// aquí después; mientras, no hay botones que no hagan nada.
+/// Cada sección aparece solo con su permiso y dice su alcance: con Entrada, escanear, la lista y buscar; con Taquilla,
+/// vender en puerta; con Totales, cómo va el evento; con Coordinación, el equipo. Si un permiso se quita o vence, su
+/// sección deja de mostrarse en ese momento (también sin red, con el reloj del teléfono).
 ///
 /// La lista se sincroniza al abrir, al volver al frente, al jalar para refrescar y cada cierto tiempo con la pantalla
 /// a la vista (`keepSynced`). Sin red se usa lo guardado y se dice de cuándo es; si es vieja, se avisa. Lo que llega
@@ -119,6 +120,23 @@ public final class StaffEventViewModel {
 
     /// Tengo Entrada: la lista y buscar.
     public var canCheckIn: Bool { event?.canCheckIn(at: now()) ?? false }
+
+    /// Tengo Taquilla: vender en puerta.
+    public var canSell: Bool { !(event?.grants(.boxOffice, at: now()).isEmpty ?? true) }
+
+    /// Tengo Totales: cómo va el evento.
+    public var canSeeTotals: Bool { !(event?.grants(.totals, at: now()).isEmpty ?? true) }
+
+    /// Tengo Coordinación: el equipo.
+    public var canCoordinate: Bool { !(event?.grants(.coordination, at: now()).isEmpty ?? true) }
+
+    /// Lo que alcanza un permiso mío vigente: «Todo el evento», o sus días y funciones. `nil` sin ese permiso.
+    public func scope(of permission: StaffPermission) -> String? {
+        let grants = event?.grants(permission, at: now()) ?? []
+        guard !grants.isEmpty else { return nil }
+        if grants.contains(where: \.isEventWide) { return "Todo el evento" }
+        return Array(Set(grants.map(scope(of:)))).sorted().joined(separator: " · ")
+    }
 
     /// Se ofrece «Pedir permiso de Entrada»: sin Entrada, sin una pendiente y con el evento por venir.
     public var canRequestCheckin: Bool {

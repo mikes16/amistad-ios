@@ -426,6 +426,105 @@ struct ScannerDoorTests {
         #expect(again.result == nil)
         #expect(await t.saved()?.scans.isEmpty != false)
     }
+
+    // MARK: - Taquilla desde la puerta (7c)
+
+    /// r_p: una persona, con el boleto `dev`, que debe $250.
+    static let owing = RosterRegistration(
+        id: "r_p", status: .pendingPayment, sessionId: nil, contactName: "Laura Méndez", phoneLast4: nil, paymentState: .pending,
+        amountDueCents: 25000, attendees: [RosterAttendee(id: "a_p", name: "Laura Méndez", isActive: true)],
+        tickets: [RosterTicket(id: "t_p", kind: .ticket, status: .active, codeHash: Vectors.devHash, attendeeId: nil)],
+        checkins: [], credentials: []
+    )
+
+    func cashier(_ t: ScannerViewModelTests, boxOffice: Bool = true) {
+        let grants = boxOffice ? [grant(.checkin), grant(.boxOffice)] : [grant(.checkin)]
+        t.me.value = StaffProfile(
+            personId: "p_1", name: "Daniel Ramírez",
+            events: [staffEvent("ev_1", grants: grants, endsOn: CalendarDay(year: 2026, month: 12, day: 13))],
+            accessRequests: [], ticketKeys: [Vectors.devKey, Vectors.rotatedKey]
+        )
+    }
+
+    @Test func aPendingPaymentCanBeCollectedAndThenTheEntryIsMarkedWithTheSameCode() async throws {
+        let t = ScannerViewModelTests()
+        cashier(t)
+        let repository = repository([Self.owing])
+        let rosters = OfflineRosters(store: t.lists, session: t.session, repository: repository, now: { doorNow })
+        let (model, _) = t.scanner(repository, rosters: rosters)
+        await model.open()
+        model.draftPoint = "Puerta 1"
+        await model.startShift()
+        await model.scanned(Vectors.dev)
+        #expect(model.result?.title == "Falta pagar")
+        #expect(model.result?.collectCents == 25000)
+        let registration = try #require(model.startCollecting())
+        #expect(registration.id == "r_p")
+
+        // Se cobró: la lista guardada queda pagada (lo hace la pantalla de cobro) y se regresa a marcar la entrada.
+        await rosters.paid(PaymentRecorded(
+            registrationId: "r_p", status: .confirmed, totalCents: 25000, amountPaidCents: 25000, balanceDueCents: 0,
+            payment: DoorPayment(id: "pay", method: .cash, amountCents: 25000, reference: nil, createdAt: doorNow)
+        ), eventId: "ev_1")
+        await model.finishedCollecting(paid: true)
+        #expect(model.result?.kind == .entered)
+        let scan = try #require(await t.saved()?.scans.first)
+        #expect(scan.registrationId == "r_p")
+        #expect(!scan.byHand, "Con el mismo código escaneado")
+    }
+
+    @Test func collectingIsOnlyOfferedWithBoxOfficeAndSignal() async {
+        let t = ScannerViewModelTests()
+        cashier(t, boxOffice: false)
+        let (model, _) = await t.ready(repository([Self.owing]))
+        await model.scanned(Vectors.dev)
+        #expect(model.result?.title == "Falta pagar")
+        #expect(model.result?.collectCents == nil, "Sin Taquilla")
+        #expect(model.startCollecting() == nil)
+        model.dismiss()
+
+        cashier(t)
+        t.online.value = false
+        t.clock.now = t.clock.now.addingTimeInterval(20)
+        await model.scanned(Vectors.dev)
+        #expect(model.result?.collectCents == nil, "Sin red no se cobra")
+    }
+
+    @Test func closingTheCollectionWithoutPayingMarksNothing() async {
+        let t = ScannerViewModelTests()
+        cashier(t)
+        let (model, _) = await t.ready(repository([Self.owing]))
+        await model.scanned(Vectors.dev)
+        _ = model.startCollecting()
+        await model.finishedCollecting(paid: false)
+        #expect(model.result == nil)
+        #expect(await t.saved()?.scans.isEmpty != false)
+    }
+
+    @Test func aRegistrationJustSoldIsMarkedThroughTheSameQueue() async throws {
+        let t = ScannerViewModelTests()
+        cashier(t)
+        let sold = RosterRegistration(
+            id: "r_door", status: .confirmed, sessionId: nil, contactName: "Karla Ibarra", phoneLast4: nil, paymentState: .paid,
+            amountDueCents: 0, attendees: [RosterAttendee(id: "a_k", name: "Karla Ibarra", isActive: true)],
+            tickets: [RosterTicket(id: "t_k", kind: .pass, status: .active, codeHash: "hash-k", attendeeId: "a_k")], checkins: [], credentials: []
+        )
+        // Sin turno todavía: se marca en cuanto se elige dónde se escanea.
+        let (model, _) = t.scanner(repository())
+        await model.admit(sold)
+        await model.open()
+        #expect(model.result == nil)
+        model.draftPoint = "Puerta 1"
+        await model.startShift()
+        // Como a mano: se eligen quiénes entran (por omisión, todas) y se registra.
+        #expect(model.result?.kind == .choose)
+        #expect(model.selection == ["a_k"])
+        await model.confirm()
+        #expect(model.result?.kind == .entered)
+        let scan = try #require(await t.saved()?.scans.first)
+        #expect(scan.registrationId == "r_door")
+        #expect(scan.attendeeIds == ["a_k"])
+    }
 }
 
 /// Si algo avisó (desde cualquier hilo).

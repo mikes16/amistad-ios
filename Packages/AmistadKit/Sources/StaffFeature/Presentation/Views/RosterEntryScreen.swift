@@ -2,14 +2,22 @@ import AmistadCore
 import AmistadDesign
 import SwiftUI
 
-/// Un registro de la lista, solo para ver: el pago, cada persona (activa o no) con su pase, sus entradas y lo que se
-/// le entregó. Marcar su entrada a mano se hace desde «Escanear» («Buscar por nombre»), con el turno elegido.
+/// Un registro de la lista: el pago, cada persona (activa o no) con su pase, sus entradas y lo que se le entregó. Si le
+/// falta pagar y tengo Taquilla, «Cobrar $250» (`collect`). Marcar su entrada a mano se hace desde «Escanear» («Buscar
+/// por nombre»), con el turno elegido.
 public struct RosterEntryScreen: View {
     @Environment(\.palette) private var palette
     @State private var model: RosterEntryViewModel
+    private let collect: (RosterRegistration) -> Void
+    private let refreshKey: String
 
-    public init(model: RosterEntryViewModel) {
+    /// - Parameters:
+    ///   - collect: cobrarle lo que falta.
+    ///   - refreshKey: cambia cuando cambia la lista guardada: el registro se vuelve a leer.
+    public init(model: RosterEntryViewModel, refreshKey: String = "", collect: @escaping (RosterRegistration) -> Void = { _ in }) {
         _model = State(initialValue: model)
+        self.collect = collect
+        self.refreshKey = refreshKey
     }
 
     public var body: some View {
@@ -29,6 +37,10 @@ public struct RosterEntryScreen: View {
                     ForEach(Array(model.registrationTickets.enumerated()), id: \.offset) { _, ticket in
                         StatusTag(ticket)
                     }
+                }
+                if let cents = model.collectCents {
+                    Button("Cobrar \(Fmt.money(cents))") { collect(model.registration) }
+                        .buttonStyle(.amistad(.success, fullWidth: true))
                 }
                 if let phone = model.phone {
                     Text(phone)
@@ -62,6 +74,7 @@ public struct RosterEntryScreen: View {
         .background(palette.bg)
         .navigationTitle("Registro")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: refreshKey) { await model.refresh() }
     }
 }
 

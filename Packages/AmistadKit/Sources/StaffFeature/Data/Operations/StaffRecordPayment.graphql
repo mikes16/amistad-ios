@@ -1,0 +1,26 @@
+mutation StaffRecordPayment($input: StaffRecordPaymentInput!) {
+  staffRecordPayment(input: $input) {
+    __typename
+    ... on StaffPaymentRecorded {
+      registrationId
+      registrationStatus
+      totalCents
+      amountPaidCents
+      balanceDueCents
+      payment {
+        id
+        method
+        amountCents
+        currency
+        reference
+        createdAt
+      }
+    }
+    ... on PaymentNotAccepted {
+      code
+      message
+      reason
+      balanceDue
+    }
+  }
+}

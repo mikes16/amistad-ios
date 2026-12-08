@@ -1,0 +1,87 @@
+mutation StaffBoxOfficeSale($input: StaffBoxOfficeSaleInput!) {
+  staffBoxOfficeSale(input: $input) {
+    __typename
+    ... on StaffBoxOfficeSold {
+      totalCents
+      payment {
+        id
+        method
+        amountCents
+        currency
+        reference
+        createdAt
+      }
+      registration {
+        id
+        status
+        sessionId
+        contactName
+        phoneLast4
+        paymentState
+        amountDueCents
+        attendees {
+          id
+          name
+          active
+        }
+        tickets {
+          id
+          kind
+          status
+          codeHash
+          attendeeId
+        }
+        checkins {
+          id
+          attendeeId
+          sessionId
+          dayId
+          point
+          scannedAt
+          scannedBy
+        }
+        credentials {
+          attendeeId
+          kind
+          deliveredAt
+        }
+      }
+      tickets {
+        id
+        kind
+        status
+        attendeeId
+        codeHash
+        code
+      }
+    }
+    ... on AlreadyRegistered {
+      code
+      message
+      registrationId
+    }
+    ... on EventFull {
+      code
+      message
+    }
+    ... on EventNotOpen {
+      code
+      message
+    }
+    ... on PartyTooLarge {
+      code
+      message
+      maxPartySize
+    }
+    ... on PaymentMethodNotAllowed {
+      code
+      message
+      allowedMethods
+    }
+    ... on PriceChanged {
+      code
+      message
+      newTotal
+    }
+  }
+}

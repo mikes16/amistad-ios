@@ -1,0 +1,10 @@
+{
+  "data": {
+    "staffBoxOfficeQuote": {
+      "__typename": "PartyTooLarge",
+      "code": "PartyTooLarge.code",
+      "message": "PartyTooLarge.message",
+      "maxPartySize": 1
+    }
+  }
+}

@@ -1,15 +1,19 @@
-import AmistadDesign
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
 /// El código firmado de un boleto, dibujado como QR, sobre blanco (en tema claro y oscuro) para que lo lea la
-/// cámara en la entrada.
-struct QRCodeImage: View {
+/// cámara en la entrada. Lo usan los boletos (Amistad) y la venta en taquilla (Servidores).
+public struct QRCodeImage: View {
     let code: String
-    var maxWidth: CGFloat = 280
+    var maxWidth: CGFloat
 
-    var body: some View {
+    public init(code: String, maxWidth: CGFloat = 280) {
+        self.code = code
+        self.maxWidth = maxWidth
+    }
+
+    public var body: some View {
         if let image = QRCode.image(for: code) {
             Image(uiImage: image)
                 .interpolation(.none)

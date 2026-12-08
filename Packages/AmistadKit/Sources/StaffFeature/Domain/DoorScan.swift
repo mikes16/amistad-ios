@@ -48,6 +48,9 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
     public let answer: ScanAnswer?
     /// Cuándo contestó (la hora del teléfono): el historial de lo contestado cuenta desde aquí.
     public let answeredAt: Date?
+    /// Retenida por desacuerdo: la huella de mi Entrada en el evento cuando la API la retuvo
+    /// (`StaffEvent.checkinFingerprint`). Con otra huella se vuelve a mandar sola; con la misma, no.
+    public let heldFingerprint: String?
 
     public init(
         id: String,
@@ -64,7 +67,8 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
         target: CheckinTarget,
         scannedBy: String,
         answer: ScanAnswer? = nil,
-        answeredAt: Date? = nil
+        answeredAt: Date? = nil,
+        heldFingerprint: String? = nil
     ) {
         self.id = id
         self.eventId = eventId
@@ -81,6 +85,7 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
         self.scannedBy = scannedBy
         self.answer = answer
         self.answeredAt = answeredAt?.wholeMilliseconds
+        self.heldFingerprint = heldFingerprint
     }
 
     public var attendeeIds: [String] { people.map(\.id) }
@@ -99,12 +104,15 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
 
     /// La misma entrada con la respuesta de la API, a esa hora. Con resultados ya no guarda el código; retenida sí
     /// (hace falta para volver a mandarla).
-    public func answered(_ answer: ScanAnswer, at date: Date) -> DoorScan {
+    ///
+    /// - Parameter fingerprint: con un desacuerdo, la huella de mi Entrada en el evento en ese momento.
+    public func answered(_ answer: ScanAnswer, at date: Date, fingerprint: String? = nil) -> DoorScan {
         let keepsCode: Bool = if case .held = answer { true } else { false }
         return DoorScan(
             id: id, eventId: eventId, ticketCode: keepsCode ? ticketCode : nil, byHand: byHand, people: people,
             scannedAt: scannedAt, point: point, sessionId: sessionId, offline: offline, registrationId: registrationId,
-            contactName: contactName, target: target, scannedBy: scannedBy, answer: answer, answeredAt: date
+            contactName: contactName, target: target, scannedBy: scannedBy, answer: answer, answeredAt: date,
+            heldFingerprint: fingerprint
         )
     }
 
@@ -276,7 +284,8 @@ public protocol ScanStore: Sendable {
     /// entienden se juntan con lo que ocupe su lugar (sin repetir ninguna entrada por su `clientId`) y dejan de estar
     /// apartados. `load` también lo hace, antes de entregar un archivo.
     func retrySetAside() async
-    /// Borra los apartados de esa cuenta (a mano, ya confirmado). Regresa cuántas entradas parecían traer.
+    /// Borra los apartados de esa cuenta que siguen sin entenderse (a mano, ya confirmado): antes intenta juntar cada
+    /// uno, como al leer. Regresa cuántas entradas parecían traer los que se borraron.
     func discardSetAside(owner: String) async -> Int
 }
 

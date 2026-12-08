@@ -5,18 +5,32 @@ import SwiftUI
 /// Un evento en Servidores: mis permisos y su alcance, cómo es la entrada y, con Entrada, «Escanear boletos»
 /// (`openScanner`) y la lista guardada en el teléfono (de cuándo es, si es vieja o si no hay red) con «Ver la lista y
 /// buscar» (`openRoster`, con las funciones del evento que se conocen, para nombrar la de cada registro). Sin Entrada,
-/// «Pedir permiso de Entrada». Taquilla (7c) se agrega aquí después.
+/// «Pedir permiso de Entrada». Con Taquilla, «Vender en puerta»; con Totales, «Ver totales»; con Coordinación,
+/// «Equipo»: cada sección solo con su permiso y con su alcance.
 public struct StaffEventScreen: View {
     @Environment(\.palette) private var palette
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: StaffEventViewModel
     private let openRoster: ([StaffSession]) -> Void
     private let openScanner: () -> Void
+    private let openBoxOffice: () -> Void
+    private let openTotals: () -> Void
+    private let openTeam: () -> Void
 
-    public init(model: StaffEventViewModel, openRoster: @escaping ([StaffSession]) -> Void, openScanner: @escaping () -> Void) {
+    public init(
+        model: StaffEventViewModel,
+        openRoster: @escaping ([StaffSession]) -> Void,
+        openScanner: @escaping () -> Void,
+        openBoxOffice: @escaping () -> Void = {},
+        openTotals: @escaping () -> Void = {},
+        openTeam: @escaping () -> Void = {}
+    ) {
         _model = State(initialValue: model)
         self.openRoster = openRoster
         self.openScanner = openScanner
+        self.openBoxOffice = openBoxOffice
+        self.openTotals = openTotals
+        self.openTeam = openTeam
     }
 
     public var body: some View {
@@ -51,6 +65,26 @@ public struct StaffEventScreen: View {
                     } else {
                         askForCheckin
                     }
+                    if let scope = model.scope(of: .boxOffice), model.canSell {
+                        section("Taquilla", scope: scope, detail: "Vender a quien llega sin registro. Cobrar lo que le falta a un registro se hace desde su registro o desde el escáner.") {
+                            Button(action: openBoxOffice) {
+                                Label("Vender en puerta", systemImage: "banknote")
+                            }
+                            .buttonStyle(.amistad(.inverse, fullWidth: true))
+                        }
+                    }
+                    if let scope = model.scope(of: .totals), model.canSeeTotals {
+                        section("Totales", scope: scope, detail: "Inscritos, llegadas y pagos, para el corte de caja.") {
+                            Button("Ver totales", action: openTotals)
+                                .buttonStyle(.amistad(.inverse, fullWidth: true))
+                        }
+                    }
+                    if let scope = model.scope(of: .coordination), model.canCoordinate {
+                        section("Equipo", scope: scope, detail: "Dar y quitar permisos a quienes sirven contigo.") {
+                            Button("Ver equipo", action: openTeam)
+                                .buttonStyle(.amistad(.inverse, fullWidth: true))
+                        }
+                    }
                 }
             }
             .padding(Space.s20)
@@ -73,6 +107,23 @@ public struct StaffEventScreen: View {
                 Task { await model.sync() }
             }
         }
+    }
+
+    private func section<Action: View>(_ title: String, scope: String, detail: String, @ViewBuilder action: () -> Action) -> some View {
+        VStack(alignment: .leading, spacing: Space.s10) {
+            Text(title)
+                .textStyle(.heading)
+                .foregroundStyle(palette.ink)
+            Text(scope)
+                .textStyle(.caption)
+                .foregroundStyle(palette.inkMuted)
+            Text(detail)
+                .textStyle(.callout)
+                .foregroundStyle(palette.inkMuted)
+            action()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .amistadCard()
     }
 
     private var permissions: some View {

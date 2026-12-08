@@ -3,8 +3,8 @@ import AmistadCore
 import Foundation
 
 /// Servidores: la entrada (sin sesión, sin permisos con «Pedir acceso», con permisos), «Hoy», mis eventos, la
-/// pantalla de un evento según mis permisos, la lista de asistentes guardada en el teléfono, con su búsqueda, y
-/// escanear en la puerta, con o sin señal.
+/// pantalla de un evento según mis permisos, la lista de asistentes guardada en el teléfono, con su búsqueda,
+/// escanear en la puerta, con o sin señal, y (solo con red) la taquilla, los totales y el equipo.
 ///
 /// Hacia la app: los protocolos del dominio (`StaffRepository`, `RosterRepository`, `CheckinRepository`,
 /// `RosterStore`, `StaffProfileStore`, `ScanStore`, `StaffAccountRepository`), las reglas de lo guardado
@@ -13,7 +13,7 @@ import Foundation
 /// `scanStore(directory:)`) y la criptografía de los boletos (`ticketCrypto`).
 /// Mi cuenta (para decir con cuál entré) la da la app, con Cuenta.
 public enum StaffFeature {
-    public static func liveRepository(api: GraphQLClient) -> any StaffRepository & RosterRepository & CheckinRepository {
+    public static func liveRepository(api: GraphQLClient) -> any StaffAPI {
         GraphQLStaffRepository(api: api)
     }
 

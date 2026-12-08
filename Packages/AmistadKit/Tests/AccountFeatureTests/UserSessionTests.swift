@@ -337,6 +337,26 @@ struct UserSessionTests {
         #expect(api.requests.last?.header("Authorization") == "Bearer nuevo")
     }
 
+    /// `auth_unavailable` (HTTP 503): la API no pudo comprobar ningún token. No es la sesión: no se pide renovar ni
+    /// se cierra, aunque el servicio diría que ya no existe; la llamada falla como «no se pudo verificar».
+    @Test func authUnavailableNeitherRenewsNorEndsTheSession() async throws {
+        let fixture = SessionFixture(token: "vigente")
+        fixture.authenticator.answerRefresh(with: .sessionEnded)
+        let api = RecordingAPI(
+            tokenProvider: AccountFeature.tokenProvider(for: fixture.session),
+            respondHTTP: { _ in (503, Reply.authUnavailable) }
+        )
+        let repository = AccountFeature.liveRepository(api: api.client)
+
+        #expect(await reason { try await repository.me() } == .sessionUnverified)
+
+        #expect(api.requests.count == 1)
+        #expect(fixture.session.isSignedIn)
+        #expect(fixture.session.notice == nil)
+        #expect(fixture.log.count("auth.refresh") == 0)
+        #expect(fixture.log.count("auth.signOut") == 0)
+    }
+
     /// A2: el token vigente rechazado y Supabase dice que la sesión ya no existe: se cierra, una vez, con
     /// el aviso.
     @Test func whenTheServiceSaysTheSessionIsGoneItEndsOnce() async throws {

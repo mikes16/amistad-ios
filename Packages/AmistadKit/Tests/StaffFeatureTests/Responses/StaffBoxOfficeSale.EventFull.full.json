@@ -1,0 +1,9 @@
+{
+  "data": {
+    "staffBoxOfficeSale": {
+      "__typename": "EventFull",
+      "code": "EventFull.code",
+      "message": "EventFull.message"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "data": {
+    "staffBoxOfficeQuote": {
+      "__typename": "PriceChanged",
+      "code": "PriceChanged.code",
+      "message": "PriceChanged.message",
+      "newTotal": 1
+    }
+  }
+}

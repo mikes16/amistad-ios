@@ -34,7 +34,7 @@ final class AppContainer {
 
     private let staffSession: StaffSessionAdapter
     private let account: any AccountRepository
-    private let staff: any StaffRepository
+    private let staff: any StaffAPI
     private let crypto: any TicketCrypto
     private let nonces: any AppleNonceProviding
     private let allowsDevToken: Bool
@@ -44,7 +44,7 @@ final class AppContainer {
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         account: any AccountRepository,
-        staff: any StaffRepository & RosterRepository & CheckinRepository,
+        staff: any StaffAPI,
         rosterStore: any RosterStore,
         profileStore: any StaffProfileStore,
         scanStore: any ScanStore,
@@ -86,6 +86,10 @@ final class AppContainer {
                 Task { await scans.permissionsAnswered(profile, at: date) }
             }
         )
+        // La huella de mi Entrada en un evento, para no reenviar un desacuerdo que se repetiría igual.
+        scans.checkinFingerprint = { [entry] eventId in
+            entry.profile?.event(eventId)?.checkinFingerprint(at: entry.permissionTime())
+        }
     }
 
     /// La app de verdad: la API, Supabase Auth y Firebase.
@@ -172,8 +176,72 @@ final class AppContainer {
         )
     }
 
-    func makeRosterEntry(_ registration: RosterRegistration, sessions: [StaffSession]) -> RosterEntryViewModel {
-        RosterEntryViewModel(registration: registration, sessions: sessions)
+    /// Un registro de la lista: se le puede cobrar con Taquilla que lo alcanza y con red, y se vuelve a leer de la lista
+    /// guardada cuando cambia.
+    func makeRosterEntry(eventId: String, registration: RosterRegistration, sessions: [StaffSession]) -> RosterEntryViewModel {
+        let day = registration.sessionId.flatMap { id in sessions.first { $0.id == id }?.dayId }
+        return RosterEntryViewModel(
+            registration: registration,
+            sessions: sessions,
+            canCollect: { [entry, connectivity] in
+                connectivity.isOnline
+                    && (entry.profile?.event(eventId)?.canCollect(sessionId: registration.sessionId, sessionDayId: day, at: entry.permissionTime()) ?? false)
+            },
+            latest: { [entry, rosters] in
+                guard let scope = entry.profile?.event(eventId)?.checkinScope(at: entry.permissionTime()) else { return nil }
+                return await rosters.saved(eventId: eventId, scope: scope)?.registrations.first { $0.id == registration.id }
+            }
+        )
+    }
+
+    /// Cambia cuando cambia la lista guardada del evento.
+    func rosterKey(_ eventId: String) -> String {
+        "\(rosters.version(of: eventId))"
+    }
+
+    /// Tengo Entrada en el evento ahora.
+    func canCheckIn(_ eventId: String) -> Bool {
+        entry.profile?.event(eventId)?.canCheckIn(at: entry.permissionTime()) ?? false
+    }
+
+    /// Vender en puerta (solo con red).
+    func makeBoxOffice(eventId: String) -> BoxOfficeViewModel {
+        BoxOfficeViewModel(
+            eventId: eventId,
+            repository: staff,
+            rosters: rosters,
+            session: staffSession,
+            profile: { [entry] in entry.profile },
+            isOnline: { [connectivity] in connectivity.isOnline }
+        )
+    }
+
+    /// Cobrar lo que le falta a un registro (solo con red).
+    func makePayment(eventId: String, registration: RosterRegistration, sessionDayId: String?) -> CollectPaymentViewModel {
+        CollectPaymentViewModel(
+            eventId: eventId,
+            registration: registration,
+            sessionDayId: sessionDayId,
+            repository: staff,
+            rosters: rosters,
+            session: staffSession,
+            profile: { [entry] in entry.profile },
+            isOnline: { [connectivity] in connectivity.isOnline }
+        )
+    }
+
+    func makeTotals(eventId: String) -> TotalsViewModel {
+        TotalsViewModel(eventId: eventId, repository: staff, session: staffSession, profile: { [entry] in entry.profile })
+    }
+
+    func makeTeam(eventId: String) -> TeamViewModel {
+        TeamViewModel(
+            eventId: eventId,
+            repository: staff,
+            session: staffSession,
+            profile: { [entry] in entry.profile },
+            isOnline: { [connectivity] in connectivity.isOnline }
+        )
     }
 
     /// Escanear en un evento: con la lista del evento para buscar y marcar a mano.
