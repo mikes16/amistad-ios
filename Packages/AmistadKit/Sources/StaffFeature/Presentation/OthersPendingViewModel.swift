@@ -59,7 +59,6 @@ public final class OthersPendingViewModel {
         for (owner, items) in await charges.othersUnconfirmed() {
             others[owner, default: OthersItems()].add(items)
         }
-        others[mine ?? ""] = nil
         for owner in others.keys where seen[owner] == nil {
             // Lo de antes de esta versión: empieza a contar desde que se ve.
             seen[owner] = time

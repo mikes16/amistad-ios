@@ -86,6 +86,29 @@ struct OthersPendingTests {
         #expect(model.discardable?.owners == ["cuenta-1"])
     }
 
+    /// Esa cuenta entra con el reloj atrasado y luego se corrige: su entrada no queda anotada en el pasado (si quedara,
+    /// parecería que lleva meses sin entrar).
+    @Test func anAccountThatEntersWithTheClockBackIsNotNotedInThePast() async {
+        clock.now = doorNow + 10 * day
+        await model.refresh()
+        session.account = "cuenta-1"
+        clock.now = doorNow - 400 * day
+        await model.refresh()
+        session.switchAccount()
+        clock.now = doorNow + 15 * day
+        await model.refresh()
+        #expect(model.discardable == nil, "Entró hace 5 días")
+    }
+
+    /// Lo de la cuenta con sesión nunca se descarta, aunque se pida.
+    @Test func theAccountWithASessionKeepsItsOwn() async {
+        session.account = "cuenta-1"
+        #expect(await scans.discardOthers(["cuenta-1"]) == 0)
+        #expect(await charges.discardOthers(["cuenta-1"]) == 0)
+        #expect(await scanStore.contents(owner: "cuenta-1", eventId: "ev_1")?.unsent.count == 2)
+        #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") != .none)
+    }
+
     @Test func ifThatAccountComesBackTheCountStartsAgainAndItsOwnIsNeverDiscarded() async {
         clock.now = doorNow + 20 * day
         session.account = "cuenta-1"

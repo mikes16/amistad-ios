@@ -115,6 +115,7 @@ final class GatesAndLimitsTests: XCTestCase {
 
         let all = signals.all
         XCTAssertEqual(all.count, 3)
+        guard all.count == 3 else { return }
         XCTAssertEqual(all.first??.reason, .maintenance)
         XCTAssertEqual(all.first??.serverMessage, "Volvemos a las 8")
         // Un error que no es de las compuertas y una respuesta buena: el servidor ya atiende.
