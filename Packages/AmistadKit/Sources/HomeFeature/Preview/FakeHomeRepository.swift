@@ -100,3 +100,26 @@ public extension SeriesSummary {
         youtubePlaylistId: "PL0000000000"
     )
 }
+
+/// Las funciones recordadas, en memoria: para vistas previas y pruebas.
+public final class MemoryFeaturesMemory: FeaturesMemory, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Features?
+    /// Cuántas veces se recordó.
+    public private(set) var remembers = 0
+
+    public init(_ features: Features? = nil) {
+        stored = features
+    }
+
+    public func remembered() -> Features? {
+        lock.withLock { stored }
+    }
+
+    public func remember(_ features: Features) {
+        lock.withLock {
+            stored = features
+            remembers += 1
+        }
+    }
+}

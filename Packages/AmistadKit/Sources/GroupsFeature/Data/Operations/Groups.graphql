@@ -1,5 +1,5 @@
-query Groups($first: Int!, $after: String) {
-  groups(first: $first, after: $after) {
+query Groups($first: Int!, $after: String, $type: GroupType, $zone: String) {
+  groups(first: $first, after: $after, type: $type, zone: $zone) {
     nodes {
       id
       name

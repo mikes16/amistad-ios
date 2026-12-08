@@ -90,3 +90,24 @@ public struct ListStatus: View {
         }
     }
 }
+
+/// «No se pudo cargar más · Reintentar», al final de una lista cuya página siguiente no llegó.
+public struct LoadMoreFailedRow: View {
+    @Environment(\.palette) private var palette
+    private let retry: () -> Void
+
+    public init(retry: @escaping () -> Void) {
+        self.retry = retry
+    }
+
+    public var body: some View {
+        HStack(spacing: Space.s8) {
+            Text("No se pudo cargar más")
+                .textStyle(.caption)
+                .foregroundStyle(palette.inkMuted)
+            Button("Reintentar", action: retry)
+                .buttonStyle(.amistad(.tint, height: .medium))
+        }
+        .frame(maxWidth: .infinity)
+    }
+}

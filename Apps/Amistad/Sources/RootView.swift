@@ -55,11 +55,14 @@ struct RootView: View {
             .tabItem { Label("Mensajes", systemImage: "play.rectangle") }
             .tag(AppTab.messages)
 
-            RouteStack(path: $groupsPath) {
-                GroupsScreen(model: container.makeGroups())
+            // Con `features.groups` apagado, la pestaña no aparece.
+            if container.isGroupsEnabled {
+                RouteStack(path: $groupsPath) {
+                    GroupsScreen(model: container.makeGroups(), open: { groupsPath.append(.group($0)) })
+                }
+                .tabItem { Label("Grupos", systemImage: "person.2") }
+                .tag(AppTab.groups)
             }
-            .tabItem { Label("Grupos", systemImage: "person.2") }
-            .tag(AppTab.groups)
 
             RouteStack(path: $morePath) {
                 MoreScreen(
@@ -72,6 +75,13 @@ struct RootView: View {
             }
             .tabItem { Label("Más", systemImage: "line.3.horizontal") }
             .tag(AppTab.more)
+        }
+        // Se apagaron los grupos con la pestaña a la vista: vuelve a Inicio.
+        .onChange(of: container.isGroupsEnabled) { _, isEnabled in
+            if !isEnabled, tab == .groups {
+                tab = .home
+                groupsPath = []
+            }
         }
         .onChange(of: container.notifications.opened) { _, push in
             guard let push else { return }

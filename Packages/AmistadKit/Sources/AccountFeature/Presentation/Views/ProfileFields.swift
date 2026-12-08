@@ -26,54 +26,6 @@ struct ProfileFields: View {
     }
 }
 
-/// Un campo del formulario: su nombre arriba, la caja de 52 pt y, debajo, lo que está mal o la ayuda.
-/// Ver las fichas `TextField` y `PickerField`.
-struct FieldBox<Field: View>: View {
-    @Environment(\.palette) private var palette
-    let title: String
-    var isOptional = false
-    var help: String?
-    let problem: String?
-    @ViewBuilder let field: () -> Field
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Space.s6) {
-            HStack(spacing: Space.s6) {
-                Text(title)
-                    .textStyle(.label)
-                    .foregroundStyle(palette.ink)
-                if isOptional {
-                    Text("Opcional")
-                        .textStyle(.caption)
-                        .foregroundStyle(palette.inkMuted)
-                }
-            }
-            .accessibilityElement(children: .combine)
-
-            field()
-                .textStyle(.body)
-                .foregroundStyle(palette.ink)
-                .padding(.horizontal, Space.s14)
-                .frame(maxWidth: .infinity, minHeight: Size.fieldHeight, alignment: .leading)
-                .background(palette.surface, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
-                        .strokeBorder(problem == nil ? palette.borderStrong : palette.warningText, lineWidth: problem == nil ? 1 : 1.5)
-                }
-
-            if let problem {
-                Text(problem)
-                    .textStyle(.caption)
-                    .foregroundStyle(palette.warningText)
-            } else if let help {
-                Text(help)
-                    .textStyle(.caption)
-                    .foregroundStyle(palette.inkMuted)
-            }
-        }
-    }
-}
-
 /// La fecha de nacimiento: un campo que no se escribe. Al tocarlo abre una rueda de fecha en una hoja,
 /// en un año cercano al esperado. Muestra la fecha corta: «14 may 1990».
 struct BirthDateField: View {

@@ -10,12 +10,17 @@ public enum ProfileField: Hashable, Sendable {
 
 /// El perfil como se escribe en pantalla, con las mismas reglas que aplica la API al guardar.
 ///
-/// Lo usan «Completar perfil» y «Mi cuenta». Valida al guardar, no mientras la persona escribe.
+/// Lo usan «Completar perfil» y «Mi cuenta». Valida al guardar, no mientras la persona escribe. Un celular nuevo
+/// también tiene que servirle a la API para unirse a un grupo (`ContactPhone`: de 10 a 15 dígitos), que es más
+/// estricta que la de guardar; uno ya guardado que no la cumple no impide guardar lo demás: solo se pide corregirlo
+/// al editarlo.
 public struct ProfileForm: Hashable, Sendable {
     public var name = ""
     public var phone = ""
     public var birthDate: CalendarDay?
     public var language: Language = .es
+    /// El celular como estaba guardado.
+    public private(set) var savedPhone: String?
 
     /// La primera fecha de nacimiento que acepta la API.
     public static let earliestBirthDate = CalendarDay(year: 1900, month: 1, day: 1)
@@ -27,6 +32,7 @@ public struct ProfileForm: Hashable, Sendable {
     public init(_ me: Me) {
         name = me.name
         phone = me.phone ?? ""
+        savedPhone = me.phone
         birthDate = me.birthDate
         language = me.language
     }
@@ -43,6 +49,8 @@ public struct ProfileForm: Hashable, Sendable {
         let phone = trimmedPhone
         if !phone.isEmpty, phone.range(of: #"^\+?[0-9 ()-]{7,25}$"#, options: .regularExpression) == nil {
             problems[.phone] = "Escribe un celular válido."
+        } else if !phone.isEmpty, phone != savedPhone, !ContactPhone.isValid(phone) {
+            problems[.phone] = "Escribe un celular de 10 dígitos, o con la lada del país."
         }
         if let birthDate, birthDate > today || birthDate < Self.earliestBirthDate {
             problems[.birthDate] = "La fecha de nacimiento no es válida."

@@ -8,9 +8,12 @@ import Testing
 private struct GatedGroupsRepository: GroupsRepository {
     let gate = Gate<Page<GroupSummary>>()
 
-    func groups(after cursor: String?) async throws -> Page<GroupSummary> {
+    func groups(after cursor: String?, filter: GroupFilter) async throws -> Page<GroupSummary> {
         try await gate.wait()
     }
+
+    func group(id: GroupSummary.ID) async throws -> GroupDetail { throw AppError(.failed) }
+    func requestToJoin(groupId: GroupSummary.ID, name: String?, phone: String?) async throws -> String { throw AppError(.failed) }
 }
 
 @MainActor

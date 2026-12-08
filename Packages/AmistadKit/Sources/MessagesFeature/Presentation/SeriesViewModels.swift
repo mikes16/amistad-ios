@@ -2,57 +2,51 @@ import AmistadCore
 import Foundation
 import Observation
 
-/// Las series, de la API, página por página.
+/// Las series, de la API, página por página. Las cargas siguen las reglas de `PagedList`: la que se cancela no es
+/// un error y se pide al volver; la página que sigue va atada a su lista (refrescar a media página no la detiene).
 @MainActor
 @Observable
 public final class SeriesListViewModel {
-    public private(set) var state: ViewState<PagedItems<SeriesSummary>> = .loading
-    /// La página que seguía no llegó: «No se pudo cargar más · Reintentar».
-    public private(set) var loadMoreFailed = false
     private let repository: any MessagesRepository
-    private var isLoadingMore = false
+    private var list = PagedList<SeriesSummary>()
 
     public init(repository: any MessagesRepository) {
         self.repository = repository
     }
 
-    public var hasMore: Bool { state.value?.hasMore ?? false }
+    public var state: ViewState<PagedItems<SeriesSummary>> { list.state }
+
+    /// La página que seguía no llegó: «No se pudo cargar más · Reintentar».
+    public var loadMoreFailed: Bool { list.loadMoreFailed }
+
+    public var hasMore: Bool { list.hasMore }
 
     /// Al aparecer. Si la lista ya llegó (con series o vacía), al volver a la pantalla se queda donde iba; si no
-    /// llegó (la carga se canceló o falló), se pide.
+    /// llegó (la carga se canceló o falló), se pide, salvo que ya vaya una en camino.
     public func loadIfNeeded() async {
-        switch state {
-        case .loaded, .empty:
-            return
-        case .loading, .failed:
-            await load()
-        }
+        guard list.needsLoad else { return }
+        await load()
     }
 
+    /// Pide la primera página y reemplaza lo que había (refrescar).
     public func load() async {
-        loadMoreFailed = false
-        state.startLoading()
-        do {
-            state.replace(with: try await repository.seriesList(after: nil))
-        } catch {
-            // Cancelada (la pantalla dejó de verse): no es un error, y al volver se pide de nuevo.
-            guard !isCancellation(error) else { return }
-            state.fail(with: error)
+        var again = await fetch()
+        // Llegó tarde y la más nueva se canceló: se pide de nuevo (ver `PagedList`).
+        while again, !Task.isCancelled {
+            again = await fetch()
         }
     }
 
     public func loadMore() async {
-        guard !isLoadingMore, let cursor = state.value?.nextCursor else { return }
-        isLoadingMore = true
-        loadMoreFailed = false
-        defer { isLoadingMore = false }
-        do {
-            state.append(try await repository.seriesList(after: cursor), after: cursor)
-        } catch {
-            // Cancelar la página (salir con el indicador a la vista) no es que falló.
-            guard !isCancellation(error) else { return }
-            loadMoreFailed = true
-        }
+        guard let more = list.beginMore() else { return }
+        let result = await Result { try await repository.seriesList(after: more.cursor) }
+        list.endMore(more, with: result)
+    }
+
+    private func fetch() async -> Bool {
+        let load = list.begin(resetting: false)
+        let result = await Result { try await repository.seriesList(after: nil) }
+        return list.end(load, with: result)
     }
 }
 

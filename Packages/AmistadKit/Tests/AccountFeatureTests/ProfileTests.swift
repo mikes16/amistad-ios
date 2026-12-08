@@ -21,11 +21,15 @@ struct ProfileFormTests {
         #expect(form(name: String(repeating: "a", count: 201)).problems(today: today) == [.name: "El nombre es demasiado largo."])
         #expect(form(name: String(repeating: "a", count: 200)).problems(today: today).isEmpty)
 
-        for phone in ["8441234567", "+52 (844) 123-4567", " 1234567 "] {
+        for phone in ["8441234567", "+52 (844) 123-4567", " 844 123 4567 "] {
             #expect(form(phone: phone).problems(today: today).isEmpty, "\(phone)")
         }
         for phone in ["123456", "844-ABC-1234", "844.123.4567", String(repeating: "1", count: 26)] {
             #expect(form(phone: phone).problems(today: today) == [.phone: "Escribe un celular válido."], "\(phone)")
+        }
+        // Lo guarda la API, pero no sirve para que quien dirige un grupo te contacte.
+        for phone in [" 1234567 ", "1234567890123456"] {
+            #expect(form(phone: phone).problems(today: today) == [.phone: "Escribe un celular de 10 dígitos, o con la lada del país."], "\(phone)")
         }
 
         #expect(form(birthDate: today).problems(today: today).isEmpty)
@@ -33,6 +37,17 @@ struct ProfileFormTests {
         let invalid = [.birthDate: "La fecha de nacimiento no es válida."] as [ProfileField: String]
         #expect(form(birthDate: CalendarDay(year: 2026, month: 12, day: 13)).problems(today: today) == invalid)
         #expect(form(birthDate: CalendarDay(year: 1899, month: 12, day: 31)).problems(today: today) == invalid)
+    }
+
+    @Test func aSavedShortPhoneOnlyAsksToBeFixedWhenEdited() {
+        let me = Me(personId: "p", name: "Ana", email: nil, phone: "8441234", birthDate: nil, language: .es, hasStaffAccess: false, hasPanelAccess: false)
+        var edited = ProfileForm(me)
+        edited.name = "Ana Torres"
+        #expect(edited.problems(today: today).isEmpty, "No impide guardar lo demás")
+        edited.phone = "8441235"
+        #expect(edited.problems(today: today) == [.phone: "Escribe un celular de 10 dígitos, o con la lada del país."])
+        edited.phone = "844 123 4567"
+        #expect(edited.problems(today: today).isEmpty)
     }
 
     @Test func changesAreOnlyWhatDiffers() {

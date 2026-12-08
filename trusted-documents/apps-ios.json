@@ -63,10 +63,16 @@
       "body": "query Family {\n  me {\n    personId\n  }\n  family {\n    members {\n      personId\n      name\n      role\n      relationship\n      birthDate\n    }\n  }\n}"
     },
     {
-      "id": "a7119bc5110703ca920dc4a98bead391841f18cd9f3e28dbfff869250668eaff",
+      "id": "823d98862b3f0cd552005edbf8a9df020f2bf332029ece53fb67ab0e81908580",
+      "name": "Group",
+      "type": "query",
+      "body": "query Group($id: ID!) {\n  group(id: $id) {\n    id\n    name\n    type\n    description {\n      es\n      en\n    }\n    leaderName\n    place\n    zone\n    weekday\n    time\n  }\n}"
+    },
+    {
+      "id": "5d10d314a8f4607781542d810482a0064fbba1c4189436a6af6c075aa4b79ddd",
       "name": "Groups",
       "type": "query",
-      "body": "query Groups($first: Int!, $after: String) {\n  groups(first: $first, after: $after) {\n    nodes {\n      id\n      name\n      type\n      zone\n      weekday\n      time\n      place\n      leaderName\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
+      "body": "query Groups($first: Int!, $after: String, $type: GroupType, $zone: String) {\n  groups(first: $first, after: $after, type: $type, zone: $zone) {\n    nodes {\n      id\n      name\n      type\n      zone\n      weekday\n      time\n      place\n      leaderName\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
     },
     {
       "id": "272108aec4c34bd1720f086c1a89e271077f360979b064e919a1cc3190913d17",
@@ -157,6 +163,12 @@
       "name": "RegistrationQuote",
       "type": "query",
       "body": "query RegistrationQuote($input: RegistrationQuoteInput!) {\n  registrationQuote(input: $input) {\n    lines {\n      personId\n      name\n      age\n      amount\n      priceTierLabel\n      countsTowardCapacity\n    }\n    total\n    deposit\n    paymentMethods\n    payLaterAllowed\n    payBy\n    placesLeft\n    open\n  }\n}"
+    },
+    {
+      "id": "094abb074bea7c7468627bba11c0e07d501b0eb01f2ab9c2051eca22924699e0",
+      "name": "RequestToJoinGroup",
+      "type": "mutation",
+      "body": "mutation RequestToJoinGroup($input: RequestToJoinGroupInput!) {\n  requestToJoinGroup(input: $input) {\n    message\n  }\n}"
     },
     {
       "id": "1506a310e408610681437da02d52fefda2c9d4827cce892150262e75b53d7c19",
