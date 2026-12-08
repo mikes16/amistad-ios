@@ -32,9 +32,9 @@ public enum StaffFeature {
     }
 
     /// Los cobros en puerta sin confirmar, en archivos dentro de `directory` (la app le da `Application Support/Charges`).
-    /// Cuándo entró cada cuenta en este teléfono, en el `UserDefaults` que da la app.
-    public static func accountPresence(defaults: UserDefaults) -> any AccountPresenceStore {
-        DefaultsAccountPresence(defaults: defaults)
+    /// Cuándo entró cada cuenta en este teléfono, en las preferencias del teléfono.
+    public static func accountPresence() -> any AccountPresenceStore {
+        DefaultsAccountPresence()
     }
 
     public static func chargeStore(directory: URL) -> any PendingChargeStore {

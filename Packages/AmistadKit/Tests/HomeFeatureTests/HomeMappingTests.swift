@@ -1,4 +1,5 @@
 import AmistadCore
+import AmistadTestSupport
 import Foundation
 import Testing
 import XCTest

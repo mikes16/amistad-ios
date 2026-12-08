@@ -47,15 +47,18 @@ public struct ServiceStatus: Hashable, Sendable {
     public let maintenance: Maintenance
     /// `nil` si la llamada no trae app y plataforma válidas.
     public let update: AppUpdate?
+    /// El aviso de privacidad y los términos que fijó el panel (en Servidores, la única configuración que llega).
+    public let texts: LegalTexts?
 
-    public init(maintenance: Maintenance, update: AppUpdate?) {
+    public init(maintenance: Maintenance, update: AppUpdate?, texts: LegalTexts? = nil) {
         self.maintenance = maintenance
         self.update = update
+        self.texts = texts
     }
 }
 
 public extension RemoteConfig {
-    var serviceStatus: ServiceStatus { ServiceStatus(maintenance: maintenance, update: update) }
+    var serviceStatus: ServiceStatus { ServiceStatus(maintenance: maintenance, update: update, texts: texts) }
 }
 
 public struct AppUpdate: Hashable, Sendable {

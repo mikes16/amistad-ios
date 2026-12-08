@@ -45,6 +45,8 @@ public final class ServiceGateViewModel {
     public private(set) var recommendation: Recommendation?
     /// Se está preguntando por el estado (al abrir, al volver al frente o con «Reintentar»).
     public private(set) var isChecking = false
+    /// El aviso de privacidad y los términos de la última configuración que llegó (`texts`), si los mandó.
+    public private(set) var texts: LegalTexts?
 
     /// La versión obligatoria la dijo la configuración: una respuesta que pasa no la quita (la API no la revisa en
     /// cada llamada si su lectura falla), solo otra configuración.
@@ -93,6 +95,7 @@ public final class ServiceGateViewModel {
 
     /// Lo que dijo la configuración.
     public func received(_ status: ServiceStatus) {
+        if let texts = status.texts { self.texts = texts }
         if status.maintenance.active {
             close(.maintenance(message: status.maintenance.message?.localized.nonEmpty ?? AppError(.maintenance).message), byConfig: true)
         } else if let update = status.update, update.required {

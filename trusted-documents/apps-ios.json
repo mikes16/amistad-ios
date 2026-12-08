@@ -231,10 +231,10 @@
       "body": "query SeriesList($first: Int!, $after: String) {\n  seriesList(first: $first, after: $after) {\n    nodes {\n      id\n      title\n      coverUrl\n      itemCount\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
     },
     {
-      "id": "cc40d222763b30054f007b5f67a98304b69dd15dee4d9d2e8eb9cee4586a919f",
+      "id": "b62a750f83e09cf8e4d95c679167bd4e0d489bd1a5a2d5dd20b178638a0a652b",
       "name": "ServiceStatus",
       "type": "query",
-      "body": "query ServiceStatus {\n  config {\n    maintenance {\n      active\n      message {\n        es\n        en\n      }\n    }\n    update {\n      required\n      recommended\n      minVersion\n      recommendedVersion\n      latestVersion\n      remindAfterDays\n      storeUrl\n      message {\n        es\n        en\n      }\n    }\n  }\n}"
+      "body": "query ServiceStatus {\n  config {\n    maintenance {\n      active\n      message {\n        es\n        en\n      }\n    }\n    update {\n      required\n      recommended\n      minVersion\n      recommendedVersion\n      latestVersion\n      remindAfterDays\n      storeUrl\n      message {\n        es\n        en\n      }\n    }\n    texts {\n      privacyUrl\n      termsUrl\n    }\n  }\n}"
     },
     {
       "id": "257b7e883d1fb27270934fe3c704d56ad3b9060927dbc3419c12b49054a2dcb9",

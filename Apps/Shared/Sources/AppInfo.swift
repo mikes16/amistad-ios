@@ -1,3 +1,4 @@
+import AccountFeature
 import AmistadAPI
 import Foundation
 
@@ -23,6 +24,16 @@ enum AppInfo {
     /// El sitio público: lo que se comparte al invitar.
     static var siteURL: URL {
         url(forKey: "AmistadSiteURL") ?? URL(string: "https://somosamistad.org")!
+    }
+
+    /// El aviso de privacidad y los términos de la app (`AMISTAD_PRIVACY_URL`, por omisión `<sitio>/privacidad`, y
+    /// `AMISTAD_TERMS_URL`, vacía = sin términos). Los del servidor, cuando llegan, mandan (`LegalLinks.resolve`).
+    static var legal: LegalLinks {
+        LegalLinks.app(
+            privacy: Bundle.main.object(forInfoDictionaryKey: "AmistadPrivacyURL") as? String,
+            terms: Bundle.main.object(forInfoDictionaryKey: "AmistadTermsURL") as? String,
+            site: siteURL
+        )
     }
 
     /// En compilaciones de desarrollo se puede entrar con un token `dev:<uuid>` contra una API local que

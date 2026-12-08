@@ -146,15 +146,27 @@ struct ServiceGateTests {
         #expect(status.update?.required == true)
         #expect(status.update?.storeLink == URL(string: "https://example.org/appupdate/storeUrl"))
         #expect(!request.query.contains("features") && !request.query.contains("settings") && !request.query.contains("home"))
+        // Servidores no tiene otra configuración: el aviso de privacidad del panel llega por aquí.
+        #expect(status.texts == LegalTexts(privacyUrl: "https://example.org/legaltexts/privacyUrl", termsUrl: "https://example.org/legaltexts/termsUrl"))
 
         let minimal = RecordingAPI(responding: try sample("ServiceStatus.minimal"))
         let none = try await AccountFeature.liveServiceStatus(api: minimal.client).serviceStatus()
         #expect(none.update == nil)
     }
 
+    @Test func theGateKeepsTheLegalTextsOfTheLastConfiguration() {
+        let gate = gate()
+        #expect(gate.texts == nil)
+        let texts = LegalTexts(privacyUrl: "https://panel.org/privacidad", termsUrl: nil)
+        gate.received(ServiceStatus(maintenance: Maintenance(active: false, message: nil), update: nil, texts: texts))
+        #expect(gate.texts == texts)
+        gate.received(open)
+        #expect(gate.texts == texts, "Una configuración sin textos no borra los que llegaron")
+    }
+
     @Test func aPostponedVersionIsRememberedOnThePhone() throws {
         let defaults = try #require(UserDefaults(suiteName: "update-\(UUID().uuidString)"))
-        let reminders = AccountFeature.updateReminders(defaults: defaults)
+        let reminders = DefaultsUpdateReminders(defaults: defaults)
         let date = Date(timeIntervalSince1970: 1_800_000_000.123)
         reminders.dismiss(version: "2.0.0", at: date)
         #expect(reminders.dismissedAt(version: "2.0.0")?.timeIntervalSince1970 == 1_800_000_000.123)

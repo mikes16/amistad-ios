@@ -18,19 +18,20 @@ public final class MoreViewModel {
     private var loaded: (me: Me, generation: Int)?
     private let repository: any AccountRepository
     private let session: any AccountSession
-    private let legalTexts: @MainActor () -> LegalTexts?
+    private let legalLinks: @MainActor () -> LegalLinks
 
-    /// - Parameter legalTexts: los textos legales de la última configuración remota; `nil` si todavía no llega.
+    /// - Parameter legal: el aviso de privacidad y los términos (`LegalLinks.resolve`: los del servidor y, mientras
+    ///   no lleguen, los de la app).
     public init(
         repository: any AccountRepository,
         session: any AccountSession,
         version: String,
-        legalTexts: @escaping @MainActor () -> LegalTexts?
+        legal: @escaping @MainActor () -> LegalLinks
     ) {
         self.repository = repository
         self.session = session
         self.version = version
-        self.legalTexts = legalTexts
+        legalLinks = legal
     }
 
     public var isSignedIn: Bool { session.isSignedIn }
@@ -48,9 +49,9 @@ public final class MoreViewModel {
         return me.map(AccountSummary.init) ?? .placeholder
     }
 
-    /// Aviso de privacidad y términos. `nil` mientras no llega la configuración.
-    public var legal: LegalLinks? {
-        legalTexts().map { LegalLinks(privacyURL: webURL($0.privacyUrl), termsURL: webURL($0.termsUrl)) }
+    /// Aviso de privacidad y términos: siempre hay aviso de privacidad (el de la app, si el servidor no manda otro).
+    public var legal: LegalLinks {
+        legalLinks()
     }
 
     /// Se llama al abrir la pantalla y cada vez que cambia la sesión.
@@ -88,10 +89,4 @@ public struct AccountSummary: Equatable, Sendable {
 
     /// Mientras llegan mis datos, o si no se pudieron cargar.
     static let placeholder = AccountSummary(title: "Mi cuenta", subtitle: nil, avatarName: "A")
-}
-
-/// Las ligas legales que manda la configuración remota.
-public struct LegalLinks: Equatable, Sendable {
-    public let privacyURL: URL?
-    public let termsURL: URL?
 }

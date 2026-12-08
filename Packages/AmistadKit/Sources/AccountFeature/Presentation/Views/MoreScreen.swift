@@ -77,7 +77,8 @@ public struct MoreScreen<Route: Hashable>: View {
                 NavigationLink("Notificaciones", value: notificationsRoute)
             }
 
-            if let legal = model.legal {
+            if !model.legal.isEmpty {
+                let legal = model.legal
                 Section {
                     if let privacy = legal.privacyURL {
                         Link("Aviso de privacidad", destination: privacy)

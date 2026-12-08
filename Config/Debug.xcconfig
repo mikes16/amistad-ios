@@ -1,0 +1,2 @@
+// Desarrollo: las llaves pueden faltar (se entra con un token `dev:<uuid>` contra una API local).
+#include "Shared.xcconfig"

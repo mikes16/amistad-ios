@@ -25,6 +25,14 @@ jobs:
         run: python3 scripts/check_architecture.py --self-test
       - name: Las reglas de arquitectura se cumplen
         run: python3 scripts/check_architecture.py
+      # El manifiesto de privacidad de cada app contra su código (las API de «razón obligatoria»).
+      - name: El revisor de privacidad se prueba a sí mismo
+        run: python3 scripts/check_privacy.py --self-test
+      - name: Los manifiestos de privacidad están al día
+        run: python3 scripts/check_privacy.py
+      # Lo que decide si una app se puede compilar en Release (lo llama su fase «Revisar lo de la tienda»).
+      - name: El revisor de Release se prueba a sí mismo
+        run: python3 scripts/check_release.py --self-test
       - name: Las operaciones registradas están al día
         run: |
           python3 scripts/trusted_documents.py --check
@@ -47,10 +55,11 @@ jobs:
     container: swift:6.4.3-noble
     steps:
       - uses: actions/checkout@v4
+      # Con las versiones de Package.resolved (swift-crypto y lo que pide), sin resolver otras.
       - name: Compilar AmistadKit (sin SwiftUI)
-        run: swift build --package-path Packages/AmistadKit
+        run: swift build --package-path Packages/AmistadKit --force-resolved-versions
       - name: Pruebas de AmistadKit
-        run: swift test --package-path Packages/AmistadKit
+        run: swift test --package-path Packages/AmistadKit --force-resolved-versions
 
   # Xcode 27 (imagen `xcode-27`, arm64, macOS 27): su Xcode por omisión es 27.1. Desde abril de 2027 el
   # App Store solo acepta apps compiladas con el SDK de iOS 27.
@@ -129,9 +138,17 @@ jobs:
           xcodebuild -version | grep -q '^Xcode 27\.' || { echo "Se esperaba Xcode 27."; exit 1; }
       - name: Instalar XcodeGen
         run: brew install xcodegen
+      # Al generar, Apps/Package.resolved pasa al proyecto (`postGenCommand`): se compila con esas versiones, sin
+      # resolver otras. Sin el archivo, Xcode las resuelve y el paso de abajo lo imprime para commitearlo.
       - name: Generar el proyecto
         id: proyecto
-        run: xcodegen generate
+        run: |
+          xcodegen generate
+          if [ -f Apps/Package.resolved ]; then
+            echo "resolucion=-disableAutomaticPackageResolution" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Falta Apps/Package.resolved: se resuelven las versiones y se imprime el archivo para commitearlo."
+          fi
       - name: Compilar Amistad para el simulador
         run: |
           xcodebuild build \
@@ -140,6 +157,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -skipPackagePluginValidation \
             -skipMacroValidation \
+            ${{ steps.proyecto.outputs.resolucion }} \
             -quiet \
             CODE_SIGNING_ALLOWED=NO
       # Corre aunque Amistad falle, para ver los dos resultados (pero no sin proyecto).
@@ -152,5 +170,100 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -skipPackagePluginValidation \
             -skipMacroValidation \
+            ${{ steps.proyecto.outputs.resolucion }} \
             -quiet \
             CODE_SIGNING_ALLOWED=NO
+      # Las versiones con que se compiló. Si difiere de Apps/Package.resolved (o falta), este es el que se commitea.
+      - name: Las versiones de los paquetes
+        if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
+        run: |
+          resolved=Amistad.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          cat "$resolved"
+          if [ -f Apps/Package.resolved ] && ! diff -u Apps/Package.resolved "$resolved"; then
+            echo "::error::Xcode resolvió otras versiones que las de Apps/Package.resolved."
+            exit 1
+          fi
+      - name: Guardar Package.resolved
+        if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Package.resolved
+          path: Amistad.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+
+  # Lo que se publica: las dos apps en Release, para iPhone (no el simulador), sin firmar y con llaves de relleno
+  # propias del CI (nunca reales). Corre después de «Apps» para no pedir tres runners `xcode-27` a la vez.
+  release:
+    name: Release para iPhone
+    needs: apps
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Versión de Xcode
+        run: |
+          xcodebuild -version
+          xcodebuild -version | grep -q '^Xcode 27\.' || { echo "Se esperaba Xcode 27."; exit 1; }
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+      # Relleno: con forma de llave para pasar «Revisar lo de la tienda», sin ser de nadie. Ni el proyecto de Supabase
+      # ni la llave de Stripe existen, y los GoogleService-Info.plist no son de ningún proyecto de Firebase.
+      - name: Llaves y Firebase de relleno
+        run: |
+          cat > Config/Local.xcconfig <<'XCCONFIG'
+          SUPABASE_URL = https:/$()/relleno-del-ci.invalid
+          SUPABASE_ANON_KEY = relleno-del-ci
+          STRIPE_PUBLISHABLE_KEY = pk_test_relleno_del_ci
+          XCCONFIG
+          for pair in Amistad:org.somosamistad.amistad Servidores:org.somosamistad.servidores; do
+            app=${pair%%:*}; bundle=${pair#*:}
+            printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
+              '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+              '<plist version="1.0"><dict>' \
+              "<key>BUNDLE_ID</key><string>$bundle</string>" \
+              '<key>GOOGLE_APP_ID</key><string>1:000000000000:ios:0000000000000000</string>' \
+              '<key>PROJECT_ID</key><string>relleno-del-ci</string>' \
+              '</dict></plist>' > "Apps/$app/Resources/GoogleService-Info.plist"
+            plutil -lint "Apps/$app/Resources/GoogleService-Info.plist"
+          done
+      - name: Generar el proyecto
+        id: proyecto
+        run: |
+          xcodegen generate
+          grep -q "Revisar lo de la tienda" Amistad.xcodeproj/project.pbxproj || { echo "Falta la fase «Revisar lo de la tienda»."; exit 1; }
+          if [ -f Apps/Package.resolved ]; then echo "resolucion=-disableAutomaticPackageResolution" >> "$GITHUB_OUTPUT"; fi
+      - name: Compilar Amistad en Release
+        run: |
+          xcodebuild build \
+            -project Amistad.xcodeproj \
+            -scheme Amistad \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/release" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            ${{ steps.proyecto.outputs.resolucion }} \
+            -quiet \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Compilar Servidores en Release
+        if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
+        run: |
+          xcodebuild build \
+            -project Amistad.xcodeproj \
+            -scheme Servidores \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/release" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            ${{ steps.proyecto.outputs.resolucion }} \
+            -quiet \
+            CODE_SIGNING_ALLOWED=NO
+      # Cada app lleva su manifiesto de privacidad y su texto de la cámara.
+      - name: Lo que va dentro de cada app
+        if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
+        run: |
+          products="$RUNNER_TEMP/release/Build/Products/Release-iphoneos"
+          for app in Amistad Servidores; do
+            plutil -lint "$products/$app.app/PrivacyInfo.xcprivacy"
+            plutil -extract NSCameraUsageDescription raw "$products/$app.app/Info.plist"
+          done

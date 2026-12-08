@@ -16,9 +16,9 @@ public enum AccountFeature {
         GraphQLServiceStatusRepository(api: api)
     }
 
-    /// Cuándo se pospuso el aviso de una versión recomendada, en el `UserDefaults` que da la app.
-    public static func updateReminders(defaults: UserDefaults) -> any UpdateReminders {
-        DefaultsUpdateReminders(defaults: defaults)
+    /// Cuándo se pospuso el aviso de una versión recomendada, en las preferencias del teléfono.
+    public static func updateReminders() -> any UpdateReminders {
+        DefaultsUpdateReminders()
     }
 
     /// El nonce de «Iniciar sesión con Apple».

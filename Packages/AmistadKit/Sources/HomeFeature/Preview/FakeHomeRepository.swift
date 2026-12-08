@@ -42,6 +42,7 @@ public extension HomeViewModel {
         HomeViewModel(
             repository: FakeHomeRepository(feed: scenario == .empty ? .empty : .sample, failing: scenario == .offline),
             session: FixedSession(isSignedIn: signedIn),
+            registrationChanges: RegistrationChangeCounter(),
             inviteURL: URL(string: "https://somosamistad.org")!,
             now: { Sample.now }
         )

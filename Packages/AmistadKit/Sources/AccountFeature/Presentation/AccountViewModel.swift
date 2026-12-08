@@ -34,20 +34,24 @@ public final class AccountViewModel {
     private let now: @Sendable () -> Date
     private let signOutWarning: @MainActor () -> String?
     private let reviews: @MainActor () -> [PendingReview]
+    private let legalLinks: @MainActor () -> LegalLinks
 
     /// - Parameters:
     ///   - signOutWarning: lo que hay que saber antes de salir, si algo (p. ej. en Servidores, entradas marcadas sin
     ///     subir). La app lo da; Cuenta no sabe de qué se trata.
     ///   - pendingReviews: lo pendiente que se revisa en otra pantalla (en Servidores, un cobro sin confirmar en un
     ///     evento): «Mi cuenta» lleva a cada uno.
+    ///   - legal: el aviso de privacidad y los términos, si «Mi cuenta» los muestra (Servidores, que no tiene «Más»).
     public init(
         repository: any AccountRepository,
         session: any AccountSession,
         now: @escaping @Sendable () -> Date = { Date() },
         signOutWarning: @escaping @MainActor () -> String? = { nil },
-        pendingReviews: @escaping @MainActor () -> [PendingReview] = { [] }
+        pendingReviews: @escaping @MainActor () -> [PendingReview] = { [] },
+        legal: @escaping @MainActor () -> LegalLinks = { .none }
     ) {
         self.reviews = pendingReviews
+        legalLinks = legal
         self.repository = repository
         self.session = session
         self.now = now
@@ -62,6 +66,9 @@ public final class AccountViewModel {
     }
 
     public var isSignedIn: Bool { session.isSignedIn }
+
+    /// El aviso de privacidad y los términos, si «Mi cuenta» los muestra.
+    public var legal: LegalLinks { legalLinks() }
 
     /// Lo pendiente a lo que «Mi cuenta» lleva, con sesión.
     public var pendingReviews: [PendingReview] {

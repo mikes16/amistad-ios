@@ -363,7 +363,7 @@ private struct ShiftSetupView: View {
                         .foregroundStyle(palette.inkMuted)
                     VStack(spacing: Space.s8) {
                         ForEach(model.pointOptions, id: \.self) { point in
-                            choice(point, selected: model.draftPoint == point) { model.draftPoint = point }
+                            ChoiceRow(point, isSelected: model.draftPoint == point) { model.draftPoint = point }
                         }
                     }
                 }
@@ -376,7 +376,7 @@ private struct ShiftSetupView: View {
                     }
                     VStack(spacing: Space.s8) {
                         ForEach(model.sessionOptions) { session in
-                            choice(StaffText.session(session), selected: model.draftSession == session.id) {
+                            ChoiceRow(StaffText.session(session), isSelected: model.draftSession == session.id) {
                                 model.draftSession = session.id
                             }
                         }
@@ -388,24 +388,6 @@ private struct ShiftSetupView: View {
             }
             .padding(Space.s20)
         }
-    }
-
-    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title)
-                    .textStyle(.body)
-                    .foregroundStyle(palette.ink)
-                    .multilineTextAlignment(.leading)
-                Spacer()
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? palette.brandText : palette.inkMuted)
-            }
-            .frame(maxWidth: .infinity, minHeight: Size.touchMin, alignment: .leading)
-            .amistadCard(padding: Space.s14)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

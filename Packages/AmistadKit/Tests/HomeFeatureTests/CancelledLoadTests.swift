@@ -11,7 +11,7 @@ struct HomeCancelledLoadTests {
     @Test func aCancelledLoadIsNotAnErrorAndIsAskedAgain() async {
         let repository = FakeHomeRepository()
         let model = HomeViewModel(
-            repository: repository, session: FixedSession(isSignedIn: true), inviteURL: URL(string: "https://somosamistad.org")!,
+            repository: repository, session: FixedSession(isSignedIn: true), registrationChanges: RegistrationChangeCounter(), inviteURL: URL(string: "https://somosamistad.org")!,
             now: { Sample.now }
         )
         await repository.setFailure(URLError(.cancelled))
@@ -30,7 +30,8 @@ struct HomeCancelledLoadTests {
 struct HomeSavedTicketsTests {
     private func model(_ repository: FakeHomeRepository, signedIn: Bool = true, saved: Bool) -> HomeViewModel {
         HomeViewModel(
-            repository: repository, session: FixedSession(isSignedIn: signedIn), inviteURL: URL(string: "https://somosamistad.org")!,
+            repository: repository, session: FixedSession(isSignedIn: signedIn), registrationChanges: RegistrationChangeCounter(),
+            inviteURL: URL(string: "https://somosamistad.org")!,
             hasSavedTickets: { saved }, now: { Sample.now }
         )
     }

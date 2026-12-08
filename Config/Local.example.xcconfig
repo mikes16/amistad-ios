@@ -1,0 +1,16 @@
+// Copia este archivo como Config/Local.xcconfig (no se commitea) y llénalo con lo tuyo. Lo lee Shared.xcconfig.
+//
+// Recuerda: `//` en un valor empieza un comentario. Escribe las direcciones como `https:/$()/…`.
+
+// Supabase Auth: el mismo proyecto que valida la API. La llave es la pública (`anon`), nunca la de servicio.
+SUPABASE_URL = https:/$()/<proyecto>.supabase.co
+SUPABASE_ANON_KEY = <llave anon>
+
+// Stripe (solo Amistad): la llave publicable (`pk_live_…` o `pk_test_…`), nunca la secreta.
+STRIPE_PUBLISHABLE_KEY = <pk_…>
+
+// El equipo de la cuenta de Apple que firma las apps (Membership, «Team ID»). Sin él, el simulador sigue funcionando.
+DEVELOPMENT_TEAM = <TEAMID>
+
+// Para una API local (con AUTH_DEV_TOKENS=true), por ejemplo:
+// AMISTAD_API_URL = http:/$()/localhost:4000/graphql

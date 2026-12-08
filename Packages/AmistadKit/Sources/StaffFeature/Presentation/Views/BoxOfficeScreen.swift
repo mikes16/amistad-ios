@@ -111,7 +111,7 @@ public struct BoxOfficeScreen: View {
                         .textStyle(.label)
                         .foregroundStyle(palette.ink)
                     ForEach(model.sessionOptions) { session in
-                        choice(StaffText.session(session), selected: model.sessionId == session.id) { model.sessionId = session.id }
+                        ChoiceRow(StaffText.session(session), isSelected: model.sessionId == session.id) { model.sessionId = session.id }
                     }
                     if model.noSessionToSell {
                         Text("No hay ninguna función de este evento que puedas vender en los próximos días.")
@@ -334,21 +334,6 @@ public struct BoxOfficeScreen: View {
                     .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
             }
         }
-    }
-
-    private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).textStyle(.body).foregroundStyle(palette.ink).multilineTextAlignment(.leading)
-                Spacer()
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? palette.brandText : palette.inkMuted)
-            }
-            .frame(maxWidth: .infinity, minHeight: Size.touchMin, alignment: .leading)
-            .amistadCard(padding: Space.s14)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 

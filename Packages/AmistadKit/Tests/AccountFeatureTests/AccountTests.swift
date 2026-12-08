@@ -1,4 +1,5 @@
 import AmistadCore
+import AmistadTestSupport
 import Foundation
 import Testing
 @testable import AccountFeature
@@ -75,7 +76,9 @@ struct MoreViewModelTests {
         session: FakeAccountSession = FakeAccountSession(isSignedIn: true),
         legalTexts: LegalTexts? = RemoteConfig.sample.texts
     ) -> MoreViewModel {
-        MoreViewModel(repository: repository, session: session, version: "1.2.3", legalTexts: { legalTexts })
+        MoreViewModel(repository: repository, session: session, version: "1.2.3", legal: {
+            LegalLinks.resolve(server: legalTexts, app: .app(privacy: nil, terms: nil, site: URL(string: "https://somosamistad.org")!))
+        })
     }
 
     @Test func withSessionLoadsMyAccount() async {
@@ -88,7 +91,7 @@ struct MoreViewModelTests {
 
         #expect(model.account?.title == "Ana Lucía Torres")
         #expect(model.account?.subtitle == "ana@example.org")
-        #expect(model.legal?.privacyURL?.absoluteString == "https://somosamistad.org/privacidad")
+        #expect(model.legal.privacyURL?.absoluteString == "https://somosamistad.org/privacidad")
         #expect(model.version == "1.2.3")
 
         await session.signOut()
@@ -104,7 +107,8 @@ struct MoreViewModelTests {
         let model = makeModel(repository, session: FakeAccountSession(isSignedIn: false), legalTexts: nil)
         await model.load()
         #expect(model.account == nil)
-        #expect(model.legal == nil)
+        #expect(model.legal.privacyURL?.absoluteString == "https://somosamistad.org/privacidad", "Sin configuración, el de la app")
+        #expect(model.legal.termsURL == nil)
         #expect(await repository.requests == 0)
     }
 
@@ -148,5 +152,42 @@ struct PendingReviewTests {
         #expect(model.pendingReviews.map(\.id) == ["ev_1"])
         await session.signOut()
         #expect(model.pendingReviews.isEmpty)
+    }
+}
+
+/// El aviso de privacidad se ve siempre en las dos apps: el del servidor si lo manda, si no el de la app.
+@MainActor
+@Suite("Cuenta: aviso de privacidad y términos")
+struct LegalLinksTests {
+    private let site = URL(string: "https://somosamistad.org")!
+
+    @Test func theAppHasItsOwnFromItsBuildKeys() {
+        let fallback = LegalLinks.app(privacy: nil, terms: "", site: site)
+        #expect(fallback.privacyURL == URL(string: "https://somosamistad.org/privacidad"))
+        #expect(fallback.termsURL == nil, "Sin llave de términos, no se pintan")
+        let configured = LegalLinks.app(privacy: "https://ejemplo.org/aviso", terms: "https://ejemplo.org/terminos", site: site)
+        #expect(configured.privacyURL == URL(string: "https://ejemplo.org/aviso"))
+        #expect(configured.termsURL == URL(string: "https://ejemplo.org/terminos"))
+        #expect(LegalLinks.app(privacy: "javascript:alert(1)", terms: "ftp://x.org", site: site)
+            == LegalLinks(privacyURL: URL(string: "https://somosamistad.org/privacidad"), termsURL: nil))
+    }
+
+    @Test func whatTheServerSendsWinsAndWhatItDoesNotKeepsTheAppOnes() {
+        let app = LegalLinks.app(privacy: nil, terms: "https://somosamistad.org/terminos", site: site)
+        let server = LegalLinks.resolve(server: LegalTexts(privacyUrl: "https://panel.org/privacidad", termsUrl: nil), app: app)
+        #expect(server.privacyURL == URL(string: "https://panel.org/privacidad"))
+        #expect(server.termsURL == URL(string: "https://somosamistad.org/terminos"))
+        #expect(LegalLinks.resolve(server: nil, app: app) == app)
+        #expect(LegalLinks.resolve(server: LegalTexts(privacyUrl: "no es una dirección", termsUrl: nil), app: app) == app)
+    }
+
+    @Test func signInAndMyAccountShowWhatTheyAreGiven() async {
+        let links = LegalLinks.app(privacy: nil, terms: nil, site: site)
+        let signIn = SignInViewModel(session: FakeAccountSession(isSignedIn: false), nonces: FixedAppleNonces(), allowsDevToken: false, legal: { links })
+        #expect(signIn.legal == links)
+        let account = AccountViewModel(repository: FakeAccountRepository(), session: FakeAccountSession(isSignedIn: true), legal: { links })
+        #expect(account.legal == links)
+        #expect(AccountViewModel(repository: FakeAccountRepository(), session: FakeAccountSession(isSignedIn: true)).legal.isEmpty,
+                "Amistad lo muestra en «Más», no en «Mi cuenta»")
     }
 }

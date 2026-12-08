@@ -24,7 +24,12 @@ de una capa no se permite ahí), y cada funcionalidad tiene la misma forma: `Dom
 - la carpeta de pruebas de cada funcionalidad tiene al menos una prueba (`@Test` o `func test…`);
 - dentro de un mismo módulo (cada carpeta de `Sources/` y de `Tests/`, y cada app con `Apps/Shared/Sources`) no hay
   dos archivos `.swift` con el mismo nombre, estén en la carpeta que estén: Xcode no compila ese módulo («Filename
-  used twice») y en Linux no se ve, porque ahí las vistas no se compilan.
+  used twice») y en Linux no se ve, porque ahí las vistas no se compilan;
+- `UserDefaults` y `FileManager` solo aparecen en los almacenes (`STORES`, la tabla de lo que se guarda en el
+  teléfono): lo que se guarda tiene dueño y reglas, y un archivo nuevo que guarda algo se agrega a la lista a
+  propósito (y a la tabla de privacidad);
+- ningún archivo de producción (el paquete y las apps, fuera de una carpeta `Preview/`) nombra un tipo declarado en
+  una carpeta `Preview/`: los falsos y los ejemplos son solo para vistas previas y pruebas.
 
 Los comentarios y el texto entre comillas no cuentan para ninguna regla.
 
@@ -74,6 +79,33 @@ SINGLE_FILE = {
     "AVFoundation": "Packages/AmistadKit/Sources/StaffFeature/Presentation/Views/QRCamera.swift",
     "AudioToolbox": "Packages/AmistadKit/Sources/StaffFeature/Presentation/Views/DoorSound.swift",
 }
+
+# Los almacenes: los únicos archivos de producción que leen o escriben `UserDefaults` o archivos (`FileManager`). Es la
+# tabla de lo que se guarda en el teléfono (docs/ARQUITECTURA.md, «Lo que se guarda en el teléfono»).
+STORES = {
+    # Los archivos protegidos de todos los almacenes en archivos, y su carpeta en Application Support.
+    "Packages/AmistadKit/Sources/AmistadCore/Storage/ProtectedFiles.swift",
+    # Boletos (Amistad); listas, permisos, entradas marcadas y cobros sin confirmar (Servidores).
+    "Packages/AmistadKit/Sources/RegistrationFeature/Data/FileTicketStore.swift",
+    "Packages/AmistadKit/Sources/StaffFeature/Data/FileRosterStore.swift",
+    "Packages/AmistadKit/Sources/StaffFeature/Data/FileScanStore.swift",
+    "Packages/AmistadKit/Sources/StaffFeature/Data/FilePendingChargeStore.swift",
+    # Preferencias del teléfono: funciones encendidas, «Seguir viendo», el aviso de versión pospuesto y cuándo entró
+    # cada cuenta en Servidores.
+    "Packages/AmistadKit/Sources/HomeFeature/Data/DefaultsFeaturesMemory.swift",
+    "Packages/AmistadKit/Sources/MessagesFeature/Data/DefaultsWatchProgressStore.swift",
+    "Packages/AmistadKit/Sources/AccountFeature/Data/DefaultsUpdateReminders.swift",
+    "Packages/AmistadKit/Sources/StaffFeature/Data/DefaultsAccountPresence.swift",
+    # El id de esta instalación y la marca de que esta instalación ya limpió el llavero.
+    "Apps/Shared/Sources/AppInfo.swift",
+    "Apps/Shared/Sources/SupabaseAuthenticator.swift",
+}
+STORAGE = re.compile(r"\b(UserDefaults|FileManager)\b")
+# Un tipo declarado al principio de una línea (no anidado), con sus atributos y modificadores.
+TOP_LEVEL_DECLARATION = re.compile(
+    r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private|open|final|nonisolated|indirect)\s+)*"
+    r"(?:struct|class|enum|actor|typealias|protocol)\s+([A-Za-z_]\w*)"
+)
 
 # Qué funcionalidades entran en cada app. Lo de Servidores no entra en Amistad; lo que es solo de Amistad (toda
 # funcionalidad que no esté en estas dos listas) no entra en Servidores ni en Apps/Shared, que compila en las dos.
@@ -470,6 +502,48 @@ def check_file_names(layout: Layout, problems: list[str]) -> None:
                 )
 
 
+def production(layout: Layout) -> list[pathlib.Path]:
+    """Lo que entra a las apps: el paquete y las apps (sin pruebas)."""
+    return layout.swift(layout.sources) + layout.swift(layout.apps)
+
+
+def is_preview(path: pathlib.Path) -> bool:
+    return "Preview" in path.parts
+
+
+def check_storage(layout: Layout, problems: list[str]) -> None:
+    """Lo que se guarda en el teléfono vive en sus almacenes, y solo ahí."""
+    for path in production(layout):
+        if layout.name(path) in STORES:
+            continue
+        for number, line in lines(path):
+            for match in STORAGE.finditer(line):
+                problems.append(
+                    f"{layout.name(path)}:{number}: {match.group(1)} fuera de un almacén; lo que se guarda en el "
+                    "teléfono va en un almacén de STORES (scripts/check_architecture.py) y en su tabla del documento"
+                )
+
+
+def check_preview_types(layout: Layout, problems: list[str]) -> None:
+    """Los falsos y los ejemplos (`Preview/`) no entran al código de producción."""
+    declared: dict[str, str] = {}
+    for path in production(layout):
+        if is_preview(path):
+            for _, line in lines(path):
+                match = TOP_LEVEL_DECLARATION.match(line)
+                if match:
+                    declared.setdefault(match.group(1), layout.name(path))
+    for path in production(layout):
+        if is_preview(path):
+            continue
+        for number, line in lines(path):
+            for name in sorted(set(IDENTIFIER.findall(line)) & declared.keys()):
+                problems.append(
+                    f"{layout.name(path)}:{number}: usa {name}, que es de Preview/ ({declared[name]}); los falsos y los "
+                    "ejemplos son solo para vistas previas y pruebas"
+                )
+
+
 def run(layout: Layout) -> tuple[list[str], list[str]]:
     all_features = features(layout)
     problems: list[str] = []
@@ -484,6 +558,8 @@ def run(layout: Layout) -> tuple[list[str], list[str]]:
     check_views(layout, all_features, problems)
     check_test_folders(layout, all_features, problems)
     check_file_names(layout, problems)
+    check_storage(layout, problems)
+    check_preview_types(layout, problems)
     return all_features, problems
 
 
@@ -577,6 +653,17 @@ def base_tree() -> dict[str, str]:
         f"{SOURCES}/StaffFeature/Presentation/Views/QRCamera.swift": "import AVFoundation\nimport SwiftUI\n",
         f"{SOURCES}/StaffFeature/Presentation/Views/DoorSound.swift": "import AudioToolbox\n",
         f"{SOURCES}/AmistadDesign/Theme.swift": "import SwiftUI\n",
+        f"{SOURCES}/AmistadCore/Storage/ProtectedFiles.swift": (
+            "import Foundation\n\npublic struct ProtectedFiles {\n"
+            "    public static let root = FileManager.default.temporaryDirectory\n}\n"
+        ),
+        f"{SOURCES}/AccountFeature/Data/DefaultsUpdateReminders.swift": (
+            "import Foundation\n\nstruct DefaultsUpdateReminders {\n    let defaults: UserDefaults = .standard\n}\n"
+        ),
+        "Apps/Shared/Sources/AppInfo.swift": (
+            "import Foundation\n\n/// Un comentario que dice UserDefaults no cuenta.\n"
+            "enum AppInfo {\n    static let id = UserDefaults.standard.string(forKey: \"UserDefaults\")\n}\n"
+        ),
         f"{TESTS}/AmistadTestSupport/RecordingAPI.swift": (
             "import AmistadAPI\nimport Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n"
         ),
@@ -719,6 +806,29 @@ CASES = [
         "Apps/Amistad/Sources/Navigation/PushManager.swift", "import SwiftUI\n"), "el nombre PushManager.swift se repite"),
     ("dos apps con el mismo nombre sí se puede", lambda tree: tree.__setitem__(
         "Apps/Servidores/Sources/AmistadApp.swift", "import SwiftUI\n"), None),
+    # Lo que se guarda en el teléfono, solo en sus almacenes.
+    ("un view model usa UserDefaults", after(VIEW_MODEL, "let flag = UserDefaults.standard.bool(forKey: \"x\")\n"),
+     "UserDefaults fuera de un almacén"),
+    ("una app usa FileManager", after(APP, "let folder = FileManager.default.temporaryDirectory\n"), "FileManager fuera de un almacén"),
+    ("la entrada de una funcionalidad nombra UserDefaults", after(
+        f"{SOURCES}/DemoFeature/DemoFeature.swift", "public func memory(defaults: UserDefaults) {}\n"), "UserDefaults fuera de un almacén"),
+    ("un falso de Preview/ tampoco", after(
+        f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "let files = FileManager.default\n"), "FileManager fuera de un almacén"),
+    ("los almacenes de la lista sí", lambda tree: None, None),
+    # Lo de Preview/ no entra a producción.
+    ("un view model usa un falso por omisión", after(
+        VIEW_MODEL, "func make(repository: any ThingsRepository = FakeThingsRepository()) {}\n"),
+     "usa FakeThingsRepository, que es de Preview/"),
+    ("una app usa un falso", after(APP, "let fake = FakeItemsRepository()\n"), "usa FakeItemsRepository, que es de Preview/"),
+    ("el Preview/ de una app sí", lambda tree: tree.__setitem__(
+        "Apps/Amistad/Sources/Preview/AppContainer+Preview.swift", "import DemoFeature\n\nlet preview = FakeThingsRepository()\n"), None),
+    ("un tipo anidado de Preview/ no cuenta", after(
+        f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "public enum Samples {\n    public struct Thing2 {}\n}\n"
+    ), None),
+    ("un tipo de Preview/ declarado al principio sí", lambda tree: (
+        after(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "@MainActor public final class CounterBox {}\n")(tree),
+        after(DOMAIN, "let box: CounterBox? = nil\n")(tree),
+    ), "usa CounterBox, que es de Preview/"),
     # La anatomía.
     ("falta Preview/", lambda tree: tree.pop(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift"), "falta la carpeta Preview/"),
 ]

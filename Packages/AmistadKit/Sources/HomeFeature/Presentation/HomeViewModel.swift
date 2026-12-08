@@ -37,7 +37,7 @@ public final class HomeViewModel {
     public init(
         repository: any HomeRepository,
         session: any SessionStatus,
-        registrationChanges: any RegistrationChanges = RegistrationChangeCounter(),
+        registrationChanges: any RegistrationChanges,
         inviteURL: URL,
         onConfig: @escaping @MainActor (RemoteConfig) -> Void = { _ in },
         hasSavedTickets: @escaping @MainActor () async -> Bool = { false },

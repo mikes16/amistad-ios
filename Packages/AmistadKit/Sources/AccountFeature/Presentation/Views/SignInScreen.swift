@@ -32,6 +32,7 @@ public struct SignInScreen: View {
                         .foregroundStyle(palette.inkMuted)
                         .frame(maxWidth: .infinity)
                         .multilineTextAlignment(.center)
+                    LegalLinksView(model.legal)
                 }
                 .padding(Space.s20)
             }

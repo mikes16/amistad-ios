@@ -14,6 +14,7 @@ struct HomeViewModelTests {
         HomeViewModel(
             repository: repository,
             session: FixedSession(isSignedIn: signedIn),
+            registrationChanges: RegistrationChangeCounter(),
             inviteURL: URL(string: "https://somosamistad.org")!,
             onConfig: onConfig,
             now: { Sample.now }
@@ -93,6 +94,7 @@ struct HomeViewModelTests {
         let model = HomeViewModel(
             repository: repository,
             session: session,
+            registrationChanges: RegistrationChangeCounter(),
             inviteURL: URL(string: "https://somosamistad.org")!,
             now: { Sample.now }
         )
@@ -200,6 +202,7 @@ struct HomeHeldRegistrationTests {
         let model = HomeViewModel(
             repository: FakeHomeRepository(mine: HomeMine(me: .sample, registrations: registrations)),
             session: FixedSession(isSignedIn: true),
+            registrationChanges: RegistrationChangeCounter(),
             inviteURL: URL(string: "https://somosamistad.org")!,
             now: { Sample.now }
         )
