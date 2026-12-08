@@ -3,9 +3,10 @@ import Foundation
 import Observation
 
 /// El historial del turno: lo que marcó este teléfono en el evento, lo más nuevo arriba, con su estado (pendiente,
-/// subido, corregido por el servidor, rechazado) y cuántas faltan por subir. Lo que la API contestó distinto de lo que
-/// decidió la puerta se dice aquí: «ya había entrado a las 5:42 p.m., con Laura», el aviso de otro teléfono o del
-/// reloj mal puesto, y el motivo de un lote rechazado.
+/// subido, corregido por el servidor, retenido) y cuántas faltan por registrar. Lo que la API contestó distinto de lo
+/// que decidió la puerta se dice aquí: «ya había entrado a las 5:42 p.m., con Laura», el aviso de otro teléfono o del
+/// reloj mal puesto, y por qué quedó retenida una entrada. «Subir ahora» también vuelve a mandar lo retenido; lo
+/// retenido solo se quita sin subir con «Descartar», confirmado.
 @MainActor
 @Observable
 public final class ScanHistoryViewModel {
@@ -19,8 +20,8 @@ public final class ScanHistoryViewModel {
             case warning
             /// La API dijo otra cosa: no se registró (o no toda).
             case corrected
-            /// La API rechazó el lote: no se registró.
-            case refused
+            /// La API no la aceptó: no se registró y queda retenida (se vuelve a mandar o se descarta a mano).
+            case held
         }
 
         public let id: String
@@ -52,10 +53,37 @@ public final class ScanHistoryViewModel {
     /// Cambia con la sesión, con cada entrada y con cada respuesta: se vuelve a leer.
     public var reloadKey: String { "\(session.generation)#\(scans.version)" }
 
-    /// Cuántas faltan por subir.
+    /// Cuántas no ha registrado la API (pendientes o retenidas).
     public var pendingCount: Int {
         _ = scans.version
         return scans.pendingCount(eventId: eventId)
+    }
+
+    /// Cuántas retenidas hay.
+    public var heldCount: Int {
+        _ = scans.version
+        return scans.heldCount(eventId: eventId)
+    }
+
+    /// Hay entradas en un archivo que esta versión no pudo leer.
+    public var setAsideNotice: String? {
+        _ = scans.version
+        return scans.hasSetAside ? ScanText.setAside : nil
+    }
+
+    /// Lo que pregunta «Descartar»: cuántas y por qué no se registraron.
+    public var discardQuestion: String? {
+        let held = visibleRows.filter { $0.state == .held }
+        guard !held.isEmpty else { return nil }
+        let reasons = Array(Set(held.map(\.detail))).sorted().joined(separator: " ")
+        let what = held.count == 1 ? "1 entrada retenida" : "\(held.count) entradas retenidas"
+        return "Se borran de este teléfono \(what) que la API no registró (\(reasons)) y ya no se suben."
+    }
+
+    /// «Descartar», ya confirmado: quita lo retenido sin subirlo.
+    public func discardHeld() async {
+        _ = await scans.discardHeld(eventId: eventId)
+        await load()
     }
 
     /// Lo que se muestra, si es de esta sesión.
@@ -69,13 +97,13 @@ public final class ScanHistoryViewModel {
         loadedGeneration = generation
     }
 
-    /// «Subir ahora».
+    /// «Subir ahora»: también lo retenido.
     public func upload() async {
         guard !isUploading else { return }
         isUploading = true
         uploadProblem = nil
         defer { isUploading = false }
-        let status = await scans.upload(eventId: eventId)
+        let status = await scans.upload(eventId: eventId, retryingHeld: true)
         switch status {
         case .done, .nothing:
             break
@@ -96,7 +124,7 @@ public final class ScanHistoryViewModel {
         if scan.people.count > 1 { parts.append(StaffText.people(scan.people.count)) }
         parts.append(Fmt.time(scan.scannedAt))
         if let point = scan.point, !point.isEmpty { parts.append(point) }
-        if scan.ticketCode == nil { parts.append("a mano") }
+        if scan.byHand { parts.append("a mano") }
         if scan.offline { parts.append("sin señal") }
         let title = scan.contactName.isEmpty ? scan.people.map(\.name).joined(separator: ", ") : scan.contactName
         let (state, detail) = status(of: scan)
@@ -107,8 +135,8 @@ public final class ScanHistoryViewModel {
         switch scan.answer {
         case nil:
             return (.pending, "Pendiente de subir")
-        case .refused(let message):
-            return (.refused, "No se subió: \(message)")
+        case .held(_, let message):
+            return (.held, message)
         case .answered(let outcomes):
             var state = Row.State.uploaded
             var lines: [String] = []

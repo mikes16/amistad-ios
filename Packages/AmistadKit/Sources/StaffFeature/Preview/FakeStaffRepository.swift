@@ -296,6 +296,18 @@ public actor MemoryScanStore: ScanStore {
     public func keys() async -> [ScanFileKey] {
         files.keys.sorted { ($0.owner, $0.eventId) < ($1.owner, $1.eventId) }
     }
+
+    /// Lo apartado por no entenderse (las pruebas lo fijan).
+    public private(set) var aside: [SetAsideScans] = []
+    public private(set) var retriedAside = 0
+
+    public func setAside(_ aside: [SetAsideScans]) {
+        self.aside = aside
+    }
+
+    public func setAside() async -> [SetAsideScans] { aside }
+
+    public func retrySetAside() async { retriedAside += 1 }
 }
 
 /// Una criptografía de mentira para vistas previas: toda firma vale y la huella es el texto mismo.

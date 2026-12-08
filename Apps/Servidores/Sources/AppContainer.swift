@@ -79,6 +79,11 @@ final class AppContainer {
             unsentScans: { [scans] in
                 _ = scans.version
                 return scans.pendingTotal
+            },
+            // El servidor contestó mis permisos: lo retenido por permiso donde volví a tener Entrada se sube. Sin
+            // esperar: la entrada no se detiene por la subida.
+            serverAnswered: { [scans] profile, date in
+                Task { await scans.permissionsAnswered(profile, at: date) }
             }
         )
     }
@@ -191,10 +196,12 @@ final class AppContainer {
         ScanHistoryViewModel(eventId: eventId, scans: scans, session: staffSession, isOnline: { [connectivity] in connectivity.isOnline })
     }
 
-    /// Hay entradas sin subir de otra cuenta en este teléfono: se avisa (no se ven ni se suben con esta sesión).
+    /// Hay entradas sin subir de otra cuenta en este teléfono (no se ven ni se suben con esta sesión), o en un archivo
+    /// que esta versión no pudo leer: se avisa.
     var othersUnsentNotice: String? {
         _ = scans.version
-        return ScanText.othersUnsent(scans.othersPending)
+        let parts = [ScanText.othersUnsent(scans.othersPending), scans.hasSetAside ? ScanText.setAside : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     func makeSignIn() -> SignInViewModel {
@@ -204,7 +211,7 @@ final class AppContainer {
     func makeAccount() -> AccountViewModel {
         AccountViewModel(repository: account, session: session, signOutWarning: { [scans] in
             _ = scans.version
-            return ScanText.unsentBeforeSignOut(scans.pendingTotal)
+            return ScanText.unsentBeforeSignOut(scans.pendingTotal, setAside: scans.hasSetAside)
         })
     }
 }

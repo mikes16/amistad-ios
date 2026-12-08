@@ -108,6 +108,8 @@ public final class StaffEntryViewModel {
     private let now: @Sendable () -> Date
     /// Cuántas entradas marcadas de esta cuenta faltan por subir.
     private let unsentScans: @MainActor () -> Int
+    /// El servidor contestó mis permisos (y a qué hora): lo retenido por permiso puede volver a subirse.
+    private let serverAnswered: @MainActor (StaffProfile, Date) async -> Void
 
     /// Sin respuesta del servidor, las listas de una Entrada vencida hace más de esto (según el teléfono) se borran.
     public static let lapsedListsLast: TimeInterval = 24 * 60 * 60
@@ -125,6 +127,7 @@ public final class StaffEntryViewModel {
         rosters: OfflineRosters,
         savedProfile: OfflineProfile? = nil,
         unsentScans: @escaping @MainActor () -> Int = { 0 },
+        serverAnswered: @escaping @MainActor (StaffProfile, Date) async -> Void = { _, _ in },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.repository = repository
@@ -133,6 +136,7 @@ public final class StaffEntryViewModel {
         self.rosters = rosters
         self.savedProfile = savedProfile
         self.unsentScans = unsentScans
+        self.serverAnswered = serverAnswered
         self.now = now
     }
 
@@ -295,6 +299,7 @@ public final class StaffEntryViewModel {
             if let mail { loadedEmail = mail }
             await savedProfile?.save(answer, at: date)
             await rosters.keep(only: profile.checkinEventIds(at: date))
+            await serverAnswered(profile, date)
         } catch {
             _ = await email
             guard session.isSignedIn, session.generation == generation, !isCancellation(error) else { return }

@@ -64,7 +64,8 @@ struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinReposit
     }
 
     /// Un escaneo como lo pide `StaffCheckinInput`. Siempre con las personas que entran (las que eligió la puerta);
-    /// el código solo si se escaneó. Lo mismo cada vez: un lote que se reenvía con su llave debe ser idéntico.
+    /// el código solo si se escaneó; nunca el día. Lo mismo cada vez: un lote que se reenvía con su llave debe ser
+    /// idéntico.
     static func checkin(_ scan: DoorScan) -> JSONValue {
         var item: [String: JSONValue] = [
             "clientId": .string(scan.id),
@@ -75,7 +76,8 @@ struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinReposit
         if let code = scan.ticketCode { item["ticketCode"] = .string(code) }
         if let point = scan.point, !point.isEmpty { item["point"] = .string(point) }
         if let sessionId = scan.sessionId { item["sessionId"] = .string(sessionId) }
-        if let dayId = scan.dayId { item["dayId"] = .string(dayId) }
+        // Sin `dayId`: la API lo saca de `scannedAt` y, si corrige la hora (`scannedAtAdjusted`), de la suya. Con el
+        // del teléfono, uno con el reloj un día adelantado registraría la entrada de hoy como la de mañana.
         return .object(item)
     }
 

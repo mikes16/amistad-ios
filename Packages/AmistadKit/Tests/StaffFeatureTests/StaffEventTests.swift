@@ -140,18 +140,22 @@ struct StaffEventTests {
         let model = screen([event], repository: repository)
         #expect(model.entryRules == nil)
         await model.loadDetails()
-        #expect(await repository.assignmentRequests == [11, 12, 13].map { CalendarDay(year: 2026, month: 12, day: $0) })
-        #expect(model.details?.days.map(\.id) == ["d_11", "d_13"])
+        // Desde hoy (el 12): el día que ya pasó no se pide.
+        #expect(await repository.assignmentRequests == [12, 13].map { CalendarDay(year: 2026, month: 12, day: $0) })
+        #expect(model.details?.days.map(\.id) == ["d_13"])
         #expect(model.details?.sessions.map(\.id) == ["se_a", "se_b"])
         #expect(model.isCancelled)
         #expect(model.entryRules == "Una entrada por día · Se permite reingreso · Se entrega: gafete, pulsera")
     }
 
-    @Test func aLongEventAsksForTwoWeeksAtMostAndAFailureLeavesNoDetails() async {
-        let long = staffEvent(grants: [grant(.checkin)], startsOn: CalendarDay(year: 2026, month: 12, day: 1), endsOn: CalendarDay(year: 2026, month: 12, day: 20))
+    @Test func aLongEventAsksForTwoWeeksFromTodayAtMostAndAFailureLeavesNoDetails() async {
+        let long = staffEvent(grants: [grant(.checkin)], startsOn: CalendarDay(year: 2026, month: 11, day: 1), endsOn: CalendarDay(year: 2027, month: 1, day: 31))
         let repository = FakeStaffRepository()
         await screen([long], repository: repository).loadDetails()
-        #expect(await repository.assignmentRequests.count == 14)
+        let asked = await repository.assignmentRequests
+        #expect(asked.count == 14)
+        #expect(asked.first == CalendarDay(year: 2026, month: 12, day: 12), "Desde hoy, no desde que empezó")
+        #expect(asked.last == CalendarDay(year: 2026, month: 12, day: 25))
 
         let failing = screen([staffEvent(grants: [grant(.checkin)])], repository: FakeStaffRepository(failing: true))
         await failing.loadDetails()
@@ -159,12 +163,17 @@ struct StaffEventTests {
         #expect(failing.permissionRows.map(\.scope) == ["Todo el evento"])
     }
 
-    @Test func theDaysOfAnEvent() {
-        let days = StaffEventViewModel.days(from: CalendarDay(year: 2026, month: 12, day: 30), to: CalendarDay(year: 2027, month: 1, day: 2))
-        #expect(days == [
-            CalendarDay(year: 2026, month: 12, day: 30), CalendarDay(year: 2026, month: 12, day: 31),
-            CalendarDay(year: 2027, month: 1, day: 1), CalendarDay(year: 2027, month: 1, day: 2),
-        ])
+    @Test func theDaysWhoseRulesAreAsked() {
+        func day(_ month: Int, _ day: Int, _ year: Int = 2026) -> CalendarDay { CalendarDay(year: year, month: month, day: day) }
+        // Cruza de año.
+        #expect(DoorRules.window(startsOn: day(12, 30), endsOn: day(1, 2, 2027), today: day(12, 1)) == [day(12, 30), day(12, 31), day(1, 1, 2027), day(1, 2, 2027)])
+        // Un curso de 31 días, el día 21: desde hoy hasta el final.
+        #expect(DoorRules.window(startsOn: day(11, 18), endsOn: day(12, 18), today: day(12, 8)) == (8 ... 18).map { day(12, $0) })
+        // Dos semanas como mucho, desde hoy.
+        #expect(DoorRules.window(startsOn: day(11, 1), endsOn: day(3, 1, 2027), today: day(12, 20)) == (20 ... 31).map { day(12, $0) } + [day(1, 1, 2027), day(1, 2, 2027)])
+        // Antes de empezar, sus primeros días; ya terminado, los últimos.
+        #expect(DoorRules.window(startsOn: day(12, 20), endsOn: day(12, 21), today: day(12, 1)) == [day(12, 20), day(12, 21)])
+        #expect(DoorRules.window(startsOn: day(11, 1), endsOn: day(11, 30), today: day(12, 8)) == (17 ... 30).map { day(11, $0) })
     }
 
     // MARK: - Sin Entrada

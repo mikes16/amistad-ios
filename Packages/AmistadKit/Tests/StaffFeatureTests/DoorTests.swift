@@ -94,7 +94,6 @@ struct DoorSingleUseTests {
         #expect(decision.admissible.map(\.id) == ["r_1_a0", "r_1_a1"])
         #expect(decision.people.count == 2, "Con un boleto por registro, vienen las activas")
         #expect(decision.target == CheckinTarget(sessionId: nil, dayId: nil))
-        #expect(decision.dayId == "d_12")
         #expect(decision.ticketCode == Vectors.dev)
     }
 
@@ -368,6 +367,18 @@ struct DoorManualTests {
     @Test func nobodyChosen() {
         let registration = doorRegistration(people: 2)
         #expect(door([registration]).check(registration, attendeeIds: [], at: doorNow).verdict == .void("Nadie en este registro tiene lugar."))
+    }
+
+    @Test func theEntriesTheSearchBringsCountEvenIfTheListDoesNotHaveThemYet() {
+        // Otro teléfono ya la marcó; la búsqueda en el servidor trae el registro con su entrada, la lista guardada no.
+        let listed = doorRegistration()
+        let searched = doorRegistration(checkins: [checkin("r_1_a0", at: doorNow.addingTimeInterval(-300))])
+        let decision = door([listed]).check(searched, attendeeIds: ["r_1_a0"], at: doorNow)
+        #expect(decision.verdict == .alreadyIn)
+        #expect(decision.people.first?.status == .alreadyIn(at: doorNow.addingTimeInterval(-300), by: "Laura Méndez", here: false))
+        // Si la lista ya la tiene, no cuenta dos veces (la misma entrada).
+        let both = door([searched]).check(searched, attendeeIds: ["r_1_a0"], at: doorNow)
+        #expect(both.verdict == .alreadyIn)
     }
 
     @Test func manualFollowsTheSameRules() {

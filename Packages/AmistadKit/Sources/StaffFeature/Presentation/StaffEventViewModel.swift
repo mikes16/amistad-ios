@@ -199,14 +199,15 @@ public final class StaffEventViewModel {
 
     // MARK: - Cargar
 
-    /// Cómo es la entrada, y los días y funciones del evento: `staffAssignments` en cada día del evento (hasta 14).
-    /// Si no llega, los permisos se describen sin nombres de días ni funciones.
+    /// Cómo es la entrada, y los días y funciones del evento: `staffAssignments` de hoy (la fecha de la iglesia) a 14
+    /// días, dentro del evento, como el escáner (`DoorRules.window`). Si no llega, los permisos se describen sin
+    /// nombres de días ni funciones (tampoco los de más allá de esas dos semanas).
     public func loadDetails() async {
         guard let event, session.isSignedIn else { return }
         let generation = session.generation
         var merged = Details()
         var found = false
-        for day in Self.days(from: event.startsOn, to: event.endsOn).prefix(14) {
+        for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: CalendarDay(now())) {
             guard let assignments = try? await repository.assignments(on: day) else { return }
             guard session.generation == generation else { return }
             guard let assignment = assignments.first(where: { $0.id == eventId }) else { continue }
@@ -301,17 +302,5 @@ public final class StaffEventViewModel {
             return details?.days.first { $0.id == dayId }.map { "El \(StaffText.dayInSentence($0.date))" } ?? "Un día del evento"
         }
         return "Todo el evento"
-    }
-
-    /// Los días del calendario de `start` a `end` (los dos incluidos).
-    static func days(from start: CalendarDay, to end: CalendarDay) -> [CalendarDay] {
-        guard var date = start.date, let last = end.date, start <= end else { return [start] }
-        var days: [CalendarDay] = []
-        while date <= last.addingTimeInterval(1), days.count < 60 {
-            days.append(CalendarDay(date))
-            guard let next = ChurchTime.calendar.date(byAdding: .day, value: 1, to: date) else { break }
-            date = next
-        }
-        return days
     }
 }

@@ -17,9 +17,17 @@ import Observation
 /// sube en cuanto hay red; si la API dice otra cosa, se ve en el historial.
 ///
 /// **Antirrebote.** El mismo código leído varias veces seguidas (sin otro en medio y con menos de 3 s entre lecturas)
-/// es un solo escaneo. Mientras hay un resultado a la vista no se lee otro.
+/// es un solo escaneo, y no vuelve a contar hasta 10 s después de que se quitó su resultado (quien acaba de pasar
+/// sigue con el teléfono enfrente). Mientras hay un resultado a la vista, mientras se revisa o se escribe una entrada,
+/// o con algo encima del escáner, no se lee otro; un código que llega en ese momento no cuenta para el antirrebote: se
+/// lee en cuanto se pueda.
 ///
-/// **Permisos.** Si mi Entrada se quita o vence a medio turno, se deja de escanear; lo pendiente se sigue subiendo.
+/// **Revisar en el servidor** tiene un tope (`checkTimeout`, unos 8 s) y se puede dejar de esperar: la fila no se
+/// detiene por una red mala.
+///
+/// **Permisos.** Si mi Entrada se quita o vence a medio turno, se deja de escanear; lo pendiente se sigue subiendo. El
+/// vencimiento se mide con la hora que cuenta (la del teléfono, nunca antes de la más tarde que ya se vio), como en el
+/// resto de Servidores: atrasar el reloj no revive un permiso.
 @MainActor
 @Observable
 public final class ScannerViewModel {
@@ -31,7 +39,9 @@ public final class ScannerViewModel {
         case noRoster
         /// Sin las reglas del evento: nunca se abrió con red.
         case noRules
-        /// Hay que elegir punto o función.
+        /// El evento tiene un modo de entrada que esta versión no conoce: hay que actualizar la app.
+        case needsUpdate
+        /// Hay que elegir punto o función (también si el turno guardado es de otra fecha).
         case choosingShift
         case scanning
     }
@@ -96,6 +106,8 @@ public final class ScannerViewModel {
 
     /// El mismo código otra vez antes de esto es el mismo escaneo.
     public static let debounce: TimeInterval = 3
+    /// Después de quitar un resultado, su código no vuelve a contar hasta pasado esto.
+    public static let quietAfterResult: TimeInterval = 10
     /// La lista se actualiza sola cada tanto con el escáner a la vista.
     public static let syncEvery: Duration = .seconds(120)
 
@@ -115,8 +127,13 @@ public final class ScannerViewModel {
     public var draftPoint: String?
     public var draftSession: String?
     public private(set) var arrivals: Arrivals?
+    /// El escáner está a la vista y sin nada encima (búsqueda, historial, un registro, un aviso): solo entonces se lee.
+    /// Lo pone la pantalla.
+    public var isOnScreen = false
 
     private var loadedGeneration: Int?
+    /// La sesión con la que ya se abrió: volver de otra pantalla no repite la apertura (ni la bajada completa).
+    private var openedGeneration: Int?
     private var rules: DoorRules?
     private var shift: ScanShift?
     private var roster: StoredRoster?
@@ -124,7 +141,16 @@ public final class ScannerViewModel {
     private var choosingShift = false
     private var decision: DoorDecision?
     private var lastRead: (text: String, at: Date)?
+    /// El código del resultado a la vista y, quitado, hasta cuándo no vuelve a contar.
+    private var shownCode: String?
+    private var quiet: (text: String, until: Date)?
+    /// Se está revisando o escribiendo un código.
+    private var isBusy = false
+    /// Para dejar de esperar al servidor.
+    private var stopWaiting: AsyncStream<Bool>.Continuation?
     private var signals = 0
+    /// La hora más tarde que ya se vio en este escáner: los permisos se comparan contra ella.
+    @ObservationIgnored private var latestSeen = Date.distantPast
     private let repository: any StaffRepository
     private let rosters: OfflineRosters
     private let scans: ScanQueue
@@ -136,6 +162,7 @@ public final class ScannerViewModel {
     private let now: @Sendable () -> Date
     private let newId: @Sendable () -> UUID
     private let sleep: @Sendable (Duration) async throws -> Void
+    private let checkTimeout: @Sendable () async -> Void
 
     /// - Parameters:
     ///   - search: la lista del evento, para buscar y marcar a mano.
@@ -143,6 +170,7 @@ public final class ScannerViewModel {
     ///   - refreshProfile: vuelve a pedir mis permisos (un código con una llave que no tengo).
     ///   - isOnline: si hay red ahora (para `offline` y para revisar en el servidor).
     ///   - newId: el `clientId` de cada entrada; las pruebas lo fijan.
+    ///   - checkTimeout: cuánto se espera al revisar en el servidor (termina cuando se acaba el tiempo).
     public init(
         eventId: String,
         search: RosterViewModel,
@@ -156,7 +184,8 @@ public final class ScannerViewModel {
         isOnline: @escaping @MainActor () -> Bool,
         now: @escaping @Sendable () -> Date = { Date() },
         newId: @escaping @Sendable () -> UUID = { UUID() },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        checkTimeout: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(8)) }
     ) {
         self.eventId = eventId
         self.search = search
@@ -171,6 +200,7 @@ public final class ScannerViewModel {
         self.now = now
         self.newId = newId
         self.sleep = sleep
+        self.checkTimeout = checkTimeout
     }
 
     // MARK: - Lo que se muestra
@@ -179,8 +209,16 @@ public final class ScannerViewModel {
 
     public var title: String { event?.title.localized ?? "Escanear" }
 
+    /// La hora contra la que se miden mis permisos: la del teléfono, nunca antes de la más tarde que ya se vio aquí
+    /// (los permisos de la entrada ya traen la que se vio allá). Las entradas llevan la del teléfono tal cual.
+    private func permissionTime() -> Date {
+        let date = max(now(), latestSeen)
+        latestSeen = date
+        return date
+    }
+
     /// Mis permisos de Entrada vigentes en el evento.
-    private var grants: [StaffGrant] { event?.grants(.checkin, at: now()) ?? [] }
+    private var grants: [StaffGrant] { event?.grants(.checkin, at: permissionTime()) ?? [] }
 
     private var isCurrent: Bool { loadedGeneration == session.generation && session.isSignedIn }
 
@@ -189,30 +227,43 @@ public final class ScannerViewModel {
         guard !grants.isEmpty else { return .noPermission }
         guard currentRoster != nil else { return .noRoster }
         guard let rules else { return .noRules }
+        guard rules.checkinMode != .unknown else { return .needsUpdate }
         guard !choosingShift, let shift, isValid(shift, rules) else { return .choosingShift }
         return .scanning
     }
 
+    /// La huella de mi Entrada ahora; `nil` sin Entrada.
+    private var scope: String? {
+        let date = permissionTime()
+        guard let event, event.canCheckIn(at: date) else { return nil }
+        return event.checkinScope(at: date)
+    }
+
     /// La lista guardada, si es de mis permisos de ahora.
     private var currentRoster: StoredRoster? {
-        guard let roster, let event, roster.scope == event.checkinScope(at: now()) else { return nil }
+        guard let roster, let scope, roster.scope == scope else { return nil }
         return roster
     }
 
     /// Cambia con la sesión, con mis permisos, con cada entrada o respuesta y cuando otra pantalla guarda la lista: se
     /// vuelve a leer.
     public var refreshKey: String {
-        let scope = event.map { $0.canCheckIn(at: now()) ? $0.checkinScope(at: now()) : "-" } ?? "-"
-        return "\(session.generation)|\(scope)#\(rosters.version(of: eventId))#\(scans.version)"
+        "\(session.generation)|\(scope ?? "-")#\(rosters.version(of: eventId))#\(scans.version)"
     }
 
-    /// Cuántas entradas de este evento faltan por subir.
+    /// Cuántas entradas de este evento no ha registrado la API (pendientes o retenidas).
     public var pendingCount: Int {
         _ = scans.version
         return scans.pendingCount(eventId: eventId)
     }
 
-    /// «Punto: Puerta 1 · Función de las 6:00 p.m. · Sábado 12 de diciembre».
+    /// Hay entradas en un archivo que esta versión no pudo leer: no se dice «Todo subido».
+    public var setAsideNotice: String? {
+        _ = scans.version
+        return scans.hasSetAside ? ScanText.setAside : nil
+    }
+
+    /// «Puerta 1 · Función 6:00 p.m. · Sábado 12 de diciembre».
     public var shiftSummary: String? {
         guard let shift, let rules else { return nil }
         var parts: [String] = []
@@ -235,6 +286,7 @@ public final class ScannerViewModel {
     /// Las funciones de hoy dentro de mi alcance, para elegir.
     public var sessionOptions: [StaffSession] {
         guard let rules else { return [] }
+        let grants = grants
         return rules.sessions(on: now()).filter { session in
             grants.contains { $0.isEventWide || $0.sessionId == session.id || ($0.dayId != nil && $0.dayId == session.dayId) }
         }
@@ -269,16 +321,17 @@ public final class ScannerViewModel {
     // MARK: - Cargar
 
     /// Al abrir: lo guardado de inmediato (reglas, turno, lista y lo marcado aquí), y con red las reglas y la lista
-    /// completa.
+    /// completa. Una vez por sesión: volver de otra pantalla no lo repite.
     public func open() async {
-        guard session.isSignedIn else { return }
+        guard session.isSignedIn, openedGeneration != session.generation else { return }
         let generation = session.generation
+        openedGeneration = generation
         let setup = await scans.setup(eventId: eventId)
         guard session.generation == generation else { return }
         rules = setup.rules ?? rules
         shift = setup.shift
         draftPoint = shift?.point
-        draftSession = shift?.sessionId
+        draftSession = shift?.day == CalendarDay(now()) ? shift?.sessionId : nil
         await refresh()
         loadedGeneration = generation
         async let loadingRules: Void = loadRules()
@@ -288,23 +341,24 @@ public final class ScannerViewModel {
 
     /// Vuelve a leer la lista guardada y lo marcado aquí (otra pantalla actualizó la lista, llegó una respuesta).
     public func refresh() async {
-        guard session.isSignedIn, let event, event.canCheckIn(at: now()) else { return }
+        guard session.isSignedIn, let scope else { return }
         let generation = session.generation
-        let saved = await rosters.saved(eventId: eventId, scope: event.checkinScope(at: now()))
+        let saved = await rosters.saved(eventId: eventId, scope: scope)
         let mine = await scans.marked(eventId: eventId)
         guard session.generation == generation else { return }
-        roster = saved ?? (roster?.scope == event.checkinScope(at: now()) ? roster : nil)
+        roster = saved ?? (roster?.scope == scope ? roster : nil)
         marked = mine
         updateArrivals()
     }
 
-    /// Las reglas del evento: `staffAssignments` en cada día del evento (hasta 14), juntas, y guardadas para escanear
-    /// sin red.
+    /// Las reglas del evento: `staffAssignments` de hoy (la fecha de la iglesia) a 14 días, dentro del evento, juntas
+    /// y guardadas para escanear sin red. Con red se vuelven a pedir; un evento largo se puede escanear sin red
+    /// cualquier día de las dos semanas siguientes a la última vez que hubo señal.
     public func loadRules() async {
         guard let event, session.isSignedIn else { return }
         let generation = session.generation
         var assignments: [StaffAssignment] = []
-        for day in StaffEventViewModel.days(from: event.startsOn, to: event.endsOn).prefix(14) {
+        for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: CalendarDay(now())) {
             do {
                 assignments += try await repository.assignments(on: day)
             } catch {
@@ -328,11 +382,11 @@ public final class ScannerViewModel {
 
     /// Baja o actualiza la lista (completa al abrir el turno).
     public func sync(full: Bool = false) async {
-        guard let event, session.isSignedIn, let profile = profile(), event.canCheckIn(at: now()) else { return }
+        guard let scope, session.isSignedIn, let profile = profile() else { return }
         let generation = session.generation
         isSyncing = true
         defer { isSyncing = false }
-        let result = await rosters.sync(eventId: eventId, scope: event.checkinScope(at: now()), keys: profile.ticketKeys, full: full)
+        let result = await rosters.sync(eventId: eventId, scope: scope, keys: profile.ticketKeys, full: full)
         guard session.generation == generation, result.status != .sessionChanged else { return }
         syncStatus = result.status
         if let fresh = result.roster { roster = fresh }
@@ -355,10 +409,10 @@ public final class ScannerViewModel {
 
     // MARK: - El turno
 
-    /// Empieza el turno con lo elegido; queda guardado.
+    /// Empieza el turno de hoy con lo elegido; queda guardado.
     public func startShift() async {
         guard canStartShift else { return }
-        let chosen = ScanShift(point: draftPoint, sessionId: needsSession ? draftSession : nil)
+        let chosen = ScanShift(point: draftPoint, sessionId: needsSession ? draftSession : nil, day: CalendarDay(now()))
         shift = chosen
         choosingShift = false
         await scans.save(shift: chosen, eventId: eventId)
@@ -368,12 +422,12 @@ public final class ScannerViewModel {
     /// «Cambiar»: volver a elegir punto y función (explícito, a medio turno).
     public func changeShift() {
         draftPoint = shift?.point
-        draftSession = shift?.sessionId
+        draftSession = shift?.day == CalendarDay(now()) ? shift?.sessionId : nil
         choosingShift = true
         dismiss()
     }
 
-    /// «Terminar turno»: sube lo pendiente y olvida el turno. Regresa cuántas entradas siguen sin subir (para avisar).
+    /// «Terminar turno»: sube lo pendiente y olvida el turno. Regresa cuántas entradas siguen sin registrar (para avisar).
     public func endShift() async -> Int {
         if isOnline() { _ = await scans.upload(eventId: eventId) }
         shift = nil
@@ -386,23 +440,33 @@ public final class ScannerViewModel {
     /// La cámara leyó un código.
     public func scanned(_ text: String) async {
         let at = now()
+        if let quiet, quiet.text == text, at < quiet.until {
+            // Acaba de tener resultado y sigue frente a la cámara.
+            lastRead = (text, at)
+            return
+        }
         if let last = lastRead, last.text == text, at.timeIntervalSince(last.at) < Self.debounce {
             // El mismo código sigue frente a la cámara: es el mismo escaneo.
             lastRead = (text, at)
             return
         }
-        guard result == nil, stage == .scanning else { return }
+        // Ocupado o tapado: no se lee, y tampoco cuenta para el antirrebote (se lee en cuanto se pueda).
+        guard isOnScreen, result == nil, !isBusy, stage == .scanning else { return }
         lastRead = (text, at)
+        isBusy = true
+        defer { isBusy = false }
         await check(text, at: at)
     }
 
-    /// Elegido en la búsqueda: marcar a mano a las personas de un registro (las que pueden entrar, por omisión).
+    /// Elegido en la búsqueda: marcar a mano a las personas de un registro (las que pueden entrar, por omisión). Todas
+    /// van a la puerta, como las mandaría la API: un registro cancelado dice «Registro cancelado».
     public func manual(_ registration: RosterRegistration) async {
-        guard stage == .scanning, let door = door() else { return }
-        let at = now()
-        let ids = registration.attendees.filter(\.isActive).map(\.id)
-        let decision = door.check(registration, attendeeIds: ids, at: at)
-        await present(decision, generation: session.generation, immediate: false)
+        guard stage == .scanning, !isBusy, let door = door() else { return }
+        isBusy = true
+        defer { isBusy = false }
+        shownCode = nil
+        let decision = door.check(registration, attendeeIds: registration.attendees.map(\.id), at: now())
+        await present(decision, generation: session.generation, immediate: false, reach: isOnline() ? .checked : .offline)
     }
 
     /// «Registrar entrada de N»: marca a las elegidas.
@@ -413,16 +477,27 @@ public final class ScannerViewModel {
         await record(decision, people: people, generation: session.generation)
     }
 
-    /// Cierra el resultado: se puede leer otro código.
+    /// «Dejar de esperar» mientras se revisa en el servidor.
+    public func stopChecking() {
+        stopWaiting?.yield(false)
+    }
+
+    /// Cierra el resultado: se puede leer otro código. El mismo no vuelve a contar hasta pasados 10 s.
     public func dismiss() {
+        if let shownCode, result != nil {
+            quiet = (shownCode, now().addingTimeInterval(Self.quietAfterResult))
+        }
         result = nil
         decision = nil
         selection = []
+        shownCode = nil
     }
 
     // MARK: - Privado
 
     private func isValid(_ shift: ScanShift, _ rules: DoorRules) -> Bool {
+        // Un turno es de una fecha: otro día se vuelve a elegir.
+        guard shift.day == CalendarDay(now()) else { return false }
         if !rules.points.isEmpty, shift.point.map(rules.points.contains) != true { return false }
         if ScanShift.needsSession(rules, grants: grants) {
             guard let sessionId = shift.sessionId, rules.session(sessionId) != nil else { return false }
@@ -443,32 +518,60 @@ public final class ScannerViewModel {
     private func check(_ text: String, at scannedAt: Date) async {
         guard let door = door() else { return }
         let generation = session.generation
+        shownCode = text
         var decision = door.check(verifier().check(text), at: scannedAt)
+        var reach: DoorText.Reach = isOnline() ? .checked : .offline
         let unverifiable: Bool = if case .unverifiable = decision.verdict { true } else { false }
-        if isOnline(), decision.verdict == .notInRoster || unverifiable {
-            // Con red, una segunda oportunidad: la lista al día (o mis permisos, por una llave nueva), y otra vez.
+        if reach == .checked, decision.verdict == .notInRoster || unverifiable {
+            // Con red, una segunda oportunidad, con tope: la lista al día (o mis permisos, por una llave nueva).
             result = Result(
                 kind: .checking, tone: .caution, title: "Revisando en el servidor…", subtitle: nil, detail: nil,
-                people: [], credentials: nil, registration: nil, offersSearch: false
+                people: [], credentials: nil, registration: nil, offersSearch: true
             )
-            if unverifiable {
-                await refreshProfile()
-            } else {
-                await sync()
+            let arrived = await waitForServer {
+                if unverifiable { await self.refreshProfile() } else { await self.sync() }
+                await self.refresh()
             }
-            await refresh()
             guard session.generation == generation, let fresh = self.door() else {
                 result = nil
                 return
             }
             decision = fresh.check(verifier().check(text), at: scannedAt)
+            if !arrived {
+                reach = .timedOut
+            } else if case .unverifiable = decision.verdict {
+                // Con mis permisos recién pedidos, una llave que la API no da no es suya: el código es falso.
+                decision = fresh.check(.forged, at: scannedAt)
+            }
         }
-        await present(decision, generation: generation, immediate: true)
+        await present(decision, generation: generation, immediate: true, reach: reach)
+    }
+
+    /// Hace `work` hasta que termina, se acaba el tiempo o se deja de esperar. `true` si terminó.
+    private func waitForServer(_ work: @escaping @MainActor () async -> Void) async -> Bool {
+        let (stream, input) = AsyncStream<Bool>.makeStream()
+        stopWaiting = input
+        let worker = Task { @MainActor in
+            await work()
+            input.yield(true)
+        }
+        let timeout = checkTimeout
+        let timer = Task {
+            await timeout()
+            input.yield(false)
+        }
+        var answers = stream.makeAsyncIterator()
+        let arrived = await answers.next() ?? false
+        input.finish()
+        stopWaiting = nil
+        timer.cancel()
+        _ = worker
+        return arrived
     }
 
     /// Muestra lo que decidió la puerta. Con un pase o un registro de una persona que puede pasar, la entrada se marca
     /// ya (`immediate`); con varias, se elige.
-    private func present(_ decision: DoorDecision, generation: Int, immediate: Bool) async {
+    private func present(_ decision: DoorDecision, generation: Int, immediate: Bool, reach: DoorText.Reach) async {
         guard session.generation == generation else { return }
         self.decision = decision
         let admissible = decision.admissible
@@ -482,7 +585,7 @@ public final class ScannerViewModel {
             emit(passes: true)
             return
         }
-        result = DoorText.verdict(decision, online: isOnline())
+        result = DoorText.verdict(decision, reach: reach)
         emit(passes: decision.verdict == .reentry)
     }
 
@@ -501,7 +604,6 @@ public final class ScannerViewModel {
             scannedAt: decision.scannedAt,
             point: shift?.point,
             sessionId: shift?.sessionId,
-            dayId: decision.dayId,
             offline: !online,
             registrationId: registration.id,
             contactName: registration.contactName,
@@ -547,8 +649,7 @@ public final class ScannerViewModel {
             switch rules.checkinMode {
             case .perSession where checkin.target.sessionId != nil && checkin.target.sessionId == shift.sessionId,
                  .perDay where checkin.target.dayId != nil && checkin.target.dayId == day?.id,
-                 .singleUse where checkin.target.sessionId == nil && checkin.target.dayId == nil,
-                 .unknown where checkin.target.sessionId == nil && checkin.target.dayId == nil:
+                 .singleUse where checkin.target.sessionId == nil && checkin.target.dayId == nil:
                 inside.insert(checkin.attendeeId)
             default:
                 break

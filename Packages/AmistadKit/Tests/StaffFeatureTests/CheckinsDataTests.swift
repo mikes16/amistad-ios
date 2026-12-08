@@ -23,6 +23,14 @@ struct SubmitCheckinsTests {
         #expect(minimal.first?.firstScannedAt == nil)
     }
 
+    @Test func theClientIdIsKeptInLowercaseAsThePhoneMakesIt() throws {
+        // `UUID().uuidString` es en mayúsculas; el teléfono manda y guarda en minúsculas. Una respuesta que lo
+        // devolviera de otra forma igual se reconoce.
+        let body = Data(#"{"data":{"staffSubmitCheckins":{"results":[{"clientId":"5E5B0C3A-1111-4222-8333-944455556666","attendeeId":"a1","result":"accepted","checkinId":"c1","message":"Entrada registrada.","firstScannedAt":null,"firstScannedBy":null,"replacedLaterScan":false,"scannedAtAdjusted":false}]}}}"#.utf8)
+        let outcome = try #require(try GraphQLClient.decode(StaffSubmitCheckinsResponse.self, from: body, status: 200).toDomain().first)
+        #expect(outcome.clientId == "5e5b0c3a-1111-4222-8333-944455556666")
+    }
+
     @Test func everyResultTheAPIKnowsAndOneItDoesNot() {
         for value in ["accepted", "duplicate", "reentry", "wrong_session", "payment_pending", "void", "unknown"] {
             #expect(CheckinOutcome.Result(apiValue: value).rawValue == value)
@@ -37,7 +45,8 @@ struct SubmitCheckinsTests {
         var byHand = doorScan(2, people: ["a2", "a3"], at: Date(timeIntervalSince1970: 1_797_000_000.123), offline: false)
         byHand = DoorScan(
             id: byHand.id, eventId: "ev_1", ticketCode: nil, people: byHand.people, scannedAt: byHand.scannedAt, point: nil,
-            sessionId: "se_6", dayId: nil, offline: false, registrationId: "r_2", contactName: "", target: byHand.target,
+            sessionId: "se_6", offline: false, registrationId: "r_2", contactName: "",
+            target: CheckinTarget(sessionId: nil, dayId: "d_12"),
             scannedBy: ""
         )
         _ = try await repository.submitCheckins(
@@ -49,6 +58,7 @@ struct SubmitCheckinsTests {
         #expect(request.query == (try Operations.staffSubmitCheckins.document()))
         #expect(request.header("Idempotency-Key") == "5e5b0c3a-1111-4222-8333-944455556666")
         #expect(request.timeout == 120)
+        // Sin `dayId`, aunque la entrada cuente en un día: la API lo saca de la hora (y si la corrige, de la suya).
         #expect(request.variables == ["input": .object([
             "eventId": .string("ev_1"),
             "deviceId": .string("telefono-1"),
@@ -59,7 +69,6 @@ struct SubmitCheckinsTests {
                     "attendeeIds": .array([.string("a1")]),
                     "scannedAt": .string("2026-12-11T14:40:00.000Z"),
                     "point": .string("Puerta 1"),
-                    "dayId": .string("d_12"),
                     "offline": .bool(true),
                 ]),
                 .object([
@@ -121,8 +130,9 @@ struct FileScanStoreTests {
                            firstScannedAt: nil, firstScannedBy: nil, replacedLaterScan: true, scannedAtAdjusted: false),
             CheckinOutcome(clientId: "scan-2", attendeeId: "a3", result: .duplicate, checkinId: "ci_2", message: "Ya entró.",
                            firstScannedAt: Date(timeIntervalSince1970: 1_796_999_000.789), firstScannedBy: "Laura", replacedLaterScan: false, scannedAtAdjusted: true),
-        ]))
-        let refused = doorScan(3).answered(.refused("Sin permiso."))
+        ]), at: Date(timeIntervalSince1970: 1_797_000_100.5))
+        let held = doorScan(3).answered(.held(.permission, "Sin permiso."), at: Date(timeIntervalSince1970: 1_797_000_200))
+        let rejected = doorScan(4).answered(.held(.rejected, "Id inválido."), at: Date(timeIntervalSince1970: 1_797_000_300))
         var rules = doorRules(.perDay, reentry: true, credentials: [.badge, .wristband])
         rules = DoorRules(
             eventId: eventId, startsOn: rules.startsOn, endsOn: rules.endsOn, checkinMode: rules.checkinMode,
@@ -130,8 +140,9 @@ struct FileScanStoreTests {
             sessions: rules.sessions + [StaffSession(id: "se_t", title: LocalizedText(es: "Matutina", en: "Morning"), startsAt: doorNow, endsAt: doorNow.addingTimeInterval(3_600), dayId: nil, cancelled: false)]
         )
         return StoredScans(
-            owner: owner, eventId: eventId, rules: rules, shift: ScanShift(point: "Puerta 1", sessionId: "se_6"),
-            scans: [doorScan(1, eventId: eventId), answered, refused], batch: PendingBatch(key: KeyMaker.key(7), scanIds: ["scan-1"])
+            owner: owner, eventId: eventId, rules: rules,
+            shift: ScanShift(point: "Puerta 1", sessionId: "se_6", day: CalendarDay(year: 2026, month: 12, day: 12)),
+            scans: [doorScan(1, eventId: eventId), answered, held, rejected], batch: PendingBatch(key: KeyMaker.key(7), scanIds: ["scan-1"])
         )
     }
 
@@ -184,7 +195,7 @@ struct FileScanStoreTests {
         #expect(await store.load(ScanFileKey(owner: "cuenta-1", eventId: "ev_1")) == stored())
     }
 
-    @Test func aFileThatIsNotUnderstoodIsSetAsideNotDeleted() async throws {
+    @Test func aFileThatIsNotUnderstoodIsSetAsideNotDeletedCountedAndReadAgainLater() async throws {
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = FileScanStore(files: ProtectedFiles(directory: directory))
         let key = ScanFileKey(owner: "cuenta-1", eventId: "ev_1")
@@ -198,16 +209,41 @@ struct FileScanStoreTests {
         try newer.write(to: file)
         #expect(await store.load(key) == nil)
         #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(try Data(contentsOf: file.appendingPathExtension("unreadable")) == newer, "Puede traer entradas sin subir: no se borra")
+        let aside = try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".unreadable") }
+        #expect(aside.count == 1)
+        #expect(try Data(contentsOf: directory.appendingPathComponent(aside[0])) == newer, "Puede traer entradas sin subir: no se borra")
         #expect(await store.keys().isEmpty, "Apartado: ya no se lee")
-        // Lo siguiente empieza uno nuevo.
+        // Se cuenta, para avisar: las que no tienen respuesta (la pendiente y las dos retenidas).
+        #expect(await store.setAside() == [SetAsideScans(key: key, entries: 3)])
+
+        // Lo siguiente empieza uno nuevo; otro que tampoco se entiende se aparta sin pisar al primero.
         #expect(await store.save(stored()))
+        try Data("no es json".utf8).write(to: file)
+        #expect(await store.load(key) == nil)
+        #expect(await store.setAside().map(\.entries).sorted() == [1, 3], "Uno que no se entiende nada cuenta como una")
+
+        // Una versión que sí lo entiende lo vuelve a su lugar al arrancar (si el lugar está libre).
+        try original.write(to: directory.appendingPathComponent(aside[0]))
+        await store.retrySetAside()
         #expect(await store.load(key) == stored())
+        #expect(await store.setAside().count == 1, "El que no se entiende sigue apartado")
 
         // El que deja un borrado que no pudo quitar el archivo no trae nada.
         try Data("{}".utf8).write(to: file)
         #expect(await store.load(key) == nil)
         #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func aFileWhoseOwnerInsideIsNotTheOneOfItsNameIsNotDelivered() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileScanStore(files: ProtectedFiles(directory: directory))
+        #expect(await store.save(stored(owner: "cuenta-1")))
+        // El archivo de la cuenta 1 aparece con el nombre de la cuenta 2.
+        let mine = directory.appendingPathComponent("scans-ev_1-6375656e74612d31.json")
+        let theirs = directory.appendingPathComponent("scans-ev_1-6375656e74612d32.json")
+        try FileManager.default.moveItem(at: mine, to: theirs)
+        #expect(await store.load(ScanFileKey(owner: "cuenta-2", eventId: "ev_1")) == nil)
+        #expect(await store.setAside().count == 1, "No se borra: se aparta")
     }
 }
 

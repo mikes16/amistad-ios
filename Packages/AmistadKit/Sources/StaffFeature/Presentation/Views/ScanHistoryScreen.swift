@@ -7,6 +7,7 @@ import SwiftUI
 public struct ScanHistoryScreen: View {
     @Environment(\.palette) private var palette
     @State private var model: ScanHistoryViewModel
+    @State private var isConfirmingDiscard = false
 
     public init(model: ScanHistoryViewModel) {
         _model = State(initialValue: model)
@@ -17,8 +18,8 @@ public struct ScanHistoryScreen: View {
             Section {
                 HStack {
                     StatusTag(
-                        model.pendingCount == 0 ? "Todo subido" : "\(model.pendingCount) sin subir",
-                        tone: model.pendingCount == 0 ? .success : .warning
+                        model.pendingCount == 0 ? (model.setAsideNotice == nil ? "Todo subido" : "Sin leer") : "\(model.pendingCount) sin subir",
+                        tone: model.pendingCount == 0 && model.setAsideNotice == nil ? .success : .warning
                     )
                     Spacer()
                     if model.pendingCount > 0 {
@@ -33,6 +34,15 @@ public struct ScanHistoryScreen: View {
                 }
                 if let problem = model.uploadProblem {
                     Banner(problem, tone: .warning)
+                }
+                if let aside = model.setAsideNotice {
+                    Banner(aside, tone: .warning)
+                }
+                if model.heldCount > 0 {
+                    Button(model.heldCount == 1 ? "Descartar la retenida" : "Descartar las \(model.heldCount) retenidas", role: .destructive) {
+                        isConfirmingDiscard = true
+                    }
+                    .buttonStyle(.amistad(.outline, height: .small))
                 }
             }
             .listRowBackground(palette.bg)
@@ -70,6 +80,13 @@ public struct ScanHistoryScreen: View {
         .navigationTitle("Historial")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.upload() }
+        .confirmationDialog("¿Descartar sin subir?", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
+            Button("Descartar", role: .destructive) {
+                Task { await model.discardHeld() }
+            }
+        } message: {
+            Text(model.discardQuestion ?? "")
+        }
         .task(id: model.reloadKey) { await model.load() }
     }
 
@@ -79,15 +96,15 @@ public struct ScanHistoryScreen: View {
         case .uploaded: "Subida"
         case .warning: "Aviso"
         case .corrected: "Corregida"
-        case .refused: "No se subió"
+        case .held: "Retenida"
         }
     }
 
     private func tone(_ state: ScanHistoryViewModel.Row.State) -> StatusTag.Tone {
         switch state {
-        case .pending, .warning: .warning
+        case .pending, .warning, .held: .warning
         case .uploaded: .success
-        case .corrected, .refused: .accent
+        case .corrected: .accent
         }
     }
 }

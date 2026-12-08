@@ -72,6 +72,28 @@ public struct DoorRules: Hashable, Sendable {
         )
     }
 
+    /// Cuántos días se piden las reglas (`staffAssignments` es por fecha).
+    public static let windowDays = 14
+
+    /// Las fechas cuyas reglas se piden: desde hoy (la fecha de la iglesia) hasta `windowDays` días, dentro del evento,
+    /// dure lo que dure. Con red se vuelven a pedir, así el teléfono puede escanear sin red cualquier día de las dos
+    /// semanas siguientes a la última vez que tuvo señal. Antes del evento, sus primeros días; si ya terminó, los últimos.
+    public static func window(startsOn: CalendarDay, endsOn: CalendarDay, today: CalendarDay, days count: Int = windowDays) -> [CalendarDay] {
+        guard startsOn <= endsOn, let end = endsOn.date else { return [startsOn] }
+        let calendar = ChurchTime.calendar
+        var first = max(startsOn, min(today, endsOn))
+        if today > endsOn, let back = calendar.date(byAdding: .day, value: -(count - 1), to: end) {
+            first = max(startsOn, CalendarDay(back))
+        }
+        var days: [CalendarDay] = []
+        var date = first.date
+        while let current = date, days.count < count, CalendarDay(current) <= endsOn {
+            days.append(CalendarDay(current))
+            date = calendar.date(byAdding: .day, value: 1, to: current)
+        }
+        return days
+    }
+
     public func session(_ id: String) -> StaffSession? {
         sessions.first { $0.id == id }
     }
@@ -92,17 +114,21 @@ public struct DoorRules: Hashable, Sendable {
     }
 }
 
-/// Dónde estoy escaneando: lo que se elige al empezar el turno y queda a la vista.
+/// Dónde estoy escaneando: lo que se elige al empezar el turno y queda a la vista. Un turno es de una fecha de la
+/// iglesia: con otra fecha se vuelve a elegir.
 public struct ScanShift: Hashable, Sendable {
     /// El punto de entrada o mesa; `nil` si el evento no tiene.
     public let point: String?
     /// La función donde escaneo. Obligatoria con una entrada por función; en los demás modos, solo si mis permisos son
     /// de funciones (la API la necesita para saber que me toca).
     public let sessionId: String?
+    /// La fecha de la iglesia en que se eligió; `nil` si no se sabe (entonces no sirve para escanear).
+    public let day: CalendarDay?
 
-    public init(point: String?, sessionId: String?) {
+    public init(point: String?, sessionId: String?, day: CalendarDay? = nil) {
         self.point = point
         self.sessionId = sessionId
+        self.day = day
     }
 
     /// Si el turno necesita elegir función: con una entrada por función, o si ninguno de mis permisos de Entrada es
@@ -211,10 +237,8 @@ public struct DoorDecision: Hashable, Sendable {
     public let ticket: RosterTicket?
     /// Cada persona que venía (las del pase, las activas del boleto o las elegidas a mano), con lo que se decidió.
     public let people: [DoorPerson]
-    /// Dónde cuenta la entrada (por el modo del evento).
+    /// Dónde cuenta la entrada (por el modo del evento y la hora del escaneo).
     public let target: CheckinTarget?
-    /// El día del evento de la hora del escaneo, que se manda con la entrada.
-    public let dayId: String?
     public let scannedAt: Date
 
     /// Las que pueden entrar ahora (solo si la puerta dice que pasan).
@@ -230,7 +254,7 @@ public struct Door: Sendable {
     public let grants: [StaffGrant]
     public let roster: StoredRoster
     /// Las entradas que el teléfono sabe que existen: las de la lista y las que marcó este teléfono.
-    public let known: [KnownCheckin]
+    public private(set) var known: [KnownCheckin]
 
     public init(rules: DoorRules, shift: ScanShift, grants: [StaffGrant], roster: StoredRoster, marked: [KnownCheckin]) {
         self.rules = rules
@@ -275,13 +299,22 @@ public struct Door: Sendable {
 
     // MARK: - A mano
 
-    /// Las personas elegidas de un registro (desde la búsqueda), sin código.
+    /// Las personas elegidas de un registro (desde la búsqueda), sin código. El registro puede venir más nuevo que la
+    /// lista (la búsqueda en el servidor): las entradas que trae también cuentan.
     public func check(_ registration: RosterRegistration, attendeeIds: [String], at scannedAt: Date) -> DoorDecision {
         let attendees = registration.attendees.filter { attendeeIds.contains($0.id) }
         guard !attendees.isEmpty else {
             return decision(.void("Nadie en este registro tiene lugar."), registration: registration, at: scannedAt)
         }
-        return group(registration, ticket: nil, attendees: attendees, code: nil, at: scannedAt)
+        let listed = Set(roster.registrations.first { $0.id == registration.id }?.checkins.map(\.id) ?? [])
+        var door = self
+        door.known += registration.checkins.filter { !listed.contains($0.id) }.map {
+            KnownCheckin(
+                attendeeId: $0.attendeeId, target: CheckinTarget(sessionId: $0.sessionId, dayId: $0.dayId),
+                scannedAt: $0.scannedAt, scannedBy: $0.scannedBy, isMine: false
+            )
+        }
+        return door.group(registration, ticket: nil, attendees: attendees, code: nil, at: scannedAt)
     }
 
     // MARK: - Las reglas
@@ -305,7 +338,6 @@ public struct Door: Sendable {
         code: String?,
         at scannedAt: Date
     ) -> DoorDecision {
-        let dayId = rules.day(at: scannedAt)?.id
         let place = target(for: registration, at: scannedAt)
         let blocked: DoorVerdict?
         switch place {
@@ -346,7 +378,7 @@ public struct Door: Sendable {
         }
         return DoorDecision(
             verdict: verdict, registration: registration, ticketCode: code, ticket: ticket, people: people,
-            target: target, dayId: dayId, scannedAt: scannedAt.wholeMilliseconds
+            target: target, scannedAt: scannedAt.wholeMilliseconds
         )
     }
 
@@ -461,7 +493,7 @@ public struct Door: Sendable {
     ) -> DoorDecision {
         DoorDecision(
             verdict: verdict, registration: registration, ticketCode: code, ticket: ticket, people: [],
-            target: nil, dayId: rules.day(at: scannedAt)?.id, scannedAt: scannedAt.wholeMilliseconds
+            target: nil, scannedAt: scannedAt.wholeMilliseconds
         )
     }
 }

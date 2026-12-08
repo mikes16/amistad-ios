@@ -19,6 +19,48 @@ actor GatedScanStore: ScanStore {
     }
     func remove(_ key: ScanFileKey) async -> Bool { await inner.remove(key) }
     func keys() async -> [ScanFileKey] { await inner.keys() }
+    func setAside() async -> [SetAsideScans] { await inner.setAside() }
+    func retrySetAside() async { await inner.retrySetAside() }
+}
+
+/// El tope de «Revisando en el servidor…»: se acaba cuando la prueba lo dice (o al minuto, para no colgar la corrida).
+actor Timeout {
+    private var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
+    private var cancelled: Set<UUID> = []
+    private(set) var started = 0
+
+    /// Espera hasta que la prueba diga que se acabó el tiempo, o hasta que cancelen a quien espera (el escáner ya no
+    /// lo necesita).
+    func wait() async {
+        let id = UUID()
+        started += 1
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if cancelled.remove(id) != nil {
+                    continuation.resume()
+                } else {
+                    waiting[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+
+    /// Se acaba el tiempo de quien esté esperando.
+    func expire() {
+        let all = waiting.values
+        waiting = [:]
+        all.forEach { $0.resume() }
+    }
+
+    private func cancel(_ id: UUID) {
+        if let continuation = waiting.removeValue(forKey: id) {
+            continuation.resume()
+        } else {
+            cancelled.insert(id)
+        }
+    }
 }
 
 /// Cuántas veces se llamó algo.
@@ -66,6 +108,7 @@ struct ScannerViewModelTests {
     let store = GatedScanStore()
     let online = Online()
     let ids = IdMaker()
+    let timeout = Timeout()
     let me: ProfileBox
 
     /// r_1: una persona, con el boleto `dev`. r_2: dos personas, con el boleto `k2`.
@@ -117,6 +160,7 @@ struct ScannerViewModelTests {
             store: store, session: session, repository: uploads ?? repository, rosters: rosters, changes: ScanLog(),
             deviceId: nil, now: { clock.now }
         )
+        let timeout = timeout
         let model = ScannerViewModel(
             eventId: "ev_1",
             search: RosterViewModel(eventId: "ev_1", title: "", repository: repository, rosters: rosters, session: session, profile: { me.value }),
@@ -130,8 +174,10 @@ struct ScannerViewModelTests {
             isOnline: { online.value },
             now: { clock.now },
             newId: { ids.next() },
-            sleep: { _ in throw CancellationError() }
+            sleep: { _ in throw CancellationError() },
+            checkTimeout: { await timeout.wait() }
         )
+        model.isOnScreen = true
         return (model, queue)
     }
 
@@ -169,7 +215,7 @@ struct ScannerViewModelTests {
         await model.startShift()
         #expect(model.stage == .scanning)
         #expect(model.shiftSummary == "Puerta 2 · Sábado 12 de diciembre")
-        #expect(await saved()?.shift == ScanShift(point: "Puerta 2", sessionId: nil))
+        #expect(await saved()?.shift == ScanShift(point: "Puerta 2", sessionId: nil, day: CalendarDay(year: 2026, month: 12, day: 12)))
         #expect(await saved()?.rules?.checkinMode == .singleUse)
         #expect(model.arrivals == ScannerViewModel.Arrivals(title: "Ya entraron", entered: 0, total: 3))
     }
@@ -216,7 +262,6 @@ struct ScannerViewModelTests {
         await model.scanned(Vectors.dev)
         let scan = try #require(await saved()?.scans.first)
         #expect(scan.sessionId == "se_6")
-        #expect(scan.dayId == "d_12", "El día sale de la fecha de la iglesia")
         #expect(scan.target == CheckinTarget(sessionId: "se_6", dayId: nil))
         #expect(scan.point == "Puerta 1")
     }
@@ -239,7 +284,7 @@ struct ScannerViewModelTests {
         model.draftPoint = "Puerta 1"
         model.draftSession = "se_6"
         await model.startShift()
-        #expect(await saved()?.shift == ScanShift(point: "Puerta 1", sessionId: nil))
+        #expect(await saved()?.shift == ScanShift(point: "Puerta 1", sessionId: nil, day: CalendarDay(year: 2026, month: 12, day: 12)))
     }
 
     @Test func aShiftWhosePointIsNoLongerOfTheEventIsChosenAgain() async {
@@ -370,7 +415,7 @@ struct ScannerViewModelTests {
 
         // Después, Ana todavía puede entrar; Luis ya entró.
         model.dismiss()
-        clock.now = clock.now.addingTimeInterval(10)
+        clock.now = clock.now.addingTimeInterval(11)
         await model.scanned(Vectors.rotated)
         #expect(model.selection == ["a_2"])
         #expect(model.result?.people.map(\.selectable) == [true, false])
@@ -390,12 +435,12 @@ struct ScannerViewModelTests {
         await model.scanned(Vectors.real)
         #expect(model.result?.title == "No está en la lista")
         #expect(model.result?.offersSearch == true)
-        #expect(model.result?.detail == "No es de este evento o la lista no está al día. Sin señal no se puede revisar en el servidor.")
+        #expect(model.result?.detail == "No está en la lista guardada: puede ser de otro evento, un registro cancelado o uno nuevo. Sin señal no se puede revisar en el servidor.")
         model.dismiss()
 
         await repository.setChanges([late], serverTime: doorNow)
         online.value = true
-        clock.now = clock.now.addingTimeInterval(5)
+        clock.now = clock.now.addingTimeInterval(11)
         await model.scanned(Vectors.real)
         #expect(await repository.rosterRequests.last?.since != nil, "Lo que cambió")
         #expect(model.result?.kind == .entered)
@@ -422,7 +467,7 @@ struct ScannerViewModelTests {
         model.dismiss()
 
         online.value = true
-        clock.now = clock.now.addingTimeInterval(5)
+        clock.now = clock.now.addingTimeInterval(11)
         await model.scanned(Vectors.rotated)
         #expect(refreshed.value == 1)
         #expect(model.result?.kind == .choose)

@@ -75,6 +75,30 @@ struct ScanHistoryTests {
         #expect(model.visibleRows.isEmpty, "La otra cuenta no ve estas entradas")
     }
 
+    @Test func eachServerAnswerOfMyPermissionsReleasesWhatWasHeldThere() async {
+        // La app conecta la entrada con la cola: cada respuesta de `staffMe` vuelve a mandar lo retenido por permiso.
+        let repository = GatedCheckins()
+        let queue = queue(repository)
+        #expect(await queue.record(doorScan(1)))
+        let refused = Task { await queue.upload(eventId: "ev_1") }
+        await repository.batches.requested()
+        await repository.batches.fail(AppError(.failed, code: "permission_denied"))
+        _ = await refused.value
+        let entry = StaffEntryViewModel(
+            repository: FakeStaffRepository(profile: profile([staffEvent("ev_1", grants: [grant(.checkin)])])),
+            session: session,
+            rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: FakeStaffRepository()),
+            serverAnswered: { profile, date in await queue.permissionsAnswered(profile, at: date) },
+            now: { doorNow }
+        )
+        let loading = Task { await entry.load() }
+        await repository.batches.requested()
+        await repository.batches.answer(outcomes([doorScan(1)]))
+        await loading.value
+        #expect(queue.pendingCount(eventId: "ev_1") == 0)
+        #expect(await repository.log.batches.count == 2)
+    }
+
     @Test func whatTheEntrySaysBeforeSigningOut() async {
         let queue = queue(GatedCheckins())
         let entry = StaffEntryViewModel(

@@ -8,7 +8,8 @@ import UIKit
 /// resultado a pantalla completa, con vibración y sonido distintos para «pasa» y «no pasa». La pantalla no se apaga
 /// mientras está abierta.
 ///
-/// Si no hay permiso de cámara se explica, con «Abrir Ajustes» y la búsqueda a mano como salida.
+/// Si no hay permiso de cámara se explica, con «Abrir Ajustes» y la búsqueda a mano como salida. La cámara solo lee
+/// con el escáner a la vista y sin nada encima (la búsqueda, el historial, un registro o un aviso).
 public struct ScannerScreen: View {
     @Environment(\.palette) private var palette
     @Environment(\.scenePhase) private var scenePhase
@@ -19,6 +20,8 @@ public struct ScannerScreen: View {
     @State private var torch = false
     @State private var isSearching = false
     @State private var leftPending: Int?
+    /// El escáner está a la vista (no hay otra pantalla encima en la pila).
+    @State private var appeared = false
     private let openHistory: () -> Void
     private let openRegistration: (RosterRegistration, [StaffSession]) -> Void
 
@@ -63,6 +66,7 @@ public struct ScannerScreen: View {
                         isRecording: model.isRecording,
                         confirm: { Task { await model.confirm() } },
                         dismiss: { model.dismiss() },
+                        stopChecking: { model.stopChecking() },
                         search: {
                             model.dismiss()
                             isSearching = true
@@ -103,6 +107,7 @@ public struct ScannerScreen: View {
             } message: {
                 Text("Se suben solas en cuanto haya señal, con la app abierta. Si cierras sesión, se subirán cuando vuelvas a entrar con esta cuenta.")
             }
+            // Una vez por sesión: volver del historial o de un registro no la repite.
             .task { await model.open() }
             .task(id: model.refreshKey) { await model.refresh() }
             .task { await model.keepSynced() }
@@ -116,8 +121,20 @@ public struct ScannerScreen: View {
                 Task { await model.sync() }
             }
             // La pantalla no se apaga mientras se escanea.
-            .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
-            .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+            .onAppear {
+                appeared = true
+                UIApplication.shared.isIdleTimerDisabled = true
+            }
+            .onDisappear {
+                appeared = false
+                UIApplication.shared.isIdleTimerDisabled = false
+            }
+            .onChange(of: isReading, initial: true) { _, reading in model.isOnScreen = reading }
+    }
+
+    /// A la vista, al frente y sin nada encima: solo entonces lee la cámara.
+    private var isReading: Bool {
+        appeared && !isSearching && leftPending == nil && scenePhase == .active
     }
 
     @ViewBuilder
@@ -132,6 +149,8 @@ public struct ScannerScreen: View {
             noRoster
         case .noRules:
             noRules
+        case .needsUpdate:
+            message("Este evento tiene una forma de entrada que esta versión de Servidores no conoce. Actualiza la app para escanear aquí.")
         case .choosingShift:
             ShiftSetupView(model: model)
         case .scanning:
@@ -189,12 +208,15 @@ public struct ScannerScreen: View {
                     }
                     Button(action: openHistory) {
                         StatusTag(
-                            model.pendingCount == 0 ? "Todo subido" : "\(model.pendingCount) sin subir",
-                            tone: model.pendingCount == 0 ? .success : .warning
+                            model.pendingCount == 0 ? (model.setAsideNotice == nil ? "Todo subido" : "Sin leer") : "\(model.pendingCount) sin subir",
+                            tone: model.pendingCount == 0 && model.setAsideNotice == nil ? .success : .warning
                         )
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("Abre el historial del turno")
+                }
+                if let aside = model.setAsideNotice {
+                    Banner(aside, tone: .warning)
                 }
                 if let notice = model.rosterNotice(at: context.date) {
                     Banner(notice.text, tone: notice.isWarning ? .warning : .info)
@@ -211,7 +233,7 @@ public struct ScannerScreen: View {
     private var camera: some View {
         switch access {
         case .authorized:
-            QRCamera(isActive: model.result == nil && scenePhase == .active, torch: torch) { text in
+            QRCamera(isActive: model.result == nil && isReading, torch: torch) { text in
                 Task { await model.scanned(text) }
             }
             .overlay {
@@ -357,6 +379,7 @@ private struct DoorResultView: View {
     let isRecording: Bool
     let confirm: () -> Void
     let dismiss: () -> Void
+    let stopChecking: () -> Void
     let search: () -> Void
     let openRegistration: (RosterRegistration) -> Void
 
@@ -452,6 +475,7 @@ private struct DoorResultView: View {
                 ProgressView()
                     .tint(foreground)
                     .frame(maxWidth: .infinity)
+                secondary("Dejar de esperar", action: stopChecking)
             case .choose:
                 Button(action: confirm) {
                     if isRecording {

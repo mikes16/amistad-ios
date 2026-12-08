@@ -5,6 +5,16 @@ import Foundation
 enum DoorText {
     typealias Result = ScannerViewModel.Result
 
+    /// Si se pudo revisar en el servidor lo que no está en la lista (o la llave que falta).
+    enum Reach: Equatable {
+        /// Sin señal.
+        case offline
+        /// Con red: la lista (o mis permisos) se pusieron al día.
+        case checked
+        /// Con red, pero no contestó a tiempo (o se dejó de esperar).
+        case timedOut
+    }
+
     /// Pueden pasar: «Boleto válido», con quiénes entran para elegir.
     static func choose(_ decision: DoorDecision) -> Result {
         Result(
@@ -58,7 +68,7 @@ enum DoorText {
     }
 
     /// Lo que no se marca: ya entró, no pasa, falta pagar, no se puede comprobar…
-    static func verdict(_ decision: DoorDecision, online: Bool) -> Result {
+    static func verdict(_ decision: DoorDecision, reach: Reach) -> Result {
         let (tone, title, detail, search): (Result.Tone, String, String, Bool)
         switch decision.verdict {
         case .admit:
@@ -84,16 +94,25 @@ enum DoorText {
         case .noTicket:
             (tone, title, detail, search) = (.stop, "No pasa", "No tiene boleto en este registro.", false)
         case .notInRoster:
-            let why = online
-                ? "No es de este evento, o es de una función o día que no te toca."
-                : "No es de este evento o la lista no está al día. Sin señal no se puede revisar en el servidor."
+            // La lista no trae los registros cancelados ni lo que no me toca: no se afirma de más.
+            let why = switch reach {
+            case .checked:
+                "No está en la lista de este evento: puede ser de otro evento, de una función que no te toca o un registro cancelado."
+            case .offline:
+                "No está en la lista guardada: puede ser de otro evento, un registro cancelado o uno nuevo. Sin señal no se puede revisar en el servidor."
+            case .timedOut:
+                "No está en la lista guardada y el servidor no contestó a tiempo: puede ser de otro evento, un registro cancelado o uno nuevo."
+            }
             (tone, title, detail, search) = (.stop, "No está en la lista", why, true)
         case .forged:
             (tone, title, detail, search) = (.stop, "Código falso", "La firma no coincide: este código no lo hizo Amistad.", false)
         case .unverifiable:
-            let why = online
-                ? "Este código se firmó con una llave que este teléfono no conoce."
-                : "Este código se firmó con una llave que este teléfono no conoce. Conéctate para actualizar tus permisos."
+            let why = switch reach {
+            case .offline:
+                "Este código se firmó con una llave que este teléfono no conoce. Conéctate para actualizar tus permisos."
+            case .checked, .timedOut:
+                "Este código se firmó con una llave que este teléfono no conoce y el servidor no contestó a tiempo."
+            }
             (tone, title, detail, search) = (.caution, "No se puede comprobar", "\(why) Búscalo a mano.", true)
         case .malformed:
             (tone, title, detail, search) = (.stop, "No es un boleto de Amistad", "Este código no es el de un boleto.", false)
@@ -169,11 +188,15 @@ enum DoorText {
 
 /// Lo que se dice de las entradas sin subir fuera del escáner.
 public enum ScanText {
+    /// Un archivo de entradas que esta versión no pudo leer.
+    public static let setAside = "Hay entradas de una versión anterior que no se pudieron leer. No se borran: actualiza la app para subirlas."
+
     /// Antes de salir de la cuenta. `nil` si no hay.
-    public static func unsentBeforeSignOut(_ count: Int) -> String? {
-        guard count > 0 else { return nil }
+    public static func unsentBeforeSignOut(_ count: Int, setAside: Bool = false) -> String? {
+        guard count > 0 else { return setAside ? Self.setAside : nil }
         let what = count == 1 ? "Tienes 1 entrada marcada sin subir" : "Tienes \(count) entradas marcadas sin subir"
-        return "\(what). No se borra: se sube cuando vuelvas a entrar con esta cuenta y haya señal."
+        let unsent = "\(what). No se borra: se sube cuando vuelvas a entrar con esta cuenta y haya señal."
+        return setAside ? "\(unsent) \(Self.setAside)" : unsent
     }
 
     /// Con otra cuenta: hay entradas de alguien más en este teléfono. `nil` si no hay.

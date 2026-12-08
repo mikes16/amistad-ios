@@ -7,8 +7,9 @@ import Foundation
 /// Como los otros tres almacenes: se escribe con `ProtectedFiles` (de una vez, protegido hasta el primer desbloqueo y
 /// fuera de los respaldos), lleva la llave de la cuenta dueña y las fechas en milisegundos enteros, y lee y escribe en
 /// su propia cola (`FileQueue`). A diferencia de la lista, **un archivo que no se entiende no se borra**: puede traer
-/// entradas sin subir. Se aparta (`.unreadable`), no se vuelve a leer y el siguiente guardado empieza uno nuevo. Qué se
-/// guarda, a quién se entrega y cuándo se borra lo decide `ScanQueue`.
+/// entradas sin subir. Se aparta (`…json.<hora>.unreadable`), se cuenta (`setAside()`) para avisar, el siguiente
+/// guardado empieza uno nuevo y al arrancar se vuelve a intentar leer (`retrySetAside()`). Qué se guarda, a quién se
+/// entrega y cuándo se borra lo decide `ScanQueue`.
 final class FileScanStore: ScanStore, @unchecked Sendable {
     private let files: ProtectedFiles
     private let queue = FileQueue(label: "org.somosamistad.staff.scans")
@@ -36,23 +37,60 @@ final class FileScanStore: ScanStore, @unchecked Sendable {
         await queue.run { self.keysNow() }
     }
 
+    func setAside() async -> [SetAsideScans] {
+        await queue.run {
+            self.setAsideNow().map { url, key in SetAsideScans(key: key, entries: Self.unsentEntries(in: self.files.read(url))) }
+        }
+    }
+
+    func retrySetAside() async {
+        await queue.run {
+            for (url, key) in self.setAsideNow() {
+                guard let key, let target = self.file(for: key), !self.files.exists(target),
+                      let data = self.files.read(url), self.decode(data, as: key) != nil else { continue }
+                try? FileManager.default.moveItem(at: url, to: target)
+            }
+        }
+    }
+
     // MARK: - En la cola
 
     private func loadNow(_ key: ScanFileKey) -> StoredScans? {
         guard let file = file(for: key), let data = files.read(file) else { return nil }
-        if let stored = try? JSONDecoder().decode(StoredScansDTO.self, from: data),
-           stored.version == StoredScansDTO.currentVersion,
-           let scans = stored.toDomain(),
-           scans.owner == key.owner, scans.eventId == key.eventId {
-            return scans
-        }
+        if let scans = decode(data, as: key) { return scans }
         // Uno vacío es el que deja un borrado que no pudo quitar el archivo: no trae nada.
         if ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?.isEmpty == true { return nil }
-        // De otra versión, cortado o que no se entiende: puede traer entradas sin subir. Se aparta sin borrarlo.
-        let aside = file.appendingPathExtension("unreadable")
-        try? FileManager.default.removeItem(at: aside)
+        // De otra versión, cortado, con otro dueño adentro o que no se entiende: puede traer entradas sin subir. Se aparta
+        // sin borrarlo (con la hora en el nombre: nunca pisa otro apartado).
+        let aside = file.appendingPathExtension("\(Date().millisecondsSince1970).unreadable")
         try? FileManager.default.moveItem(at: file, to: aside)
         return nil
+    }
+
+    /// Lo guardado, si esta versión lo entiende y es de esa cuenta y ese evento.
+    private func decode(_ data: Data, as key: ScanFileKey) -> StoredScans? {
+        guard let stored = try? JSONDecoder().decode(StoredScansDTO.self, from: data),
+              stored.version == StoredScansDTO.currentVersion,
+              let scans = stored.toDomain(),
+              scans.owner == key.owner, scans.eventId == key.eventId else { return nil }
+        return scans
+    }
+
+    /// Los apartados, con la cuenta y el evento que dice su nombre.
+    private func setAsideNow() -> [(URL, ScanFileKey?)] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: files.directory.path)) ?? []
+        return names.filter { $0.hasPrefix(Self.prefix) && $0.hasSuffix(".unreadable") }.sorted().map { name in
+            let original = name.components(separatedBy: Self.suffix).first.map { $0 + Self.suffix } ?? name
+            return (files.url(name), Self.key(of: original))
+        }
+    }
+
+    /// Cuántas entradas sin respuesta parece traer un archivo que no se entiende (al menos una: no se sabe).
+    static func unsentEntries(in data: Data?) -> Int {
+        guard let data, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let scans = json["scans"] as? [[String: Any]] else { return 1 }
+        let unsent = scans.filter { ($0["outcomes"] == nil || $0["outcomes"] is NSNull) }.count
+        return max(unsent, 1)
     }
 
     private func saveNow(_ scans: StoredScans) -> Bool {
@@ -68,16 +106,19 @@ final class FileScanStore: ScanStore, @unchecked Sendable {
 
     private func keysNow() -> [ScanFileKey] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: files.directory.path)) ?? []
-        return names.compactMap { name -> ScanFileKey? in
-            guard name.hasPrefix(Self.prefix), name.hasSuffix(Self.suffix) else { return nil }
-            let middle = name.dropFirst(Self.prefix.count).dropLast(Self.suffix.count)
-            guard let dash = middle.lastIndex(of: "-"), let owner = Self.unhex(String(middle[middle.index(after: dash)...])) else {
-                return nil
-            }
-            let eventId = String(middle[..<dash])
-            guard Self.isSafe(eventId) else { return nil }
-            return ScanFileKey(owner: owner, eventId: eventId)
-        }.sorted { ($0.owner, $0.eventId) < ($1.owner, $1.eventId) }
+        return names.compactMap(Self.key(of:)).sorted { ($0.owner, $0.eventId) < ($1.owner, $1.eventId) }
+    }
+
+    /// La cuenta y el evento de un nombre `scans-<evento>-<cuenta en hexadecimal>.json`.
+    private static func key(of name: String) -> ScanFileKey? {
+        guard name.hasPrefix(prefix), name.hasSuffix(suffix) else { return nil }
+        let middle = name.dropFirst(prefix.count).dropLast(suffix.count)
+        guard let dash = middle.lastIndex(of: "-"), let owner = unhex(String(middle[middle.index(after: dash)...])) else {
+            return nil
+        }
+        let eventId = String(middle[..<dash])
+        guard isSafe(eventId) else { return nil }
+        return ScanFileKey(owner: owner, eventId: eventId)
     }
 
     // MARK: - Nombres
@@ -159,26 +200,30 @@ struct StoredScansDTO: Codable, Sendable {
     struct SavedShift: Codable, Sendable {
         let point: String?
         let sessionId: String?
+        let day: String?
     }
 
     struct SavedScan: Codable, Sendable {
         let id: String
+        /// Solo mientras no tiene respuesta (o está retenida): es una credencial.
         let ticketCode: String?
+        let byHand: Bool
         let people: [SavedPerson]
         let scannedAt: Int64
         let point: String?
         let sessionId: String?
-        let dayId: String?
         let offline: Bool
         let registrationId: String
         let contactName: String
         let targetSessionId: String?
         let targetDayId: String?
         let scannedBy: String
-        /// Rechazado el lote entero, con su motivo.
-        let refused: String?
-        /// Los resultados de la API; `nil` mientras está pendiente.
+        /// Retenida: por qué (`permission`, `rejected`) y el motivo para mostrar.
+        let held: String?
+        let heldReason: String?
+        /// Los resultados de la API; `nil` mientras no tiene respuesta.
         let outcomes: [SavedOutcome]?
+        let answeredAt: Int64?
     }
 
     struct SavedPerson: Codable, Sendable {
@@ -224,13 +269,13 @@ struct StoredScansDTO: Codable, Sendable {
                 }
             )
         }
-        shift = stored.shift.map { SavedShift(point: $0.point, sessionId: $0.sessionId) }
+        shift = stored.shift.map { SavedShift(point: $0.point, sessionId: $0.sessionId, day: $0.day?.iso) }
         scans = stored.scans.map { scan in
-            var refused: String?
+            var held: (kind: String, reason: String)?
             var outcomes: [SavedOutcome]?
             switch scan.answer {
             case nil: break
-            case .refused(let message): refused = message
+            case .held(let kind, let reason): held = (kind.rawValue, reason)
             case .answered(let results):
                 outcomes = results.map {
                     SavedOutcome(
@@ -241,12 +286,13 @@ struct StoredScansDTO: Codable, Sendable {
                 }
             }
             return SavedScan(
-                id: scan.id, ticketCode: scan.ticketCode,
+                id: scan.id, ticketCode: scan.ticketCode, byHand: scan.byHand,
                 people: scan.people.map { SavedPerson(id: $0.id, name: $0.name, credentials: $0.credentials.map(\.rawValue)) },
                 scannedAt: scan.scannedAt.millisecondsSince1970, point: scan.point, sessionId: scan.sessionId,
-                dayId: scan.dayId, offline: scan.offline, registrationId: scan.registrationId,
+                offline: scan.offline, registrationId: scan.registrationId,
                 contactName: scan.contactName, targetSessionId: scan.target.sessionId, targetDayId: scan.target.dayId,
-                scannedBy: scan.scannedBy, refused: refused, outcomes: outcomes
+                scannedBy: scan.scannedBy, held: held?.kind, heldReason: held?.reason, outcomes: outcomes,
+                answeredAt: scan.answeredAt?.millisecondsSince1970
             )
         }
         batch = stored.batch.map { SavedBatch(key: $0.key.uuidString.lowercased(), scanIds: $0.scanIds) }
@@ -290,11 +336,11 @@ struct StoredScansDTO: Codable, Sendable {
             owner: owner,
             eventId: eventId,
             rules: parsedRules,
-            shift: shift.map { ScanShift(point: $0.point, sessionId: $0.sessionId) },
+            shift: shift.map { ScanShift(point: $0.point, sessionId: $0.sessionId, day: $0.day.flatMap(CalendarDay.init(iso:))) },
             scans: scans.map { scan in
                 let answer: ScanAnswer?
-                if let refused = scan.refused {
-                    answer = .refused(refused)
+                if let held = scan.held {
+                    answer = .held(ScanHold(rawValue: held) ?? .rejected, scan.heldReason ?? "")
                 } else if let outcomes = scan.outcomes {
                     answer = .answered(outcomes.map {
                         CheckinOutcome(
@@ -308,15 +354,15 @@ struct StoredScansDTO: Codable, Sendable {
                     answer = nil
                 }
                 return DoorScan(
-                    id: scan.id, eventId: eventId, ticketCode: scan.ticketCode,
+                    id: scan.id, eventId: eventId, ticketCode: scan.ticketCode, byHand: scan.byHand,
                     people: scan.people.map {
                         DoorScan.Person(id: $0.id, name: $0.name, credentials: $0.credentials.map(CredentialKind.init(apiValue:)))
                     },
                     scannedAt: Date(milliseconds: scan.scannedAt), point: scan.point, sessionId: scan.sessionId,
-                    dayId: scan.dayId, offline: scan.offline, registrationId: scan.registrationId,
+                    offline: scan.offline, registrationId: scan.registrationId,
                     contactName: scan.contactName,
                     target: CheckinTarget(sessionId: scan.targetSessionId, dayId: scan.targetDayId),
-                    scannedBy: scan.scannedBy, answer: answer
+                    scannedBy: scan.scannedBy, answer: answer, answeredAt: scan.answeredAt.map(Date.init(milliseconds:))
                 )
             },
             batch: parsedBatch

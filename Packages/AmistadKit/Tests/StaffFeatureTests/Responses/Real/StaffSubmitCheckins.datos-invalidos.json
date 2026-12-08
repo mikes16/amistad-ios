@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffSubmitCheckins"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.checkins.1.attendeeIds","message":"Id inválido."}],"code":"validation_failed","requestId":"01a25575-7067-7431-8ff4-faddf7b4390b"}}],"data":null}

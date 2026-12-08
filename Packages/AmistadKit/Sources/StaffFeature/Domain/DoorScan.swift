@@ -18,11 +18,15 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
         }
     }
 
-    /// El `clientId`: un UUID que hace el teléfono. Reenviarlo no guarda nada nuevo en la API y contesta lo mismo.
+    /// El `clientId`: un UUID que hace el teléfono, en minúsculas. Reenviarlo no guarda nada nuevo en la API y contesta
+    /// lo mismo.
     public let id: String
     public let eventId: String
-    /// El código escaneado; `nil` si se marcó a mano.
+    /// El código escaneado, mientras haga falta para subirla. Es una credencial: en cuanto la API contesta, no se
+    /// guarda más (ver `answered(_:at:)`). `nil` también si se marcó a mano.
     public let ticketCode: String?
+    /// Se marcó a mano (sin código).
+    public let byHand: Bool
     /// Quiénes entran (las elegidas; con un pase, su dueño).
     public let people: [Person]
     /// La hora del teléfono, tal cual (no la «hora que cuenta» de los permisos).
@@ -30,70 +34,94 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
     public let point: String?
     /// La función del turno.
     public let sessionId: String?
-    /// El día del evento de `scannedAt`, en la fecha de la iglesia.
-    public let dayId: String?
     /// No había red al escanear.
     public let offline: Bool
     /// Para el historial: el registro y a nombre de quién.
     public let registrationId: String
     public let contactName: String
-    /// Dónde cuenta la entrada (por el modo del evento): con esto se sabe sin red que ya entró.
+    /// Dónde cuenta la entrada (por el modo del evento y la hora del escaneo): con esto se sabe sin red que ya entró. El
+    /// día no se manda a la API: ella lo saca de la hora (y si la corrige, de la suya).
     public let target: CheckinTarget
     /// Quién escaneó (mi nombre), para la lista guardada.
     public let scannedBy: String
     /// Lo que contestó la API; `nil` mientras está pendiente.
     public let answer: ScanAnswer?
+    /// Cuándo contestó (la hora del teléfono): el historial de lo contestado cuenta desde aquí.
+    public let answeredAt: Date?
 
     public init(
         id: String,
         eventId: String,
         ticketCode: String?,
+        byHand: Bool? = nil,
         people: [Person],
         scannedAt: Date,
         point: String?,
         sessionId: String?,
-        dayId: String?,
         offline: Bool,
         registrationId: String,
         contactName: String,
         target: CheckinTarget,
         scannedBy: String,
-        answer: ScanAnswer? = nil
+        answer: ScanAnswer? = nil,
+        answeredAt: Date? = nil
     ) {
         self.id = id
         self.eventId = eventId
         self.ticketCode = ticketCode
+        self.byHand = byHand ?? (ticketCode == nil)
         self.people = people
         self.scannedAt = scannedAt.wholeMilliseconds
         self.point = point
         self.sessionId = sessionId
-        self.dayId = dayId
         self.offline = offline
         self.registrationId = registrationId
         self.contactName = contactName
         self.target = target
         self.scannedBy = scannedBy
         self.answer = answer
+        self.answeredAt = answeredAt?.wholeMilliseconds
     }
 
     public var attendeeIds: [String] { people.map(\.id) }
 
+    /// Falta subirla (y se sube sola).
     public var isPending: Bool { answer == nil }
 
-    /// La misma entrada con la respuesta de la API.
-    public func answered(_ answer: ScanAnswer) -> DoorScan {
-        DoorScan(
-            id: id, eventId: eventId, ticketCode: ticketCode, people: people, scannedAt: scannedAt, point: point,
-            sessionId: sessionId, dayId: dayId, offline: offline, registrationId: registrationId,
-            contactName: contactName, target: target, scannedBy: scannedBy, answer: answer
+    /// La API no la aceptó y quedó retenida: no se registró, no se borra sola y se vuelve a mandar cuando se pueda.
+    public var isHeld: Bool {
+        if case .held = answer { return true }
+        return false
+    }
+
+    /// Todavía no la registró la API: pendiente o retenida. Así cuenta en todos los avisos.
+    public var isUnsent: Bool { isPending || isHeld }
+
+    /// La misma entrada con la respuesta de la API, a esa hora. Con resultados ya no guarda el código; retenida sí
+    /// (hace falta para volver a mandarla).
+    public func answered(_ answer: ScanAnswer, at date: Date) -> DoorScan {
+        let keepsCode: Bool = if case .held = answer { true } else { false }
+        return DoorScan(
+            id: id, eventId: eventId, ticketCode: keepsCode ? ticketCode : nil, byHand: byHand, people: people,
+            scannedAt: scannedAt, point: point, sessionId: sessionId, offline: offline, registrationId: registrationId,
+            contactName: contactName, target: target, scannedBy: scannedBy, answer: answer, answeredAt: date
         )
     }
 
-    /// Las personas cuya entrada cuenta: todas mientras está pendiente; con respuesta, las que la API registró.
+    /// Una retenida que se vuelve a mandar: otra vez pendiente.
+    public func released() -> DoorScan {
+        DoorScan(
+            id: id, eventId: eventId, ticketCode: ticketCode, byHand: byHand, people: people, scannedAt: scannedAt,
+            point: point, sessionId: sessionId, offline: offline, registrationId: registrationId, contactName: contactName,
+            target: target, scannedBy: scannedBy
+        )
+    }
+
+    /// Las personas cuya entrada cuenta en la puerta: todas mientras no la registra la API (pendiente o retenida: ya
+    /// pasaron); con respuesta, las que la API registró.
     public var counted: [Person] {
         switch answer {
-        case nil: return people
-        case .refused: return []
+        case nil, .held: return people
         case .answered(let outcomes):
             let accepted = Set(outcomes.filter { $0.result == .accepted }.compactMap(\.attendeeId))
             return people.filter { accepted.contains($0.id) }
@@ -101,13 +129,22 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Por qué quedó retenida una entrada.
+public enum ScanHold: String, Hashable, Sendable {
+    /// La API la rechazó por permiso (`permission_denied`): se vuelve a mandar cuando `staffMe` contesta con Entrada
+    /// vigente en el evento, o con «Subir ahora».
+    case permission
+    /// La API no aceptó sus datos (`validation_failed`) o el evento (`not_found`): solo con «Subir ahora».
+    case rejected
+}
+
 /// Lo que contestó la API a una entrada.
 public enum ScanAnswer: Hashable, Sendable {
     /// Un resultado por persona.
     case answered([CheckinOutcome])
-    /// La API rechazó el lote entero (sin permiso, datos que no acepta): la entrada no se registró. El motivo es para
-    /// mostrarlo.
-    case refused(String)
+    /// La API no la aceptó: queda retenida, con el motivo para mostrarlo. Nunca se borra sola: se vuelve a mandar o se
+    /// descarta a mano.
+    case held(ScanHold, String)
 }
 
 /// El resultado de una persona en un escaneo (`StaffCheckinOutcome`).
@@ -197,7 +234,10 @@ public struct StoredScans: Hashable, Sendable {
         self.batch = batch
     }
 
+    /// Las que se suben solas.
     public var pending: [DoorScan] { scans.filter(\.isPending) }
+    /// Las que la API todavía no registró (pendientes o retenidas).
+    public var unsent: [DoorScan] { scans.filter(\.isUnsent) }
 }
 
 /// De qué cuenta y evento es un archivo de entradas.
@@ -214,7 +254,8 @@ public struct ScanFileKey: Hashable, Sendable {
 /// Donde se guardan las entradas marcadas: un archivo por cuenta y evento. Solo guarda, lee y borra; qué se guarda,
 /// a quién se entrega y cuándo se borra lo decide `ScanQueue`.
 public protocol ScanStore: Sendable {
-    /// `nil` si no hay. Uno que no se entiende no se entrega, pero **no se borra**: puede traer entradas sin subir.
+    /// `nil` si no hay. Uno que no se entiende (cortado, de otra versión, con otro dueño adentro) no se entrega, pero
+    /// **no se borra**: puede traer entradas sin subir. Se aparta (`setAside()`).
     func load(_ key: ScanFileKey) async -> StoredScans?
     /// De una vez (escritura atómica): una escritura que se corta deja la anterior. `false` si no se pudo.
     func save(_ scans: StoredScans) async -> Bool
@@ -222,6 +263,25 @@ public protocol ScanStore: Sendable {
     func remove(_ key: ScanFileKey) async -> Bool
     /// Los archivos que hay.
     func keys() async -> [ScanFileKey]
+    /// Los archivos apartados porque no se entendían: de qué cuenta y evento (si se sabe) y cuántas entradas sin
+    /// respuesta parecen traer (al menos una).
+    func setAside() async -> [SetAsideScans]
+    /// Vuelve a intentar leer los apartados (al arrancar: una versión nueva de la app puede entenderlos). Los que ya se
+    /// entienden, y cuyo lugar está libre, vuelven a su lugar.
+    func retrySetAside() async
+}
+
+/// Un archivo de entradas apartado porque no se entendía.
+public struct SetAsideScans: Hashable, Sendable {
+    /// De qué cuenta y evento, si su nombre lo dice.
+    public let key: ScanFileKey?
+    /// Cuántas entradas sin respuesta parece traer (al menos una: no se sabe).
+    public let entries: Int
+
+    public init(key: ScanFileKey?, entries: Int) {
+        self.key = key
+        self.entries = entries
+    }
 }
 
 /// Subir entradas a la API (permiso Entrada).
