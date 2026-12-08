@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffRecordPayment"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.amount","message":"El monto debe ser mayor a cero."}],"code":"validation_failed","requestId":"01a25656-1eca-72c3-9222-171688b61e9c"}}],"data":null}

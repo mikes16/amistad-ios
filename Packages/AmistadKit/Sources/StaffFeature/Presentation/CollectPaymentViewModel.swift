@@ -10,9 +10,11 @@ import Observation
 /// (`partial_not_allowed`) se explica y ya no se ofrece. La lista no dice el total ni lo pagado: se dicen con la
 /// respuesta. Efectivo, o terminal con su folio (que no se puede repetir).
 ///
-/// Solo con red, y sin doble cobro, como la venta (`BoxOfficeViewModel`): la llave se repite mientras no haya
-/// respuesta; sin respuesta queda «No supimos si se cobró · Revisar» y no se puede cambiar nada. Al cobrar, la lista
-/// guardada queda con lo que contestó la API; si quedó pagado y venía de un escaneo, se regresa a marcar la entrada.
+/// Solo con red, y sin doble cobro, como la venta (`BoxOfficeViewModel`): el pago sale por `PendingCharges`, guardado
+/// con su llave antes de mandarlo. Sin respuesta queda «No supimos si se cobró · Revisar» y, mientras no se confirme,
+/// en este evento no se cobra ni se vende nada más (aunque se cierre la pantalla o se reinicie la app). Si el cobro sin
+/// confirmar del evento es de otra pantalla, aquí también se ve y se revisa. Al cobrar, la lista guardada queda con lo
+/// que contestó la API; si quedó pagado y venía de un escaneo, se regresa a marcar la entrada.
 @MainActor
 @Observable
 public final class CollectPaymentViewModel: Identifiable {
@@ -31,23 +33,17 @@ public final class CollectPaymentViewModel: Identifiable {
     /// La API no lo aceptó: por qué.
     public private(set) var refusal: PaymentRefusal?
     public private(set) var problem: String?
-    /// Lo que la API (o la pantalla) no acepta, por dato: `amount`, `reference`.
+    /// Se resolvió un cobro sin confirmar que no era un pago de este registro.
+    public private(set) var notice: String?
+    /// Lo que la API (o la pantalla) no acepta, por dato: `amount`, `reference`. Lo que no está a la vista va arriba.
     public private(set) var fieldErrors: [String: String] = [:]
-    public private(set) var unknownOutcome = false
     /// La API dijo que este registro se paga completo.
     public private(set) var partialRefused = false
     /// Lo que falta por pagar ahora (de la lista, o de la última respuesta).
     public private(set) var balanceDueCents: Int
 
-    private struct PaymentAttempt: Equatable {
-        let request: PaymentRequest
-    }
-
-    private var keys: RetryKey<PaymentAttempt>
-    private var lastAttempt: PaymentAttempt?
     private let generation: Int
-    private let repository: any BoxOfficeRepository
-    private let rosters: OfflineRosters
+    private let charges: PendingCharges
     private let session: any SessionStatus
     private let profile: @MainActor () -> StaffProfile?
     private let sessionDayId: String?
@@ -56,29 +52,25 @@ public final class CollectPaymentViewModel: Identifiable {
 
     /// - Parameters:
     ///   - sessionDayId: el día de la función del registro, si se sabe (un permiso de ese día también alcanza).
-    ///   - makeKey: la llave de cada cobro; las pruebas la fijan.
+    ///   - charges: los cobros sin confirmar (compartidos con las demás pantallas que cobran).
     public init(
         eventId: String,
         registration: RosterRegistration,
         sessionDayId: String? = nil,
-        repository: any BoxOfficeRepository,
-        rosters: OfflineRosters,
+        charges: PendingCharges,
         session: any SessionStatus,
         profile: @escaping @MainActor () -> StaffProfile?,
         isOnline: @escaping @MainActor () -> Bool,
-        now: @escaping @Sendable () -> Date = { Date() },
-        makeKey: @escaping () -> UUID = { UUID() }
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.eventId = eventId
         self.registration = registration
         self.sessionDayId = sessionDayId
-        self.repository = repository
-        self.rosters = rosters
+        self.charges = charges
         self.session = session
         self.profile = profile
         self.isOnline = isOnline
         self.now = now
-        keys = RetryKey(makeKey: makeKey)
         generation = session.generation
         balanceDueCents = registration.amountDueCents
         amountText = Money.pesosText(registration.amountDueCents)
@@ -101,12 +93,22 @@ public final class CollectPaymentViewModel: Identifiable {
 
     /// Sin permiso, el aviso; `nil` con permiso.
     public var closedNotice: String? {
-        guard !hasPermission else { return nil }
-        return unknownOutcome ? BoxOfficeText.noPermissionWithUnknown : BoxOfficeText.noPermission
+        hasPermission ? nil : BoxOfficeText.noPermission
     }
 
-    /// Se puede cambiar lo escrito o salir.
-    public var canEdit: Bool { !isSending && !unknownOutcome && recorded == nil }
+    /// El cobro sin confirmar de este evento, si hay (de esta pantalla o de cualquier otra).
+    public var pending: PendingCharges.State? {
+        session.generation == generation ? charges.state(eventId: eventId) : nil
+    }
+
+    /// Se está mandando (o revisando) un cobro de este evento.
+    public var isCharging: Bool { isSending || charges.isSending(eventId: eventId) }
+
+    /// Se puede salir: siempre, menos con un cobro en camino (uno sin confirmar se queda guardado).
+    public var canLeave: Bool { !isCharging }
+
+    /// Se puede cambiar lo escrito y cobrar: no con un cobro en camino ni con uno sin confirmar en el evento.
+    public var canEdit: Bool { !isCharging && pending == nil && recorded == nil }
 
     /// Se ofrece cobrar solo una parte: mientras la API no diga que este registro se paga completo.
     public var offersPartial: Bool { !partialRefused && balanceDueCents > 1 }
@@ -143,7 +145,12 @@ public final class CollectPaymentViewModel: Identifiable {
 
     // MARK: - Cobrar
 
-    /// «Cobrar $250»: revisa el monto y el folio, y manda el pago con su llave.
+    /// Al abrir: el cobro sin confirmar del evento, si hay.
+    public func open() async {
+        await charges.load(eventId: eventId)
+    }
+
+    /// «Cobrar $250»: revisa el monto y el folio, lo guarda con una llave nueva y lo manda.
     public func pay() async {
         guard canEdit, hasPermission, !cannotPay else { return }
         fieldErrors = [:]
@@ -172,75 +179,87 @@ public final class CollectPaymentViewModel: Identifiable {
             eventId: eventId, registrationId: registration.id, amountCents: amount,
             payment: DoorPaymentInput(method: method, reference: method == .terminal ? reference : nil)
         )
-        await send(PaymentAttempt(request: request))
-    }
-
-    /// «Revisar»: el cobro sin respuesta, igual y con la misma llave.
-    public func review() async {
-        guard unknownOutcome, !isSending, let lastAttempt, session.generation == generation else { return }
-        await send(lastAttempt)
-    }
-
-    /// «Salir sin revisar», ya confirmado.
-    public func abandonUnknown() {
-        guard unknownOutcome, !isSending else { return }
-        unknownOutcome = false
-        lastAttempt = nil
-        problem = nil
-    }
-
-    private func send(_ attempt: PaymentAttempt) async {
-        guard !isSending else { return }
-        let key = keys.key(for: attempt)
+        let names = registration.attendees.filter(\.isActive).map(\.name)
+        let content = PendingCharge.Content.payment(request, names: names.isEmpty ? [registration.contactName] : names)
+        notice = nil
         isSending = true
-        lastAttempt = attempt
         defer { isSending = false }
-        do {
-            let outcome = try await repository.recordPayment(attempt.request, idempotencyKey: key)
-            keys.answered(attempt)
-            lastAttempt = nil
-            guard session.generation == generation else { return }
-            unknownOutcome = false
+        show(await charges.start(content, eventId: eventId), of: content)
+    }
+
+    /// «Revisar»: el cobro sin confirmar del evento, igual y con la misma llave.
+    public func review() async {
+        guard !isCharging, session.generation == generation, case .unconfirmed(let charge) = pending else { return }
+        isSending = true
+        defer { isSending = false }
+        show(await charges.review(eventId: eventId), of: charge.content)
+    }
+
+    /// «Descartar», ya confirmado: un cobro que no se puede confirmar, después de revisarlo en el panel.
+    public func discardPending() async {
+        guard !isCharging, case .cannotConfirm = pending else { return }
+        await charges.discard(eventId: eventId)
+    }
+
+    /// Lo que contestó el servidor a un cobro (el de esta pantalla, o el sin confirmar que se revisó).
+    private func show(_ outcome: PendingCharges.Outcome, of content: PendingCharge.Content) {
+        guard session.generation == generation else { return }
+        guard case .payment(let request, _) = content, request.registrationId == registration.id else {
+            // Un cobro sin confirmar de otra pantalla (otro registro, o una venta): se dice cómo terminó.
+            if let resolved = BoxOfficeText.resolved(outcome) {
+                notice = resolved
+                problem = nil
+            }
+            return
+        }
+        switch outcome {
+        case .sessionChanged:
+            return
+        case .unknown, .blocked, .cannotConfirm, .nothingPending:
+            // Lo dice el cobro sin confirmar a la vista.
             problem = nil
-            switch outcome {
-            case .recorded(let recorded):
-                await rosters.paid(recorded, eventId: eventId)
-                guard session.generation == generation else { return }
-                self.recorded = recorded
-                balanceDueCents = recorded.balanceDueCents
-                refusal = nil
-            case .refused(let refusal):
-                self.refusal = refusal
-                switch refusal.reason {
-                case .partialNotAllowed:
-                    partialRefused = true
-                    partial = false
-                case .amountTooLarge:
-                    balanceDueCents = refusal.balanceDueCents
-                    amountText = Money.pesosText(refusal.balanceDueCents)
-                case .notPayable, .nothingDue, .noRoom, .unknown:
-                    break
-                }
-                problem = BoxOfficeText.refusal(refusal)
+        case .notSaved:
+            problem = BoxOfficeText.notSaved
+        case .recorded(let recorded):
+            problem = nil
+            self.recorded = recorded
+            balanceDueCents = recorded.balanceDueCents
+            refusal = nil
+        case .paymentRefused(let refusal):
+            self.refusal = refusal
+            switch refusal.reason {
+            case .partialNotAllowed:
+                partialRefused = true
+                partial = false
+            case .amountTooLarge:
+                balanceDueCents = refusal.balanceDueCents
+                amountText = Money.pesosText(refusal.balanceDueCents)
+            case .notPayable, .nothingDue, .noRoom, .unknown:
+                break
             }
-        } catch {
-            guard session.generation == generation else { return }
-            if ChargeError.isAnswer(error) {
-                keys.answered(attempt)
-                lastAttempt = nil
-                unknownOutcome = false
-                if let rejected = error as? StaffRejected {
-                    let fields = BoxOfficeViewModel.fields(rejected.fields)
-                    fieldErrors = fields["reference"].map { ["reference": $0] } ?? [:]
-                    problem = fieldErrors.isEmpty ? rejected.message : nil
-                } else {
-                    let appError = AppError(error)
-                    problem = appError.reason == .offline ? BoxOfficeText.offline : StaffText.failure(appError, doing: "cobrar")
+            problem = BoxOfficeText.refusal(refusal)
+        case .rejected(let error):
+            if let rejected = error as? StaffRejected {
+                // Junto a su dato si está a la vista (el folio con terminal, el monto al cobrar una parte); si no, arriba.
+                var shown: [String: String] = [:]
+                var hidden: [String] = []
+                for (field, message) in rejected.fields {
+                    if field == "input.reference", method == .terminal {
+                        shown["reference"] = message
+                    } else if field == "input.amount", partial {
+                        shown["amount"] = message
+                    } else {
+                        hidden.append(message)
+                    }
                 }
+                fieldErrors = shown
+                problem = rejected.fields.isEmpty ? rejected.message : hidden.isEmpty ? nil : hidden.sorted().joined(separator: " ")
             } else {
-                unknownOutcome = true
-                problem = BoxOfficeText.unknown
+                let appError = AppError(error)
+                problem = appError.reason == .offline ? BoxOfficeText.offline : StaffText.failure(appError, doing: "cobrar")
             }
+        case .sold, .saleRefused:
+            return
         }
     }
 }

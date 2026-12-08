@@ -1,0 +1,1 @@
+{"data":{"staffBoxOfficeQuote":{"__typename":"StaffBoxOfficeQuote","totalCents":25000,"currency":"MXN","lines":[{"personId":null,"name":"Juan Pérez","priceLabel":{"es":"General","en":"General"},"amountCents":25000}],"methods":["cash","terminal"],"places":1,"placesLeft":28}}}

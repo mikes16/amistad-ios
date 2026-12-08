@@ -15,8 +15,11 @@ public struct TeamGrant: Identifiable, Hashable, Sendable {
     public let sessionId: String?
     /// `nil`: no vence.
     public let expiresAt: Date?
+    /// El vencimiento tal como lo mandó la API, para regresarlo igual si no se toca (la API compara el instante exacto:
+    /// uno distinto lo quita y lo vuelve a dar).
+    public let expiresAtText: String?
     public let expired: Bool
-    /// Lo puedo cambiar: está dentro de mi alcance y no es Coordinación.
+    /// Lo puedo cambiar: está dentro de mi alcance y no es Coordinación (lo decide la API).
     public let editable: Bool
     /// Quién lo dio (su nombre).
     public let grantedBy: String
@@ -27,6 +30,7 @@ public struct TeamGrant: Identifiable, Hashable, Sendable {
         dayId: String?,
         sessionId: String?,
         expiresAt: Date?,
+        expiresAtText: String? = nil,
         expired: Bool,
         editable: Bool,
         grantedBy: String
@@ -36,6 +40,7 @@ public struct TeamGrant: Identifiable, Hashable, Sendable {
         self.dayId = dayId
         self.sessionId = sessionId
         self.expiresAt = expiresAt?.wholeMilliseconds
+        self.expiresAtText = expiresAt == nil ? nil : expiresAtText
         self.expired = expired
         self.editable = editable
         self.grantedBy = grantedBy
@@ -67,12 +72,15 @@ public struct PermissionInput: Hashable, Sendable {
     public let sessionId: String?
     /// `nil`: no vence.
     public let expiresAt: Date?
+    /// El vencimiento como lo mandó la API, si no se tocó: se manda tal cual.
+    public let expiresAtText: String?
 
-    public init(permission: StaffPermission, dayId: String?, sessionId: String?, expiresAt: Date?) {
+    public init(permission: StaffPermission, dayId: String?, sessionId: String?, expiresAt: Date?, expiresAtText: String? = nil) {
         self.permission = permission
         self.dayId = dayId
         self.sessionId = sessionId
         self.expiresAt = expiresAt?.wholeMilliseconds
+        self.expiresAtText = expiresAt == nil ? nil : expiresAtText
     }
 }
 

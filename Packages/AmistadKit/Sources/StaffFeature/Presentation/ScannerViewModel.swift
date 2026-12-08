@@ -64,6 +64,10 @@ public final class ScannerViewModel {
             case verdict
             /// No se pudo escribir en el teléfono: no se marcó.
             case notSaved
+            /// Acaba de pagar: se está actualizando la lista para marcar su entrada.
+            case paidUpdating
+            /// Acaba de pagar, pero la lista no llegó a tiempo con sus boletos: «Reintentar».
+            case paidNotUpdated
         }
 
         public enum Tone: Equatable, Sendable {
@@ -166,6 +170,10 @@ public final class ScannerViewModel {
     @ObservationIgnored private var collecting: (registrationId: String, code: String?)?
     /// Un registro recién vendido en taquilla que hay que marcar en cuanto se pueda («Marcar entrada ahora»).
     @ObservationIgnored private var admitting: RosterRegistration?
+    /// Los registros vendidos que ya se pidió marcar: volver al escáner no los vuelve a pasar.
+    @ObservationIgnored private var admitted: Set<String> = []
+    /// El registro que acaba de pagar desde «Falta pagar» y espera la lista al día para marcar su entrada.
+    @ObservationIgnored private var paidRegistration: (id: String, name: String)?
     private let repository: any StaffRepository
     private let rosters: OfflineRosters
     private let scans: ScanQueue
@@ -451,7 +459,9 @@ public final class ScannerViewModel {
 
     /// «Marcar entrada ahora» después de vender en taquilla: el registro vendido pasa por la puerta a mano (las mismas
     /// reglas y la misma cola), en cuanto haya turno. Si todavía hay que elegir dónde se escanea, se marca al empezar.
+    /// Una vez por venta: volver al escáner (del historial, de un registro) no lo repite.
     public func admit(_ registration: RosterRegistration) async {
+        guard admitted.insert(registration.id).inserted else { return }
         admitting = registration
         await admitPending()
     }
@@ -534,6 +544,7 @@ public final class ScannerViewModel {
         if let shownCode, result != nil {
             quiet = (shownCode, now().addingTimeInterval(Self.quietAfterResult))
         }
+        paidRegistration = nil
         result = nil
         decision = nil
         selection = []
@@ -690,22 +701,44 @@ public final class ScannerViewModel {
         return registration
     }
 
-    /// Terminó el cobro. Si quedó pagado, se regresa a marcar la entrada: el mismo código (o el registro, a mano) pasa
-    /// otra vez por la puerta, ya con lo que contestó el pago en la lista guardada.
+    /// Terminó el cobro. Si quedó pagado, se regresa a marcar la entrada a mano, por las personas del registro. Antes se
+    /// actualiza la lista (con tope, y se puede dejar de esperar): un registro con pago pendiente no tiene boletos (se
+    /// emiten al confirmarse) y la respuesta del pago no los trae. Mientras tanto se dice «Pagado. Actualizando la
+    /// lista…»; si no llegó a tiempo, «Reintentar». Nunca un «No pasa» a quien acaba de pagar.
     public func finishedCollecting(paid: Bool) async {
         guard let collecting else { return }
         self.collecting = nil
         dismiss()
         guard paid else { return }
-        await refresh()
-        guard stage == .scanning, !isBusy else { return }
-        if let code = collecting.code {
-            isBusy = true
-            defer { isBusy = false }
-            await check(code, at: now())
-        } else if let registration = currentRoster?.registrations.first(where: { $0.id == collecting.registrationId }) {
-            await manual(registration)
+        let name = currentRoster?.registrations.first { $0.id == collecting.registrationId }?.contactName ?? ""
+        paidRegistration = (collecting.registrationId, name)
+        await admitPaid()
+    }
+
+    /// «Reintentar»: vuelve a pedir la lista para marcar la entrada de quien acaba de pagar.
+    public func retryAdmitPaid() async {
+        await admitPaid()
+    }
+
+    private func admitPaid() async {
+        guard let paid = paidRegistration, stage == .scanning, !isBusy else { return }
+        let generation = session.generation
+        isBusy = true
+        result = DoorText.paid(name: paid.name, updating: true)
+        let arrived = await waitForServer {
+            await self.sync()
+            await self.refresh()
         }
+        isBusy = false
+        guard session.generation == generation, paidRegistration?.id == paid.id else { return }
+        let fresh = currentRoster?.registrations.first { $0.id == paid.id }
+        guard arrived, let fresh, fresh.tickets.contains(where: { $0.status == .active }) else {
+            result = DoorText.paid(name: paid.name, updating: false)
+            return
+        }
+        paidRegistration = nil
+        result = nil
+        await manual(fresh)
     }
 
     /// Escribe la entrada en el teléfono y, solo si quedó escrita, dice «pasa». Luego la sube si hay red.

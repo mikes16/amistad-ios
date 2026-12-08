@@ -79,48 +79,75 @@ func soldOutcome(_ registrationId: String = "r_door", total: Int = 70000, people
 struct BoxOfficeTests {
     let session = FakeStaffSession()
     let lists = MemoryRosterStore([doorRoster([doorRegistration("r_1")])])
+    let chargeStore = MemoryPendingChargeStore()
     let online = Online()
     let keys = KeyMaker()
     let me: ProfileBox
     let fake: FakeStaffRepository
     let repository: GatedBoxOffice
     let clock = Clock(ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 17)) ?? Date())
+    let charges: PendingCharges
 
     init() {
         me = ProfileBox(profile([staffEvent("ev_1", grants: [grant(.boxOffice), grant(.checkin)], endsOn: CalendarDay(year: 2026, month: 12, day: 13))]))
         fake = FakeStaffRepository(assignments: [CalendarDay(year: 2026, month: 12, day: 12): [scannerAssignment(.perSession)]])
         repository = GatedBoxOffice(fake)
+        charges = PendingCharges(
+            store: chargeStore, session: session, repository: repository,
+            rosters: OfflineRosters(store: lists, session: session, repository: FakeStaffRepository()),
+            now: { [clock] in clock.now }, makeKey: { [keys] in keys.next() }
+        )
     }
 
-    func model(repository: GatedBoxOffice? = nil, store: (any RosterStore)? = nil) -> BoxOfficeViewModel {
+    /// Los cobros sin confirmar sobre otro almacén (de la lista o de los cobros): reiniciar la app es esto, sobre el
+    /// mismo archivo.
+    func charges(lists: (any RosterStore)? = nil, store: (any PendingChargeStore)? = nil, repository: GatedBoxOffice? = nil) -> PendingCharges {
+        let clock = clock
+        let keys = keys
+        return PendingCharges(
+            store: store ?? chargeStore, session: session, repository: repository ?? self.repository,
+            rosters: OfflineRosters(store: lists ?? self.lists, session: session, repository: FakeStaffRepository()),
+            now: { clock.now }, makeKey: { keys.next() }
+        )
+    }
+
+    func model(repository: GatedBoxOffice? = nil, charges: PendingCharges? = nil) -> BoxOfficeViewModel {
         let me = me
         let online = online
-        let keys = keys
         let clock = clock
         return BoxOfficeViewModel(
             eventId: "ev_1",
             repository: repository ?? self.repository,
-            rosters: OfflineRosters(store: store ?? lists, session: session, repository: FakeStaffRepository()),
+            charges: charges ?? self.charges,
             session: session,
             profile: { me.value },
             isOnline: { online.value },
-            now: { clock.now },
-            makeKey: { keys.next() }
+            now: { clock.now }
         )
     }
 
     /// Abierta, con la función de las 6 p.m., dos personas y la cotización a la vista.
-    func quoted(store: (any RosterStore)? = nil) async -> BoxOfficeViewModel {
-        let model = model(store: store)
+    func quoted(charges: PendingCharges? = nil) async -> BoxOfficeViewModel {
+        let model = model(charges: charges)
         await model.open()
         model.sessionId = "se_6"
         model.people[0].name = "Karla Ibarra"
         model.people[0].phone = "8112345678"
         model.addPerson()
         model.people[1].name = "Sofía Ibarra"
-        model.people[1].hasBirthDate = true
-        model.people[1].birthDate = CalendarDay(year: 2018, month: 3, day: 9).date!
+        model.people[1].birthDate = CalendarDay(year: 2018, month: 3, day: 9)
         await model.requestQuote()
+        return model
+    }
+
+    /// Cotizada y cobrada sin respuesta: queda un cobro sin confirmar.
+    func unanswered(charges: PendingCharges? = nil) async -> BoxOfficeViewModel {
+        let model = await quoted(charges: charges)
+        model.startCharge()
+        let first = Task { await model.charge() }
+        await repository.sales.requested()
+        await repository.sales.fail(AppError(.offline))
+        await first.value
         return model
     }
 
@@ -134,11 +161,63 @@ struct BoxOfficeTests {
         #expect(model.needsSession)
         #expect(model.sessionOptions.map(\.id) == ["se_8"])
         #expect(model.sessionId == "se_8", "Una sola: ya elegida")
+        #expect(await fake.assignmentRequests == [CalendarDay(year: 2026, month: 12, day: 12)], "Con funciones hoy, solo se pide hoy")
 
         // Pasada la función (sin hora de fin: hasta que acaba su día), ya no.
         #expect(BoxOfficeViewModel.stillSells(model.sessionOptions[0], at: clock.now))
         let tomorrow = ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 0, minute: 1))!
         #expect(!BoxOfficeViewModel.stillSells(model.sessionOptions[0], at: tomorrow))
+    }
+
+    @Test func withoutSessionsTodayTheNextOnesThatIKnowAreOffered() async {
+        // Hoy (12) el evento no tiene funciones; mañana (13) sí: el servidor vende hoy la de mañana.
+        let base = scannerAssignment(.perSession, day: 13)
+        let tomorrow = StaffAssignment(
+            id: base.id, title: base.title, startsOn: base.startsOn, endsOn: base.endsOn, cancelled: false, ticketing: base.ticketing,
+            checkinMode: base.checkinMode, reentryAllowed: false, credentials: [], points: base.points, grants: [], days: base.days,
+            sessions: base.sessions + [
+                StaffSession(
+                    id: "se_13", title: nil, startsAt: ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 18))!,
+                    endsAt: nil, dayId: "d_13", cancelled: false
+                ),
+            ]
+        )
+        let fake = FakeStaffRepository(assignments: [
+            CalendarDay(year: 2026, month: 12, day: 12): [scannerAssignment(.perSession, day: 1)],
+            CalendarDay(year: 2026, month: 12, day: 13): [tomorrow],
+        ])
+        let model = model(repository: GatedBoxOffice(fake))
+        await model.open()
+        #expect(model.needsSession)
+        #expect(model.sessionOptions.map(\.id) == ["se_13"], "La de mañana; la cancelada no")
+        #expect(Set(model.sessions.map(\.id)) == ["se_x", "se_13"], "Las que se conocen, para la lista")
+        #expect(!model.noSessionToSell)
+
+        // Sin ninguna en los próximos días: se dice.
+        let none = FakeStaffRepository(assignments: [
+            CalendarDay(year: 2026, month: 12, day: 13): [scannerAssignment(.perSession, day: 13)],
+        ])
+        me.value = profile([staffEvent("ev_1", grants: [grant(.boxOffice, sessionId: "se_otra")], endsOn: CalendarDay(year: 2026, month: 12, day: 13))])
+        let other = self.model(repository: GatedBoxOffice(none))
+        await other.open()
+        #expect(other.needsSession)
+        #expect(other.sessionOptions.isEmpty)
+        #expect(other.noSessionToSell)
+    }
+
+    @Test func openingWithoutSignalSaysItAndCanBeRetried() async {
+        await fake.setFailure(AppError(.offline))
+        online.value = false
+        let model = model()
+        await model.open()
+        #expect(model.loadFailed)
+        #expect(model.problem == BoxOfficeText.offline)
+        await fake.setFailure(nil)
+        online.value = true
+        await model.open()
+        #expect(!model.loadFailed)
+        #expect(model.problem == nil)
+        #expect(!model.sessionOptions.isEmpty)
     }
 
     @Test func peopleThenTheQuoteThenTheChargeThenSold() async throws {
@@ -162,16 +241,54 @@ struct BoxOfficeTests {
         #expect(model.chargeTitle == "Cobrar $700")
         let charging = Task { await model.charge() }
         await repository.sales.requested()
-        #expect(model.isSending)
+        #expect(model.isCharging)
         #expect(!model.canLeave, "Con el cobro en camino no se sale")
         await repository.sales.answer(soldOutcome())
         await charging.value
         #expect(model.step == .sold)
         #expect(model.sale?.tickets.count == 2)
+        #expect(model.pending == nil)
+        #expect(model.canLeave)
         let charge = try #require(await repository.log.charges.first)
         #expect(charge.expectedTotalCents == 70000, "El total cotizado")
         #expect(charge.payment == DoorPaymentInput(method: .cash, reference: nil))
         #expect(charge.key == KeyMaker.key(1))
+        #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") == .none, "Con respuesta, ya no queda guardado")
+    }
+
+    @Test func theBirthDateIsOnlySentIfTheCashierPutsIt() async throws {
+        let model = model()
+        await model.open()
+        model.sessionId = "se_6"
+        #expect(model.people[0].birthDate == nil, "Empieza vacía")
+        model.people[0].name = "Karla Ibarra"
+        model.addPerson()
+        let second = model.people[1].id
+        model.update(second) { $0.name = "Sofía Ibarra" }
+        model.update(second) { $0.birthDate = CalendarDay(year: 2018, month: 3, day: 9) }
+        await model.requestQuote()
+        let asked = try #require(await fake.quotes.last)
+        #expect(asked.request.people == [
+            WalkIn(name: "Karla Ibarra"),
+            WalkIn(name: "Sofía Ibarra", birthDate: CalendarDay(year: 2018, month: 3, day: 9)),
+        ], "Sin fecha, precio de adulto: no se manda la de hoy")
+    }
+
+    @Test func eachPersonIsEditedByItsIdentityEvenAfterRemovingAnother() async {
+        let model = model()
+        await model.open()
+        model.addPerson()
+        model.addPerson()
+        let ids = model.people.map(\.id)
+        model.update(ids[2]) { $0.name = "Tercera" }
+        // Se quita la primera con el campo de la tercera en uso: lo que se escribe sigue yendo a la tercera.
+        model.removePerson(ids[0])
+        model.update(ids[2]) { $0.name += " Persona" }
+        #expect(model.person(ids[2])?.name == "Tercera Persona")
+        #expect(model.people.map(\.id) == [ids[1], ids[2]])
+        // Una que ya no está no cambia nada (ni se sale de la lista).
+        model.update(ids[0]) { $0.name = "Nadie" }
+        #expect(model.people.map(\.name) == ["", "Tercera Persona"])
     }
 
     @Test func theSoldRegistrationEntersTheSavedListWithoutWaitingForTheSync() async throws {
@@ -203,7 +320,8 @@ struct BoxOfficeTests {
         await model.charge()
         #expect(model.problem == BoxOfficeText.offline)
         #expect(await repository.log.charges.isEmpty)
-        #expect(!model.unknownOutcome)
+        #expect(model.pending == nil)
+        #expect(await chargeStore.saves == 0, "Nada guardado para después")
         // Tampoco se cotiza sin red.
         model.editPeople()
         await model.requestQuote()
@@ -213,15 +331,14 @@ struct BoxOfficeTests {
     // MARK: - Sin doble cobro
 
     @Test func withoutAnswerTheSameChargeIsReviewedWithTheSameKeyAndNothingCanChange() async throws {
-        let model = await quoted()
-        model.startCharge()
-        let first = Task { await model.charge() }
-        await repository.sales.requested()
-        await repository.sales.fail(AppError(.offline))
-        await first.value
-        #expect(model.unknownOutcome)
-        #expect(model.problem == BoxOfficeText.unknown)
-        #expect(!model.canLeave)
+        let model = await unanswered()
+        guard case .unconfirmed(let pending) = model.pending else {
+            Issue.record("Queda un cobro sin confirmar")
+            return
+        }
+        #expect(pending.key == KeyMaker.key(1))
+        #expect(model.problem == nil, "Lo dice el cobro sin confirmar a la vista")
+        #expect(model.canLeave, "Siempre hay salida: el cobro queda guardado")
         #expect(!model.canEdit)
         // Nada se puede cambiar: ni personas, ni volver, ni otro cobro.
         model.addPerson()
@@ -243,7 +360,205 @@ struct BoxOfficeTests {
         #expect(charges[1].key == charges[0].key)
         #expect(charges[1] == charges[0], "La misma venta, byte por byte")
         #expect(model.step == .sold)
-        #expect(!model.unknownOutcome)
+        #expect(model.pending == nil)
+    }
+
+    @Test func aChargeWithoutAnswerSurvivesLeavingTheScreenAndBlocksTheEvent() async throws {
+        let first = await unanswered()
+        #expect(first.pending != nil)
+        // Se sale de la pantalla («Salir»): no se olvida. Otra pantalla de taquilla del mismo evento (la otra pestaña,
+        // un enlace) abre en el cobro sin confirmar y no deja vender.
+        let second = model()
+        await second.open()
+        guard case .unconfirmed(let pending) = second.pending else {
+            Issue.record("La taquilla abre en el cobro sin confirmar")
+            return
+        }
+        #expect(pending.key == KeyMaker.key(1))
+        #expect(!second.canEdit)
+        #expect(!second.canQuote)
+        second.sessionId = "se_6"
+        second.people[0].name = "Otra Persona"
+        await second.requestQuote()
+        #expect(second.step == .people, "No se cotiza otra venta")
+
+        // «Revisar» desde la otra: la misma llave y lo mismo que se mandó.
+        let review = Task { await second.review() }
+        await repository.sales.requested()
+        await repository.sales.answer(soldOutcome())
+        await review.value
+        let charges = await repository.log.charges
+        #expect(charges.map(\.key) == [KeyMaker.key(1), KeyMaker.key(1)])
+        #expect(charges[1] == charges[0])
+        #expect(second.step == .sold)
+        #expect(second.people.map(\.name) == ["Karla Ibarra", "Sofía Ibarra"], "La venta que se revisó")
+        #expect(first.pending == nil, "Resuelto para las dos pantallas")
+    }
+
+    @Test func aChargeWithoutAnswerSurvivesRestartingTheApp() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("charges-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let before = charges(store: StaffFeature.chargeStore(directory: directory))
+        _ = await unanswered(charges: before)
+
+        // Se cierra la app: otro almacén y otros cobros sin confirmar, sobre el mismo archivo.
+        let after = charges(store: StaffFeature.chargeStore(directory: directory))
+        let model = model(charges: after)
+        await model.open()
+        guard case .unconfirmed(let pending) = model.pending else {
+            Issue.record("Después de reiniciar sigue sin confirmar")
+            return
+        }
+        #expect(pending.key == KeyMaker.key(1))
+        #expect(pending.attempts == 1)
+        let review = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.answer(soldOutcome())
+        await review.value
+        let charges = await repository.log.charges
+        #expect(charges.count == 2)
+        #expect(charges[1] == charges[0], "La misma llave y la misma venta, byte por byte")
+        #expect(model.step == .sold)
+        #expect(await StaffFeature.chargeStore(directory: directory).load(owner: "cuenta-1", eventId: "ev_1") == .none)
+    }
+
+    @Test func afterTheKeyWindowItIsNotSentAgainAndOnlyLeavesWithADiscard() async throws {
+        let model = await unanswered()
+        // Casi 24 h después: la llave ya no se arriesga.
+        clock.now = clock.now.addingTimeInterval(PendingCharges.window)
+        guard case .cannotConfirm(let stuck?) = model.pending else {
+            Issue.record("Ya no se puede confirmar")
+            return
+        }
+        #expect(BoxOfficeText.pendingDetails(stuck) == [
+            "Venta en puerta · 2 personas", "Karla Ibarra, Sofía Ibarra", "$700 en efectivo", "Salió el sábado 12 de diciembre, 5:00 p.m.",
+        ], "Lo necesario para revisarlo en el panel")
+        await model.review()
+        #expect(await repository.log.charges.count == 1, "No se reenvía")
+        #expect(!model.canEdit)
+        // Solo sale con el descarte (la pantalla lo confirma).
+        await model.discardPending()
+        #expect(model.pending == nil)
+        #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") == .none)
+        #expect(model.canEdit)
+
+        // Un minuto antes del plazo, todavía se revisa.
+        let other = await unanswered()
+        clock.now = clock.now.addingTimeInterval(PendingCharges.window - 60)
+        guard case .unconfirmed = other.pending else {
+            Issue.record("Todavía se puede revisar")
+            return
+        }
+        await other.discardPending()
+        #expect(other.pending != nil, "Uno que todavía se puede revisar no se descarta")
+    }
+
+    @Test func anotherAccountOnThePhoneDoesNotSeeItNorSendIt() async throws {
+        _ = await unanswered()
+        session.switchAccount()
+        let theirs = model()
+        await theirs.open()
+        #expect(theirs.pending == nil)
+        await theirs.review()
+        #expect(await repository.log.charges.count == 1, "No lo manda con su sesión")
+        #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") != .none, "Se queda para su cuenta")
+
+        // Vuelve la primera cuenta: ahí sigue.
+        session.account = "cuenta-1"
+        session.isSignedIn = true
+        let mine = model()
+        await mine.open()
+        guard case .unconfirmed(let pending) = mine.pending else {
+            Issue.record("Sigue para su cuenta")
+            return
+        }
+        #expect(pending.key == KeyMaker.key(1))
+    }
+
+    @Test func aPaymentWithoutAnswerAlsoBlocksTheBoxOfficeAndIsReviewedFromIt() async throws {
+        let payment = CollectPaymentViewModel(
+            eventId: "ev_1", registration: registration("r_2", "Laura Méndez", status: .pendingPayment, payment: .pending, due: 25000, sessionId: "se_6"), charges: charges, session: session, profile: { [me] in me.value },
+            isOnline: { true }, now: { [clock] in clock.now }
+        )
+        payment.partial = true
+        payment.amountText = "100"
+        let paying = Task { await payment.pay() }
+        await repository.payments.requested()
+        await repository.payments.fail(URLError(.timedOut))
+        await paying.value
+        #expect(payment.pending != nil)
+
+        let model = model()
+        await model.open()
+        guard case .unconfirmed(let pending) = model.pending, case .payment = pending.content else {
+            Issue.record("La taquilla ve el pago sin confirmar")
+            return
+        }
+        let review = Task { await model.review() }
+        await repository.payments.requested()
+        await repository.payments.answer(recordedOutcome(total: 25000, paid: 10000))
+        await review.value
+        let charges = await repository.log.charges
+        #expect(charges.map(\.key) == [KeyMaker.key(1), KeyMaker.key(1)])
+        #expect(charges[1] == charges[0])
+        #expect(model.pending == nil)
+        #expect(model.notice == "El cobro que estaba sin confirmar sí quedó registrado. Ya puedes cobrar aquí.")
+        #expect(model.canEdit)
+    }
+
+    @Test func aChargeThatCannotBeWrittenFirstIsNotSent() async {
+        let model = await quoted()
+        model.startCharge()
+        await chargeStore.setFailures(save: true)
+        await model.charge()
+        #expect(model.problem == BoxOfficeText.notSaved)
+        #expect(await repository.log.charges.isEmpty, "Sin quedar escrito, no sale")
+        #expect(model.pending == nil)
+        #expect(model.canEdit)
+    }
+
+    @Test func whatIsDecidedBeforeRunningOnlyResolvesTheFirstSend() async throws {
+        let unauthenticated = AppError(.unauthenticated, code: "unauthenticated")
+        // La primera vez: no corrió y no hubo otra con esa llave: no se cobró.
+        let model = await quoted()
+        model.startCharge()
+        let first = Task { await model.charge() }
+        await repository.sales.requested()
+        await repository.sales.fail(unauthenticated)
+        await first.value
+        #expect(model.pending == nil)
+        #expect(model.canEdit)
+
+        // Sin respuesta y luego, al revisar, lo mismo: no dice nada del primer envío. Sigue sin confirmar.
+        let second = Task { await model.charge() }
+        await repository.sales.requested()
+        await repository.sales.fail(AppError(.offline))
+        await second.value
+        let review = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.fail(unauthenticated)
+        await review.value
+        guard case .unconfirmed(let pending) = model.pending else {
+            Issue.record("Sigue sin confirmar")
+            return
+        }
+        #expect(pending.key == KeyMaker.key(2))
+        #expect(pending.attempts == 2)
+    }
+
+    @Test func aKeyTheServerSaysWasUsedWithOtherContentCannotBeConfirmed() async throws {
+        let model = await unanswered()
+        let review = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.fail(AppError(.failed, code: "idempotency_conflict"))
+        await review.value
+        guard case .cannotConfirm(let charge?) = model.pending else {
+            Issue.record("Ya no se confirma reenviándolo")
+            return
+        }
+        #expect(charge.keyConflict)
+        await model.review()
+        #expect(await repository.log.charges.count == 2, "No se vuelve a mandar")
     }
 
     @Test func aNewSaleCarriesANewKeyEvenWithTheSameData() async throws {
@@ -260,8 +575,7 @@ struct BoxOfficeTests {
         model.people[0].phone = "8112345678"
         model.addPerson()
         model.people[1].name = "Sofía Ibarra"
-        model.people[1].hasBirthDate = true
-        model.people[1].birthDate = CalendarDay(year: 2018, month: 3, day: 9).date!
+        model.people[1].birthDate = CalendarDay(year: 2018, month: 3, day: 9)
         await model.requestQuote()
         model.startCharge()
         let second = Task { await model.charge() }
@@ -280,6 +594,10 @@ struct BoxOfficeTests {
         await repository.sales.requested()
         await model.charge()
         await model.review()
+        // Otra pantalla del mismo evento tampoco manda otra mientras va en camino.
+        let other = self.model()
+        await other.open()
+        await other.review()
         await repository.sales.answer(soldOutcome())
         await first.value
         #expect(await repository.log.charges.count == 1)
@@ -299,7 +617,8 @@ struct BoxOfficeTests {
         await first.value
         #expect(model.fieldErrors == ["reference": "Ese folio ya se registró en otro pago."])
         #expect(model.step == .charge)
-        #expect(!model.unknownOutcome, "La API contestó: no cobró")
+        #expect(model.problem == nil, "Se ve junto al folio")
+        #expect(model.pending == nil, "La API contestó: no cobró")
         model.reference = "A-124"
         let second = Task { await model.charge() }
         await repository.sales.requested()
@@ -319,6 +638,44 @@ struct BoxOfficeTests {
         await first.value
         #expect(model.fieldErrors == ["phone.1": "Celular inválido."])
         #expect(model.step == .people)
+        #expect(model.problem == nil)
+    }
+
+    @Test func anErrorOfADataThatIsNotOnScreenIsSaidAtTheTop() async {
+        // Pagando en efectivo, la API marca el folio; y una persona que ya no está en la pantalla.
+        let model = await quoted()
+        model.startCharge()
+        let first = Task { await model.charge() }
+        await repository.sales.requested()
+        await repository.sales.fail(StaffRejected(message: "Revisa los datos.", fields: ["input.payment.reference": "Ese folio ya se registró en otro pago."]))
+        await first.value
+        #expect(model.fieldErrors == ["reference": "Ese folio ya se registró en otro pago."])
+        #expect(model.problem == "Ese folio ya se registró en otro pago.", "En efectivo el folio no se ve: va arriba")
+
+        let second = Task { await model.charge() }
+        await repository.sales.requested()
+        await repository.sales.fail(StaffRejected(message: "Revisa los datos.", fields: ["input.attendees.7.name": "Escribe el nombre."]))
+        await second.value
+        #expect(model.step == .people)
+        #expect(model.problem == "Escribe el nombre.")
+    }
+
+    @Test func aSessionTheAPIAsksForIsShownEvenIfNoneIsKnown() async {
+        // El evento tiene funciones, pero ninguna en lo que se conoce: la API lo dice al cotizar.
+        let fake = FakeStaffRepository(assignments: [:])
+        await fake.setFailure(StaffRejected(message: "Elige una función.", fields: ["input.sessionId": "Elige una función."]))
+        let gated = GatedBoxOffice(fake)
+        let model = model(repository: gated)
+        await model.open()
+        await fake.setFailure(nil)
+        await model.open()
+        #expect(!model.needsSession)
+        model.people[0].name = "Karla Ibarra"
+        await fake.setFailure(StaffRejected(message: "Elige una función.", fields: ["input.sessionId": "Elige una función."]))
+        await model.requestQuote()
+        #expect(model.needsSession, "Ahora se sabe que tiene funciones")
+        #expect(model.fieldErrors["sessionId"] == "Elige una función.")
+        #expect(model.noSessionToSell)
     }
 
     // MARK: - Rechazos
@@ -354,6 +711,27 @@ struct BoxOfficeTests {
         #expect(charges[1].key != charges[0].key)
     }
 
+    @Test func aPriceThatChangedWhoseNewQuoteFailsShowsNoTotalToCharge() async throws {
+        let model = await quoted()
+        model.startCharge()
+        let charging = Task { await model.charge() }
+        await repository.sales.requested()
+        await fake.setFailure(AppError(.failed))
+        await repository.sales.answer(.refused(.priceChanged(newTotalCents: 80000)))
+        await charging.value
+        #expect(model.step == .quote, "De vuelta en la cotización")
+        #expect(model.quote == nil, "Sin el total de antes")
+        model.startCharge()
+        #expect(model.step == .quote, "No se puede pasar a cobrar sin total")
+        await model.charge()
+        #expect(await repository.log.charges.count == 1)
+        // Con red otra vez, «Ver el precio nuevo».
+        await fake.setFailure(nil)
+        await model.requestQuote()
+        #expect(model.step == .quote)
+        #expect(model.quote?.totalCents == 70000)
+    }
+
     @Test(arguments: [
         (BoxOfficeRefusal.alreadyRegistered(registrationId: "r_9"), BoxOfficeViewModel.Step.people),
         (.partyTooLarge(maxPartySize: 6), .people),
@@ -371,6 +749,7 @@ struct BoxOfficeTests {
         #expect(model.problem == BoxOfficeText.refusal(refusal))
         #expect(model.step == step)
         #expect(model.canEdit, "Contestada: se puede corregir")
+        #expect(model.pending == nil)
     }
 
     @Test func theTextOfEachRefusal() {
@@ -399,17 +778,21 @@ struct BoxOfficeTests {
         #expect(model.closedNotice == BoxOfficeText.noPermission)
         await model.charge()
         #expect(await repository.log.charges.isEmpty)
+        #expect(model.canLeave)
     }
 
-    @Test func losingItWithAChargeWithoutAnswerSaysToCheck() async {
-        let model = await quoted()
-        model.startCharge()
-        let first = Task { await model.charge() }
-        await repository.sales.requested()
-        await repository.sales.fail(AppError(.failed))
-        await first.value
+    @Test func losingItWithAChargeWithoutAnswerKeepsTheChargeAndAWayOut() async {
+        let model = await unanswered()
         me.value = profile([])
-        #expect(model.closedNotice == BoxOfficeText.noPermissionWithUnknown)
+        #expect(model.closedNotice == BoxOfficeText.noPermission)
+        #expect(model.pending != nil, "El cobro sin confirmar se sigue viendo")
+        #expect(model.canLeave, "Y siempre hay salida")
+        // Se puede revisar: el servidor contesta lo de la primera vez.
+        let review = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.answer(soldOutcome())
+        await review.value
+        #expect(model.pending == nil)
     }
 
     @Test func anAnswerThatArrivesWithAnotherSessionIsNotShownNorTouchesTheList() async throws {
@@ -423,6 +806,7 @@ struct BoxOfficeTests {
         #expect(model.sale == nil)
         #expect(model.step != .sold)
         #expect(try #require(await lists.load(eventId: "ev_1")).registrations.map(\.id) == ["r_1"])
+        #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") != .none, "Se queda para su cuenta")
     }
 
     @Test func theSessionsOfTodayThatArriveWithAnotherSessionAreNotShown() async {
@@ -443,7 +827,7 @@ struct BoxOfficeTests {
         await slow.saves.requested()
         await slow.saves.answer(true)
         _ = await preload.value
-        let model = await quoted(store: slow)
+        let model = await quoted(charges: charges(lists: slow))
         model.startCharge()
         let charging = Task { await model.charge() }
         await repository.sales.requested()
@@ -455,18 +839,5 @@ struct BoxOfficeTests {
         await charging.value
         #expect(model.sale == nil)
         #expect(model.step != .sold)
-    }
-
-    @Test func leavingWithoutReviewingIsConfirmedAndForgetsTheKey() async {
-        let model = await quoted()
-        model.startCharge()
-        let first = Task { await model.charge() }
-        await repository.sales.requested()
-        await repository.sales.fail(AppError(.offline))
-        await first.value
-        model.abandonUnknown()
-        #expect(!model.unknownOutcome)
-        #expect(model.step == .people)
-        #expect(model.canLeave)
     }
 }

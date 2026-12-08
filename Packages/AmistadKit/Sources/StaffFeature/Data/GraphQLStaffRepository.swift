@@ -129,7 +129,8 @@ struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinReposit
                 var item: [String: JSONValue] = ["permission": .string(permission.permission.rawValue)]
                 item["dayId"] = permission.dayId.map(JSONValue.string) ?? .null
                 item["sessionId"] = permission.sessionId.map(JSONValue.string) ?? .null
-                item["expiresAt"] = permission.expiresAt.map { .string(Self.dateTime($0)) } ?? .null
+                // Uno que no se tocó regresa exactamente como llegó.
+                item["expiresAt"] = permission.expiresAt.map { .string(permission.expiresAtText ?? Self.dateTime($0)) } ?? .null
                 return .object(item)
             }),
         ]

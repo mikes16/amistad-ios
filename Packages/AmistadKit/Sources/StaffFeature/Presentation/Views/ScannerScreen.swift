@@ -84,6 +84,7 @@ public struct ScannerScreen: View {
                             isSearching = true
                         },
                         openRegistration: { openRegistration($0, model.sessions) },
+                        retryPaid: { Task { await model.retryAdmitPaid() } },
                         collect: makePayment == nil ? nil : {
                             if let registration = model.startCollecting(), let makePayment {
                                 collecting = makePayment(registration, model.sessionDay(of: registration))
@@ -137,7 +138,8 @@ public struct ScannerScreen: View {
             } message: {
                 Text("Se suben solas en cuanto haya señal, con la app abierta. Si cierras sesión, se subirán cuando vuelvas a entrar con esta cuenta.")
             }
-            // Una vez por sesión: volver del historial o de un registro no la repite.
+            // Una vez por sesión: volver del historial o de un registro no la repite (y el registro vendido se marca
+            // una sola vez).
             .task {
                 if let admit { await model.admit(admit) }
                 await model.open()
@@ -419,6 +421,8 @@ private struct DoorResultView: View {
     let stopChecking: () -> Void
     let search: () -> Void
     let openRegistration: (RosterRegistration) -> Void
+    /// «Reintentar» actualizar la lista para marcar la entrada de quien acaba de pagar.
+    let retryPaid: () -> Void
     /// «Cobrar $250» en «Falta pagar», si se puede.
     let collect: (() -> Void)?
 
@@ -510,11 +514,16 @@ private struct DoorResultView: View {
     private var actions: some View {
         VStack(spacing: Space.s10) {
             switch result.kind {
-            case .checking:
+            case .checking, .paidUpdating:
                 ProgressView()
                     .tint(foreground)
                     .frame(maxWidth: .infinity)
                 secondary("Dejar de esperar", action: stopChecking)
+            case .paidNotUpdated:
+                Button("Reintentar", action: retryPaid)
+                    .buttonStyle(.amistad(.inverse, fullWidth: true))
+                secondary("Buscar a mano", action: search)
+                secondary("Escanear otro", action: dismiss)
             case .choose:
                 Button(action: confirm) {
                     if isRecording {

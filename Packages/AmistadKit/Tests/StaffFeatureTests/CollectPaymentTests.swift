@@ -24,26 +24,31 @@ struct CollectPaymentTests {
     let keys = KeyMaker()
     let me: ProfileBox
     let repository = GatedBoxOffice(FakeStaffRepository())
+    let chargeStore = MemoryPendingChargeStore()
+    let charges: PendingCharges
 
     init() {
         lists = MemoryRosterStore([doorRoster([doorRegistration("r_1"), pending])])
         me = ProfileBox(profile([staffEvent("ev_1", grants: [grant(.boxOffice, sessionId: "se_6")])]))
+        charges = PendingCharges(
+            store: chargeStore, session: session, repository: repository,
+            rosters: OfflineRosters(store: lists, session: session, repository: FakeStaffRepository()),
+            now: { doorNow }, makeKey: { [keys] in keys.next() }
+        )
     }
 
-    func model(_ registration: RosterRegistration? = nil) -> CollectPaymentViewModel {
+    func model(_ registration: RosterRegistration? = nil, sessionDayId: String? = nil) -> CollectPaymentViewModel {
         let me = me
         let online = online
-        let keys = keys
         return CollectPaymentViewModel(
             eventId: "ev_1",
             registration: registration ?? pending,
-            repository: repository,
-            rosters: OfflineRosters(store: lists, session: session, repository: FakeStaffRepository()),
+            sessionDayId: sessionDayId,
+            charges: charges,
             session: session,
             profile: { me.value },
             isOnline: { online.value },
-            now: { doorNow },
-            makeKey: { keys.next() }
+            now: { doorNow }
         )
     }
 
@@ -87,7 +92,7 @@ struct CollectPaymentTests {
     }
 
     @Test func twoEqualPaymentsInARowCarryTwoKeys() async throws {
-        // Paga $100 hoy y otros $100 en otra visita (con el registro abierto): son dos pagos, no la misma respuesta.
+        // Paga $100 hoy y otros $100 en otra visita (el registro abierto otra vez): son dos pagos, no la misma respuesta.
         let first = model()
         first.partial = true
         first.amountText = "100"
@@ -98,7 +103,21 @@ struct CollectPaymentTests {
         await pay(second, answer: recordedOutcome(total: 50000, paid: 45000))
         let charges = await repository.log.charges
         #expect(charges.map(\.amountCents) == [10000, 10000])
-        #expect(charges[0].key != charges[1].key)
+        #expect(charges.map(\.key) == [KeyMaker.key(1), KeyMaker.key(2)])
+    }
+
+    @Test func theSamePaymentAgainOnTheSameScreenAfterAnAnswerCarriesANewKey() async throws {
+        // La API no lo aceptó por un motivo que no cierra el cobro: se puede mandar otra vez, igual, y es otro cobro.
+        let model = model()
+        model.partial = true
+        model.amountText = "100"
+        await pay(model, answer: .refused(PaymentRefusal(reason: .unknown, balanceDueCents: 25000, message: "Intenta en un momento.")))
+        #expect(model.problem == "Intenta en un momento.")
+        #expect(model.pending == nil)
+        await pay(model, answer: recordedOutcome(total: 50000, paid: 35000))
+        let charges = await repository.log.charges
+        #expect(charges[0].amountCents == charges[1].amountCents)
+        #expect(charges.map(\.key) == [KeyMaker.key(1), KeyMaker.key(2)])
     }
 
     @Test func aPartialPaymentTheAPIDoesNotAcceptIsExplainedAndNoLongerOffered() async {
@@ -155,7 +174,7 @@ struct CollectPaymentTests {
         await repository.payments.fail(StaffRejected(message: "Ese folio ya se registró en otro pago.", fields: ["input.reference": "Ese folio ya se registró en otro pago."]))
         await paying.value
         #expect(model.fieldErrors == ["reference": "Ese folio ya se registró en otro pago."])
-        #expect(!model.unknownOutcome)
+        #expect(model.pending == nil, "La API contestó: no cobró")
         #expect(await repository.log.charges.first?.payment == DoorPaymentInput(method: .terminal, reference: "T-77"))
     }
 
@@ -166,8 +185,13 @@ struct CollectPaymentTests {
         await model.pay()
         await repository.payments.fail(AppError(.sessionUnverified))
         await first.value
-        #expect(model.unknownOutcome)
+        guard case .unconfirmed(let pending) = model.pending else {
+            Issue.record("Queda sin confirmar")
+            return
+        }
+        #expect(pending.names == ["Laura Méndez"])
         #expect(!model.canEdit)
+        #expect(model.canLeave, "Siempre hay salida: queda guardado")
         await model.pay()
         #expect(await repository.log.charges.count == 1)
         let review = Task { await model.review() }
@@ -177,6 +201,37 @@ struct CollectPaymentTests {
         let charges = await repository.log.charges
         #expect(charges.count == 2)
         #expect(charges[1] == charges[0], "Igual y con la misma llave")
+        #expect(model.isPaid)
+        #expect(model.pending == nil)
+    }
+
+    @Test func leavingKeepsItAndNoOtherRegistrationIsChargedUntilItIsReviewed() async throws {
+        let first = model()
+        let paying = Task { await first.pay() }
+        await repository.payments.requested()
+        await repository.payments.fail(URLError(.networkConnectionLost))
+        await paying.value
+        // «Salir», y se abre otro registro del mismo evento.
+        let other = registration("r_3", "Pedro Páramo", status: .pendingPayment, payment: .pending, due: 10000, sessionId: "se_6")
+        let model = model(other)
+        await model.open()
+        guard case .unconfirmed(let pending) = model.pending, case .payment(let request, _) = pending.content else {
+            Issue.record("Se ve el cobro sin confirmar")
+            return
+        }
+        #expect(request.registrationId == "r_2")
+        await model.pay()
+        #expect(await repository.log.charges.count == 1, "No se cobra otro")
+        let review = Task { await model.review() }
+        await repository.payments.requested()
+        await repository.payments.answer(recordedOutcome(total: 25000, paid: 25000))
+        await review.value
+        #expect(model.recorded == nil, "No era el de este registro")
+        #expect(model.notice == "El cobro que estaba sin confirmar sí quedó registrado. Ya puedes cobrar aquí.")
+        #expect(model.canEdit)
+        #expect(try #require(await lists.load(eventId: "ev_1")).registrations.first { $0.id == "r_2" }?.paymentState == .paid)
+        await pay(model, answer: recordedOutcome("r_3", total: 10000, paid: 10000))
+        #expect(await repository.log.charges.map(\.key) == [KeyMaker.key(1), KeyMaker.key(1), KeyMaker.key(2)])
         #expect(model.isPaid)
     }
 
@@ -198,12 +253,8 @@ struct CollectPaymentTests {
         #expect(model(wholeEvent).hasPermission)
         // Un permiso del día de la función también.
         me.value = profile([staffEvent("ev_1", grants: [grant(.boxOffice, dayId: "d_12")])])
-        let byDay = CollectPaymentViewModel(
-            eventId: "ev_1", registration: pending, sessionDayId: "d_12", repository: repository,
-            rosters: OfflineRosters(store: lists, session: session, repository: FakeStaffRepository()), session: session,
-            profile: { [me] in me.value }, isOnline: { true }, now: { doorNow }
-        )
-        #expect(byDay.hasPermission)
+        #expect(model(sessionDayId: "d_12").hasPermission)
+        #expect(!model().hasPermission, "Sin saber el día, no")
     }
 
     @Test func anAnswerThatArrivesWithAnotherSessionIsNotShownNorTouchesTheList() async throws {

@@ -3,13 +3,18 @@ import Foundation
 import Observation
 
 /// Los permisos de una persona del equipo, como conjunto: los que puedo cambiar se editan, se agregan o se quitan, y al
-/// guardar se manda el conjunto completo (`staffSetPermissions`). Lo que no puedo cambiar (Coordinación, fuera de mi
-/// alcance) se ve aparte y no se manda: la API lo deja como está.
+/// guardar se manda el conjunto completo (`staffSetPermissions`). Qué puedo cambiar lo dice la API (`editable`); lo
+/// demás (Coordinación, fuera de mi alcance) se ve aparte y no se manda: la API lo deja como está. Un permiso que no se
+/// tocó regresa exactamente como llegó (su vencimiento, tal cual lo mandó la API).
 ///
-/// Las reglas de la API, antes de mandar: nunca Coordinación (no se ofrece), solo dentro de mi alcance (los alcances
-/// que se ofrecen son los de mi Coordinación), sin repetir uno, y el vencimiento no puede pasar del de mi Coordinación
-/// (si la mía vence, el permiso tiene que vencer, a más tardar ese día). Un permiso que ya venció se ve marcado: se le
-/// da otra fecha o se quita. Lo que la API no acepte se muestra junto al permiso que marca.
+/// Si la persona tiene un permiso que puedo cambiar y que esta versión no conoce, no se edita: mandar el conjunto sin
+/// él lo quitaría. Se pide actualizar la app.
+///
+/// Las reglas de la API, antes de mandar: nunca Coordinación (no se ofrece), sin repetir uno, y el vencimiento no puede
+/// pasar del de mi Coordinación (si la mía vence, el permiso tiene que vencer, a más tardar ese día). Los alcances que
+/// se ofrecen para uno nuevo son los de mi Coordinación; el alcance de los que ya tiene lo revisa la API. Un permiso que
+/// ya venció se ve marcado: se le da otra fecha o se quita. Lo que la API no acepte se muestra junto al permiso que
+/// marca.
 @MainActor
 @Observable
 public final class TeamMemberEditor: Identifiable {
@@ -40,6 +45,8 @@ public final class TeamMemberEditor: Identifiable {
         public var expiresAt: Date
         /// Lo que no se acepta de este permiso.
         public var error: String?
+        /// El permiso como llegó (uno que ya tenía): si no se toca, se manda igual.
+        let original: TeamGrant?
     }
 
     public let eventId: String
@@ -52,6 +59,13 @@ public final class TeamMemberEditor: Identifiable {
     public let permissionOptions: [StaffPermission] = [.checkin, .boxOffice, .totals]
     public private(set) var isSaving = false
     public private(set) var problem: String?
+    /// Tiene un permiso que puedo cambiar y que esta versión no conoce: no se edita (se perdería al guardar).
+    public let needsUpdate: Bool
+
+    static let needsUpdateNotice = "Esta persona tiene un permiso que esta versión de Servidores no conoce: para no quitárselo al guardar, sus permisos no se cambian aquí. Actualiza la app."
+
+    /// Por qué no se puede editar a esta persona; `nil` si se puede.
+    public var updateNotice: String? { needsUpdate ? Self.needsUpdateNotice : nil }
 
     public nonisolated var id: String { member.personId }
 
@@ -92,6 +106,7 @@ public final class TeamMemberEditor: Identifiable {
         self.onSaved = onSaved
         generation = session.generation
         sessionDays = calendar.sessionDays
+        needsUpdate = member.grants.contains { $0.editable && $0.permission == .unknown }
         let editable = member.grants.filter { $0.editable && $0.permission != .coordination && $0.permission != .unknown }
         readOnly = member.grants.filter { !editable.contains($0) }
         let initial = editable.sorted(by: TeamViewModel.order).enumerated().map { index, grant in
@@ -101,7 +116,8 @@ public final class TeamMemberEditor: Identifiable {
                 scope: grant.sessionId.map(Scope.session) ?? grant.dayId.map(Scope.day) ?? .event,
                 expires: grant.expiresAt != nil,
                 expiresAt: grant.expiresAt ?? now(),
-                error: nil
+                error: nil,
+                original: grant
             )
         }
         drafts = initial
@@ -136,29 +152,45 @@ public final class TeamMemberEditor: Identifiable {
 
     /// Agrega un permiso: Entrada, en el primer alcance que tengo; si mi Coordinación vence, con ese vencimiento.
     public func add() {
-        guard !isSaving, let scope = scopeOptions.first?.scope else { return }
+        guard !isSaving, !needsUpdate, let scope = scopeOptions.first?.scope else { return }
         let cap = latestExpiry(for: scope)
-        drafts.append(Draft(id: nextId, permission: .checkin, scope: scope, expires: cap != nil, expiresAt: cap ?? now(), error: nil))
+        drafts.append(Draft(id: nextId, permission: .checkin, scope: scope, expires: cap != nil, expiresAt: cap ?? now(), error: nil, original: nil))
         nextId += 1
     }
 
     public func remove(_ id: Int) {
-        guard !isSaving else { return }
+        guard !isSaving, !needsUpdate else { return }
         drafts.removeAll { $0.id == id }
+    }
+
+    /// Un permiso como se manda: si no se tocó, con su vencimiento tal como llegó.
+    static func input(_ draft: Draft) -> PermissionInput {
+        let expiresAt = draft.expires ? draft.expiresAt : nil
+        var text: String?
+        if let original = draft.original, original.permission == draft.permission,
+           original.sessionId == draft.scope.sessionId, original.dayId == draft.scope.dayId,
+           let originalExpiry = original.expiresAt, let expiresAt, originalExpiry == expiresAt.wholeMilliseconds {
+            text = original.expiresAtText
+        }
+        return PermissionInput(
+            permission: draft.permission, dayId: draft.scope.dayId, sessionId: draft.scope.sessionId, expiresAt: expiresAt, expiresAtText: text
+        )
     }
 
     /// Revisa el conjunto como la API y lo manda. Lo que no se acepta queda junto a su permiso.
     public func save() async {
         guard !isSaving, session.generation == generation, session.isSignedIn else { return }
         problem = nil
+        guard !needsUpdate else {
+            problem = Self.needsUpdateNotice
+            return
+        }
         guard validate() else { return }
         guard isOnline() else {
             problem = "Sin conexión. Los permisos se cambian con red."
             return
         }
-        let permissions = drafts.map {
-            PermissionInput(permission: $0.permission, dayId: $0.scope.dayId, sessionId: $0.scope.sessionId, expiresAt: $0.expires ? $0.expiresAt : nil)
-        }
+        let permissions = drafts.map(Self.input)
         isSaving = true
         defer { isSaving = false }
         do {
@@ -194,8 +226,6 @@ public final class TeamMemberEditor: Identifiable {
             let cap = latestExpiry(for: draft.scope)
             if draft.permission == .coordination || draft.permission == .unknown {
                 draft.error = "Ese permiso no se da desde la app."
-            } else if !coordination.contains(where: { Self.covers($0, draft.scope, sessionDays: sessionDays) }) {
-                draft.error = "Está fuera de tu alcance en este evento."
             } else if seen.contains(key) {
                 draft.error = "Ese permiso está repetido."
             } else if draft.expires, draft.expiresAt <= date {

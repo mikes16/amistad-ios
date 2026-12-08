@@ -155,10 +155,14 @@ struct TotalsTests {
 final class GatedTeam: StaffRepository, TeamRepository, Sendable {
     let fake: FakeStaffRepository
     let sets = Gate<TeamMember>()
+    /// Con `gatesTeam`, la lista del equipo también la contesta la prueba.
+    let teams = Gate<[TeamMember]>()
+    let gatesTeam: Bool
     let log = SetLog()
 
-    init(_ fake: FakeStaffRepository) {
+    init(_ fake: FakeStaffRepository, gatesTeam: Bool = false) {
         self.fake = fake
+        self.gatesTeam = gatesTeam
     }
 
     func me() async throws -> StaffProfile { try await fake.me() }
@@ -167,7 +171,9 @@ final class GatedTeam: StaffRepository, TeamRepository, Sendable {
         try await fake.requestAccess(eventId: eventId, permission: permission)
     }
     func search(eventId: String, query: String) async throws -> [RosterRegistration] { [] }
-    func team(eventId: String) async throws -> [TeamMember] { try await fake.team(eventId: eventId) }
+    func team(eventId: String) async throws -> [TeamMember] {
+        gatesTeam ? try await teams.wait() : try await fake.team(eventId: eventId)
+    }
     func setPermissions(eventId: String, personId: String, permissions: [PermissionInput]) async throws -> TeamMember {
         await log.add(personId: personId, permissions: permissions)
         return try await sets.wait()
@@ -216,13 +222,24 @@ struct TeamTests {
         ]),
     ]
 
-    func model() async -> TeamViewModel {
+    func model(repository: GatedTeam? = nil, opening: Bool = true) async -> TeamViewModel {
         await fake.setTeam(Self.team)
         let me = me
         let online = online
-        let model = TeamViewModel(eventId: "ev_1", repository: repository, session: session, profile: { me.value }, isOnline: { online.value }, now: { doorNow })
-        await model.open()
+        let model = TeamViewModel(
+            eventId: "ev_1", repository: repository ?? self.repository, session: session, profile: { me.value }, isOnline: { online.value },
+            now: { doorNow }
+        )
+        if opening { await model.open() }
         return model
+    }
+
+    /// Un editor de una persona, sin la pantalla del equipo.
+    func editor(_ member: TeamMember, coordination: [StaffGrant], repository: any TeamRepository) -> TeamMemberEditor {
+        TeamMemberEditor(
+            eventId: "ev_1", member: member, coordination: coordination, calendar: TeamCalendar(), repository: repository,
+            session: session, isOnline: { true }, now: { doorNow }, onSaved: { _ in }
+        )
     }
 
     @Test func iComeFirstWithoutEditingMyselfAndWhatICannotChangeSaysWhy() async throws {
@@ -341,6 +358,100 @@ struct TeamTests {
         #expect(byDay.contains(.day("d_12")))
         #expect(byDay.contains(.session("se_6")))
         #expect(!byDay.contains(.day("d_13")))
+    }
+
+    @Test func whatTheAPISaysIsEditableIsSentEvenIfTheCalendarDoesNotKnowItsSession() async throws {
+        // Coordino un día que el calendario no trae (más de 12 días adelante). Ana tiene Entrada en una función de ese
+        // día; la API dice que la puedo cambiar: se manda tal cual (el alcance lo revisa la API).
+        let ana = TeamMember(personId: "p_ana", name: "Ana Torres", isMe: false, grants: [
+            TeamGrant(id: "g_1", permission: .checkin, dayId: nil, sessionId: "se_30", expiresAt: nil, expired: false, editable: true, grantedBy: "Panel"),
+        ])
+        let editor = editor(ana, coordination: [grant(.coordination, dayId: "d_30")], repository: repository)
+        #expect(editor.drafts.count == 1)
+        let saving = Task { await editor.save() }
+        await repository.sets.requested()
+        #expect(editor.drafts[0].error == nil)
+        #expect(await repository.log.sets.first?.permissions == [PermissionInput(permission: .checkin, dayId: nil, sessionId: "se_30", expiresAt: nil)])
+        await repository.sets.answer(ana)
+        await saving.value
+    }
+
+    @Test func someoneWithAPermissionThisVersionDoesNotKnowIsNotEdited() async throws {
+        // La API suma un permiso nuevo y dice que lo puedo cambiar: mandar el conjunto sin él lo quitaría.
+        let ana = TeamMember(personId: "p_ana", name: "Ana Torres", isMe: false, grants: [
+            TeamGrant(id: "g_1", permission: .checkin, dayId: nil, sessionId: nil, expiresAt: nil, expired: false, editable: true, grantedBy: "Panel"),
+            TeamGrant(id: "g_2", permission: StaffPermission(apiValue: "greeter"), dayId: nil, sessionId: nil, expiresAt: nil, expired: false, editable: true, grantedBy: "Panel"),
+        ])
+        let editor = editor(ana, coordination: [grant(.coordination)], repository: repository)
+        #expect(editor.needsUpdate)
+        #expect(editor.updateNotice == TeamMemberEditor.needsUpdateNotice)
+        editor.add()
+        editor.remove(editor.drafts[0].id)
+        #expect(editor.drafts.count == 1, "No se cambia nada")
+        await editor.save()
+        #expect(editor.problem == TeamMemberEditor.needsUpdateNotice)
+        #expect(await repository.log.sets.isEmpty, "No se manda")
+
+        // Uno que no conozco pero que no puedo cambiar no estorba: la API lo deja como está.
+        let other = TeamMember(personId: "p_ana", name: "Ana Torres", isMe: false, grants: [
+            TeamGrant(id: "g_1", permission: .checkin, dayId: nil, sessionId: nil, expiresAt: nil, expired: false, editable: true, grantedBy: "Panel"),
+            TeamGrant(id: "g_2", permission: StaffPermission(apiValue: "greeter"), dayId: nil, sessionId: nil, expiresAt: nil, expired: false, editable: false, grantedBy: "Panel"),
+        ])
+        #expect(!self.editor(other, coordination: [grant(.coordination)], repository: repository).needsUpdate)
+    }
+
+    @Test func anUntouchedExpiryGoesBackExactlyAsItArrived() async throws {
+        // Ana tiene dos permisos con vencimiento con milisegundos (los dio el panel). La API compara el instante exacto.
+        let answer = Data("""
+        {"data":{"staffPermissions":[{"person":{"id":"p_ana","name":"Ana Torres"},"isMe":false,"grants":[
+          {"id":"g_1","permission":"checkin","dayId":null,"sessionId":null,"expiresAt":"2026-12-13T22:00:00.700-06:00","expired":false,"editable":true,"grantedBy":{"id":"p_x","name":"Panel"}},
+          {"id":"g_2","permission":"box_office","dayId":null,"sessionId":null,"expiresAt":"2026-12-13T21:00:00.250-06:00","expired":false,"editable":true,"grantedBy":{"id":"p_x","name":"Panel"}}]}]}}
+        """.utf8)
+        let api = RecordingAPI(responding: answer)
+        let live = StaffFeature.liveRepository(api: api.client)
+        let ana = try #require(try await live.team(eventId: "ev_1").first)
+        #expect(ana.grants.map(\.expiresAtText) == ["2026-12-13T22:00:00.700-06:00", "2026-12-13T21:00:00.250-06:00"])
+        let editor = editor(ana, coordination: [grant(.coordination)], repository: live)
+        // Se toca el segundo (una hora antes); el primero no.
+        let box = try #require(editor.drafts.firstIndex { $0.permission == .boxOffice })
+        editor.drafts[box].expiresAt = editor.drafts[box].expiresAt.addingTimeInterval(-3_600)
+        await editor.save()
+        let sent = try #require(api.requests.last)
+        #expect(sent.operationName == "StaffSetPermissions")
+        guard case .object(let input)? = sent.variables["input"], case .array(let permissions)? = input["permissions"] else {
+            Issue.record("Sin permisos")
+            return
+        }
+        #expect(permissions == [
+            .object(["permission": .string("checkin"), "dayId": .null, "sessionId": .null, "expiresAt": .string("2026-12-13T22:00:00.700-06:00")]),
+            .object(["permission": .string("box_office"), "dayId": .null, "sessionId": .null, "expiresAt": .string("2026-12-14T02:00:00.250Z")]),
+        ], "El que no se tocó, tal cual; el que se tocó, con la hora nueva")
+    }
+
+    @Test func theTeamThatArrivesWithAnotherSessionIsNotShown() async {
+        let gated = GatedTeam(fake, gatesTeam: true)
+        let model = await model(repository: gated, opening: false)
+        await model.loadCalendar()
+        let loading = Task { await model.load() }
+        await gated.teams.requested()
+        session.switchAccount()
+        await gated.teams.answer(Self.team)
+        await loading.value
+        #expect(model.rows.isEmpty, "El equipo de la otra sesión no se muestra")
+    }
+
+    @Test func savingThatAnswersWithAnotherSessionNeitherClosesNorApplies() async throws {
+        let model = await model()
+        model.edit("p_ana")
+        let editor = try #require(model.editing)
+        let saving = Task { await editor.save() }
+        await repository.sets.requested()
+        session.switchAccount()
+        let changed = TeamMember(personId: "p_ana", name: "Ana Torres", isMe: false, grants: [])
+        await repository.sets.answer(changed)
+        await saving.value
+        #expect(model.editing != nil, "La respuesta de otra sesión no cierra la hoja")
+        #expect(editor.problem == nil)
     }
 
     @Test func losingCoordinationClosesItAndAnotherSessionDoesNotSeeIt() async {

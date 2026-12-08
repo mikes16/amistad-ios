@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffBoxOfficeSale"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.payment.reference","message":"Ese folio ya se registró en otro pago."}],"code":"validation_failed","requestId":"01a25656-1bb9-7043-88d6-b0f3a4a710ef"}}],"data":null}

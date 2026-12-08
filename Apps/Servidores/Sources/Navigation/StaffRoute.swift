@@ -25,8 +25,9 @@ enum StaffRoute: Hashable {
     case scanHistory(eventId: String)
     /// Vender en puerta (Taquilla).
     case boxOffice(eventId: String)
-    /// Cobrar lo que le falta a un registro (Taquilla).
-    case payment(eventId: String, RosterRegistration)
+    /// Cobrar lo que le falta a un registro (Taquilla). Las funciones que se conocen, para saber el día de la del
+    /// registro (una Taquilla de ese día también alcanza).
+    case payment(eventId: String, RosterRegistration, sessions: [StaffSession])
     /// Los totales del evento (Totales).
     case totals(eventId: String)
     /// El equipo del evento (Coordinación).
@@ -58,7 +59,7 @@ struct StaffRouteView: View {
             RosterEntryScreen(
                 model: container.makeRosterEntry(eventId: eventId, registration: registration, sessions: sessions),
                 refreshKey: container.rosterKey(eventId),
-                collect: { push(.payment(eventId: eventId, $0)) }
+                collect: { push(.payment(eventId: eventId, $0, sessions: sessions)) }
             )
         case .scan(let eventId, let admit):
             ScannerScreen(
@@ -75,10 +76,10 @@ struct StaffRouteView: View {
                 model: container.makeBoxOffice(eventId: eventId),
                 canCheckIn: container.canCheckIn(eventId),
                 admit: { push(.scan(eventId: eventId, admit: $0)) },
-                openRoster: { push(.roster(eventId: eventId, sessions: [])) }
+                openRoster: { push(.roster(eventId: eventId, sessions: $0)) }
             )
-        case .payment(let eventId, let registration):
-            CollectPaymentScreen(model: container.makePayment(eventId: eventId, registration: registration, sessionDayId: nil)) { _ in
+        case .payment(let eventId, let registration, let sessions):
+            CollectPaymentScreen(model: container.makePayment(eventId: eventId, registration: registration, sessions: sessions)) { _ in
                 dismiss()
             }
         case .totals(let eventId):

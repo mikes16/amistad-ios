@@ -1,0 +1,1 @@
+{"data":{"staffBoxOfficeQuote":{"__typename":"PaymentMethodNotAllowed","code":"payment_method_not_allowed","message":"Este evento no acepta pago en puerta.","allowedMethods":["card"]}}}

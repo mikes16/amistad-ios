@@ -29,6 +29,9 @@ final class AppContainer {
     /// se queda para su cuenta. La raíz avisa cada cambio de sesión y la sube al volver la red, al volver al frente y
     /// cada cierto tiempo.
     let scans: ScanQueue
+    /// Los cobros en puerta (ventas y pagos) que salieron sin respuesta, por cuenta y evento: mientras haya uno en un
+    /// evento, ahí no se cobra otra cosa, desde ninguna pantalla y tampoco después de reiniciar. No se borran al salir.
+    let charges: PendingCharges
     /// Si hay red: la raíz lo pone al día (`NetworkWatch`); el escáner lo lee al marcar cada entrada.
     let connectivity = Connectivity()
 
@@ -48,6 +51,7 @@ final class AppContainer {
         rosterStore: any RosterStore,
         profileStore: any StaffProfileStore,
         scanStore: any ScanStore,
+        chargeStore: any PendingChargeStore,
         crypto: any TicketCrypto,
         deviceId: String?,
         siteURL: URL,
@@ -70,7 +74,7 @@ final class AppContainer {
         self.scans = scans
         self.crypto = crypto
         profile = CompleteProfileViewModel(repository: account, session: session)
-        entry = StaffEntryViewModel(
+        let entry = StaffEntryViewModel(
             repository: staff,
             account: StaffAccount(account: account),
             session: staffSession,
@@ -85,6 +89,11 @@ final class AppContainer {
             serverAnswered: { [scans] profile, date in
                 Task { await scans.permissionsAnswered(profile, at: date) }
             }
+        )
+        self.entry = entry
+        // La llave de un cobro vale 24 h: se mide con la hora de la entrada, que no va hacia atrás.
+        charges = PendingCharges(
+            store: chargeStore, session: staffSession, repository: staff, rosters: rosters, now: { [entry] in entry.permissionTime() }
         )
         // La huella de mi Entrada en un evento, para no reenviar un desacuerdo que se repetiría igual.
         scans.checkinFingerprint = { [entry] eventId in
@@ -105,6 +114,7 @@ final class AppContainer {
             rosterStore: StaffFeature.rosterStore(directory: support.appendingPathComponent("Rosters", isDirectory: true)),
             profileStore: StaffFeature.profileStore(directory: support.appendingPathComponent("Staff", isDirectory: true)),
             scanStore: StaffFeature.scanStore(directory: support.appendingPathComponent("Scans", isDirectory: true)),
+            chargeStore: StaffFeature.chargeStore(directory: support.appendingPathComponent("Charges", isDirectory: true)),
             crypto: StaffFeature.ticketCrypto,
             deviceId: Installation.id,
             siteURL: AppInfo.siteURL,
@@ -135,6 +145,7 @@ final class AppContainer {
             rosterStore: MemoryRosterStore(),
             profileStore: MemoryProfileStore(),
             scanStore: MemoryScanStore(),
+            chargeStore: MemoryPendingChargeStore(),
             crypto: PreviewTicketCrypto(),
             deviceId: nil,
             siteURL: URL(string: "https://somosamistad.org")!,
@@ -209,11 +220,17 @@ final class AppContainer {
         BoxOfficeViewModel(
             eventId: eventId,
             repository: staff,
-            rosters: rosters,
+            charges: charges,
             session: staffSession,
             profile: { [entry] in entry.profile },
             isOnline: { [connectivity] in connectivity.isOnline }
         )
+    }
+
+    /// Cobrar lo que le falta a un registro (solo con red), con el día de su función (de las que se conocen).
+    func makePayment(eventId: String, registration: RosterRegistration, sessions: [StaffSession]) -> CollectPaymentViewModel {
+        let day = registration.sessionId.flatMap { id in sessions.first { $0.id == id }?.dayId }
+        return makePayment(eventId: eventId, registration: registration, sessionDayId: day)
     }
 
     /// Cobrar lo que le falta a un registro (solo con red).
@@ -222,8 +239,7 @@ final class AppContainer {
             eventId: eventId,
             registration: registration,
             sessionDayId: sessionDayId,
-            repository: staff,
-            rosters: rosters,
+            charges: charges,
             session: staffSession,
             profile: { [entry] in entry.profile },
             isOnline: { [connectivity] in connectivity.isOnline }

@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffBoxOfficeQuote"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.attendees","message":"Una persona aparece dos veces."}],"code":"validation_failed","requestId":"01a25656-1a34-7361-8abe-0349b9c7a329"}}],"data":null}

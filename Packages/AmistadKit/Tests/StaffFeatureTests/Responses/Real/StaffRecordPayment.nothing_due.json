@@ -1,0 +1,1 @@
+{"data":{"staffRecordPayment":{"__typename":"PaymentNotAccepted","code":"payment_not_accepted","message":"Este registro ya está pagado.","reason":"nothing_due","balanceDue":0}}}

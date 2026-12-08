@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffRecordPayment"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.reference","message":"Ese folio ya se registró en otro pago."}],"code":"validation_failed","requestId":"01a25656-1eb3-76b4-bba1-4e46daeee56a"}}],"data":null}

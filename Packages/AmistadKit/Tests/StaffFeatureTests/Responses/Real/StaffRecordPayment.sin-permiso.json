@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffRecordPayment"],"message":"Esto necesita permiso","extensions":{"code":"permission_denied","requestId":"01a25656-1ee2-743b-a8a9-bcb20d554563"}}],"data":null}

@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffSetPermissions"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.permissions.0.expiresAt","message":"No puede vencer después que tu permiso de Coordinación."}],"code":"validation_failed","requestId":"01a25656-2016-7249-8652-cc27d64b0484"}}],"data":null}

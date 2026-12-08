@@ -67,6 +67,24 @@ enum DoorText {
         )
     }
 
+    /// Acaba de pagar desde «Falta pagar»: «Pagado», mientras se actualiza la lista para marcar su entrada (o porque no
+    /// llegó a tiempo). Sin sonido de «no pasa»: pagó.
+    static func paid(name: String, updating: Bool) -> Result {
+        Result(
+            kind: updating ? .paidUpdating : .paidNotUpdated,
+            tone: .caution,
+            title: "Pagado",
+            subtitle: name.isEmpty ? nil : name,
+            detail: updating
+                ? "Actualizando la lista para marcar la entrada…"
+                : "La lista no se actualizó a tiempo y sin ella no se puede marcar la entrada. Revisa la señal y toca «Reintentar», o búscalo a mano en un momento.",
+            people: [],
+            credentials: nil,
+            registration: nil,
+            offersSearch: !updating
+        )
+    }
+
     /// Lo que no se marca: ya entró, no pasa, falta pagar, no se puede comprobar…
     static func verdict(_ decision: DoorDecision, reach: Reach) -> Result {
         let (tone, title, detail, search): (Result.Tone, String, String, Bool)

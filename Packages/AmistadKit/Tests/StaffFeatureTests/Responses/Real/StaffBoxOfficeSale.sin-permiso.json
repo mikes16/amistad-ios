@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffBoxOfficeSale"],"message":"Esto necesita permiso","extensions":{"code":"permission_denied","requestId":"01a25656-1c7e-7034-94ff-a1e972d8c1f3"}}],"data":null}

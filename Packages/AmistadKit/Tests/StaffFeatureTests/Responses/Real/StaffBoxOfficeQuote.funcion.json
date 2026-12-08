@@ -1,0 +1,1 @@
+{"data":{"staffBoxOfficeQuote":{"__typename":"StaffBoxOfficeQuote","totalCents":18000,"currency":"MXN","lines":[{"personId":null,"name":"Fer Función","priceLabel":{"es":"General","en":"General"},"amountCents":18000}],"methods":["cash","terminal"],"places":1,"placesLeft":99}}}

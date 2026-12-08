@@ -445,6 +445,49 @@ public actor MemoryRosterStore: RosterStore {
     }
 }
 
+/// Los cobros sin confirmar en memoria, para vistas previas y pruebas. Guardar puede fallar (sin espacio), como en un
+/// archivo: lo de antes se queda.
+public actor MemoryPendingChargeStore: PendingChargeStore {
+    private var files: [String: SavedCharge] = [:]
+    private var failsSave = false
+    public private(set) var saves = 0
+
+    public init(_ charges: [PendingCharge] = []) {
+        for charge in charges { files[Self.name(charge.owner, charge.eventId)] = .charge(charge) }
+    }
+
+    /// Desde ahora guardar falla (o ya no).
+    public func setFailures(save: Bool) {
+        failsSave = save
+    }
+
+    /// Deja en su lugar algo que esta versión no entiende.
+    public func setUnreadable(owner: String, eventId: String) {
+        files[Self.name(owner, eventId)] = .unreadable
+    }
+
+    /// Lo que hay escrito de una cuenta en un evento.
+    public func contents(owner: String, eventId: String) -> SavedCharge {
+        files[Self.name(owner, eventId)] ?? .none
+    }
+
+    public func load(owner: String, eventId: String) async -> SavedCharge { contents(owner: owner, eventId: eventId) }
+
+    public func save(_ charge: PendingCharge) async -> Bool {
+        guard !failsSave else { return false }
+        saves += 1
+        files[Self.name(charge.owner, charge.eventId)] = .charge(charge)
+        return true
+    }
+
+    public func remove(owner: String, eventId: String) async -> Bool {
+        files[Self.name(owner, eventId)] = nil
+        return true
+    }
+
+    private static func name(_ owner: String, _ eventId: String) -> String { "\(owner)|\(eventId)" }
+}
+
 /// Las entradas marcadas en memoria, para vistas previas y pruebas. Guardar puede fallar (sin espacio), como en un
 /// archivo: lo de antes se queda.
 public actor MemoryScanStore: ScanStore {
@@ -686,6 +729,18 @@ public extension ScanHistoryViewModel {
     }
 }
 
+public extension PendingCharges {
+    /// Sin cobros sin confirmar, en memoria.
+    static func preview(session: FakeStaffSession = FakeStaffSession(), repository: FakeStaffRepository = FakeStaffRepository()) -> PendingCharges {
+        PendingCharges(
+            store: MemoryPendingChargeStore(),
+            session: session,
+            repository: repository,
+            rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: repository)
+        )
+    }
+}
+
 public extension BoxOfficeViewModel {
     static func preview() -> BoxOfficeViewModel {
         let session = FakeStaffSession()
@@ -693,7 +748,7 @@ public extension BoxOfficeViewModel {
         return BoxOfficeViewModel(
             eventId: "ev_play",
             repository: repository,
-            rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: repository),
+            charges: .preview(session: session, repository: repository),
             session: session,
             profile: { .everything },
             isOnline: { true },
@@ -709,8 +764,7 @@ public extension CollectPaymentViewModel {
         return CollectPaymentViewModel(
             eventId: "ev_play",
             registration: RosterRegistration.samples[1],
-            repository: repository,
-            rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: repository),
+            charges: .preview(session: session, repository: repository),
             session: session,
             profile: { .everything },
             isOnline: { true }

@@ -98,11 +98,14 @@ struct TeamMemberSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s16) {
-                    if let problem = model.problem {
+                    if let notice = model.updateNotice {
+                        Banner(notice, tone: .warning)
+                    } else if let problem = model.problem {
                         Banner(problem, tone: .warning)
                     }
                     ForEach($model.drafts) { $draft in
                         draftCard($draft)
+                            .disabled(model.needsUpdate)
                     }
                     Button {
                         model.add()
@@ -110,14 +113,14 @@ struct TeamMemberSheet: View {
                         Label("Dar otro permiso", systemImage: "plus")
                     }
                     .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
-                    .disabled(model.scopeOptions.isEmpty)
+                    .disabled(model.scopeOptions.isEmpty || model.needsUpdate)
                     if !model.readOnly.isEmpty {
                         VStack(alignment: .leading, spacing: Space.s6) {
                             Text("No se cambian desde aquí")
                                 .overlineStyle()
                                 .foregroundStyle(palette.inkMuted)
                             ForEach(model.readOnly) { grant in
-                                Text("\(grant.permission.title) · \(grant.permission == .coordination ? "la da la iglesia desde el panel" : "fuera de tu alcance")")
+                                Text("\(grant.permission.title) · \(readOnlyReason(grant))")
                                     .textStyle(.callout)
                                     .foregroundStyle(palette.inkMuted)
                             }
@@ -140,11 +143,17 @@ struct TeamMemberSheet: View {
                     } label: {
                         if model.isSaving { ProgressView() } else { Text("Guardar") }
                     }
-                    .disabled(model.isSaving)
+                    .disabled(model.isSaving || model.needsUpdate)
                 }
             }
         }
         .interactiveDismissDisabled(model.isSaving)
+    }
+
+    private func readOnlyReason(_ grant: TeamGrant) -> String {
+        if grant.permission == .coordination { return "la da la iglesia desde el panel" }
+        if grant.permission == .unknown { return "esta versión no lo conoce" }
+        return "fuera de tu alcance"
     }
 
     private func draftCard(_ draft: Binding<TeamMemberEditor.Draft>) -> some View {

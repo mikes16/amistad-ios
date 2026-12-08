@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffBoxOfficeSale"],"message":"Tu permiso es para otra función o día.","extensions":{"code":"permission_denied","requestId":"01a25656-1c8c-75e8-99ea-a250044ceeb8"}}],"data":null}

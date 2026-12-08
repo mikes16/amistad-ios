@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffSetPermissions"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.personId","message":"No encontramos a esa persona."}],"code":"validation_failed","requestId":"01a25656-2096-747d-8058-4574d7813057"}}],"data":null}

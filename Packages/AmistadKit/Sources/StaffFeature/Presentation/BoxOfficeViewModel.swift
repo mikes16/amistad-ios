@@ -2,30 +2,38 @@ import AmistadCore
 import Foundation
 import Observation
 
-/// Vender en puerta (permiso Taquilla), en tres pasos: quiénes (nombre, fecha de nacimiento para el precio de niño y
-/// celular opcional), la cotización (cada persona con su precio, el total, los lugares que quedan y las formas de pago
-/// que acepta el evento) y el cobro (efectivo, o terminal con su folio).
+/// Vender en puerta (permiso Taquilla), en tres pasos: quiénes (nombre, celular opcional y, solo si el cajero la pone,
+/// la fecha de nacimiento para el precio de niño), la cotización (cada persona con su precio, el total, los lugares
+/// que quedan y las formas de pago que acepta el evento) y el cobro (efectivo, o terminal con su folio).
 ///
 /// **Solo con red.** Cobrar mueve dinero y lugares: sin red la pantalla lo dice y no se guarda nada «para después».
 ///
-/// **Sin doble cobro.** La venta lleva su `Idempotency-Key` (`RetryKey`): se crea al mandarla, se repite mientras no
-/// haya respuesta y se gasta cuando el servidor contesta. Si sale y no hay respuesta, la pantalla queda en «No supimos
-/// si se cobró · Revisar»: no se puede cambiar nada (ni salir sin confirmar), y «Revisar» la manda otra vez igual y con
-/// la misma llave; el servidor contesta lo que pasó la primera vez. El botón no se puede tocar dos veces.
+/// **Sin doble cobro.** La venta sale por `PendingCharges`: se escribe en el teléfono con su `Idempotency-Key` antes de
+/// mandarla y se borra con la respuesta. Si sale y no hay respuesta, queda guardada: mientras exista, en este evento
+/// no se vende ni se cobra nada más (desde ninguna pantalla, tampoco después de reiniciar), y la taquilla abre en «Hay
+/// un cobro sin confirmar · Revisar». «Revisar» la manda otra vez igual y con la misma llave; el servidor contesta lo
+/// que pasó la primera vez. Salir de la pantalla no la olvida. Pasado el plazo de la llave queda «No se pudo
+/// confirmar», con los datos para revisarlo en el panel, y solo sale con un descarte confirmado. El botón no se puede
+/// tocar dos veces.
 ///
-/// La venta manda `expectedTotal` = el total cotizado: si cambió, `priceChanged` regresa a la cotización con el precio
-/// nuevo a la vista. Cada rechazo tiene su texto y su salida. Al vender, el registro nuevo entra a la lista guardada
-/// (sin esperar a la sincronización) y se ofrece marcar su entrada (por la cola del 7b). Sus códigos solo se ven aquí.
+/// La venta manda `expectedTotal` = el total cotizado: si cambió, `priceChanged` regresa a la cotización (sin total
+/// hasta que llegue el nuevo). Cada rechazo tiene su texto y su salida; lo que la API no acepta se dice junto a su
+/// dato y, si ese dato no está a la vista, arriba. Al vender, el registro nuevo entra a la lista guardada (sin esperar a
+/// la sincronización) y se ofrece marcar su entrada (por la cola del 7b). Sus códigos solo se ven aquí.
 ///
-/// Sin el permiso (se quitó o venció a medio uso) la sección se cierra con el aviso. Lo que llega con otra sesión no se
-/// muestra ni toca la lista.
+/// **Funciones.** Las de hoy que todavía venden y que mi Taquilla alcanza; si hoy no hay ninguna, las próximas que se
+/// conocen (de ayer a hoy + 12: el servidor vende hoy la función de mañana). Si no se pudieron traer, «Reintentar».
+///
+/// Sin el permiso (se quitó o venció a medio uso) la sección se cierra con el aviso; un cobro sin confirmar se sigue
+/// viendo y se puede revisar (el servidor contesta lo de la primera vez), y siempre hay salida. Lo que llega con otra
+/// sesión no se muestra ni toca la lista.
 @MainActor
 @Observable
 public final class BoxOfficeViewModel {
     public enum Step: Equatable, Sendable {
         /// Quiénes.
         case people
-        /// Lo que costaría.
+        /// Lo que costaría (sin total mientras no llegue: después de un `priceChanged`).
         case quote
         /// Cómo pagan.
         case charge
@@ -37,81 +45,77 @@ public final class BoxOfficeViewModel {
     public struct PersonDraft: Identifiable, Equatable, Sendable {
         public let id: Int
         public var name = ""
-        /// Se dio la fecha de nacimiento (para el precio de niño).
-        public var hasBirthDate = false
-        public var birthDate = Date()
+        /// La fecha de nacimiento, solo si el cajero la puso (para el precio de niño). Sin ella, precio de adulto.
+        public var birthDate: CalendarDay?
         public var phone = ""
+
+        public init(id: Int, name: String = "", birthDate: CalendarDay? = nil, phone: String = "") {
+            self.id = id
+            self.name = name
+            self.birthDate = birthDate
+            self.phone = phone
+        }
     }
 
     public let eventId: String
     public private(set) var step: Step = .people
     public var people: [PersonDraft]
-    /// La función que se vende, si el evento tiene funciones hoy.
+    /// La función que se vende, si el evento tiene funciones.
     public var sessionId: String?
     public var method: PaymentMethod = .cash
     /// El folio de la terminal.
     public var reference = ""
-    /// Las funciones de hoy que puedo vender.
+    /// Las funciones que se conocen del evento (de ayer a hoy + 12), para nombrarlas y para la lista.
+    public private(set) var sessions: [StaffSession] = []
+    /// Las funciones que puedo vender: las de hoy o, si hoy no hay, las próximas.
     public private(set) var sessionOptions: [StaffSession] = []
-    /// El evento tiene funciones hoy: hay que elegir una.
+    /// El evento tiene funciones: hay que elegir una.
     public private(set) var needsSession = false
     public private(set) var isLoading = false
     public private(set) var isQuoting = false
     public private(set) var isSending = false
     public private(set) var quote: BoxOfficeQuote?
     public private(set) var sale: BoxOfficeSale?
-    /// Lo que hay que decir arriba: sin red, una falla, un rechazo.
+    /// Lo que hay que decir arriba: sin red, una falla, un rechazo, un dato que no está a la vista.
     public private(set) var problem: String?
+    /// Se resolvió un cobro sin confirmar que no era una venta de esta pantalla (un pago de un registro).
+    public private(set) var notice: String?
     /// El total cambió al cobrar: el de antes, para decirlo junto al nuevo.
     public private(set) var previousTotalCents: Int?
-    /// Lo que la API no aceptó, por dato: `name.<i>`, `birthDate.<i>`, `phone.<i>`, `reference`.
+    /// Lo que la API no aceptó, por dato: `name.<i>`, `birthDate.<i>`, `phone.<i>`, `reference`, `sessionId`, `general`.
     public private(set) var fieldErrors: [String: String] = [:]
-    /// El último cobro salió y no hubo respuesta: «No supimos si se cobró · Revisar».
-    public private(set) var unknownOutcome = false
-    /// Las funciones y días de hoy no se pudieron traer (sin red o falla).
+    /// Las funciones no se pudieron traer (sin red o falla): «Reintentar».
     public private(set) var loadFailed = false
 
-    /// Lo que se manda en un cobro: con los mismos datos, la misma llave.
-    private struct SaleAttempt: Equatable {
-        let request: BoxOfficeRequest
-        let expectedTotalCents: Int
-        let payment: DoorPaymentInput
-    }
-
-    private var keys: RetryKey<SaleAttempt>
-    /// El cobro que salió sin respuesta: «Revisar» lo repite igual.
-    private var lastAttempt: SaleAttempt?
     private var loadedGeneration: Int?
     private var nextPersonId = 1
     private let repository: any StaffRepository & BoxOfficeRepository
-    private let rosters: OfflineRosters
+    private let charges: PendingCharges
     private let session: any SessionStatus
     private let profile: @MainActor () -> StaffProfile?
     private let isOnline: @MainActor () -> Bool
     private let now: @Sendable () -> Date
 
     /// - Parameters:
+    ///   - charges: los cobros sin confirmar (compartidos con las demás pantallas que cobran).
     ///   - profile: mis permisos (de la entrada).
     ///   - isOnline: si hay red ahora.
-    ///   - makeKey: la llave de cada venta; las pruebas la fijan.
     public init(
         eventId: String,
         repository: any StaffRepository & BoxOfficeRepository,
-        rosters: OfflineRosters,
+        charges: PendingCharges,
         session: any SessionStatus,
         profile: @escaping @MainActor () -> StaffProfile?,
         isOnline: @escaping @MainActor () -> Bool,
-        now: @escaping @Sendable () -> Date = { Date() },
-        makeKey: @escaping () -> UUID = { UUID() }
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.eventId = eventId
         self.repository = repository
-        self.rosters = rosters
+        self.charges = charges
         self.session = session
         self.profile = profile
         self.isOnline = isOnline
         self.now = now
-        keys = RetryKey(makeKey: makeKey)
         people = [PersonDraft(id: 0)]
     }
 
@@ -124,11 +128,17 @@ public final class BoxOfficeViewModel {
     /// Tengo Taquilla vigente en el evento.
     public var hasPermission: Bool { !(event?.grants(.boxOffice, at: now()).isEmpty ?? true) }
 
-    /// Sin permiso, el aviso (con lo que hay que hacer si un cobro quedó sin respuesta). `nil` con permiso.
+    /// Sin permiso (o sin sesión), el aviso; `nil` con permiso.
     public var closedNotice: String? {
         guard !hasPermission || !session.isSignedIn else { return nil }
-        return unknownOutcome ? BoxOfficeText.noPermissionWithUnknown : BoxOfficeText.noPermission
+        return BoxOfficeText.noPermission
     }
+
+    /// El cobro sin confirmar de este evento, si hay (de esta pantalla o de cualquier otra).
+    public var pending: PendingCharges.State? { charges.state(eventId: eventId) }
+
+    /// Se está mandando (o revisando) un cobro de este evento.
+    public var isCharging: Bool { isSending || charges.isSending(eventId: eventId) }
 
     /// Lo que alcanza mi Taquilla: «Todo el evento», o las funciones y días.
     public var scope: String {
@@ -136,15 +146,18 @@ public final class BoxOfficeViewModel {
         if grants.contains(where: \.isEventWide) { return "Todo el evento" }
         let names = grants.map { grant -> String in
             if let sessionId = grant.sessionId {
-                return sessionOptions.first { $0.id == sessionId }.map(StaffText.session) ?? "Una función del evento"
+                return sessions.first { $0.id == sessionId }.map(StaffText.session) ?? "Una función del evento"
             }
             return "Un día del evento"
         }
         return Array(Set(names)).sorted().joined(separator: " · ")
     }
 
-    /// Se puede ir hacia atrás o salir: no con un cobro en camino ni sin respuesta.
-    public var canLeave: Bool { !isSending && !unknownOutcome }
+    /// Se puede ir hacia atrás o salir: siempre, menos con un cobro en camino (un cobro sin confirmar se queda guardado).
+    public var canLeave: Bool { !isCharging }
+
+    /// Se puede cambiar lo escrito y cobrar: no con un cobro en camino ni con uno sin confirmar en el evento.
+    public var canEdit: Bool { !isCharging && pending == nil }
 
     /// Las formas de pago que acepta el evento en puerta (de la cotización).
     public var methodOptions: [PaymentMethod] {
@@ -153,7 +166,7 @@ public final class BoxOfficeViewModel {
 
     /// Se puede pedir la cotización: cada persona con nombre y, si hace falta, la función.
     public var canQuote: Bool {
-        !isQuoting && !people.isEmpty && people.allSatisfy { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
+        canEdit && !isQuoting && !people.isEmpty && people.allSatisfy { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }
             && (!needsSession || sessionId != nil)
     }
 
@@ -163,32 +176,52 @@ public final class BoxOfficeViewModel {
     /// Lo que pide el botón del cobro.
     public var chargeTitle: String { BoxOfficeText.chargeButton(quote?.totalCents ?? 0) }
 
+    /// La función a la vista no se puede elegir: hay funciones, pero ninguna que pueda vender.
+    public var noSessionToSell: Bool { needsSession && sessionOptions.isEmpty && !isLoading && !loadFailed }
+
     // MARK: - Cargar
 
-    /// Las funciones de hoy (la fecha de la iglesia) que puedo vender. Sin red, se dice.
+    /// El cobro sin confirmar del evento (si hay) y las funciones que puedo vender. Sin red, se dice y se puede
+    /// reintentar (`open` otra vez).
     public func open() async {
+        await charges.load(eventId: eventId)
         guard session.isSignedIn, loadedGeneration != session.generation, !isLoading else { return }
         let generation = session.generation
         isLoading = true
         defer { isLoading = false }
+        let date = now()
+        let today = CalendarDay(date)
         do {
-            let today = try await repository.assignments(on: CalendarDay(now())).first { $0.id == eventId }
+            var known = try await repository.assignments(on: today).first { $0.id == eventId }?.sessions ?? []
             guard session.generation == generation else { return }
-            loadedGeneration = generation
-            loadFailed = false
-            let date = now()
-            let sessions = today?.sessions ?? []
-            needsSession = !sessions.isEmpty
-            sessionOptions = sessions.filter { session in
-                !session.cancelled && Self.stillSells(session, at: date)
-                    && (event?.allows(.boxOffice, sessionId: session.id, dayId: session.dayId, at: date) ?? false)
+            if sellable(known, at: date).isEmpty, let event {
+                // Hoy no hay función que vender: las de los próximos días que se conocen (y las de ayer abiertas).
+                for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: today) where day != today {
+                    guard let assignments = try? await repository.assignments(on: day) else { break }
+                    guard session.generation == generation else { return }
+                    let more = assignments.first { $0.id == eventId }?.sessions ?? []
+                    known += more.filter { session in !known.contains { $0.id == session.id } }
+                }
             }
+            loadedGeneration = generation
+            if loadFailed { problem = nil }
+            loadFailed = false
+            sessions = known.sorted { ($0.startsAt, $0.id) < ($1.startsAt, $1.id) }
+            needsSession = needsSession || !known.isEmpty
+            sessionOptions = sellable(sessions, at: date)
             if sessionOptions.count == 1 { sessionId = sessionOptions[0].id }
-            problem = needsSession && sessionOptions.isEmpty ? "Hoy no queda ninguna función de este evento que puedas vender." : nil
         } catch {
             guard session.generation == generation else { return }
             loadFailed = true
-            problem = isOnline() ? StaffText.failure(AppError(error), doing: "traer las funciones de hoy") : BoxOfficeText.offline
+            problem = isOnline() ? StaffText.failure(AppError(error), doing: "traer las funciones del evento") : BoxOfficeText.offline
+        }
+    }
+
+    /// Las funciones que se pueden vender ahora: no canceladas, que todavía venden y que mi Taquilla alcanza.
+    private func sellable(_ sessions: [StaffSession], at date: Date) -> [StaffSession] {
+        sessions.filter { session in
+            !session.cancelled && Self.stillSells(session, at: date)
+                && (event?.allows(.boxOffice, sessionId: session.id, dayId: session.dayId, at: date) ?? false)
         }
     }
 
@@ -214,16 +247,25 @@ public final class BoxOfficeViewModel {
         fieldErrors = [:]
     }
 
-    /// Se puede cambiar lo escrito: no con un cobro en camino ni sin respuesta.
-    public var canEdit: Bool { canLeave }
+    /// Cambia a una persona por su identidad (no por su lugar en la lista: quitar a otra no la mueve).
+    public func update(_ id: Int, _ change: (inout PersonDraft) -> Void) {
+        guard canEdit, let index = people.firstIndex(where: { $0.id == id }) else { return }
+        change(&people[index])
+    }
+
+    /// Una persona por su identidad.
+    public func person(_ id: Int) -> PersonDraft? {
+        people.first { $0.id == id }
+    }
 
     /// «Ver precio»: lo que costaría ahora, sin cobrar ni apartar lugar.
     public func requestQuote() async {
-        guard canEdit, canQuote, hasPermission else { return }
+        guard canQuote, hasPermission else { return }
         guard isOnline() else {
             problem = BoxOfficeText.offline
             return
         }
+        notice = nil
         await askQuote(expected: nil)
     }
 
@@ -278,7 +320,7 @@ public final class BoxOfficeViewModel {
         step = .quote
     }
 
-    /// «Cobrar $700»: manda la venta con su llave. Con terminal, pide el folio antes.
+    /// «Cobrar $700»: guarda la venta con una llave nueva y la manda. Con terminal, pide el folio antes.
     public func charge() async {
         guard canEdit, step == .charge, let quote, hasPermission, session.isSignedIn else { return }
         let total = quote.totalCents
@@ -291,27 +333,32 @@ public final class BoxOfficeViewModel {
             problem = BoxOfficeText.offline
             return
         }
-        let attempt = SaleAttempt(
-            request: currentRequest(),
+        let content = PendingCharge.Content.sale(
+            currentRequest(),
             expectedTotalCents: total,
             payment: DoorPaymentInput(method: total > 0 ? method : .cash, reference: total > 0 && method == .terminal ? reference : nil)
         )
-        await send(attempt)
+        notice = nil
+        isSending = true
+        defer { isSending = false }
+        let outcome = await charges.start(content, eventId: eventId)
+        await show(outcome, of: content)
     }
 
-    /// «Revisar»: el cobro sin respuesta, igual y con la misma llave. El servidor contesta lo que pasó.
+    /// «Revisar»: el cobro sin confirmar del evento, igual y con la misma llave. El servidor contesta lo que pasó.
     public func review() async {
-        guard unknownOutcome, !isSending, let lastAttempt, session.isSignedIn else { return }
-        await send(lastAttempt)
+        guard !isCharging, case .unconfirmed(let charge) = pending else { return }
+        isSending = true
+        defer { isSending = false }
+        let outcome = await charges.review(eventId: eventId)
+        await show(outcome, of: charge.content)
     }
 
-    /// «Salir sin revisar», ya confirmado: se olvida el cobro sin respuesta (la llave también). Quien sale debe revisar
-    /// en Totales antes de cobrar otra vez.
-    public func abandonUnknown() {
-        guard unknownOutcome, !isSending else { return }
-        unknownOutcome = false
-        lastAttempt = nil
-        startOver()
+    /// «Descartar», ya confirmado: un cobro que no se puede confirmar, después de revisarlo en el panel.
+    public func discardPending() async {
+        guard !isCharging, case .cannotConfirm = pending else { return }
+        await charges.discard(eventId: eventId)
+        problem = nil
     }
 
     /// «Vender a otra persona».
@@ -324,75 +371,111 @@ public final class BoxOfficeViewModel {
         sale = nil
         reference = ""
         problem = nil
+        notice = nil
         previousTotalCents = nil
         fieldErrors = [:]
     }
 
-    private func send(_ attempt: SaleAttempt) async {
-        guard !isSending else { return }
-        let generation = session.generation
-        let key = keys.key(for: attempt)
-        isSending = true
-        lastAttempt = attempt
-        defer { isSending = false }
-        do {
-            let outcome = try await repository.sell(
-                attempt.request, expectedTotalCents: attempt.expectedTotalCents, payment: attempt.payment, idempotencyKey: key
-            )
-            keys.answered(attempt)
-            lastAttempt = nil
-            guard session.generation == generation else { return }
-            unknownOutcome = false
-            fieldErrors = [:]
-            switch outcome {
-            case .sold(let sale):
-                await rosters.insert(sale.registration, eventId: eventId)
-                guard session.generation == generation else { return }
-                self.sale = sale
+    /// Lo que contestó el servidor a un cobro (el de esta pantalla, o el sin confirmar que se revisó).
+    private func show(_ outcome: PendingCharges.Outcome, of content: PendingCharge.Content) async {
+        guard case .sale(let request, let expected, let payment) = content else {
+            // Un pago de un registro que estaba sin confirmar: se dice cómo terminó y la taquilla sigue.
+            if let resolved = BoxOfficeText.resolved(outcome) {
+                notice = resolved
                 problem = nil
-                step = .sold
-            case .refused(.priceChanged(let newTotal)):
-                previousTotalCents = attempt.expectedTotalCents
-                problem = BoxOfficeText.refusal(.priceChanged(newTotalCents: newTotal))
-                await askQuote(expected: nil)
-                if step == .quote { problem = BoxOfficeText.refusal(.priceChanged(newTotalCents: newTotal)) }
-            case .refused(let refusal):
-                problem = BoxOfficeText.refusal(refusal)
-                switch refusal {
-                case .alreadyRegistered, .partyTooLarge: step = .people
-                case .paymentMethodNotAllowed: step = .charge
-                case .eventFull, .notOpen, .priceChanged: step = .quote
-                }
             }
-        } catch {
-            if ChargeError.isAnswer(error) {
-                keys.answered(attempt)
-                lastAttempt = nil
-                guard session.generation == generation else { return }
-                unknownOutcome = false
-                apply(error, during: "cobrar")
-            } else {
-                // Salió y no hubo respuesta: no se sabe si se cobró. Nada cambia hasta revisar con la misma llave.
-                guard session.generation == generation else { return }
-                unknownOutcome = true
-                problem = BoxOfficeText.unknown
+            return
+        }
+        switch outcome {
+        case .sessionChanged:
+            return
+        case .unknown, .blocked, .cannotConfirm, .nothingPending:
+            // Lo dice el cobro sin confirmar a la vista.
+            problem = nil
+        case .notSaved:
+            problem = BoxOfficeText.notSaved
+        case .sold(let sale):
+            restore(request, payment)
+            self.sale = sale
+            problem = nil
+            fieldErrors = [:]
+            step = .sold
+        case .saleRefused(.priceChanged(let newTotal)):
+            restore(request, payment)
+            fieldErrors = [:]
+            previousTotalCents = expected
+            // Sin total hasta que llegue el nuevo: nunca «Cobrar» con el de antes.
+            quote = nil
+            step = .quote
+            let changed = BoxOfficeText.refusal(.priceChanged(newTotalCents: newTotal))
+            problem = changed
+            await askQuote(expected: nil)
+            if quote != nil { problem = changed }
+        case .saleRefused(let refusal):
+            restore(request, payment)
+            fieldErrors = [:]
+            problem = BoxOfficeText.refusal(refusal)
+            switch refusal {
+            case .alreadyRegistered, .partyTooLarge: step = .people
+            case .paymentMethodNotAllowed: step = quote == nil ? .people : .charge
+            case .eventFull, .notOpen, .priceChanged: step = quote == nil ? .people : .quote
             }
+        case .rejected(let error):
+            restore(request, payment)
+            apply(error, during: "cobrar")
+        case .recorded, .paymentRefused:
+            return
         }
     }
 
-    /// Un error con respuesta: los datos que la API no aceptó junto a su dato; lo demás, arriba.
+    /// La venta que se resolvió, otra vez en la pantalla si no es la que está escrita (se revisó después de salir o de
+    /// reiniciar): para corregirla o volver a cotizarla.
+    private func restore(_ request: BoxOfficeRequest, _ payment: DoorPaymentInput) {
+        guard currentRequest() != request else { return }
+        people = request.people.map { person in
+            defer { nextPersonId += 1 }
+            return PersonDraft(id: nextPersonId, name: person.name, birthDate: person.birthDate, phone: person.phone ?? "")
+        }
+        sessionId = request.sessionId
+        if request.sessionId != nil { needsSession = true }
+        method = payment.method
+        reference = payment.reference ?? ""
+        quote = nil
+        step = .people
+    }
+
+    /// Un error con respuesta: los datos que la API no aceptó junto a su dato; los que no están a la vista, y lo
+    /// demás, arriba.
     private func apply(_ error: any Error, during what: String) {
         if let rejected = error as? StaffRejected {
-            fieldErrors = Self.fields(rejected.fields)
-            if fieldErrors.keys.contains(where: { $0 != "reference" }) {
+            let fields = Self.fields(rejected.fields)
+            // La API dice que el evento tiene funciones aunque no se conozca ninguna.
+            if fields["sessionId"] != nil { needsSession = true }
+            fieldErrors = fields
+            if fields.keys.contains(where: { $0 != "reference" }) {
                 step = .people
                 quote = nil
             }
-            problem = fieldErrors.isEmpty ? rejected.message : nil
+            let hidden = fields.filter { !isShown($0.key) }.map(\.value).sorted()
+            problem = fields.isEmpty ? rejected.message : hidden.isEmpty ? nil : hidden.joined(separator: " ")
             return
         }
         let appError = AppError(error)
         problem = appError.reason == .offline ? BoxOfficeText.offline : StaffText.failure(appError, doing: what)
+    }
+
+    /// Ese dato se ve en la pantalla ahora, con su texto junto.
+    private func isShown(_ field: String) -> Bool {
+        let parts = field.split(separator: ".").map(String.init)
+        switch parts.first {
+        case "reference": return step == .charge && method == .terminal
+        case "sessionId": return step == .people && needsSession
+        case "general": return step == .people
+        case "name", "phone", "birthDate":
+            guard step == .people, parts.count == 2, let index = Int(parts[1]), people.indices.contains(index) else { return false }
+            return parts[0] != "birthDate" || people[index].birthDate != nil
+        default: return false
+        }
     }
 
     /// Los datos que marca la API (`input.attendees.1.name`, `input.payment.reference`) como los nombra la pantalla
@@ -405,7 +488,7 @@ public final class BoxOfficeViewModel {
                 result["reference"] = message
             } else if parts.count == 4, parts[1] == "attendees", let index = Int(parts[2]) {
                 result["\(parts[3]).\(index)"] = message
-            } else if field == "input.sessionId" {
+            } else if field == "input.sessionId" || field == "sessionId" {
                 result["sessionId"] = message
             } else {
                 result["general"] = message
@@ -422,7 +505,7 @@ public final class BoxOfficeViewModel {
                 let phone = person.phone.trimmingCharacters(in: .whitespaces)
                 return WalkIn(
                     name: person.name.trimmingCharacters(in: .whitespaces),
-                    birthDate: person.hasBirthDate ? CalendarDay(person.birthDate) : nil,
+                    birthDate: person.birthDate,
                     phone: phone.isEmpty ? nil : phone
                 )
             }
