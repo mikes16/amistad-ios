@@ -110,8 +110,8 @@ public struct GroupJoinSheet<Account: View>: View {
             ListStatus(
                 isLoading: model.state.isLoading,
                 errorTitle: model.state.error?.title,
-                        errorMessage: model.state.error?.message,
-                        errorSymbol: model.state.error?.symbol,
+                errorMessage: model.state.error?.message,
+                errorSymbol: model.state.error?.symbol,
                 emptyTitle: "",
                 emptySymbol: "person",
                 retry: { Task { await model.load() } }
