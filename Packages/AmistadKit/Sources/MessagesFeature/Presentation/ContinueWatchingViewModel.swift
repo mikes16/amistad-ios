@@ -5,6 +5,10 @@ import Observation
 /// «Seguir viendo» (en Inicio y en la pestaña Mensajes): lo empezado en este teléfono y no terminado, con su barra
 /// de avance. Los datos de cada video salen de la API (de uno en uno: no hay `messages(ids:)`); uno que ya no
 /// existe se quita sin decir nada. Solo se vuelven a pedir cuando cambia lo guardado, no en cada aparición.
+///
+/// Una carga cuenta como hecha solo si llegó todo: si se cancela (otra pestaña, la lista se deslizó) no cambia lo
+/// que se ve, y si a alguno le faltó la red se queda lo que ya se sabía de él. En los dos casos se vuelve a pedir
+/// la siguiente vez que aparece.
 @MainActor
 @Observable
 public final class ContinueWatchingViewModel {
@@ -16,7 +20,7 @@ public final class ContinueWatchingViewModel {
     private let repository: any MessagesRepository
     private let history: WatchHistory
     private var loads = 0
-    /// La versión del historial que ya se mostró.
+    /// La versión del historial que ya se mostró completa.
     private var shownVersion: Int?
 
     public init(repository: any MessagesRepository, history: WatchHistory) {
@@ -27,45 +31,68 @@ public final class ContinueWatchingViewModel {
     /// Cambia cuando cambia el historial: la vista vuelve a cargar.
     public var reloadKey: Int { history.version }
 
-    /// Carga si cambió lo guardado desde la última vez (o nunca cargó).
+    /// Carga si cambió lo guardado desde la última carga completa (o nunca llegó una).
     public func loadIfChanged() async {
         guard shownVersion != history.version else { return }
         await load()
     }
 
     public func load() async {
-        shownVersion = history.version
         loads += 1
         let load = loads
+        let version = history.version
         let entries = Array(await history.continueWatching().prefix(Self.shown))
         var found: [String: MessageSummary] = [:]
-        await withTaskGroup(of: (String, MessageSummary?, Bool).self) { group in
+        var failed: Set<String> = []
+        await withTaskGroup(of: (String, Answer).self) { group in
             for entry in entries {
                 let repository = repository
                 group.addTask {
                     do {
-                        return (entry.messageId, try await repository.message(id: entry.messageId).summary, false)
+                        return (entry.messageId, .found(try await repository.message(id: entry.messageId).summary))
                     } catch {
-                        return (entry.messageId, nil, AppError(error).code == "not_found")
+                        return (entry.messageId, AppError(error).code == "not_found" ? .gone : .failed)
                     }
                 }
             }
-            for await (id, message, gone) in group {
-                if let message {
+            for await (id, answer) in group {
+                switch answer {
+                case .found(let message):
                     found[id] = message
-                } else if gone {
+                case .gone:
                     await history.remove(id)
+                case .failed:
+                    failed.insert(id)
                 }
             }
         }
-        guard load == loads else { return }
-        rows = entries.compactMap { entry in found[entry.messageId].map { ContinueRow(message: $0, progress: entry) } }
+        // Cancelada (otra pestaña, la lista se deslizó): lo que se ve se queda, y al aparecer se pide de nuevo.
+        guard !Task.isCancelled, load == loads else { return }
+        // A lo que le faltó la red se le deja lo que ya se sabía (lo que ya se veía).
+        let known = Dictionary(rows.map { ($0.id, $0.message) }, uniquingKeysWith: { first, _ in first })
+        rows = entries.compactMap { entry in
+            let message = found[entry.messageId] ?? (failed.contains(entry.messageId) ? known[entry.messageId] : nil)
+            return message.map { ContinueRow(message: $0, progress: entry) }
+        }
+        if failed.isEmpty {
+            shownVersion = version
+        }
     }
 
-    /// «Borrar lo que vi».
+    /// «Borrar lo que vi». Una carga en camino ya no se muestra.
     public func clear() async {
+        loads += 1
         await history.clear()
         rows = []
+    }
+
+    /// Lo que contestó la API por un video.
+    private enum Answer: Sendable {
+        case found(MessageSummary)
+        /// Ya no existe (`not_found`).
+        case gone
+        /// Faltó la red (u otro error): se vuelve a pedir.
+        case failed
     }
 }
 

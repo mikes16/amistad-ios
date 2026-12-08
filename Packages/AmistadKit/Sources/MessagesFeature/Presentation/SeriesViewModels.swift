@@ -18,10 +18,15 @@ public final class SeriesListViewModel {
 
     public var hasMore: Bool { state.value?.hasMore ?? false }
 
-    /// La primera vez; al volver a la pantalla se queda donde iba.
+    /// Al aparecer. Si la lista ya llegó (con series o vacía), al volver a la pantalla se queda donde iba; si no
+    /// llegó (la carga se canceló o falló), se pide.
     public func loadIfNeeded() async {
-        guard state.value == nil else { return }
-        await load()
+        switch state {
+        case .loaded, .empty:
+            return
+        case .loading, .failed:
+            await load()
+        }
     }
 
     public func load() async {
@@ -30,6 +35,8 @@ public final class SeriesListViewModel {
         do {
             state.replace(with: try await repository.seriesList(after: nil))
         } catch {
+            // Cancelada (la pantalla dejó de verse): no es un error, y al volver se pide de nuevo.
+            guard !isCancellation(error) else { return }
             state.fail(with: error)
         }
     }
@@ -39,9 +46,11 @@ public final class SeriesListViewModel {
         isLoadingMore = true
         loadMoreFailed = false
         defer { isLoadingMore = false }
-        if let page = try? await repository.seriesList(after: cursor) {
-            state.append(page, after: cursor)
-        } else {
+        do {
+            state.append(try await repository.seriesList(after: cursor), after: cursor)
+        } catch {
+            // Cancelar la página (salir con el indicador a la vista) no es que falló.
+            guard !isCancellation(error) else { return }
             loadMoreFailed = true
         }
     }
@@ -91,7 +100,8 @@ public final class SeriesViewModel {
         return episodes[after...].first { !finished.contains($0.id) } ?? episodes.first { !finished.contains($0.id) }
     }
 
-    /// La serie se pide una vez; al volver (o cuando cambia lo visto), solo se vuelven a marcar los episodios.
+    /// La serie se pide hasta que llega; después, al volver (o cuando cambia lo visto), solo se vuelven a marcar los
+    /// episodios.
     public func loadIfChanged() async {
         guard state.value != nil else {
             await load()
@@ -108,7 +118,8 @@ public final class SeriesViewModel {
         do {
             state = .loaded(try await repository.series(id: id))
         } catch {
-            if state.value == nil {
+            // Cancelada: no es un error, y como no llegó, al volver se pide de nuevo.
+            if state.value == nil, !isCancellation(error) {
                 state.fail(with: error)
             }
         }

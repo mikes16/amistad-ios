@@ -15,7 +15,7 @@ final class TestClock: @unchecked Sendable {
 final class Changes {
     var count = 0
 
-    func watch(_ read: @escaping @MainActor () -> Void) {
+    func watch(_ read: @escaping @MainActor @Sendable () -> Void) {
         withObservationTracking {
             read()
         } onChange: {
@@ -25,6 +25,14 @@ final class Changes {
             }
         }
     }
+}
+
+/// Con sesión, pero sin la llave de la cuenta (la sesión se está soltando).
+@MainActor
+final class NoKeySession: SessionAccount {
+    let isSignedIn = true
+    let generation = 1
+    var accountKey: String? { nil }
 }
 
 @MainActor
@@ -183,11 +191,44 @@ struct WatchHistoryTests {
 
     @Test func aRecordFromASessionThatEndedIsNotSaved() async {
         let store = MemoryWatchProgressStore()
+        session.isSignedIn = true
+        let model = history(store)
+        let opened = model.generation
+        session.isSignedIn = false
+        await model.record(messageId: "m_1", seconds: 100, duration: 2000, generation: opened)
+        #expect(await store.saves == 0)
+
+        // Con otra cuenta en medio, tampoco.
+        session.isSignedIn = true
+        let other = model.generation
+        session.switchAccount()
+        await model.record(messageId: "m_1", seconds: 100, duration: 2000, generation: other)
+        #expect(await store.saves == 0)
+
+        // Lo abierto después sí guarda.
+        await model.record(messageId: "m_1", seconds: 100, duration: 2000, generation: model.generation)
+        #expect(await store.saves == 1)
+    }
+
+    @Test func signingInIsNotTheEndOfASession() async {
+        let store = MemoryWatchProgressStore()
         let model = history(store)
         let opened = model.generation
         session.isSignedIn = true
         await model.record(messageId: "m_1", seconds: 100, duration: 2000, generation: opened)
-        #expect(await store.saves == 0)
+        #expect(await store.saved?.owner == "cuenta-1", "Quien estaba viendo sin sesión y entra sigue guardando")
+    }
+
+    @Test func signedInWithoutTheAccountKeyNothingIsSavedShownOrCleared() async {
+        let mine = SavedWatchProgress(owner: "cuenta-1", entries: [WatchProgress(messageId: "m_1", seconds: 600, duration: 2520, watchedAt: Sample.now, finished: false)])
+        let store = MemoryWatchProgressStore(entries: mine.entries, owner: "cuenta-1")
+        let session = NoKeySession()
+        let model = WatchHistory(store: store, session: session, now: { Sample.now })
+        await model.record(messageId: "m_2", seconds: 100, duration: 2000, generation: model.generation)
+        #expect(await model.all().isEmpty, "No se sabe de quién es: no se entrega")
+        #expect(await store.saves == 0, "Ni se guarda como de «nadie»")
+        #expect(await store.clears == 0, "Ni se borra: puede ser de la cuenta de ahora")
+        #expect(await store.saved == mine)
     }
 
     @Test func clearingByHandAndRemovingOneTellObservers() async {

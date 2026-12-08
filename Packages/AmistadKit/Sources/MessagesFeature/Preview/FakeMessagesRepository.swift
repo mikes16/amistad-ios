@@ -11,6 +11,9 @@ public actor FakeMessagesRepository: MessagesRepository {
     /// Lo que se pidió, en orden.
     public private(set) var requests: [(cursor: String?, kind: MessageKind, search: String?)] = []
     public private(set) var messageRequests: [MessageSummary.ID] = []
+    public private(set) var seriesRequests: [Series.ID] = []
+    /// Los cursores con que se pidieron las series (`nil`: la primera página).
+    public private(set) var seriesListRequests: [String?] = []
 
     /// - Parameters:
     ///   - series: las series que se pueden pedir.
@@ -55,12 +58,14 @@ public actor FakeMessagesRepository: MessagesRepository {
     }
 
     public func series(id: Series.ID) async throws -> Series {
+        seriesRequests.append(id)
         if let error { throw error }
         guard let series = seriesById[id] else { throw AppError(.failed, code: "not_found") }
         return series
     }
 
     public func seriesList(after cursor: String?) async throws -> Page<SeriesSummary> {
+        seriesListRequests.append(cursor)
         if let error { throw error }
         let summaries = seriesById.values.sorted { $0.id < $1.id }.map {
             SeriesSummary(id: $0.id, title: $0.title, coverUrl: $0.coverUrl, itemCount: $0.episodes.count)

@@ -278,10 +278,10 @@ struct SeriesAndContinueTests {
         #expect(model.rows.first?.remaining == "Quedan 21 min")
         #expect(await !history.all().contains { $0.messageId == "m_gone" }, "Se quitó sin ruido")
 
-        // Sin red no se quita nada.
+        // Sin red no se quita nada, y lo que ya se veía se queda.
         await repository.setFailure(AppError(.offline))
         await model.load()
-        #expect(model.rows.isEmpty)
+        #expect(model.rows.map(\.id) == ["m_1"])
         #expect(await history.continueWatching().map(\.messageId) == ["m_1"])
 
         await model.clear()

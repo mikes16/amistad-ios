@@ -69,11 +69,15 @@ struct YouTubePlayerSlot: View {
                     }
                 }
             }
-            // El view model pide la pausa (la pantalla dejó de verse, la app pasó a segundo plano).
+            // El view model pide la pausa (la pantalla dejó de verse).
             .onChange(of: request.paused) { _, paused in
                 if paused {
                     Task { try? await player.pause() }
                 }
+            }
+            // Y al desaparecer pausa aquí mismo, sin depender de que el pedido llegue a una vista que ya no se ve.
+            .onDisappear {
+                Task { try? await player.pause() }
             }
     }
 }

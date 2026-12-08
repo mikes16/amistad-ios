@@ -33,6 +33,85 @@ private actor CancellableMessages: MessagesRepository {
     func seriesList(after cursor: String?) async throws -> Page<SeriesSummary> { throw AppError(.failed) }
 }
 
+/// Un repositorio que, en lo que se le diga (`slow`), tarda y, si cancelan la tarea que lo espera, falla como el
+/// real (`APIError.transport(URLError(.cancelled))`). Lo demás contesta de inmediato. Nada espera más de 30 s.
+private actor Slow: MessagesRepository {
+    enum Call: Hashable {
+        case list, nextPage, detail, series, seriesList, seriesNextPage
+    }
+
+    private(set) var calls: [Call] = []
+    private var slow: Set<Call>
+    private var failure: AppError?
+    let all: [MessageSummary]
+    let seriesById: [Series.ID: Series]
+
+    init(_ all: [MessageSummary] = [], series: [Series] = [], slow: Set<Call> = []) {
+        self.all = all
+        seriesById = Dictionary(series.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        self.slow = slow
+    }
+
+    func setSlow(_ calls: Set<Call>) { slow = calls }
+    func setFailure(_ error: AppError?) { failure = error }
+    func count(_ call: Call) -> Int { calls.filter { $0 == call }.count }
+
+    private func answer(_ call: Call) async throws {
+        calls.append(call)
+        if slow.contains(call) {
+            do {
+                try await Task.sleep(for: .seconds(30))
+            } catch {
+                throw APIError.transport(URLError(.cancelled))
+            }
+        }
+        if let failure { throw failure }
+    }
+
+    func messages(after cursor: String?, kind: MessageKind, search: String?) async throws -> Page<MessageSummary> {
+        try await answer(cursor == nil ? .list : .nextPage)
+        return Page(slicing: all.filter { $0.kind == kind }, first: 2, after: cursor)
+    }
+
+    func message(id: MessageSummary.ID) async throws -> MessageDetail {
+        try await answer(.detail)
+        guard let found = all.first(where: { $0.id == id }) else { throw AppError(.failed, code: "not_found") }
+        return MessageDetail(summary: found, description: "Del domingo.", views: 10)
+    }
+
+    func series(id: Series.ID) async throws -> Series {
+        try await answer(.series)
+        guard let series = seriesById[id] else { throw AppError(.failed, code: "not_found") }
+        return series
+    }
+
+    func seriesList(after cursor: String?) async throws -> Page<SeriesSummary> {
+        try await answer(cursor == nil ? .seriesList : .seriesNextPage)
+        let summaries = seriesById.values.sorted { $0.id < $1.id }.map {
+            SeriesSummary(id: $0.id, title: $0.title, coverUrl: nil, itemCount: $0.episodes.count)
+        }
+        return Page(slicing: summaries, first: 2, after: cursor)
+    }
+}
+
+/// Espera (con tope) a que se cumpla algo que pasa en otra tarea; si no, la prueba falla.
+@MainActor
+private func eventually(_ what: Comment, _ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
+    let deadline = ContinuousClock.now + .seconds(10)
+    while !(await condition()) {
+        if ContinuousClock.now > deadline {
+            Issue.record("No pasó: \(what)", sourceLocation: sourceLocation)
+            return
+        }
+        await Task.yield()
+    }
+}
+
+/// Le da tiempo a otra tarea de hacer lo que haría (para comprobar que no lo hizo).
+private func settle() async {
+    for _ in 0 ..< 200 { await Task.yield() }
+}
+
 /// Mensajes cuyas respuestas suelta la prueba.
 private struct Held: MessagesRepository {
     let pages = Gate<Page<MessageSummary>>()
@@ -107,10 +186,10 @@ struct MessagesQueryTests {
     }
 
     @Test func whatCountsAsCancelling() {
-        #expect(MessagesViewModel.isCancellation(CancellationError()))
-        #expect(MessagesViewModel.isCancellation(URLError(.cancelled)), "Lo que lanza `URLSession` al cancelar")
-        #expect(!MessagesViewModel.isCancellation(URLError(.notConnectedToInternet)))
-        #expect(!MessagesViewModel.isCancellation(AppError(.offline)))
+        #expect(isCancellation(CancellationError()))
+        #expect(isCancellation(URLError(.cancelled)), "Lo que lanza `URLSession` al cancelar")
+        #expect(!isCancellation(URLError(.notConnectedToInternet)))
+        #expect(!isCancellation(AppError(.offline)))
     }
 
     @Test func anOldErrorOrPageDoesNotTouchTheNewList() async {
@@ -169,6 +248,76 @@ struct MessagesQueryTests {
         await model.loadIfNeeded()
         #expect(model.rows.count == 3)
         #expect(await repository.requests.count == 2)
+
+        // Una lista que llegó vacía también llegó.
+        let empty = FakeMessagesRepository(messages: [])
+        let nothing = MessagesViewModel(repository: empty, now: { Sample.now }, sleep: { _ in })
+        await nothing.loadIfNeeded()
+        await nothing.loadIfNeeded()
+        #expect(nothing.state == .empty)
+        #expect(await empty.requests.count == 1)
+    }
+
+    @Test func aFirstLoadCancelledByLeavingIsAskedAgainOnReturn() async {
+        let repository = Slow(all, slow: [.list])
+        let model = MessagesViewModel(repository: repository, now: { Sample.now }, sleep: { _ in })
+        let first = Task { await model.loadIfNeeded() }
+        await eventually("se pide la primera página") { await repository.count(.list) == 1 }
+
+        // Mientras va en camino, aparecer otra vez no pide otra.
+        let again = Task { await model.loadIfNeeded() }
+        await settle()
+        #expect(await repository.count(.list) == 1)
+        again.cancel()
+        await again.value
+
+        // La pestaña se deja antes de que llegue: SwiftUI cancela la tarea.
+        first.cancel()
+        await first.value
+        #expect(model.state == .loading, "Cancelar no es un error")
+
+        await repository.setSlow([])
+        await model.loadIfNeeded()
+        #expect(model.rows.map(\.id) == ["m_1", "m_2"], "Al volver se pide de nuevo")
+    }
+
+    @Test func refreshingAFailedListAndLeavingIsAskedAgainOnReturn() async {
+        let repository = Slow(all)
+        let model = MessagesViewModel(repository: repository, now: { Sample.now }, sleep: { _ in })
+        await repository.setFailure(AppError(.offline))
+        await model.loadIfNeeded()
+        #expect(model.state.error?.reason == .offline)
+
+        await repository.setFailure(nil)
+        await repository.setSlow([.list])
+        let refresh = Task { await model.load() }
+        await eventually("se refresca") { await repository.count(.list) == 2 }
+        refresh.cancel()
+        await refresh.value
+
+        await repository.setSlow([])
+        await model.loadIfNeeded()
+        #expect(model.rows.map(\.id) == ["m_1", "m_2"])
+    }
+
+    @Test func cancellingTheNextPageIsNotAFailureAndReloadingClearsTheNotice() async {
+        let repository = Slow((1 ... 3).map { message("m_\($0)") })
+        let model = MessagesViewModel(repository: repository, now: { Sample.now }, sleep: { _ in })
+        await model.loadIfNeeded()
+        await repository.setSlow([.nextPage])
+        let more = Task { await model.loadMore() }
+        await eventually("se pide la página que sigue") { await repository.count(.nextPage) == 1 }
+        more.cancel()
+        await more.value
+        #expect(!model.loadMoreFailed, "Salir con el indicador a la vista no es que falló")
+
+        await repository.setSlow([])
+        await repository.setFailure(AppError(.offline))
+        await model.loadMore()
+        #expect(model.loadMoreFailed)
+        await repository.setFailure(nil)
+        await model.load()
+        #expect(!model.loadMoreFailed, "Recargar quita el aviso")
     }
 }
 
@@ -206,7 +355,7 @@ struct MessagePlaybackTests {
         #expect(model.nextEpisode?.id == "m_3", "El tercero también se ofrece")
     }
 
-    @Test func thePlayerStartsWithWhatTheListBroughtAndComingBackAsksNothing() async {
+    @Test func thePlayerStartsWithWhatTheListBrought() async {
         let held = Held(fallback: [])
         let (model, _) = open(repository: held)
         let loading = Task { await model.loadIfNeeded() }
@@ -214,9 +363,76 @@ struct MessagePlaybackTests {
         #expect(model.playback?.videoId == "yt_m_1", "Sin esperar al mensaje completo")
         await held.details.answer(MessageDetail(summary: message("m_1"), description: nil, views: nil))
         await loading.value
+    }
 
+    @Test func whatArrivedIsNotAskedAgainAndWhatDidNotIs() async {
+        let episodes = [message("m_1"), message("m_2")]
+        let repository = FakeMessagesRepository(messages: episodes, series: [Series(id: "se_1", title: "Serie", coverUrl: nil, episodes: episodes)])
+        let (model, _) = open(repository: repository, seriesId: "se_1")
+
+        // Sin red: se queda con lo de la lista, y al volver se pide de nuevo.
+        await repository.setFailure(AppError(.offline))
         await model.loadIfNeeded()
-        #expect(model.playback?.key == 0, "No se rearma")
+        #expect(model.description.isEmpty)
+        #expect(model.nextEpisodes.isEmpty)
+        await repository.setFailure(nil)
+        await model.loadIfNeeded()
+        #expect(!model.description.isEmpty)
+        #expect(model.nextEpisodes.map(\.id) == ["m_2"])
+        #expect(await repository.messageRequests.count == 2)
+        #expect(await repository.seriesRequests.count == 2)
+
+        // Ya llegó todo: al volver no se pide nada, y el reproductor no se rearma.
+        await model.loadIfNeeded()
+        #expect(await repository.messageRequests.count == 2)
+        #expect(await repository.seriesRequests.count == 2)
+        #expect(model.playback?.key == 0)
+
+        // Sin serie, igual: lo que no llegó se pide al volver.
+        let (single, _) = open(message("m_2"), id: "m_2", repository: repository)
+        await repository.setFailure(AppError(.offline))
+        await single.loadIfNeeded()
+        await repository.setFailure(nil)
+        await single.loadIfNeeded()
+        #expect(!single.description.isEmpty)
+    }
+
+    @Test func aLoadCancelledByLeavingIsNotAnErrorAndIsAskedAgain() async {
+        let repository = Slow([message("m_1")], slow: [.detail])
+        let (model, _) = open(nil, repository: repository)
+        let first = Task { await model.loadIfNeeded() }
+        await eventually("se pide el mensaje") { await repository.count(.detail) == 1 }
+
+        // Mientras va en camino, aparecer otra vez no pide otra.
+        let again = Task { await model.loadIfNeeded() }
+        await settle()
+        #expect(await repository.count(.detail) == 1)
+        again.cancel()
+        await again.value
+
+        first.cancel()
+        await first.value
+        #expect(model.state.error == nil, "Cambiar de pestaña no es «Sin conexión»")
+
+        await repository.setSlow([])
+        await model.loadIfNeeded()
+        #expect(model.title == "Mensaje")
+        #expect(model.playback?.videoId == "yt_m_1")
+    }
+
+    @Test func aCancelledSeriesIsAskedAgain() async {
+        let episodes = [message("m_1"), message("m_2")]
+        let repository = Slow(episodes, series: [Series(id: "se_1", title: "Serie", coverUrl: nil, episodes: episodes)], slow: [.series])
+        let (model, _) = open(repository: repository, seriesId: "se_1")
+        let first = Task { await model.loadIfNeeded() }
+        await eventually("se pide la serie") { await repository.count(.series) == 1 }
+        first.cancel()
+        await first.value
+        #expect(model.nextEpisodes.isEmpty)
+
+        await repository.setSlow([])
+        await model.loadIfNeeded()
+        #expect(model.nextEpisodes.map(\.id) == ["m_2"], "«Siguen en la serie» llega al volver")
     }
 
     @Test func reloadingDoesNotRebuildThePlayer() async {
@@ -232,24 +448,65 @@ struct MessagePlaybackTests {
         #expect(model.resumeNote == nil)
     }
 
-    @Test func leavingOrGoingToTheBackgroundPausesAndSaves() async {
+    @Test func leavingPausesAndSaves() async {
         let store = MemoryWatchProgressStore()
         let (model, history) = open(store: store)
         await model.load()
         await model.handle(.playing)
         await model.handle(.time(95))
+        await model.handle(.time(100))
 
         await model.visibilityChanged(false)
         #expect(model.playback?.paused == true, "Se pide la pausa al reproductor")
-        #expect(await history.resumePoint(for: "m_1") == 95)
+        #expect(await history.resumePoint(for: "m_1") == 100, "Se guarda dónde iba")
+        let saves = await store.saves
+        await model.handle(.time(200))
+        #expect(await store.saves == saves, "Sin verse ya no cuenta como reproduciendo")
+
         await model.visibilityChanged(true)
         #expect(model.playback?.paused == false)
         #expect(model.playback?.key == 0, "El mismo reproductor, en pausa: no vuelve a empezar")
+    }
 
-        await model.foregroundChanged(false)
+    @Test func ifThePauseDidNotArriveSavingGoesOnOnReturn() async {
+        let store = MemoryWatchProgressStore()
+        let (model, history) = open(store: store)
+        await model.load()
+        await model.handle(.playing)
+        await model.handle(.time(95))
+        await model.visibilityChanged(false)
+        await model.visibilityChanged(true)
+
+        // Siguió reproduciendo: al volver a suscribirse repite «reproduciendo», y eso cuenta.
+        await model.handle(.playing)
+        await model.handle(.time(130))
+        #expect(await history.resumePoint(for: "m_1") == 130)
+    }
+
+    @Test func whatIsBuiltOutOfSightStartsPaused() async {
+        let (model, _) = open()
+        await model.visibilityChanged(false)
+        await model.load()
         #expect(model.playback?.paused == true)
-        await model.foregroundChanged(true)
+        await model.visibilityChanged(true)
         #expect(model.playback?.paused == false)
+    }
+
+    @Test func goingToTheBackgroundSavesWithoutPausing() async {
+        let store = MemoryWatchProgressStore()
+        let (model, history) = open(store: store)
+        await model.load()
+        await model.handle(.playing)
+        await model.handle(.time(95))
+        await model.handle(.time(100))
+
+        await model.movedToBackground()
+        #expect(await history.resumePoint(for: "m_1") == 100, "Se guarda dónde iba")
+        #expect(model.playback?.paused == false, "No se apaga AirPlay: el sistema detiene el audio del teléfono")
+
+        // Con AirPlay sigue reproduciendo y se sigue guardando.
+        await model.handle(.time(111))
+        #expect(await history.resumePoint(for: "m_1") == 111)
     }
 
     @Test func savingGoesOnAfterStartingOverOrGoingBack() async {
@@ -331,6 +588,42 @@ struct MessagePlaybackTests {
         model.retryPlayer()
         #expect(!model.playerFailed)
         #expect(model.playback == PlaybackRequest(videoId: "yt_m_1", startSeconds: 120, key: 1))
+
+        // Falla otra vez: también se dice.
+        await model.handle(.failed)
+        #expect(model.playerFailed)
+    }
+
+    @Test func retryingBeforeAnythingPlayedKeepsTheResumePoint() async {
+        let store = MemoryWatchProgressStore(entries: [WatchProgress(messageId: "m_1", seconds: 1200, duration: 2520, watchedAt: Sample.now, finished: false)])
+        let (model, history) = open(store: store)
+        await model.load()
+        await model.handle(.failed)
+        model.retryPlayer()
+        #expect(model.playback == PlaybackRequest(videoId: "yt_m_1", startSeconds: 1200, key: 1), "Desde 20:00, no desde 0")
+        await model.disappear()
+        #expect(await history.resumePoint(for: "m_1") == 1200, "Lo guardado no se pisa")
+    }
+
+    @Test func theEndFromThePlayerCountsAsWatchedWithoutADuration() async {
+        let repository = FakeMessagesRepository(messages: [message("m_1", duration: nil)])
+        let (model, history) = open(message("m_1", duration: nil), repository: repository)
+        await model.load()
+        await model.handle(.playing)
+        await model.handle(.time(100))
+        await model.handle(.ended)
+        #expect(await history.finishedIds() == ["m_1"])
+    }
+
+    @Test func signingInWithAMessageOpenKeepsSaving() async {
+        let store = MemoryWatchProgressStore()
+        let (model, history) = open(store: store)
+        await model.load()
+        await model.handle(.playing)
+        session.isSignedIn = true
+        await model.handle(.time(100))
+        #expect(await history.resumePoint(for: "m_1") == 100, "Entrar no es que terminó una sesión")
+        #expect(await store.saved?.owner == "cuenta-1")
     }
 
     @Test func aMissingMessageWithoutSummaryShowsNoSpinner() async {
@@ -406,6 +699,142 @@ struct ContinueAndSeriesGuardTests {
         await held.details.answer(MessageDetail(summary: message("m_1"), description: nil, views: nil))
         await first.value
         #expect(model.rows.isEmpty, "Lo de antes de borrar no vuelve")
+    }
+
+    @Test func clearingDropsAShelfLoadOnTheWay() async {
+        let held = Held(fallback: [])
+        let history = WatchHistory(store: MemoryWatchProgressStore(entries: [progress("m_1")]), session: session, now: { Sample.now })
+        let model = ContinueWatchingViewModel(repository: held, history: history)
+        let first = Task { await model.load() }
+        await held.details.requested()
+        await model.clear()
+        await held.details.answer(MessageDetail(summary: message("m_1"), description: nil, views: nil))
+        await first.value
+        #expect(model.rows.isEmpty, "«Borrar lo que vi» no lo trae de vuelta")
+    }
+
+    @Test func aCancelledShelfLoadKeepsWhatWasShownAndAsksAgain() async {
+        let repository = Slow([message("m_1"), message("m_2")], slow: [.detail])
+        let history = WatchHistory(store: MemoryWatchProgressStore(entries: [progress("m_1")]), session: session, now: { Sample.now })
+        let model = ContinueWatchingViewModel(repository: repository, history: history)
+
+        // Se cancela antes de que llegue nada (otra pestaña, la lista se deslizó): al aparecer se pide de nuevo.
+        let first = Task { await model.loadIfChanged() }
+        await eventually("se pide el video") { await repository.count(.detail) == 1 }
+        first.cancel()
+        await first.value
+        await repository.setSlow([])
+        await model.loadIfChanged()
+        #expect(model.rows.map(\.id) == ["m_1"])
+
+        // Con filas a la vista, se vio algo más y la recarga se cancela: lo que se veía se queda, tal cual.
+        await history.record(messageId: "m_1", seconds: 1260, duration: 2520, generation: history.generation)
+        await history.record(messageId: "m_2", seconds: 200, duration: 2520, generation: history.generation)
+        await repository.setSlow([.detail])
+        let reload = Task { await model.loadIfChanged() }
+        await eventually("se pide de nuevo") { await repository.count(.detail) >= 3 }
+        reload.cancel()
+        await reload.value
+        #expect(model.rows.map(\.id) == ["m_1"])
+        #expect(model.rows.first?.fraction == 100 / 2520.0, "Una carga cancelada no toca lo que se ve")
+
+        await repository.setSlow([])
+        await model.loadIfChanged()
+        #expect(model.rows.map(\.id) == ["m_2", "m_1"])
+    }
+
+    @Test func withoutNetworkTheShelfKeepsWhatItKnewAndAsksAgain() async {
+        let repository = FakeMessagesRepository(messages: [message("m_1"), message("m_2")])
+        let history = WatchHistory(store: MemoryWatchProgressStore(entries: [progress("m_1")]), session: session, now: { Sample.now })
+        let model = ContinueWatchingViewModel(repository: repository, history: history)
+
+        // Arranca sin red: nada que mostrar, y al aparecer se pide de nuevo.
+        await repository.setFailure(AppError(.offline))
+        await model.loadIfChanged()
+        #expect(model.rows.isEmpty)
+        await repository.setFailure(nil)
+        await model.loadIfChanged()
+        #expect(model.rows.map(\.id) == ["m_1"])
+
+        // Se vio otro y se recarga sin red: lo que ya se sabía se queda; lo nuevo llega cuando vuelve la red.
+        await history.record(messageId: "m_2", seconds: 200, duration: 2520, generation: history.generation)
+        await repository.setFailure(AppError(.offline))
+        await model.loadIfChanged()
+        #expect(model.rows.map(\.id) == ["m_1"])
+        #expect(model.rows.first?.fraction == 100 / 2520.0)
+        await repository.setFailure(nil)
+        await model.loadIfChanged()
+        #expect(model.rows.map(\.id) == ["m_2", "m_1"])
+    }
+
+    @Test func aMessageThatIsGoneLeavesEvenIfItWasShown() async {
+        let repository = FakeMessagesRepository(messages: [message("m_1"), message("m_2")])
+        let history = WatchHistory(store: MemoryWatchProgressStore(entries: [progress("m_1"), progress("m_2", at: -10)]), session: session, now: { Sample.now })
+        let model = ContinueWatchingViewModel(repository: repository, history: history)
+        await model.loadIfChanged()
+        #expect(model.rows.map(\.id) == ["m_1", "m_2"])
+
+        await repository.remove("m_2")
+        await model.load()
+        #expect(model.rows.map(\.id) == ["m_1"], "Ya no existe: no se deja aunque ya se viera")
+    }
+
+    @Test func theSeriesIsAskedUntilItArrivesThenOnlyMarked() async {
+        let episodes = [message("m_1"), message("m_2")]
+        let repository = FakeMessagesRepository(messages: episodes, series: [Series(id: "se_1", title: "Serie", coverUrl: nil, episodes: episodes)])
+        let history = WatchHistory(store: MemoryWatchProgressStore(), session: session, now: { Sample.now })
+        let model = SeriesViewModel(id: "se_1", repository: repository, history: history)
+        await repository.setFailure(AppError(.offline))
+        await model.loadIfChanged()
+        #expect(model.state.error?.reason == .offline)
+        await repository.setFailure(nil)
+        await model.loadIfChanged()
+        #expect(model.episodes.count == 2)
+
+        await history.record(messageId: "m_1", seconds: 2500, duration: 2520, generation: history.generation)
+        await model.loadIfChanged()
+        #expect(model.episodes.first?.watched == true)
+        #expect(await repository.seriesRequests.count == 2, "Ya llegó: solo se vuelve a marcar")
+    }
+
+    @Test func aCancelledSeriesIsNotAnError() async {
+        let repository = Slow([], series: [Series(id: "se_1", title: "Serie", coverUrl: nil, episodes: [message("m_1")])], slow: [.series])
+        let model = SeriesViewModel(id: "se_1", repository: repository, history: WatchHistory(store: MemoryWatchProgressStore(), session: session))
+        let first = Task { await model.loadIfChanged() }
+        await eventually("se pide la serie") { await repository.count(.series) == 1 }
+        first.cancel()
+        await first.value
+        #expect(model.state == .loading)
+        await repository.setSlow([])
+        await model.loadIfChanged()
+        #expect(model.title == "Serie")
+    }
+
+    @Test func theSeriesListIsNotReloadedOnReturnAndCancellingIsNotAFailure() async {
+        let all = (1 ... 3).map { Series(id: "se_\($0)", title: "Serie", coverUrl: nil, episodes: []) }
+        let repository = Slow([], series: all, slow: [.seriesList])
+        let model = SeriesListViewModel(repository: repository)
+
+        // La primera carga se cancela (se dejó la pantalla): no es un error, y al volver se pide.
+        let first = Task { await model.loadIfNeeded() }
+        await eventually("se piden las series") { await repository.count(.seriesList) == 1 }
+        first.cancel()
+        await first.value
+        #expect(model.state == .loading)
+        await repository.setSlow([.seriesNextPage])
+        await model.loadIfNeeded()
+        #expect(model.state.value?.items.count == 2)
+
+        // Ya llegó: al volver no se pide de nuevo.
+        await model.loadIfNeeded()
+        #expect(await repository.count(.seriesList) == 2)
+
+        // Salir con el indicador de la página que sigue a la vista no es que falló.
+        let more = Task { await model.loadMore() }
+        await eventually("se pide la página que sigue") { await repository.count(.seriesNextPage) == 1 }
+        more.cancel()
+        await more.value
+        #expect(!model.loadMoreFailed)
     }
 
     @Test func zeroDurationSaysNothingLeft() {

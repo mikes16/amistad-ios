@@ -15,10 +15,14 @@ import Observation
 /// - Se guardan los más recientes, hasta `limit`; lo viejo se descarta.
 /// - Es del teléfono, no de la cuenta, pero lleva de quién es (`SavedWatchProgress.owner`): sin sesión, de «nadie».
 ///   Al leer, lo de una cuenta que no es la de ahora (o si ahora no hay sesión) no se entrega y se borra; lo de
-///   «nadie» con sesión se adopta (es la misma persona que ya estaba viendo). Además se borra cuando termina una
-///   sesión, y con «Borrar lo que vi».
+///   «nadie» con sesión se adopta (es la misma persona que ya estaba viendo). Con sesión pero sin la llave de la
+///   cuenta no se sabe de quién sería: no se guarda ni se entrega nada (como los boletos). Además se borra cuando
+///   termina una sesión, y con «Borrar lo que vi».
+/// - Un mensaje abierto antes de que terminara una sesión ya no escribe (lo de esa sesión se borró). Entrar no
+///   cuenta: quien estaba viendo sin sesión y entra sigue guardando.
 ///
-/// Vive en la presentación porque es observable (`version`): la repisa y la serie vuelven a leer cuando cambia.
+/// Vive en la presentación porque es observable (`version`, con Observation, que el dominio no importa): la repisa
+/// y la serie vuelven a leer cuando cambia. Sus reglas no dependen de SwiftUI.
 @MainActor
 @Observable
 public final class WatchHistory {
@@ -34,6 +38,8 @@ public final class WatchHistory {
     @ObservationIgnored private let session: any SessionAccount
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var seen: (generation: Int, isSignedIn: Bool)
+    /// La generación de la última sesión que terminó: lo pedido con ella (o antes) ya no se guarda.
+    @ObservationIgnored private var endedSession: Int?
     @ObservationIgnored private var entries: [WatchProgress]?
     /// Cambia con cada cambio del historial (guardar, quitar, borrar): quien lo muestra vuelve a leerlo.
     public private(set) var version = 0
@@ -45,7 +51,7 @@ public final class WatchHistory {
         seen = (session.generation, session.isSignedIn)
     }
 
-    /// La sesión de ahora: lo que la pida un mensaje abierto con otra no se guarda.
+    /// La sesión de ahora. Un mensaje la toma al abrirse: si después termina una sesión, ya no guarda.
     public var generation: Int { session.generation }
 
     /// Todo lo guardado, del más reciente al más viejo.
@@ -70,11 +76,12 @@ public final class WatchHistory {
         Set(await all().filter(\.finished).map(\.messageId))
     }
 
-    /// Guarda el avance de un mensaje, pedido con la sesión `generation`. Algo apenas empezado no entra (y si ya
-    /// estaba, se queda como estaba); casi completo, o `ended`, cuenta como visto, y visto se queda visto.
+    /// Guarda el avance de un mensaje abierto con la sesión `generation`: no, si desde entonces terminó una sesión.
+    /// Algo apenas empezado no entra (y si ya estaba, se queda como estaba); casi completo, o `ended`, cuenta como
+    /// visto, y visto se queda visto.
     public func record(messageId: String, seconds: Double, duration: Double?, ended: Bool = false, generation: Int) async {
         await sync()
-        guard session.generation == generation else { return }
+        if let endedSession, endedSession >= generation { return }
         let others = await current().filter { $0.messageId != messageId }
         let wasFinished = await current().first { $0.messageId == messageId }?.finished == true
         let finished = ended || wasFinished || Self.isFinished(seconds: seconds, duration: duration)
@@ -110,28 +117,43 @@ public final class WatchHistory {
 
     // MARK: - Privado
 
-    /// De quién es lo que se guarda ahora: la cuenta de la sesión, o «nadie».
-    private var owner: String? {
-        session.isSignedIn ? session.accountKey : nil
+    /// De quién es lo que se guarda y se entrega ahora.
+    private enum Holder: Equatable {
+        /// Sin sesión: de «nadie».
+        case nobody
+        case account(String)
+        /// Con sesión pero sin la llave de la cuenta: no se sabe de quién.
+        case unknown
     }
 
+    private var holder: Holder {
+        guard session.isSignedIn else { return .nobody }
+        return session.accountKey.map(Holder.account) ?? .unknown
+    }
+
+    /// Cada entrada y cada salida cambian la generación. Terminó una sesión si había sesión, o si hubo más de un
+    /// cambio sin que nadie mirara (una sesión empezó y terminó en medio).
     private func sync() async {
         guard session.generation != seen.generation else { return }
-        let ended = seen.isSignedIn
+        let previous = seen
         seen = (session.generation, session.isSignedIn)
-        if ended {
+        if previous.isSignedIn || session.generation - previous.generation > 1 {
+            endedSession = session.generation - 1
             await clear()
         }
     }
 
     private func current() async -> [WatchProgress] {
+        // Sin saber de quién es, nada (y nada se borra: puede ser de la cuenta de ahora).
+        let holder = holder
+        guard holder != .unknown else { return [] }
         if let entries { return entries }
         guard let saved = await store.load() else {
             entries = []
             return []
         }
         // Lo de otra cuenta (o de una cuenta, sin sesión ahora) no se entrega y se borra.
-        if let savedOwner = saved.owner, savedOwner != owner {
+        if let savedOwner = saved.owner, holder != .account(savedOwner) {
             await clear()
             return []
         }
@@ -141,6 +163,12 @@ public final class WatchHistory {
     }
 
     private func write(_ updated: [WatchProgress]) async {
+        let owner: String?
+        switch holder {
+        case .nobody: owner = nil
+        case .account(let key): owner = key
+        case .unknown: return // con sesión y sin llave no se guarda
+        }
         entries = updated
         version += 1
         await store.save(SavedWatchProgress(owner: owner, entries: updated))

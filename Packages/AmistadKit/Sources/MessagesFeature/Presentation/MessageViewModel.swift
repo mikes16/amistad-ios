@@ -38,8 +38,11 @@ public final class MessageViewModel {
     private var lastState: PlaybackEvent?
     private var keys = 0
     private var isVisible = true
-    private var isInForeground = true
+    /// Ya llegó todo lo que se pide (el mensaje completo y, si se abrió desde una serie, la serie): al volver no se
+    /// pide de nuevo. Una carga cancelada o sin red no cuenta.
     private var loaded = false
+    /// Una carga va en camino: al volver mientras tanto no se pide otra.
+    private var isLoading = false
 
     /// Un mensaje. Con `summary` (lo que traía la lista), el reproductor arranca sin esperar al mensaje completo.
     public init(
@@ -132,23 +135,26 @@ public final class MessageViewModel {
         .message(episode, seriesId: seriesId)
     }
 
-    /// La primera vez que se ve: arranca el reproductor con lo que ya se sabe, y pide el mensaje completo y la
-    /// serie. Al volver a la pantalla no se vuelve a pedir.
+    /// Al aparecer: arranca el reproductor con lo que ya se sabe, y pide el mensaje completo y la serie. Si ya
+    /// llegaron, al volver a la pantalla no se piden de nuevo; si no llegaron (sin red, o la carga se canceló al
+    /// cambiar de pestaña), sí.
     public func loadIfNeeded() async {
-        guard !loaded else { return }
-        loaded = true
+        guard !loaded, !isLoading else { return }
         await load()
     }
 
     /// Arranca el reproductor (desde donde iba) y pide el mensaje completo y la serie (si se abrió desde una).
     public func load() async {
         guard let messageId, let repository, let history else { return }
+        isLoading = true
+        defer { isLoading = false }
         if let videoId, playback == nil {
             await start(videoId: videoId, messageId: messageId, history: history)
         }
         if state.value == nil {
             state.startLoading()
         }
+        var complete = true
         do {
             let message = try await repository.message(id: messageId)
             state = .loaded(message)
@@ -156,6 +162,9 @@ public final class MessageViewModel {
                 duration = Double(seconds)
             }
         } catch {
+            // Cancelada: no es un error (sigue cargando, o con lo de la lista) y al volver se pide de nuevo.
+            if isCancellation(error) { return }
+            complete = false
             if state.value == nil {
                 state.fail(with: error)
                 return
@@ -165,10 +174,17 @@ public final class MessageViewModel {
         if let videoId = state.value?.summary.youtubeVideoId {
             await start(videoId: videoId, messageId: messageId, history: history)
         }
-        if let seriesId, let series = try? await repository.series(id: seriesId),
-           let index = series.episodes.firstIndex(where: { $0.id == messageId }) {
-            nextEpisodes = Array(series.episodes[(index + 1)...])
+        if let seriesId {
+            do {
+                let series = try await repository.series(id: seriesId)
+                if let index = series.episodes.firstIndex(where: { $0.id == messageId }) {
+                    nextEpisodes = Array(series.episodes[(index + 1)...])
+                }
+            } catch {
+                complete = false
+            }
         }
+        loaded = complete
     }
 
     private func start(videoId: String, messageId: MessageSummary.ID, history: WatchHistory) async {
@@ -176,7 +192,7 @@ public final class MessageViewModel {
         // Ya hay reproductor (recargar, o llegó el mensaje completo): no se rearma ni cambia desde dónde retomó.
         guard playback == nil else { return }
         resumedAt = resumePoint
-        playback = PlaybackRequest(videoId: videoId, startSeconds: resumePoint ?? 0, key: keys, paused: !isActive)
+        playback = PlaybackRequest(videoId: videoId, startSeconds: resumePoint ?? 0, key: keys, paused: !isVisible)
     }
 
     /// «Empezar de nuevo»: el reproductor vuelve al principio.
@@ -187,40 +203,38 @@ public final class MessageViewModel {
         ended = false
         lastSaved = nil
         time = 0
-        playback = PlaybackRequest(videoId: current.videoId, startSeconds: 0, key: keys, paused: !isActive)
+        playback = PlaybackRequest(videoId: current.videoId, startSeconds: 0, key: keys, paused: !isVisible)
     }
 
-    /// «Reintentar» después de un error del reproductor: se vuelve a armar desde donde iba.
+    /// «Reintentar» después de un error del reproductor: se vuelve a armar desde donde iba; si todavía no se
+    /// reprodujo nada (el error llegó antes), desde donde arrancó (el punto de retomar).
     public func retryPlayer() {
         guard playerFailed, let current = playback else { return }
         playerFailed = false
         keys += 1
-        playback = PlaybackRequest(videoId: current.videoId, startSeconds: time, key: keys, paused: !isActive)
+        playback = PlaybackRequest(videoId: current.videoId, startSeconds: time > 0 ? time : current.startSeconds, key: keys, paused: !isVisible)
     }
 
-    /// La pantalla se ve o deja de verse (otra pantalla encima, otra pestaña). Al dejar de verse se pausa y se
-    /// guarda dónde iba.
+    /// La pantalla se ve o deja de verse (otra pantalla encima, otra pestaña). Al dejar de verse se pide la pausa
+    /// (el reproductor de la app también pausa por su cuenta al desaparecer), deja de contar como reproduciendo y
+    /// se guarda dónde iba. Lo que el reproductor avise al volver cuenta de nuevo, aunque repita el último estado
+    /// (si la pausa no llegó, sigue reproduciendo y lo dice otra vez).
     public func visibilityChanged(_ visible: Bool) async {
         isVisible = visible
-        await activeChanged()
+        if let current = playback, current.paused == visible {
+            playback = PlaybackRequest(videoId: current.videoId, startSeconds: current.startSeconds, key: current.key, paused: !visible)
+        }
+        guard !visible else { return }
+        isPlaying = false
+        lastState = nil
+        await save()
     }
 
-    /// La app pasa a segundo plano o vuelve. En segundo plano se pausa y se guarda.
-    public func foregroundChanged(_ foreground: Bool) async {
-        isInForeground = foreground
-        await activeChanged()
-    }
-
-    private var isActive: Bool { isVisible && isInForeground }
-
-    private func activeChanged() async {
-        if let current = playback, current.paused == isActive {
-            playback = PlaybackRequest(videoId: current.videoId, startSeconds: current.startSeconds, key: current.key, paused: !isActive)
-        }
-        if !isActive {
-            isPlaying = false
-            await save()
-        }
+    /// La app pasó a segundo plano: se guarda dónde iba, sin pedir la pausa. La app no declara audio en segundo
+    /// plano, así que el sistema detiene la reproducción del teléfono por su cuenta; pedir la pausa solo apagaría
+    /// la tele de quien manda el mensaje por AirPlay y bloquea el teléfono.
+    public func movedToBackground() async {
+        await save()
     }
 
     /// Lo que avisa el reproductor. Mientras se reproduce, el avance se guarda cada pocos segundos; al pausar o

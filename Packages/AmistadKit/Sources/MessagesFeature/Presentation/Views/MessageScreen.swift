@@ -95,12 +95,15 @@ public struct MessageScreen<Player: View>: View {
         .navigationTitle(model.isLive ? "En vivo" : "Mensaje")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.loadIfNeeded() }
-        // Al dejar de verse (otra pantalla encima, otra pestaña) o pasar a segundo plano se pausa y se guarda. La
-        // pantalla completa del sistema no cambia ninguna de las dos: no pausa.
+        // Al dejar de verse (otra pantalla encima, otra pestaña) se pausa y se guarda; al pasar a segundo plano solo
+        // se guarda (el sistema detiene el audio del teléfono, y AirPlay sigue). La pantalla completa del sistema no
+        // cambia ninguna de las dos: no pausa.
         .onAppear { Task { await model.visibilityChanged(true) } }
         .onDisappear { Task { await model.visibilityChanged(false) } }
         .onChange(of: scenePhase) { _, phase in
-            Task { await model.foregroundChanged(phase != .background) }
+            if phase == .background {
+                Task { await model.movedToBackground() }
+            }
         }
     }
 

@@ -7,6 +7,9 @@ import Observation
 /// Buscar espera un momento después de la última tecla (`searchDelay`) y cancela la búsqueda anterior; una
 /// respuesta vieja que llega tarde no pisa la nueva, y cancelar una búsqueda no es un error. Al cambiar de tipo o
 /// de texto, lo de antes deja de verse (se ve cargando, y si falla, el error con «Reintentar»).
+///
+/// Una lista que ya llegó no se refresca sola: solo al jalar para refrescar, al cambiar de consulta o al reiniciar
+/// la app.
 @MainActor
 @Observable
 public final class MessagesViewModel {
@@ -27,6 +30,9 @@ public final class MessagesViewModel {
     private var searchTask: Task<Void, Never>?
     /// Cada carga lleva su número: la respuesta de una carga anterior no se muestra.
     private var loads = 0
+    /// Las cargas de la primera página que van en camino. Se lleva aparte del estado: una carga cancelada deja el
+    /// estado como estaba (cargando) y no cuenta como hecha.
+    private var running = 0
 
     /// - Parameters:
     ///   - now: la hora de ahora; las pruebas la fijan.
@@ -56,10 +62,16 @@ public final class MessagesViewModel {
         return kind == .worship ? "Todavía no hay alabanza" : "Todavía no hay mensajes"
     }
 
-    /// La primera vez que se ve. Al volver a la pantalla (de un mensaje) no se pide de nuevo: se queda donde iba.
+    /// Al aparecer. Si la lista ya llegó (con mensajes o vacía), no se pide de nuevo: se queda donde iba. Si no ha
+    /// llegado (la carga se canceló o falló), se pide, salvo que ya vaya una en camino.
     public func loadIfNeeded() async {
-        guard state.value == nil, !state.isLoading || loads == 0 else { return }
-        await load()
+        guard running == 0 else { return }
+        switch state {
+        case .loaded, .empty:
+            return
+        case .loading, .failed:
+            await load()
+        }
     }
 
     /// Pide la primera página y reemplaza lo que había (refrescar).
@@ -105,7 +117,7 @@ public final class MessagesViewModel {
             guard load == loads else { return }
             state.append(page, after: cursor)
         } catch {
-            guard load == loads, !Self.isCancellation(error) else { return }
+            guard load == loads, !isCancellation(error) else { return }
             loadMoreFailed = true
         }
     }
@@ -120,6 +132,8 @@ public final class MessagesViewModel {
     private func reload(resetting: Bool) async {
         loads += 1
         let load = loads
+        running += 1
+        defer { running -= 1 }
         loadMoreFailed = false
         if resetting {
             state = .loading
@@ -131,18 +145,10 @@ public final class MessagesViewModel {
             guard load == loads else { return }
             state.replace(with: page)
         } catch {
-            // Una búsqueda cancelada (ya viene otra) no es un error.
-            guard load == loads, !Self.isCancellation(error) else { return }
+            // Una carga cancelada (ya viene otra búsqueda, o la pestaña dejó de verse) no es un error.
+            guard load == loads, !isCancellation(error) else { return }
             state.fail(with: error)
         }
-    }
-
-    /// Lo que lanza una petición cancelada: `CancellationError`, `URLError.cancelled` de `URLSession`, o cualquier
-    /// error si la tarea ya se canceló (el cliente de la API envuelve el de `URLSession` como `APIError.transport`).
-    static func isCancellation(_ error: any Error) -> Bool {
-        if error is CancellationError { return true }
-        if let url = error as? URLError, url.code == .cancelled { return true }
-        return Task.isCancelled
     }
 }
 
