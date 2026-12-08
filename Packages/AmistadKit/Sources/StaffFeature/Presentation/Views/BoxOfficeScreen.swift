@@ -88,8 +88,10 @@ public struct BoxOfficeScreen: View {
         PendingChargeView(
             state: pending,
             isSending: model.isCharging,
+            message: model.pendingProblem,
             review: { Task { await model.review() } },
             discard: { Task { await model.discardPending() } },
+            retryRead: { Task { await model.retryRead() } },
             leave: { dismiss() }
         )
     }
@@ -323,16 +325,7 @@ public struct BoxOfficeScreen: View {
     private var sold: some View {
         if let sale = model.sale {
             VStack(alignment: .leading, spacing: Space.s16) {
-                Banner(soldText(sale))
-                ForEach(sale.tickets) { ticket in
-                    VStack(spacing: Space.s8) {
-                        QRCodeImage(code: ticket.code, maxWidth: 220)
-                        Text(ticketOwner(ticket, in: sale))
-                            .textStyle(.callout)
-                            .foregroundStyle(palette.inkMuted)
-                    }
-                    .frame(maxWidth: .infinity)
-                }
+                SoldSaleView(sale: sale)
                 if canCheckIn {
                     Button("Marcar entrada ahora") { admit(sale.registration) }
                         .buttonStyle(.amistad(.primary, fullWidth: true))
@@ -341,20 +334,6 @@ public struct BoxOfficeScreen: View {
                     .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
             }
         }
-    }
-
-    private func soldText(_ sale: BoxOfficeSale) -> String {
-        let count = sale.registration.attendees.count
-        let what = count == 1 ? "Registro listo" : "Registro listo: \(count) personas"
-        guard let payment = sale.payment else { return "\(what), sin costo." }
-        return "\(what). Se cobró \(Fmt.money(payment.amountCents)) en \(BoxOfficeText.method(payment.method).lowercased())."
-    }
-
-    private func ticketOwner(_ ticket: SoldTicket, in sale: BoxOfficeSale) -> String {
-        guard let id = ticket.attendeeId, let person = sale.registration.attendees.first(where: { $0.id == id }) else {
-            return "Boleto de todo el registro"
-        }
-        return "Pase de \(person.name)"
     }
 
     private func choice(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {

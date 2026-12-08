@@ -18,8 +18,13 @@ public struct PendingCharge: Equatable, Sendable {
     public let eventId: String
     public let key: UUID
     public let content: Content
-    /// La primera vez que salió: la llave vale 24 h desde ahí.
+    /// La primera vez que salió: el plazo para volver a mandarlo se cuenta desde ahí.
     public let sentAt: Date
+    /// La última vez que salió («Revisar»).
+    public var lastSentAt: Date
+    /// La hora más tarde que se vio con este cobro guardado (al mandarlo, al leerlo, al irse la app al fondo). El plazo
+    /// se mide hasta `max(ahora, seenAt)`: reabrir la app con el reloj atrasado no lo rejuvenece.
+    public var seenAt: Date
     /// Cuántas veces salió, contando la que va en camino.
     public var attempts: Int
     /// El servidor dijo que la llave ya se usó con otro contenido: reenviarlo no lo confirma.
@@ -31,6 +36,8 @@ public struct PendingCharge: Equatable, Sendable {
         key: UUID,
         content: Content,
         sentAt: Date,
+        lastSentAt: Date? = nil,
+        seenAt: Date? = nil,
         attempts: Int = 0,
         keyConflict: Bool = false
     ) {
@@ -39,6 +46,8 @@ public struct PendingCharge: Equatable, Sendable {
         self.key = key
         self.content = content
         self.sentAt = sentAt.wholeMilliseconds
+        self.lastSentAt = max(lastSentAt ?? sentAt, sentAt).wholeMilliseconds
+        self.seenAt = max(seenAt ?? sentAt, sentAt).wholeMilliseconds
         self.attempts = attempts
         self.keyConflict = keyConflict
     }
@@ -78,6 +87,9 @@ public enum SavedCharge: Equatable, Sendable {
     case charge(PendingCharge)
     /// Hay un archivo que esta versión no entiende: puede ser un cobro sin confirmar.
     case unreadable
+    /// Hay un archivo y no se pudo leer ahora (antes del primer desbloqueo, un error del disco): no se sabe qué tiene.
+    /// Se vuelve a intentar.
+    case unavailable
 }
 
 /// Dónde se anota que cambió lo que hay sin confirmar (se guardó, se mandó, se resolvió), como `ScanChanges`. La
@@ -92,6 +104,8 @@ public protocol ChargeChanges: AnyObject {
 /// entrega y cuándo se borra lo decide `PendingCharges`.
 public protocol PendingChargeStore: Sendable {
     func load(owner: String, eventId: String) async -> SavedCharge
+    /// Los eventos con algo guardado de esa cuenta.
+    func eventIds(owner: String) async -> [String]
     /// `false` si no se pudo escribir (sin espacio): se queda lo anterior.
     func save(_ charge: PendingCharge) async -> Bool
     func remove(owner: String, eventId: String) async -> Bool
@@ -110,11 +124,15 @@ public protocol PendingChargeStore: Sendable {
 /// le llegó, lo hace ahora: el dinero ya se recibió). Si dos pantallas lo revisan a la vez, sale una sola vez y las dos
 /// reciben la misma respuesta.
 ///
-/// **24 horas.** La llave vale 24 h en el servidor desde que salió; pasado ese plazo, mandarla otra vez sería otro
-/// cobro. Por eso se deja de reenviar a las 23 h (`window`: una hora de margen para el reloj del teléfono) y se mide con
-/// la hora que no va hacia atrás (la de la entrada de Servidores). Igual si el servidor dice que la llave ya se usó con
-/// otro contenido. Entonces queda «No se pudo confirmar», con lo necesario para revisarlo en el panel, y solo sale con
-/// un descarte explícito (`discard`). Un archivo que esta versión no entiende cuenta igual.
+/// **6 horas.** La llave vale 24 h en el servidor desde que salió; pasado ese plazo, mandarla otra vez sería otro
+/// cobro, y el teléfono no sabe la hora del servidor. Por eso se deja de reenviar a las 6 h (`window`, nunca más de la
+/// mitad de lo que vive la llave): un cobro sin confirmar se resuelve en el turno, y para que el reloj haga daño
+/// tendría que estar mal por más de 18 h. Se mide con la hora que no va hacia atrás (la de la entrada de Servidores) y
+/// con la más tarde que se vio con el cobro (`seenAt`, guardada con él): reabrir la app con el reloj atrasado no lo
+/// rejuvenece, y un reloj más de 10 min atrás de esa hora no se cree. Igual si el servidor dice que la llave ya se usó
+/// con otro contenido. Entonces queda «No se pudo confirmar», con lo necesario para revisarlo en el panel, y solo sale
+/// con un descarte explícito (`discard`). Un archivo que esta versión no entiende cuenta igual; uno que no se pudo
+/// leer ahora bloquea y se vuelve a intentar leer.
 ///
 /// **Qué dice el servidor.** Lo que se decide antes de correr la operación (`unauthenticated`, `update_required`,
 /// `rate_limited`, `maintenance`) no dice nada de un envío anterior con la misma llave: solo resuelve el primero.
@@ -124,8 +142,11 @@ public protocol PendingChargeStore: Sendable {
 /// muestra ni toca nada: lo guardado se queda para esa cuenta.
 @MainActor
 public final class PendingCharges {
-    /// Cuánto después de salir se sigue preguntando con la misma llave: 23 h (vale 24 h en el servidor).
-    public static let window: TimeInterval = 23 * 3600
+    /// Cuánto después de salir se sigue preguntando con la misma llave: 6 h (la llave vale 24 h en el servidor; nunca
+    /// más de la mitad).
+    public static let window: TimeInterval = 6 * 3600
+    /// Un reloj atrás de la hora más tarde que se vio con el cobro por más que esto no se cree.
+    static let clockSlack: TimeInterval = 600
 
     /// Lo que hay sin confirmar en un evento.
     public enum State: Equatable, Sendable {
@@ -134,6 +155,8 @@ public final class PendingCharges {
         /// Ya no se puede preguntar al servidor (pasó el plazo, o no reconoce la llave): hay que revisarlo en el
         /// panel. `nil`: un archivo que esta versión no entiende.
         case cannotConfirm(PendingCharge?)
+        /// Hay uno guardado que no se pudo leer ahora: no se sabe qué tiene. Se vuelve a intentar (`load`).
+        case unavailable
     }
 
     /// Cómo terminó mandar (o revisar) un cobro.
@@ -154,6 +177,8 @@ public final class PendingCharges {
         case blocked
         /// No hay nada que revisar (otra pantalla ya lo resolvió).
         case nothingPending
+        /// Lo guardado no se pudo leer: no salió.
+        case unavailable
         /// La respuesta llegó con otra sesión, o ya no hay sesión: no se muestra.
         case sessionChanged
     }
@@ -213,8 +238,16 @@ public final class PendingCharges {
         switch file {
         case .none: return nil
         case .unreadable: return .cannotConfirm(nil)
+        case .unavailable: return .unavailable
         case .charge(let charge): return canResend(charge) ? .unconfirmed(charge) : .cannotConfirm(charge)
         }
+    }
+
+    /// Cuántos eventos tienen algo sin confirmar de la cuenta con sesión (de lo leído con `loadAll`).
+    public var count: Int {
+        _ = changes.version
+        guard session.isSignedIn, let owner = session.accountKey else { return 0 }
+        return saved.filter { $0.key.owner == owner && $0.value != .none }.count
     }
 
     /// Va en camino un envío de ese evento (de cualquier pantalla).
@@ -223,12 +256,42 @@ public final class PendingCharges {
         return fileKey(eventId).map { sending[$0] != nil } ?? false
     }
 
-    /// Lee lo guardado del evento para la cuenta con sesión (una vez: luego se tiene en memoria).
+    /// Lee lo guardado del evento para la cuenta con sesión (una vez: luego se tiene en memoria; lo que no se pudo leer
+    /// se vuelve a intentar). La hora más tarde vista queda con el cobro.
     public func load(eventId: String) async {
-        guard let key = fileKey(eventId), saved[key] == nil else { return }
-        let found = await store.load(owner: key.owner, eventId: eventId)
+        guard let key = fileKey(eventId), saved[key] == nil || saved[key] == .unavailable else { return }
+        var found = await store.load(owner: key.owner, eventId: eventId)
         // Un cobro que empezó mientras se leía ya ocupa su lugar.
-        if saved[key] == nil { saved[key] = found }
+        guard saved[key] == nil || saved[key] == .unavailable else { return }
+        if case .charge(var charge) = found, now() > charge.seenAt {
+            charge.seenAt = now().wholeMilliseconds
+            found = .charge(charge)
+            saved[key] = found
+            _ = await store.save(charge)
+        } else {
+            saved[key] = found
+        }
+    }
+
+    /// Lee lo guardado de todos los eventos de la cuenta con sesión (al arrancar y al cambiar la sesión), para contarlo.
+    public func loadAll() async {
+        guard session.isSignedIn, let owner = session.accountKey else { return }
+        for eventId in await store.eventIds(owner: owner) {
+            await load(eventId: eventId)
+        }
+    }
+
+    /// Anota la hora (al irse la app al fondo) en cada cobro sin confirmar de la cuenta con sesión: si después alguien
+    /// atrasa el reloj, no rejuvenecen.
+    public func noteTime() async {
+        guard session.isSignedIn, let owner = session.accountKey else { return }
+        let date = now().wholeMilliseconds
+        for (key, file) in saved where key.owner == owner {
+            guard case .charge(var charge) = file, date > charge.seenAt, sending[key] == nil else { continue }
+            charge.seenAt = date
+            saved[key] = .charge(charge)
+            _ = await store.save(charge)
+        }
     }
 
     // MARK: - Mandar
@@ -253,6 +316,7 @@ public final class PendingCharges {
         await load(eventId: eventId)
         guard session.generation == generation else { return .sessionChanged }
         if let running = sending[key] { return await running.value }
+        if saved[key] == .unavailable { return .unavailable }
         guard case .charge(let charge) = saved[key] else { return saved[key] == .unreadable ? .cannotConfirm : .nothingPending }
         guard canResend(charge) else { return .cannotConfirm }
         return await send(charge, key: key, generation: generation, isNew: false)
@@ -274,11 +338,12 @@ public final class PendingCharges {
         return FileKey(owner: owner, eventId: eventId)
     }
 
-    /// Se puede mandar otra vez con la misma llave: el servidor todavía la reconoce.
+    /// Se puede mandar otra vez con la misma llave: dentro del plazo, medido hasta la hora más tarde que se vio con él.
     private func canResend(_ charge: PendingCharge) -> Bool {
-        let elapsed = now().timeIntervalSince(charge.sentAt)
-        // Un reloj que va 10 min atrás de cuando salió no dice cuánto pasó de verdad: no se arriesga.
-        return !charge.keyConflict && elapsed > -600 && elapsed < Self.window
+        let date = now()
+        // Un reloj más de 10 min atrás de lo último que se vio con el cobro no dice cuánto pasó de verdad: no se arriesga.
+        guard !charge.keyConflict, date > charge.seenAt.addingTimeInterval(-Self.clockSlack) else { return false }
+        return max(date, charge.seenAt).timeIntervalSince(charge.sentAt) < Self.window
     }
 
     /// Un envío a la vez por cuenta y evento, en una tarea propia: quien llega mientras va en camino recibe la misma
@@ -295,6 +360,9 @@ public final class PendingCharges {
     private func perform(_ initial: PendingCharge, key: FileKey, generation: Int, isNew: Bool) async -> Outcome {
         var charge = initial
         charge.attempts += 1
+        let at = now().wholeMilliseconds
+        if charge.attempts > 1 { charge.lastSentAt = max(charge.lastSentAt, at) }
+        charge.seenAt = max(charge.seenAt, at)
         let written = await store.save(charge)
         if isNew, !written {
             // No quedó escrito: no sale (sin él, otra pantalla podría cobrarlo otra vez).

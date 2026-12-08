@@ -401,16 +401,17 @@ struct TeamTests {
     }
 
     @Test func anUntouchedExpiryGoesBackExactlyAsItArrived() async throws {
-        // Ana tiene dos permisos con vencimiento con milisegundos (los dio el panel). La API compara el instante exacto.
+        // Ana tiene dos permisos que vencen. La API los da como de verdad los da: en la hora de la iglesia y sin
+        // milisegundos (uno que el panel dio con milisegundos llega sin ellos: eso solo se arregla en la API).
         let answer = Data("""
         {"data":{"staffPermissions":[{"person":{"id":"p_ana","name":"Ana Torres"},"isMe":false,"grants":[
-          {"id":"g_1","permission":"checkin","dayId":null,"sessionId":null,"expiresAt":"2026-12-13T22:00:00.700-06:00","expired":false,"editable":true,"grantedBy":{"id":"p_x","name":"Panel"}},
-          {"id":"g_2","permission":"box_office","dayId":null,"sessionId":null,"expiresAt":"2026-12-13T21:00:00.250-06:00","expired":false,"editable":true,"grantedBy":{"id":"p_x","name":"Panel"}}]}]}}
+          {"id":"g_1","permission":"checkin","dayId":null,"sessionId":null,"expiresAt":"2026-12-13T22:00:00-06:00","expired":false,"editable":true,"grantedBy":{"id":"p_x","name":"Panel"}},
+          {"id":"g_2","permission":"box_office","dayId":null,"sessionId":null,"expiresAt":"2026-12-13T21:00:00-06:00","expired":false,"editable":true,"grantedBy":{"id":"p_x","name":"Panel"}}]}]}}
         """.utf8)
         let api = RecordingAPI(responding: answer)
         let live = StaffFeature.liveRepository(api: api.client)
         let ana = try #require(try await live.team(eventId: "ev_1").first)
-        #expect(ana.grants.map(\.expiresAtText) == ["2026-12-13T22:00:00.700-06:00", "2026-12-13T21:00:00.250-06:00"])
+        #expect(ana.grants.map(\.expiresAtText) == ["2026-12-13T22:00:00-06:00", "2026-12-13T21:00:00-06:00"])
         let editor = editor(ana, coordination: [grant(.coordination)], repository: live)
         // Se toca el segundo (una hora antes); el primero no.
         let box = try #require(editor.drafts.firstIndex { $0.permission == .boxOffice })
@@ -423,8 +424,8 @@ struct TeamTests {
             return
         }
         #expect(permissions == [
-            .object(["permission": .string("checkin"), "dayId": .null, "sessionId": .null, "expiresAt": .string("2026-12-13T22:00:00.700-06:00")]),
-            .object(["permission": .string("box_office"), "dayId": .null, "sessionId": .null, "expiresAt": .string("2026-12-14T02:00:00.250Z")]),
+            .object(["permission": .string("checkin"), "dayId": .null, "sessionId": .null, "expiresAt": .string("2026-12-13T22:00:00-06:00")]),
+            .object(["permission": .string("box_office"), "dayId": .null, "sessionId": .null, "expiresAt": .string("2026-12-14T02:00:00.000Z")]),
         ], "El que no se tocó, tal cual; el que se tocó, con la hora nueva")
     }
 

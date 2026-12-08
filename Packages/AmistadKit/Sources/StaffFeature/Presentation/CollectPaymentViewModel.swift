@@ -35,6 +35,10 @@ public final class CollectPaymentViewModel: Identifiable {
     public private(set) var problem: String?
     /// Se resolvió un cobro sin confirmar que no era un pago de este registro.
     public private(set) var notice: String?
+    /// Una venta sin confirmar que se resolvió aquí: lo vendido, con sus boletos (hasta «Seguir»).
+    public private(set) var resolvedSale: BoxOfficeSale?
+    /// «Revisar» tampoco tuvo respuesta: se dice, con la hora del último intento.
+    public private(set) var pendingProblem: String?
     /// Lo que la API (o la pantalla) no acepta, por dato: `amount`, `reference`. Lo que no está a la vista va arriba.
     public private(set) var fieldErrors: [String: String] = [:]
     /// La API dijo que este registro se paga completo.
@@ -192,7 +196,22 @@ public final class CollectPaymentViewModel: Identifiable {
         guard !isCharging, session.generation == generation, case .unconfirmed(let charge) = pending else { return }
         isSending = true
         defer { isSending = false }
-        show(await charges.review(eventId: eventId), of: charge.content)
+        pendingProblem = nil
+        let outcome = await charges.review(eventId: eventId)
+        if case .unknown = outcome, case .unconfirmed(let still) = pending {
+            pendingProblem = BoxOfficeText.noAnswerAgain(still.lastSentAt)
+        }
+        show(outcome, of: charge.content)
+    }
+
+    /// «Volver a intentar» leer el cobro guardado que no se pudo leer.
+    public func retryRead() async {
+        await charges.load(eventId: eventId)
+    }
+
+    /// «Seguir» después de ver la venta que se resolvió aquí: de vuelta al cobro de este registro.
+    public func closeResolvedSale() {
+        resolvedSale = nil
     }
 
     /// «Descartar», ya confirmado: un cobro que no se puede confirmar, después de revisarlo en el panel.
@@ -205,17 +224,19 @@ public final class CollectPaymentViewModel: Identifiable {
     private func show(_ outcome: PendingCharges.Outcome, of content: PendingCharge.Content) {
         guard session.generation == generation else { return }
         guard case .payment(let request, _) = content, request.registrationId == registration.id else {
-            // Un cobro sin confirmar de otra pantalla (otro registro, o una venta): se dice cómo terminó.
+            // Un cobro sin confirmar de otra pantalla (otro registro, o una venta): se dice cómo terminó, y una venta
+            // muestra lo vendido.
             if let resolved = BoxOfficeText.resolved(outcome) {
                 notice = resolved
                 problem = nil
             }
+            if case .sold(let sale) = outcome { resolvedSale = sale }
             return
         }
         switch outcome {
         case .sessionChanged:
             return
-        case .unknown, .blocked, .cannotConfirm, .nothingPending:
+        case .unknown, .blocked, .cannotConfirm, .nothingPending, .unavailable:
             // Lo dice el cobro sin confirmar a la vista.
             problem = nil
         case .notSaved:

@@ -8,7 +8,9 @@ import Foundation
 /// de los respaldos), lleva la llave de la cuenta dueña y las fechas en milisegundos enteros, y lee y escribe en su
 /// propia cola (`FileQueue`). **Un archivo que no se entiende no se borra ni se ignora**: puede ser un cobro sin
 /// confirmar, así que se entrega como `unreadable` (bloquea cobrar en ese evento hasta que se revise en el panel y se
-/// descarte a mano). Uno que deja un borrado que no pudo quitar el archivo (`{}`) no trae nada.
+/// descarte a mano). Uno que existe y no se pudo leer ahora (antes del primer desbloqueo, un error del disco) tampoco
+/// es «no hay»: se entrega como `unavailable` y se vuelve a intentar. Uno que deja un borrado que no pudo quitar el
+/// archivo (`{}`) no trae nada.
 final class FilePendingChargeStore: PendingChargeStore, @unchecked Sendable {
     private let files: ProtectedFiles
     private let queue = FileQueue(label: "org.somosamistad.staff.charges")
@@ -19,14 +21,26 @@ final class FilePendingChargeStore: PendingChargeStore, @unchecked Sendable {
 
     func load(owner: String, eventId: String) async -> SavedCharge {
         await queue.run {
-            guard let file = self.file(owner: owner, eventId: eventId) else { return .none }
-            guard let data = self.files.read(file) else { return .none }
+            guard let file = self.file(owner: owner, eventId: eventId), self.files.exists(file) else { return .none }
+            guard let data = self.files.read(file) else { return .unavailable }
             if ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?.isEmpty == true { return .none }
             guard let stored = try? JSONDecoder().decode(StoredChargeDTO.self, from: data),
                   stored.version == StoredChargeDTO.currentVersion,
                   let charge = stored.toDomain(),
                   charge.owner == owner, charge.eventId == eventId else { return .unreadable }
             return .charge(charge)
+        }
+    }
+
+    func eventIds(owner: String) async -> [String] {
+        await queue.run {
+            guard !owner.isEmpty else { return [] }
+            let suffix = "-" + Self.hex(owner) + ".json"
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: self.files.directory.path)) ?? []
+            return names.filter { $0.hasPrefix("charge-") && $0.hasSuffix(suffix) }
+                .map { String($0.dropFirst("charge-".count).dropLast(suffix.count)) }
+                .filter { !$0.isEmpty && $0.unicodeScalars.allSatisfy { Self.allowed.contains($0) } }
+                .sorted()
         }
     }
 
@@ -59,8 +73,12 @@ final class FilePendingChargeStore: PendingChargeStore, @unchecked Sendable {
     /// o no hay cuenta.
     private func file(owner: String, eventId: String) -> URL? {
         guard !owner.isEmpty, !eventId.isEmpty, eventId.unicodeScalars.allSatisfy({ Self.allowed.contains($0) }) else { return nil }
-        let hex = Data(owner.utf8).map { String(format: "%02x", $0) }.joined()
-        return files.url("charge-\(eventId)-\(hex).json")
+        return files.url("charge-\(eventId)-\(Self.hex(owner)).json")
+    }
+
+    /// La llave de la cuenta en hexadecimal: un nombre de archivo seguro, sea cual sea.
+    private static func hex(_ text: String) -> String {
+        Data(text.utf8).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -74,6 +92,8 @@ struct StoredChargeDTO: Codable, Sendable {
     let key: String
     /// Milisegundos desde 1970.
     let sentAt: Int64
+    let lastSentAt: Int64?
+    let seenAt: Int64?
     let attempts: Int
     let keyConflict: Bool
     /// `sale` o `payment`.
@@ -112,6 +132,8 @@ struct StoredChargeDTO: Codable, Sendable {
         eventId = charge.eventId
         key = charge.key.uuidString.lowercased()
         sentAt = charge.sentAt.millisecondsSince1970
+        lastSentAt = charge.lastSentAt.millisecondsSince1970
+        seenAt = charge.seenAt.millisecondsSince1970
         attempts = charge.attempts
         keyConflict = charge.keyConflict
         let method = SavedMethod(method: charge.payment.method.rawValue, reference: charge.payment.reference)
@@ -168,7 +190,8 @@ struct StoredChargeDTO: Codable, Sendable {
             return nil
         }
         return PendingCharge(
-            owner: owner, eventId: eventId, key: key, content: content, sentAt: Date(milliseconds: sentAt), attempts: attempts,
+            owner: owner, eventId: eventId, key: key, content: content, sentAt: Date(milliseconds: sentAt),
+            lastSentAt: lastSentAt.map(Date.init(milliseconds:)), seenAt: seenAt.map(Date.init(milliseconds:)), attempts: attempts,
             keyConflict: keyConflict
         )
     }

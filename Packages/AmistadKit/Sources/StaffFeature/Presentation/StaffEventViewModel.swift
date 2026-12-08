@@ -13,6 +13,9 @@ import Observation
 /// a la vista (`keepSynced`). Sin red se usa lo guardado y se dice de cuándo es; si es vieja, se avisa. Lo que llega
 /// con otra sesión no se muestra. Sin Entrada se ofrece pedirlo, salvo si el evento ya terminó.
 ///
+/// Si mi cuenta tiene un cobro en puerta sin confirmar en el evento (`PendingCharges`), la pantalla lo muestra y deja
+/// revisarlo o descartarlo, tenga o no Taquilla: es la entrada a él aunque se haya quitado el permiso.
+///
 /// La pantalla vuelve a cargar (días, funciones y lista) cada vez que cambian mis permisos en el evento
 /// (`permissionKey`): la notificación «te dieron Entrada» puede abrirla antes de que lleguen. Y vuelve a leer la lista
 /// cuando otra pantalla la actualizó (`rosterKey`). Una Entrada que vence (también sin red, con el reloj del
@@ -62,6 +65,13 @@ public final class StaffEventViewModel {
     /// Se pidió Entrada con esta pantalla abierta.
     public private(set) var requestedCheckin = false
     public private(set) var requestProblem: String?
+    /// «Revisar» el cobro sin confirmar tampoco tuvo respuesta.
+    public private(set) var pendingProblem: String?
+    /// Se resolvió el cobro sin confirmar: cómo terminó.
+    public private(set) var pendingNotice: String?
+    /// Era una venta y se vendió: lo vendido, con sus boletos (hasta cerrarlo).
+    public private(set) var resolvedSale: BoxOfficeSale?
+    private var isReviewing = false
 
     private var loadedDetails: Details?
     private var detailsGeneration: Int?
@@ -71,6 +81,7 @@ public final class StaffEventViewModel {
     private var loadedGeneration: Int?
     private let repository: any StaffRepository
     private let rosters: OfflineRosters
+    private let charges: PendingCharges?
     private let session: any SessionStatus
     private let profile: @MainActor () -> StaffProfile?
     private let now: @Sendable () -> Date
@@ -80,12 +91,14 @@ public final class StaffEventViewModel {
     public static let staleAfter = RosterText.staleAfter
 
     /// - Parameters:
+    ///   - charges: los cobros sin confirmar (los de taquilla).
     ///   - profile: mis permisos (de la entrada).
     ///   - sleep: cómo se espera entre sincronizaciones; las pruebas no esperan.
     public init(
         eventId: String,
         repository: any StaffRepository,
         rosters: OfflineRosters,
+        charges: PendingCharges? = nil,
         session: any SessionStatus,
         profile: @escaping @MainActor () -> StaffProfile?,
         now: @escaping @Sendable () -> Date = { Date() },
@@ -94,6 +107,7 @@ public final class StaffEventViewModel {
         self.eventId = eventId
         self.repository = repository
         self.rosters = rosters
+        self.charges = charges
         self.session = session
         self.profile = profile
         self.now = now
@@ -320,5 +334,52 @@ public final class StaffEventViewModel {
             return details?.days.first { $0.id == dayId }.map { "El \(StaffText.dayInSentence($0.date))" } ?? "Un día del evento"
         }
         return "Todo el evento"
+    }
+}
+
+// MARK: - El cobro sin confirmar
+
+public extension StaffEventViewModel {
+    /// El cobro en puerta sin confirmar de mi cuenta en el evento, si hay.
+    var pending: PendingCharges.State? { charges?.state(eventId: eventId) }
+
+    /// Se está mandando (o revisando) un cobro del evento.
+    var isCharging: Bool { isReviewing || (charges?.isSending(eventId: eventId) ?? false) }
+
+    /// Lee el cobro sin confirmar del evento (al abrir; también lo que no se pudo leer antes).
+    func loadPending() async {
+        await charges?.load(eventId: eventId)
+    }
+
+    /// «Revisar»: con la misma llave y lo mismo que se mandó. Se dice cómo terminó; una venta muestra lo vendido.
+    func reviewPending() async {
+        guard let charges, !isCharging, case .unconfirmed = pending else { return }
+        let generation = session.generation
+        isReviewing = true
+        defer { isReviewing = false }
+        pendingProblem = nil
+        pendingNotice = nil
+        let outcome = await charges.review(eventId: eventId)
+        guard session.generation == generation else { return }
+        switch outcome {
+        case .unknown:
+            if case .unconfirmed(let still) = pending { pendingProblem = BoxOfficeText.noAnswerAgain(still.lastSentAt) }
+        case .sold(let sale):
+            resolvedSale = sale
+            pendingNotice = BoxOfficeText.resolved(outcome)
+        default:
+            pendingNotice = BoxOfficeText.resolved(outcome)
+        }
+    }
+
+    /// «Descartar», ya confirmado: uno que no se puede confirmar, después de revisarlo en el panel.
+    func discardPending() async {
+        guard let charges, !isCharging, case .cannotConfirm = pending else { return }
+        await charges.discard(eventId: eventId)
+    }
+
+    /// Cerrar lo vendido que se resolvió aquí.
+    func closeResolvedSale() {
+        resolvedSale = nil
     }
 }

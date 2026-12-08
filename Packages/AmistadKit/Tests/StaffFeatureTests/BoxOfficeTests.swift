@@ -111,7 +111,7 @@ struct BoxOfficeTests {
         )
     }
 
-    func model(repository: GatedBoxOffice? = nil, charges: PendingCharges? = nil) -> BoxOfficeViewModel {
+    func model(repository: GatedBoxOffice? = nil, charges: PendingCharges? = nil, known: [StaffSession] = []) -> BoxOfficeViewModel {
         let me = me
         let online = online
         let clock = clock
@@ -119,6 +119,7 @@ struct BoxOfficeTests {
             eventId: "ev_1",
             repository: repository ?? self.repository,
             charges: charges ?? self.charges,
+            knownSessions: { known },
             session: session,
             profile: { me.value },
             isOnline: { online.value },
@@ -203,6 +204,38 @@ struct BoxOfficeTests {
         #expect(other.needsSession)
         #expect(other.sessionOptions.isEmpty)
         #expect(other.noSessionToSell)
+    }
+
+    @Test func theSessionsAlreadyKnownAreNotAskedAgainAndOnlyWhatIsMissingIs() async {
+        // Hoy (12) no hay función que vender; mañana (13), sí.
+        let tomorrow = StaffSession(
+            id: "se_13", title: nil, startsAt: ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 18))!,
+            endsAt: nil, dayId: "d_13", cancelled: false
+        )
+        let base = scannerAssignment(.perSession, day: 13)
+        let withTomorrow = StaffAssignment(
+            id: base.id, title: base.title, startsOn: base.startsOn, endsOn: base.endsOn, cancelled: false, ticketing: base.ticketing,
+            checkinMode: base.checkinMode, reentryAllowed: false, credentials: [], points: base.points, grants: [], days: base.days,
+            sessions: [tomorrow]
+        )
+        me.value = profile([staffEvent("ev_1", grants: [grant(.boxOffice)], endsOn: CalendarDay(year: 2026, month: 12, day: 25))])
+        let today = CalendarDay(year: 2026, month: 12, day: 12)
+        // Con las que ya conoce la pantalla del evento (o el escáner): solo se pide hoy.
+        let known = FakeStaffRepository(assignments: [today: [scannerAssignment(.perSession, day: 1)]])
+        let model = model(repository: GatedBoxOffice(known), known: [tomorrow])
+        await model.open()
+        #expect(model.sessionOptions.map(\.id) == ["se_13"])
+        #expect(await known.assignmentRequests == [today], "Lo de hoy, al día; lo demás, lo que ya se tenía")
+
+        // Sin nada guardado: día por día, hasta el primero con una función que vender (no los 13).
+        let fresh = FakeStaffRepository(assignments: [
+            today: [scannerAssignment(.perSession, day: 1)],
+            CalendarDay(year: 2026, month: 12, day: 13): [withTomorrow],
+        ])
+        let other = self.model(repository: GatedBoxOffice(fresh))
+        await other.open()
+        #expect(other.sessionOptions.map(\.id) == ["se_13"])
+        #expect(await fresh.assignmentRequests == [today, CalendarDay(year: 2026, month: 12, day: 13)], "Se detiene en el primer día que sirve")
     }
 
     @Test func openingWithoutSignalSaysItAndCanBeRetried() async {
@@ -363,6 +396,30 @@ struct BoxOfficeTests {
         #expect(model.pending == nil)
     }
 
+    @Test func aReviewWithoutAnswerAgainSaysSoAndWhenWasTheLastTry() async throws {
+        let model = await unanswered()
+        clock.now = clock.now.addingTimeInterval(20 * 60)
+        let review = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.fail(URLError(.timedOut))
+        await review.value
+        guard case .unconfirmed(let pending) = model.pending else {
+            Issue.record("Sigue sin confirmar")
+            return
+        }
+        #expect(pending.attempts == 2)
+        #expect(pending.lastSentAt == clock.now)
+        #expect(model.pendingProblem == "Tampoco hubo respuesta esta vez (último intento: sábado 12 de diciembre, 5:20 p.m.). No cobres otra vez: revisa la señal y vuelve a tocar «Revisar».")
+        #expect(BoxOfficeText.pendingDetails(pending).last == "2 intentos; el último, el sábado 12 de diciembre, 5:20 p.m.")
+        // Con respuesta, ya no se dice.
+        let again = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.answer(soldOutcome())
+        await again.value
+        #expect(model.pendingProblem == nil)
+        #expect(model.step == .sold)
+    }
+
     @Test func aChargeWithoutAnswerSurvivesLeavingTheScreenAndBlocksTheEvent() async throws {
         let first = await unanswered()
         #expect(first.pending != nil)
@@ -424,8 +481,8 @@ struct BoxOfficeTests {
 
     @Test func afterTheKeyWindowItIsNotSentAgainAndOnlyLeavesWithADiscard() async throws {
         let model = await unanswered()
-        // Casi 24 h después: la llave ya no se arriesga.
-        clock.now = clock.now.addingTimeInterval(PendingCharges.window)
+        // 6 h después: ya no se vuelve a preguntar con su llave.
+        clock.now = clock.now.addingTimeInterval(6 * 3600)
         guard case .cannotConfirm(let stuck?) = model.pending else {
             Issue.record("Ya no se puede confirmar")
             return

@@ -86,11 +86,14 @@ public final class BoxOfficeViewModel {
     public private(set) var fieldErrors: [String: String] = [:]
     /// Las funciones no se pudieron traer (sin red o falla): «Reintentar».
     public private(set) var loadFailed = false
+    /// «Revisar» tampoco tuvo respuesta: se dice, con la hora del último intento.
+    public private(set) var pendingProblem: String?
 
     private var loadedGeneration: Int?
     private var nextPersonId = 1
     private let repository: any StaffRepository & BoxOfficeRepository
     private let charges: PendingCharges
+    private let knownSessions: @MainActor () async -> [StaffSession]
     private let session: any SessionStatus
     private let profile: @MainActor () -> StaffProfile?
     private let isOnline: @MainActor () -> Bool
@@ -98,12 +101,15 @@ public final class BoxOfficeViewModel {
 
     /// - Parameters:
     ///   - charges: los cobros sin confirmar (compartidos con las demás pantallas que cobran).
+    ///   - knownSessions: las funciones que ya se conocen del evento (de la pantalla del evento o de las reglas guardadas
+    ///     del escáner), para no pedir otra vez los días que ya se tienen.
     ///   - profile: mis permisos (de la entrada).
     ///   - isOnline: si hay red ahora.
     public init(
         eventId: String,
         repository: any StaffRepository & BoxOfficeRepository,
         charges: PendingCharges,
+        knownSessions: @escaping @MainActor () async -> [StaffSession] = { [] },
         session: any SessionStatus,
         profile: @escaping @MainActor () -> StaffProfile?,
         isOnline: @escaping @MainActor () -> Bool,
@@ -112,6 +118,7 @@ public final class BoxOfficeViewModel {
         self.eventId = eventId
         self.repository = repository
         self.charges = charges
+        self.knownSessions = knownSessions
         self.session = session
         self.profile = profile
         self.isOnline = isOnline
@@ -194,13 +201,21 @@ public final class BoxOfficeViewModel {
         do {
             var known = try await repository.assignments(on: today).first { $0.id == eventId }?.sessions ?? []
             guard session.generation == generation else { return }
+            if sellable(known, at: date).isEmpty {
+                // Hoy no hay función que vender: las próximas. Primero las que ya se conocen (la pantalla del evento,
+                // las reglas guardadas del escáner); lo de hoy, como llegó ahora.
+                let saved = await knownSessions()
+                guard session.generation == generation else { return }
+                known += saved.filter { session in CalendarDay(session.startsAt) != today && !known.contains { $0.id == session.id } }
+            }
             if sellable(known, at: date).isEmpty, let event {
-                // Hoy no hay función que vender: las de los próximos días que se conocen (y las de ayer abiertas).
+                // Solo lo que falta: día por día (de ayer a hoy + 12), hasta el primero con una función que vender.
                 for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: today) where day != today {
                     guard let assignments = try? await repository.assignments(on: day) else { break }
                     guard session.generation == generation else { return }
                     let more = assignments.first { $0.id == eventId }?.sessions ?? []
                     known += more.filter { session in !known.contains { $0.id == session.id } }
+                    if !sellable(known, at: date).isEmpty { break }
                 }
             }
             loadedGeneration = generation
@@ -350,8 +365,17 @@ public final class BoxOfficeViewModel {
         guard !isCharging, case .unconfirmed(let charge) = pending else { return }
         isSending = true
         defer { isSending = false }
+        pendingProblem = nil
         let outcome = await charges.review(eventId: eventId)
+        if case .unknown = outcome, case .unconfirmed(let still) = pending {
+            pendingProblem = BoxOfficeText.noAnswerAgain(still.lastSentAt)
+        }
         await show(outcome, of: charge.content)
+    }
+
+    /// «Volver a intentar» leer el cobro guardado que no se pudo leer.
+    public func retryRead() async {
+        await charges.load(eventId: eventId)
     }
 
     /// «Descartar», ya confirmado: un cobro que no se puede confirmar, después de revisarlo en el panel.
@@ -389,12 +413,13 @@ public final class BoxOfficeViewModel {
         switch outcome {
         case .sessionChanged:
             return
-        case .unknown, .blocked, .cannotConfirm, .nothingPending:
+        case .unknown, .blocked, .cannotConfirm, .nothingPending, .unavailable:
             // Lo dice el cobro sin confirmar a la vista.
             problem = nil
         case .notSaved:
             problem = BoxOfficeText.notSaved
         case .sold(let sale):
+            pendingProblem = nil
             restore(request, payment)
             self.sale = sale
             problem = nil

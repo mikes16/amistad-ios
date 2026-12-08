@@ -235,6 +235,36 @@ struct CollectPaymentTests {
         #expect(model.isPaid)
     }
 
+    @Test func aSaleResolvedHereShowsWhatWasSold() async throws {
+        // Una venta de la taquilla quedó sin confirmar; se revisa desde el cobro de un registro.
+        let box = BoxOfficeViewModel(
+            eventId: "ev_1", repository: repository, charges: charges, session: session, profile: { [me] in me.value }, isOnline: { true },
+            now: { doorNow }
+        )
+        me.value = profile([staffEvent("ev_1", grants: [grant(.boxOffice)])])
+        box.people[0].name = "Karla Ibarra"
+        await box.requestQuote()
+        box.startCharge()
+        let selling = Task { await box.charge() }
+        await repository.sales.requested()
+        await repository.sales.fail(AppError(.offline))
+        await selling.value
+
+        let model = model()
+        await model.open()
+        let review = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.answer(soldOutcome("r_door", total: 35000, people: ["Karla Ibarra"]))
+        await review.value
+        let sold = try #require(model.resolvedSale, "Lo vendido se ve aquí, con sus boletos")
+        #expect(sold.tickets.map(\.code) == ["AMS1.k1.r_door_a0"])
+        #expect(model.notice == "La venta que estaba sin confirmar sí quedó registrada. Ya puedes cobrar aquí.")
+        #expect(model.recorded == nil)
+        model.closeResolvedSale()
+        #expect(model.resolvedSale == nil)
+        #expect(model.canEdit, "Y sigue el cobro de este registro")
+    }
+
     @Test func withoutSignalNothingIsSent() async {
         online.value = false
         let model = model()

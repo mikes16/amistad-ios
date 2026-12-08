@@ -45,13 +45,41 @@ struct FilePendingChargeStoreTests {
                 PaymentRequest(eventId: "ev_2", registrationId: "r_2", amountCents: 10050, payment: DoorPaymentInput(method: .cash, reference: nil)),
                 names: ["Laura Méndez"]
             ),
-            sentAt: Date(timeIntervalSince1970: 1_797_000_100), keyConflict: true
+            sentAt: Date(timeIntervalSince1970: 1_797_000_100), lastSentAt: Date(timeIntervalSince1970: 1_797_000_400.25),
+            seenAt: Date(timeIntervalSince1970: 1_797_000_900.5), attempts: 3, keyConflict: true
         )
         #expect(await store.save(payment))
         #expect(await store.load(owner: "cuenta-1", eventId: "ev_2") == .charge(payment))
         #expect(await store.remove(owner: "cuenta-1", eventId: "ev_2"))
         #expect(await store.load(owner: "cuenta-1", eventId: "ev_2") == .none)
         #expect(await store.save(pendingSale(eventId: "../fuera")) == false, "Un id que no es un nombre seguro")
+    }
+
+    @Test func aFileThatExistsButCannotBeReadNowIsNotNothing() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FilePendingChargeStore(files: ProtectedFiles(directory: directory))
+        #expect(await store.save(pendingSale()))
+        let file = directory.appendingPathComponent("charge-ev_1-6375656e74612d31.json")
+        // Existe y no se puede leer (como antes del primer desbloqueo): no se sabe qué tiene.
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        #expect(await store.load(owner: "cuenta-1", eventId: "ev_1") == .unavailable)
+        // Ya se puede: lo que tenga.
+        try FileManager.default.removeItem(at: file)
+        #expect(await store.load(owner: "cuenta-1", eventId: "ev_1") == .none)
+        #expect(await store.save(pendingSale()))
+        #expect(await store.load(owner: "cuenta-1", eventId: "ev_1") == .charge(pendingSale()))
+    }
+
+    @Test func theEventsOfAnAccountAreListed() async {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FilePendingChargeStore(files: ProtectedFiles(directory: directory))
+        #expect(await store.save(pendingSale(eventId: "ev-2_b")))
+        #expect(await store.save(pendingSale(eventId: "ev_1")))
+        #expect(await store.save(pendingSale(owner: "cuenta-2", eventId: "ev_3")))
+        #expect(await store.eventIds(owner: "cuenta-1") == ["ev-2_b", "ev_1"])
+        #expect(await store.eventIds(owner: "cuenta-2") == ["ev_3"])
+        #expect(await store.eventIds(owner: "cuenta-3").isEmpty)
     }
 
     @Test func aWriteThatIsCutLeavesThePreviousOne() async {
@@ -147,20 +175,101 @@ struct PendingChargesTests {
         #expect(await elsewhere.value.isRecorded)
     }
 
-    @Test func theWindowIsMeasuredFromTheFirstSendAndAClockFarBackDoesNotCount() async {
+    @Test func theWindowIsSixHoursAndNeverMoreThanHalfTheKeyLife() async {
+        #expect(PendingCharges.window == 6 * 3600)
+        #expect(PendingCharges.window <= 12 * 3600, "Nunca más de la mitad de las 24 h que vive la llave en el servidor")
         let charge = pendingSale()
         let store = MemoryPendingChargeStore([charge])
         let charges = charges(store)
         clock.now = charge.sentAt
         await charges.load(eventId: "ev_1")
         #expect(charges.state(eventId: "ev_1") == .unconfirmed(charge))
-        clock.now = charge.sentAt.addingTimeInterval(PendingCharges.window - 1)
+        clock.now = charge.sentAt.addingTimeInterval(5 * 3600 + 59 * 60)
         #expect(charges.state(eventId: "ev_1") == .unconfirmed(charge))
-        clock.now = charge.sentAt.addingTimeInterval(PendingCharges.window)
+        clock.now = charge.sentAt.addingTimeInterval(6 * 3600)
         #expect(charges.state(eventId: "ev_1") == .cannotConfirm(charge))
         // Un reloj muy atrás de cuando salió no dice cuánto pasó: tampoco se arriesga.
         clock.now = charge.sentAt.addingTimeInterval(-3_600)
         #expect(charges.state(eventId: "ev_1") == .cannotConfirm(charge))
+    }
+
+    @Test func reopeningWithTheClockBackDoesNotMakeItYounger() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("charges-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let start = clock.now
+        let repository = GatedBoxOffice(FakeStaffRepository())
+        let charges = charges(StaffFeature.chargeStore(directory: directory), repository: repository)
+        let sending = Task { await charges.start(.payment(payment, names: []), eventId: "ev_1") }
+        await repository.payments.requested()
+        await repository.payments.fail(AppError(.offline))
+        #expect(await sending.value.isUnknown)
+        // 6 h 5 min después la app se va al fondo: la hora queda con el cobro.
+        clock.now = start.addingTimeInterval(6 * 3600 + 5 * 60)
+        await charges.noteTime()
+        guard case .charge(let saved) = await StaffFeature.chargeStore(directory: directory).load(owner: "cuenta-1", eventId: "ev_1") else {
+            Issue.record("Sigue guardado")
+            return
+        }
+        #expect(saved.seenAt == start.addingTimeInterval(6 * 3600 + 5 * 60))
+
+        // Se reinicia la app con el reloj 7 min atrás (el teléfono dice 5 h 58 min): no rejuvenece.
+        clock.now = start.addingTimeInterval(5 * 3600 + 58 * 60)
+        let reopened = self.charges(StaffFeature.chargeStore(directory: directory), repository: repository)
+        await reopened.load(eventId: "ev_1")
+        guard case .cannotConfirm? = reopened.state(eventId: "ev_1") else {
+            Issue.record("Ya no se reenvía: \(String(describing: reopened.state(eventId: "ev_1")))")
+            return
+        }
+        #expect(await reopened.review(eventId: "ev_1").isCannotConfirm)
+        // Con el reloj 3 h atrás (dice 3 h 5 min), tampoco.
+        clock.now = start.addingTimeInterval(3 * 3600 + 5 * 60)
+        let again = self.charges(StaffFeature.chargeStore(directory: directory), repository: repository)
+        await again.load(eventId: "ev_1")
+        guard case .cannotConfirm? = again.state(eventId: "ev_1") else {
+            Issue.record("Ya no se reenvía")
+            return
+        }
+        #expect(await repository.log.charges.count == 1, "No volvió a salir")
+    }
+
+    @Test func whatCannotBeReadNowBlocksAndIsReadAgain() async {
+        let store = MemoryPendingChargeStore()
+        await store.setUnavailable(true, owner: "cuenta-1", eventId: "ev_1")
+        let repository = GatedBoxOffice(FakeStaffRepository())
+        let charges = charges(store, repository: repository)
+        await charges.load(eventId: "ev_1")
+        #expect(charges.state(eventId: "ev_1") == .unavailable)
+        #expect(await charges.start(.payment(payment, names: []), eventId: "ev_1").isBlocked, "No se sabe: no se empieza otro")
+        #expect(await charges.review(eventId: "ev_1").isUnavailable)
+        #expect(!(await charges.discard(eventId: "ev_1")), "No se descarta lo que no se leyó")
+        // Ya se puede leer, y estaba ahí un cobro sin confirmar.
+        let charge = pendingSale()
+        clock.now = charge.sentAt
+        _ = await store.save(charge)
+        await store.setUnavailable(false, owner: "cuenta-1", eventId: "ev_1")
+        await charges.load(eventId: "ev_1")
+        #expect(charges.state(eventId: "ev_1") == .unconfirmed(charge))
+        #expect(await repository.log.charges.isEmpty)
+    }
+
+    @Test func theUnconfirmedOnesOfMyAccountAreCounted() async {
+        let store = MemoryPendingChargeStore([
+            pendingSale(eventId: "ev_1"), pendingSale(eventId: "ev_2"), pendingSale(owner: "cuenta-2", eventId: "ev_3"),
+        ])
+        let charges = charges(store)
+        #expect(charges.count == 0)
+        await charges.loadAll()
+        #expect(charges.count == 2, "Los de mi cuenta, en dos eventos")
+        session.switchAccount()
+        #expect(charges.count == 0)
+        let entry = StaffEntryViewModel(
+            repository: FakeStaffRepository(), session: session,
+            rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: FakeStaffRepository()),
+            unconfirmedCharges: { charges.count }
+        )
+        session.account = "cuenta-1"
+        session.isSignedIn = true
+        #expect(entry.unsentNotice == "Tienes cobros en puerta sin confirmar en 2 eventos. No se borra: revísalo en la pantalla del evento cuando vuelvas a entrar con esta cuenta.")
     }
 
     @Test func itIsNeverSentWithTheSessionOfAnotherAccount() async {
@@ -186,6 +295,7 @@ actor SlowChargeStore: PendingChargeStore {
     private var files: [String: PendingCharge] = [:]
 
     func load(owner: String, eventId: String) async -> SavedCharge { files["\(owner)|\(eventId)"].map(SavedCharge.charge) ?? .none }
+    func eventIds(owner: String) async -> [String] { [] }
     func save(_ charge: PendingCharge) async -> Bool {
         let saved = (try? await saves.wait()) ?? false
         if saved { files["\(charge.owner)|\(charge.eventId)"] = charge }
@@ -203,4 +313,5 @@ extension PendingCharges.Outcome {
     var isSessionChanged: Bool { if case .sessionChanged = self { true } else { false } }
     var isUnknown: Bool { if case .unknown = self { true } else { false } }
     var isRecorded: Bool { if case .recorded = self { true } else { false } }
+    var isUnavailable: Bool { if case .unavailable = self { true } else { false } }
 }

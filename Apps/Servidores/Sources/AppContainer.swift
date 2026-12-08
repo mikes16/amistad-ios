@@ -74,6 +74,13 @@ final class AppContainer {
         self.scans = scans
         self.crypto = crypto
         profile = CompleteProfileViewModel(repository: account, session: session)
+        // El plazo de un cobro sin confirmar se mide con la hora de la entrada, que no va hacia atrás (la entrada se
+        // arma después: la caja la tiene en cuanto existe).
+        let permissionTime = PermissionTime()
+        let charges = PendingCharges(
+            store: chargeStore, session: staffSession, repository: staff, rosters: rosters, now: { [permissionTime] in permissionTime.now() }
+        )
+        self.charges = charges
         let entry = StaffEntryViewModel(
             repository: staff,
             account: StaffAccount(account: account),
@@ -84,6 +91,7 @@ final class AppContainer {
                 _ = scans.version
                 return scans.pendingTotal
             },
+            unconfirmedCharges: { [charges] in charges.count },
             // El servidor contestó mis permisos: lo retenido por permiso donde volví a tener Entrada se sube. Sin
             // esperar: la entrada no se detiene por la subida.
             serverAnswered: { [scans] profile, date in
@@ -91,10 +99,7 @@ final class AppContainer {
             }
         )
         self.entry = entry
-        // La llave de un cobro vale 24 h: se mide con la hora de la entrada, que no va hacia atrás.
-        charges = PendingCharges(
-            store: chargeStore, session: staffSession, repository: staff, rosters: rosters, now: { [entry] in entry.permissionTime() }
-        )
+        permissionTime.entry = entry
         // La huella de mi Entrada en un evento, para no reenviar un desacuerdo que se repetiría igual.
         scans.checkinFingerprint = { [entry] eventId in
             entry.profile?.event(eventId)?.checkinFingerprint(at: entry.permissionTime())
@@ -125,12 +130,15 @@ final class AppContainer {
         let rosters = rosters
         let savedProfile = savedProfile
         let scans = scans
+        let charges = charges
         let protectedData = services.isProtectedDataAvailable
         Task {
             await rosters.launched(protectedDataAvailable: protectedData)
             await savedProfile.launched(protectedDataAvailable: protectedData)
             await scans.launched(protectedDataAvailable: protectedData)
             await scans.refreshCounts()
+            // Los cobros sin confirmar de esta cuenta, para contarlos en «Mi cuenta».
+            await charges.loadAll()
         }
     }
 
@@ -172,7 +180,9 @@ final class AppContainer {
     }
 
     func makeEvent(id: String) -> StaffEventViewModel {
-        StaffEventViewModel(eventId: id, repository: staff, rosters: rosters, session: staffSession, profile: { [entry] in entry.profile })
+        StaffEventViewModel(
+            eventId: id, repository: staff, rosters: rosters, charges: charges, session: staffSession, profile: { [entry] in entry.profile }
+        )
     }
 
     /// La lista de un evento. La huella de mi Entrada y las llaves las lee de mis permisos en cada uso.
@@ -215,12 +225,17 @@ final class AppContainer {
         entry.profile?.event(eventId)?.canCheckIn(at: entry.permissionTime()) ?? false
     }
 
-    /// Vender en puerta (solo con red).
-    func makeBoxOffice(eventId: String) -> BoxOfficeViewModel {
+    /// Vender en puerta (solo con red). Las funciones que ya se conocen (las de la pantalla del evento o, si no, las de
+    /// las reglas guardadas del escáner) no se vuelven a pedir.
+    func makeBoxOffice(eventId: String, sessions: [StaffSession]) -> BoxOfficeViewModel {
         BoxOfficeViewModel(
             eventId: eventId,
             repository: staff,
             charges: charges,
+            knownSessions: { [scans] in
+                guard sessions.isEmpty else { return sessions }
+                return await scans.setup(eventId: eventId).rules?.sessions ?? []
+            },
             session: staffSession,
             profile: { [entry] in entry.profile },
             isOnline: { [connectivity] in connectivity.isOnline }
@@ -294,9 +309,13 @@ final class AppContainer {
     }
 
     func makeAccount() -> AccountViewModel {
-        AccountViewModel(repository: account, session: session, signOutWarning: { [scans] in
+        AccountViewModel(repository: account, session: session, signOutWarning: { [scans, charges] in
             _ = scans.version
-            return ScanText.unsentBeforeSignOut(scans.pendingTotal, setAside: scans.hasSetAside)
+            let parts = [
+                ScanText.unsentBeforeSignOut(scans.pendingTotal, setAside: scans.hasSetAside),
+                ChargeText.unconfirmedBeforeSignOut(charges.count),
+            ].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " ")
         })
     }
 }
@@ -307,6 +326,16 @@ final class AppContainer {
 @Observable
 final class Connectivity {
     var isOnline = true
+}
+
+/// La hora que cuenta para mis permisos (la de la entrada de Servidores), para quien se arma antes que la entrada.
+@MainActor
+private final class PermissionTime {
+    weak var entry: StaffEntryViewModel?
+
+    func now() -> Date {
+        entry?.permissionTime() ?? Date()
+    }
 }
 
 /// La sesión de Cuenta, como la usa Servidores: saber cuál es y salir.

@@ -4,28 +4,37 @@ import SwiftUI
 
 /// Un cobro en puerta sin confirmar en el evento (de esta pantalla o de otra, también de antes de reiniciar): qué fue,
 /// a quiénes, cuánto y cuándo, con «Revisar» (la misma llave y lo mismo que se mandó). Si ya no se puede confirmar,
-/// los datos para revisarlo en el panel y «Descartar», confirmado. Siempre con salida: salir no lo olvida.
+/// los datos para revisarlo en el panel y «Descartar», confirmado. Si no se pudo leer, «Volver a intentar». Salir no
+/// lo olvida.
 struct PendingChargeView: View {
     @Environment(\.palette) private var palette
     @State private var isConfirmingDiscard = false
     let state: PendingCharges.State
     let isSending: Bool
+    /// «Revisar» tampoco tuvo respuesta.
+    let message: String?
     let review: () -> Void
     let discard: () -> Void
-    /// «Salir»: deja la pantalla; el cobro sigue guardado.
-    let leave: () -> Void
+    /// «Volver a intentar» leer lo guardado.
+    let retryRead: () -> Void
+    /// «Salir»: deja la pantalla; el cobro sigue guardado. `nil`: sin botón (la pantalla del evento).
+    let leave: (() -> Void)?
 
     init(
         state: PendingCharges.State,
         isSending: Bool,
+        message: String? = nil,
         review: @escaping () -> Void,
         discard: @escaping () -> Void,
-        leave: @escaping () -> Void
+        retryRead: @escaping () -> Void,
+        leave: (() -> Void)? = nil
     ) {
         self.state = state
         self.isSending = isSending
+        self.message = message
         self.review = review
         self.discard = discard
+        self.retryRead = retryRead
         self.leave = leave
     }
 
@@ -34,6 +43,9 @@ struct PendingChargeView: View {
             switch state {
             case .unconfirmed(let charge):
                 Banner(BoxOfficeText.pending, tone: .warning)
+                if let message {
+                    Banner(message, tone: .warning)
+                }
                 details(charge)
                 Button(action: review) {
                     if isSending { ProgressView() } else { Text("Revisar") }
@@ -46,11 +58,17 @@ struct PendingChargeView: View {
                 Button("Descartar", role: .destructive) { isConfirmingDiscard = true }
                     .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
                     .disabled(isSending)
+            case .unavailable:
+                Banner(BoxOfficeText.unavailable, tone: .warning)
+                Button("Volver a intentar", action: retryRead)
+                    .buttonStyle(.amistad(.primary, fullWidth: true))
             }
-            // Salir no lo olvida: sigue guardado y la taquilla vuelve a abrir en él.
-            Button(leaveTitle, action: leave)
-                .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
-                .disabled(isSending)
+            if let leave {
+                // Salir no lo olvida: sigue guardado y la taquilla vuelve a abrir en él.
+                Button(leaveTitle, action: leave)
+                    .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
+                    .disabled(isSending)
+            }
         }
         .confirmationDialog("¿Ya lo revisaste en el panel?", isPresented: $isConfirmingDiscard, titleVisibility: .visible) {
             Button("Descartar", role: .destructive, action: discard)
@@ -73,5 +91,44 @@ struct PendingChargeView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .amistadCard(padding: Space.s14)
+    }
+}
+
+/// Lo vendido en puerta: cuánto y cómo se cobró, y cada boleto con su QR (el código solo vive en esta pantalla).
+struct SoldSaleView: View {
+    @Environment(\.palette) private var palette
+    let sale: BoxOfficeSale
+
+    init(sale: BoxOfficeSale) {
+        self.sale = sale
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s16) {
+            Banner(soldText)
+            ForEach(sale.tickets) { ticket in
+                VStack(spacing: Space.s8) {
+                    QRCodeImage(code: ticket.code, maxWidth: 220)
+                    Text(owner(of: ticket))
+                        .textStyle(.callout)
+                        .foregroundStyle(palette.inkMuted)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var soldText: String {
+        let count = sale.registration.attendees.count
+        let what = count == 1 ? "Registro listo" : "Registro listo: \(count) personas"
+        guard let payment = sale.payment else { return "\(what), sin costo." }
+        return "\(what). Se cobró \(Fmt.money(payment.amountCents)) en \(BoxOfficeText.method(payment.method).lowercased())."
+    }
+
+    private func owner(of ticket: SoldTicket) -> String {
+        guard let id = ticket.attendeeId, let person = sale.registration.attendees.first(where: { $0.id == id }) else {
+            return "Boleto de todo el registro"
+        }
+        return "Pase de \(person.name)"
     }
 }

@@ -12,9 +12,16 @@ enum BoxOfficeText {
     /// Hay un cobro sin confirmar en el evento (de esta pantalla o de otra, antes de reiniciar…).
     static let pending = "Hay un cobro sin confirmar en este evento. No cobres otra vez: toca «Revisar» para preguntarlo al servidor con la misma llave (no se cobra dos veces). Mientras tanto no se puede vender ni cobrar aquí."
     /// Ya no se puede preguntar al servidor por él.
-    static let cannotConfirm = "No se pudo confirmar este cobro y el servidor ya no lo reconoce (pasaron casi 24 horas). Revísalo en el panel con estos datos; cuando lo hayas revisado, descártalo para volver a cobrar aquí."
+    static let cannotConfirm = "No se pudo confirmar este cobro y ya no se puede volver a preguntar con su llave (pasaron más de 6 horas, el reloj del teléfono no es confiable o el servidor no la reconoce). Revísalo en el panel con estos datos; cuando lo hayas revisado, descártalo para volver a cobrar aquí."
+
+    /// «Revisar» tampoco tuvo respuesta.
+    static func noAnswerAgain(_ lastSentAt: Date) -> String {
+        "Tampoco hubo respuesta esta vez (último intento: \(StaffText.momentInSentence(lastSentAt))). No cobres otra vez: revisa la señal y vuelve a tocar «Revisar»."
+    }
     /// Un archivo de un cobro que esta versión no entiende.
     static let unreadable = "Hay un cobro sin confirmar que esta versión de la app no puede leer. Revisa en el panel los cobros de hoy de este evento; cuando lo hayas revisado, descártalo para volver a cobrar aquí."
+    /// Hay un cobro guardado que no se pudo leer ahora.
+    static let unavailable = "Hay un cobro guardado de este evento que no se pudo leer (¿el teléfono se acaba de reiniciar y sigue bloqueado?). No se sabe si está sin confirmar: mientras no se lea, aquí no se cobra. Toca «Volver a intentar»."
     /// No se pudo escribir el cobro en el teléfono antes de mandarlo.
     static let notSaved = "No se pudo guardar el cobro en el teléfono antes de mandarlo (¿sin espacio?). No se cobró nada: libera espacio y vuelve a intentarlo."
     static let noPermission = "Ya no tienes el permiso de Taquilla en este evento."
@@ -29,7 +36,11 @@ enum BoxOfficeText {
         let names = charge.names.filter { !$0.isEmpty }
         var amount = "\(Fmt.money(charge.amountCents)) en \(method(charge.payment.method).lowercased())"
         if let reference = charge.payment.reference { amount += " · folio \(reference)" }
-        return [what, names.isEmpty ? "Sin nombre" : names.joined(separator: ", "), amount, "Salió el \(StaffText.momentInSentence(charge.sentAt))"]
+        var lines = [what, names.isEmpty ? "Sin nombre" : names.joined(separator: ", "), amount, "Salió el \(StaffText.momentInSentence(charge.sentAt))"]
+        if charge.attempts > 1 {
+            lines.append("\(charge.attempts) intentos; el último, el \(StaffText.momentInSentence(charge.lastSentAt))")
+        }
+        return lines
     }
 
     /// Se resolvió un cobro sin confirmar que no era el de esta pantalla.
@@ -123,5 +134,15 @@ enum ChargeError {
         if answered.contains(code) { return .answered }
         if beforeRunning.contains(code) { return .beforeRunning }
         return code == "idempotency_conflict" ? .keyConflict : .noAnswer
+    }
+}
+
+/// Lo que se dice fuera de la taquilla de los cobros sin confirmar.
+public enum ChargeText {
+    /// Antes de salir de la cuenta (y en «Mi cuenta»): cuántos eventos tienen un cobro sin confirmar. `nil` si ninguno.
+    public static func unconfirmedBeforeSignOut(_ count: Int) -> String? {
+        guard count > 0 else { return nil }
+        let what = count == 1 ? "Tienes un cobro en puerta sin confirmar" : "Tienes cobros en puerta sin confirmar en \(count) eventos"
+        return "\(what). No se borra: revísalo en la pantalla del evento cuando vuelvas a entrar con esta cuenta."
     }
 }

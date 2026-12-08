@@ -449,6 +449,7 @@ public actor MemoryRosterStore: RosterStore {
 /// archivo: lo de antes se queda.
 public actor MemoryPendingChargeStore: PendingChargeStore {
     private var files: [String: SavedCharge] = [:]
+    private var unreadableNow: Set<String> = []
     private var failsSave = false
     public private(set) var saves = 0
 
@@ -466,12 +467,28 @@ public actor MemoryPendingChargeStore: PendingChargeStore {
         files[Self.name(owner, eventId)] = .unreadable
     }
 
+    /// Desde ahora lo de esa cuenta y evento no se puede leer (o ya sí: `false`), como un archivo antes del primer
+    /// desbloqueo.
+    public func setUnavailable(_ unavailable: Bool, owner: String, eventId: String) {
+        if unavailable { unreadableNow.insert(Self.name(owner, eventId)) } else { unreadableNow.remove(Self.name(owner, eventId)) }
+    }
+
     /// Lo que hay escrito de una cuenta en un evento.
     public func contents(owner: String, eventId: String) -> SavedCharge {
         files[Self.name(owner, eventId)] ?? .none
     }
 
-    public func load(owner: String, eventId: String) async -> SavedCharge { contents(owner: owner, eventId: eventId) }
+    public func load(owner: String, eventId: String) async -> SavedCharge {
+        guard !unreadableNow.contains(Self.name(owner, eventId)) else { return .unavailable }
+        return contents(owner: owner, eventId: eventId)
+    }
+
+    public func eventIds(owner: String) async -> [String] {
+        files.keys.compactMap { name in
+            let parts = name.split(separator: "|", maxSplits: 1).map(String.init)
+            return parts.count == 2 && parts[0] == owner ? parts[1] : nil
+        }.sorted()
+    }
 
     public func save(_ charge: PendingCharge) async -> Bool {
         guard !failsSave else { return false }

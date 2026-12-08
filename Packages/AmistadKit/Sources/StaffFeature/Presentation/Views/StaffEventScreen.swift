@@ -13,7 +13,7 @@ public struct StaffEventScreen: View {
     @State private var model: StaffEventViewModel
     private let openRoster: ([StaffSession]) -> Void
     private let openScanner: () -> Void
-    private let openBoxOffice: () -> Void
+    private let openBoxOffice: ([StaffSession]) -> Void
     private let openTotals: () -> Void
     private let openTeam: () -> Void
 
@@ -21,7 +21,7 @@ public struct StaffEventScreen: View {
         model: StaffEventViewModel,
         openRoster: @escaping ([StaffSession]) -> Void,
         openScanner: @escaping () -> Void,
-        openBoxOffice: @escaping () -> Void = {},
+        openBoxOffice: @escaping ([StaffSession]) -> Void = { _ in },
         openTotals: @escaping () -> Void = {},
         openTeam: @escaping () -> Void = {}
     ) {
@@ -47,6 +47,24 @@ public struct StaffEventScreen: View {
                 if model.isCancelled {
                     Banner("Este evento se canceló.", tone: .warning)
                 }
+                // Un cobro en puerta sin confirmar de mi cuenta: aquí se revisa, tenga o no Taquilla.
+                if let notice = model.pendingNotice {
+                    Banner(notice)
+                }
+                if let sale = model.resolvedSale {
+                    SoldSaleView(sale: sale)
+                    Button("Cerrar") { model.closeResolvedSale() }
+                        .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
+                } else if let pending = model.pending {
+                    PendingChargeView(
+                        state: pending,
+                        isSending: model.isCharging,
+                        message: model.pendingProblem,
+                        review: { Task { await model.reviewPending() } },
+                        discard: { Task { await model.discardPending() } },
+                        retryRead: { Task { await model.loadPending() } }
+                    )
+                }
                 if model.hasNoPermissions {
                     noPermissions
                 } else {
@@ -67,7 +85,7 @@ public struct StaffEventScreen: View {
                     }
                     if let scope = model.scope(of: .boxOffice), model.canSell {
                         section("Taquilla", scope: scope, detail: "Vender a quien llega sin registro. Cobrar lo que le falta a un registro se hace desde su registro o desde el escáner.") {
-                            Button(action: openBoxOffice) {
+                            Button { openBoxOffice(model.details?.sessions ?? []) } label: {
                                 Label("Vender en puerta", systemImage: "banknote")
                             }
                             .buttonStyle(.amistad(.inverse, fullWidth: true))
@@ -98,6 +116,7 @@ public struct StaffEventScreen: View {
         // abrirla antes de que lleguen).
         .task(id: model.permissionKey) { await model.loadDetails() }
         .task(id: model.permissionKey) { await model.open() }
+        .task { await model.loadPending() }
         // Otra pantalla guardó o borró la lista.
         .task(id: model.rosterKey) { await model.reload() }
         // Con la pantalla a la vista, la lista se actualiza sola cada cierto tiempo.

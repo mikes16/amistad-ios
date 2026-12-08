@@ -110,6 +110,8 @@ public final class StaffEntryViewModel {
     private let now: @Sendable () -> Date
     /// Cuántas entradas marcadas de esta cuenta faltan por subir.
     private let unsentScans: @MainActor () -> Int
+    /// En cuántos eventos tiene esta cuenta un cobro en puerta sin confirmar.
+    private let unconfirmedCharges: @MainActor () -> Int
     /// El servidor contestó mis permisos (y a qué hora): lo retenido por permiso puede volver a subirse.
     private let serverAnswered: @MainActor (StaffProfile, Date) async -> Void
 
@@ -129,6 +131,7 @@ public final class StaffEntryViewModel {
         rosters: OfflineRosters,
         savedProfile: OfflineProfile? = nil,
         unsentScans: @escaping @MainActor () -> Int = { 0 },
+        unconfirmedCharges: @escaping @MainActor () -> Int = { 0 },
         serverAnswered: @escaping @MainActor (StaffProfile, Date) async -> Void = { _, _ in },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
@@ -138,13 +141,16 @@ public final class StaffEntryViewModel {
         self.rosters = rosters
         self.savedProfile = savedProfile
         self.unsentScans = unsentScans
+        self.unconfirmedCharges = unconfirmedCharges
         self.serverAnswered = serverAnswered
         self.now = now
     }
 
-    /// Antes de salir: si esta cuenta tiene entradas marcadas sin subir (no se borran; se suben cuando vuelva).
+    /// Antes de salir: si esta cuenta tiene entradas marcadas sin subir (no se borran; se suben cuando vuelva) o cobros
+    /// en puerta sin confirmar (tampoco se borran).
     public var unsentNotice: String? {
-        ScanText.unsentBeforeSignOut(unsentScans())
+        let parts = [ScanText.unsentBeforeSignOut(unsentScans()), ChargeText.unconfirmedBeforeSignOut(unconfirmedCharges())].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     public var isSignedIn: Bool { session.isSignedIn }

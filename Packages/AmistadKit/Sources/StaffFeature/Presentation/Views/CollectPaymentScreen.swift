@@ -41,6 +41,11 @@ public struct CollectPaymentScreen: View {
                         Button("Cerrar") { done(false) }
                             .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
                     }
+                } else if let sale = model.resolvedSale {
+                    // La venta sin confirmar que se resolvió aquí: lo vendido, y luego sigue el cobro de este registro.
+                    SoldSaleView(sale: sale)
+                    Button("Seguir con el cobro") { model.closeResolvedSale() }
+                        .buttonStyle(.amistad(.primary, fullWidth: true))
                 } else if let summary = model.summary {
                     result(summary)
                 } else if let pending = model.pending {
@@ -64,8 +69,10 @@ public struct CollectPaymentScreen: View {
         PendingChargeView(
             state: pending,
             isSending: model.isCharging,
+            message: model.pendingProblem,
             review: { Task { await model.review() } },
             discard: { Task { await model.discardPending() } },
+            retryRead: { Task { await model.retryRead() } },
             leave: { done(false) }
         )
     }

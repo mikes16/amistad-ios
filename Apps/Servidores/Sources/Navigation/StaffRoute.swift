@@ -23,8 +23,8 @@ enum StaffRoute: Hashable {
     case scan(eventId: String, admit: RosterRegistration? = nil)
     /// El historial del turno: lo marcado en este teléfono y su estado.
     case scanHistory(eventId: String)
-    /// Vender en puerta (Taquilla).
-    case boxOffice(eventId: String)
+    /// Vender en puerta (Taquilla), con las funciones del evento que ya se conocen (no se vuelven a pedir).
+    case boxOffice(eventId: String, sessions: [StaffSession])
     /// Cobrar lo que le falta a un registro (Taquilla). Las funciones que se conocen, para saber el día de la del
     /// registro (una Taquilla de ese día también alcanza).
     case payment(eventId: String, RosterRegistration, sessions: [StaffSession])
@@ -49,7 +49,7 @@ struct StaffRouteView: View {
                 model: container.makeEvent(id: id),
                 openRoster: { push(.roster(eventId: id, sessions: $0)) },
                 openScanner: { push(.scan(eventId: id)) },
-                openBoxOffice: { push(.boxOffice(eventId: id)) },
+                openBoxOffice: { push(.boxOffice(eventId: id, sessions: $0)) },
                 openTotals: { push(.totals(eventId: id)) },
                 openTeam: { push(.team(eventId: id)) }
             )
@@ -71,9 +71,9 @@ struct StaffRouteView: View {
             )
         case .scanHistory(let eventId):
             ScanHistoryScreen(model: container.makeScanHistory(eventId: eventId))
-        case .boxOffice(let eventId):
+        case .boxOffice(let eventId, let sessions):
             BoxOfficeScreen(
-                model: container.makeBoxOffice(eventId: eventId),
+                model: container.makeBoxOffice(eventId: eventId, sessions: sessions),
                 canCheckIn: container.canCheckIn(eventId),
                 admit: { push(.scan(eventId: eventId, admit: $0)) },
                 openRoster: { push(.roster(eventId: eventId, sessions: $0)) }
