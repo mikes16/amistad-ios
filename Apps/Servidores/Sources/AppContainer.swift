@@ -113,6 +113,7 @@ final class AppContainer {
             repository: staff,
             session: staffSession,
             profile: { [entry] in entry.profile },
+            source: { [entry] in entry.source },
             refresh: { [entry] in await entry.recheck() },
             permissions: notifications
         )

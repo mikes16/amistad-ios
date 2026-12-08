@@ -69,6 +69,9 @@ struct RootView: View {
                 // A lo mejor me dieron (o me quitaron) permisos desde el panel.
                 Task { await container.entry.load() }
                 Task { await container.notifications.refreshPermission() }
+            } else if phase == .background {
+                // Si alguien atrasa el reloj mientras tanto, lo guardado no rejuvenece.
+                Task { await container.entry.noteTime() }
             }
         }
         .onChange(of: network.isOnline) { _, online in

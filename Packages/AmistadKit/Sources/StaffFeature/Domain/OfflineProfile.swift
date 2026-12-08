@@ -11,11 +11,15 @@ public struct StoredStaffProfile: Hashable, Sendable {
     public let profile: StaffProfile
     /// Cuándo contestó (la hora del teléfono): «permisos de hace 3 h».
     public let savedAt: Date
+    /// La hora más tarde del teléfono que ya se vio usando estos permisos (al menos `savedAt`). Lo guardado se compara
+    /// contra `max(ahora, seenAt)`: un reloj movido hacia atrás no revive un permiso vencido ni rejuvenece el perfil.
+    public let seenAt: Date
 
-    public init(owner: String, profile: StaffProfile, savedAt: Date) {
+    public init(owner: String, profile: StaffProfile, savedAt: Date, seenAt: Date? = nil) {
         self.owner = owner
         self.profile = profile
         self.savedAt = savedAt.wholeMilliseconds
+        self.seenAt = max(seenAt ?? savedAt, savedAt).wholeMilliseconds
     }
 }
 
@@ -66,6 +70,18 @@ public final class OfflineProfile {
         let stored = StoredStaffProfile(owner: owner, profile: profile, savedAt: date)
         // Uno nuevo reemplaza al que no se pudo borrar: lo de antes ya no está.
         if await queue.value({ [store] in await store.save(stored) }) { needsClear = false }
+    }
+
+    /// Anota que a esa hora se vieron estos permisos (si es más tarde que lo anotado).
+    public func seen(at date: Date) async {
+        guard let stored = await saved(), date > stored.seenAt else { return }
+        let updated = StoredStaffProfile(owner: stored.owner, profile: stored.profile, savedAt: stored.savedAt, seenAt: date)
+        await queue.run { [store] in _ = await store.save(updated) }
+    }
+
+    /// Ya no sirve (pasó demasiado tiempo sin respuesta del servidor): se borra.
+    public func remove() async {
+        await clear()
     }
 
     /// Lo guardado de la cuenta con sesión. El de otra cuenta no se entrega y se borra.

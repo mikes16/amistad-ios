@@ -50,7 +50,7 @@ struct StaffEntryTests {
         #expect(model.stage == .loading)
         await model.load()
         #expect(model.stage == .ready)
-        #expect(model.profile == .sample)
+        #expect(samePermissions(model.profile, .sample))
         #expect(model.name == "Daniel Ramírez")
         #expect(model.email == "daniel@ejemplo.org")
     }
@@ -448,7 +448,7 @@ struct StaffEntryOfflineTests {
         let cold = entry(repository)
         await cold.load()
         #expect(cold.stage == .ready)
-        #expect(cold.profile == .sample)
+        #expect(samePermissions(cold.profile, .sample))
         #expect(cold.source == .saved(at: december12))
         #expect(cold.offlineNotice == "Sin conexión · permisos de hace 3 h")
         #expect(cold.profile?.ticketKeys == StaffProfile.sample.ticketKeys, "Las llaves, para escanear sin red")
@@ -525,7 +525,8 @@ struct StaffEntryOfflineTests {
     @Test func expiredMoreThanADayAgoWithoutConnectionIsRemoved() async {
         let expiring = staffEvent(grants: [grant(.checkin, expiresAt: december12)])
         let other = staffEvent("ev_2", grants: [grant(.checkin)])
-        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([expiring, other]), savedAt: december12))
+        // Se guardó una hora antes de que venciera.
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([expiring, other]), savedAt: december12.addingTimeInterval(-3_600)))
         await savedList()
         await savedList("ev_2")
         clock.now = december12.addingTimeInterval(25 * 3_600)
@@ -569,6 +570,237 @@ struct StaffEntryOfflineTests {
         #expect(list.rows.map(\.id) == ["r_1"], "Vuelve a verse")
         #expect(await repository.rosterRequests.isEmpty, "Sin bajarla de nuevo")
         #expect(await lists.eventIds() == ["ev_1"])
+    }
+
+    // MARK: - Segunda revisión del PR #10
+
+    @Test func aFailedReloadKeepsWhatTheServerConfirmed() async {
+        // El permiso vence a las 13:00 del servidor; el teléfono va adelantado y marca 13:05.
+        let expires = december12.addingTimeInterval(3_600)
+        let event = staffEvent(grants: [grant(.checkin, expiresAt: expires)])
+        clock.now = expires.addingTimeInterval(300)
+        let repository = FakeStaffRepository(profile: profile([event]), registrations: [registration("r_1")])
+        let rosters = OfflineRosters(store: lists, session: session, repository: repository)
+        let model = entry(repository, rosters: rosters)
+        await model.load()
+        #expect(model.stage == .ready)
+        let clock = clock
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: repository, rosters: rosters, session: session,
+            profile: { model.profile }, now: { clock.now }
+        )
+        await list.refresh()
+        #expect(list.rows.count == 1)
+
+        // En la puerta se va la señal y la app vuelve al frente.
+        await repository.setFailure(AppError(.offline))
+        await model.load()
+        #expect(model.stage == .ready, "Lo que el servidor dio por vigente sigue contando hasta su siguiente respuesta")
+        #expect(model.source == .saved(at: expires.addingTimeInterval(300)), "Solo cambia de dónde viene")
+        #expect(model.offlineNotice == "Sin conexión · permisos de hace un momento")
+        #expect(list.rows.count == 1)
+    }
+
+    @Test func evenIfItCouldNotBeSavedAFailedReloadKeepsWhatTheServerConfirmed() async {
+        await profiles.setFailures(save: true)
+        let repository = FakeStaffRepository(profile: profile([staffEvent(grants: [grant(.checkin)])]))
+        let model = entry(repository)
+        await model.load()
+        await repository.setFailure(AppError(.offline))
+        clock.now = december12.addingTimeInterval(600)
+        await model.load()
+        #expect(model.stage == .ready)
+        #expect(model.source == .saved(at: december12), "Lo de esta sesión, aunque el teléfono no lo tenga guardado")
+        #expect(model.offlineNotice == "Sin conexión · permisos de hace 10 min")
+    }
+
+    @Test func otherScreensAlsoCompareAgainstTheLatestTimeSeen() async {
+        // Entrada hasta la 1:00 p.m. y Totales sin vencimiento; ya se vio a las 2:00 p.m.
+        let event = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(3_600)), grant(.totals)])
+        await _ = profiles.save(StoredStaffProfile(
+            owner: "cuenta-1", profile: profile([event]), savedAt: december12, seenAt: december12.addingTimeInterval(2 * 3_600)
+        ))
+        await savedList()
+        // Con el reloj atrasado a las 12:30, la app entra (por Totales); la pantalla del evento usa su propio reloj.
+        clock.now = december12.addingTimeInterval(1_800)
+        let rosters = OfflineRosters(store: lists, session: session, repository: FakeStaffRepository(failing: true))
+        let model = entry(FakeStaffRepository(failing: true), rosters: rosters)
+        await model.load()
+        #expect(model.stage == .ready)
+        let clock = clock
+        let screen = StaffEventViewModel(
+            eventId: "ev_1", repository: FakeStaffRepository(failing: true), rosters: rosters, session: session,
+            profile: { model.profile }, now: { clock.now }
+        )
+        #expect(!screen.canCheckIn, "La Entrada vencida no revive con el reloj atrasado")
+        await screen.open()
+        #expect(screen.roster == nil)
+    }
+
+    @Test func atAColdStartWhatIsSavedCountsAsTheServerSaidThen() async {
+        // El servidor lo dio por vigente cuando el teléfono, adelantado, ya marcaba su vencimiento.
+        let expires = december12.addingTimeInterval(-300)
+        let event = staffEvent(grants: [grant(.checkin, expiresAt: expires)])
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([event]), savedAt: december12))
+        clock.now = december12.addingTimeInterval(600)
+        let model = entry(FakeStaffRepository(failing: true))
+        await model.load()
+        #expect(model.stage == .ready)
+    }
+
+    @Test func loadsAskedWhileOneIsInFlightAreJoinedAndAskedOnceMore() async {
+        let gated = GatedStaff()
+        let model = entry(gated)
+        let loads = (0 ..< 5).map { _ in Task { await model.load() } }
+        await gated.me.requested()
+        await settle()
+        #expect(await gated.calls.count("me") == 1, "Las demás se juntan a la que va en camino")
+        await gated.me.answer(profile([staffEvent(grants: [grant(.checkin)])]))
+        await gated.me.requested()
+        #expect(await gated.calls.count("me") == 2, "Al terminar se pide una vez más")
+        await gated.me.answer(profile([staffEvent(grants: [grant(.checkin)])]))
+        for load in loads { await load.value }
+        await settle()
+        #expect(await gated.calls.count("me") == 2)
+        #expect(model.stage == .ready)
+    }
+
+    @Test func anOlderFailureDoesNotOverwriteANewerAnswer() async {
+        let gated = GatedStaff()
+        let model = entry(gated)
+        let first = Task { await model.load() }
+        await gated.me.requested()
+        await gated.me.answer(profile([staffEvent(grants: [grant(.checkin)])]))
+        await first.value
+
+        // Al volver al frente la red está muerta (esa petición se queda colgada); vuelve la red y se pide otra.
+        clock.now = december12.addingTimeInterval(600)
+        let hanging = Task { await model.load() }
+        await gated.me.requested()
+        let fresh = Task { await model.load() }
+        await settle()
+        #expect(await gated.calls.count("me") == 2, "No sale otra mientras una va en camino")
+        // Vence la colgada; se pide una vez más, y esa contesta.
+        await gated.me.fail(AppError(.offline))
+        await gated.me.requested()
+        await gated.me.answer(profile([staffEvent(grants: [grant(.checkin), grant(.boxOffice)])]))
+        await hanging.value
+        await fresh.value
+        #expect(model.source == .server)
+        #expect(model.offlineNotice == nil)
+        #expect(model.profile?.event("ev_1")?.permissions(at: clock.now) == [.checkin, .boxOffice])
+    }
+
+    @Test func withoutAccessFromWhatIsSavedItSaysThereIsNoConnection() async {
+        let expiring = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(3_600))])
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([expiring]), savedAt: december12))
+        clock.now = december12.addingTimeInterval(2 * 3_600)
+        let model = entry(FakeStaffRepository(failing: true))
+        await model.load()
+        #expect(model.stage == .noAccess)
+        #expect(model.noAccessOfflineNotice == "Sin conexión: no pudimos revisar tus permisos.")
+
+        // Si el servidor contestó que no hay permisos, no.
+        let answered = entry(FakeStaffRepository(profile: profile([])))
+        await answered.load()
+        #expect(answered.stage == .noAccess)
+        #expect(answered.noAccessOfflineNotice == nil)
+    }
+
+    @Test func aClockMovedBackDoesNotReviveAnExpiredPermissionNorRejuvenateWhatIsSaved() async {
+        // Guardado a mediodía con Entrada hasta la 1:00 p.m.; son las 2:00 p.m.: vencido.
+        let event = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(3_600))])
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([event]), savedAt: december12))
+        clock.now = december12.addingTimeInterval(2 * 3_600)
+        let repository = FakeStaffRepository(failing: true)
+        let model = entry(repository)
+        await model.load()
+        #expect(model.stage == .noAccess)
+
+        // Alguien atrasa el reloj a las 12:30 (entre lo guardado y el vencimiento) y la app vuelve al frente.
+        clock.now = december12.addingTimeInterval(1_800)
+        await model.load()
+        #expect(model.stage == .noAccess, "Ya se vio vencido: no revive")
+        #expect(model.offlineNotice == "Sin conexión · permisos de hace 2 h", "Ni rejuvenece")
+
+        // Y a ayer (antes de lo guardado), en otro arranque.
+        clock.now = december12.addingTimeInterval(-24 * 3_600)
+        let cold = entry(repository)
+        await cold.load()
+        #expect(cold.stage == .noAccess)
+        #expect(cold.offlineNotice == "Sin conexión · permisos de hace 2 h")
+    }
+
+    @Test func goingToTheBackgroundNotesTheTime() async {
+        let event = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(3_600))])
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([event]), savedAt: december12))
+        clock.now = december12.addingTimeInterval(1_800)
+        let repository = FakeStaffRepository(failing: true)
+        let model = entry(repository)
+        await model.load()
+        #expect(model.stage == .ready)
+        // Con la app abierta pasa la 1:00 p.m. y se va al fondo; ahí atrasan el reloj.
+        clock.now = december12.addingTimeInterval(2 * 3_600)
+        await model.noteTime()
+        #expect(await profiles.contents?.seenAt == december12.addingTimeInterval(2 * 3_600))
+        clock.now = december12.addingTimeInterval(1_800)
+        await entry(repository).load()
+        #expect(model.stage == .noAccess)
+    }
+
+    @Test func whatIsSavedServesForSevenDaysAndThenAsksForConnection() async {
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: .sample, savedAt: december12))
+        await savedList("ev_play", scope: "session:se_1")
+        let repository = FakeStaffRepository(failing: true)
+        clock.now = december12.addingTimeInterval(6 * 86_400 + 23 * 3_600)
+        let model = entry(repository)
+        await model.load()
+        #expect(model.stage == .ready, "6 días y 23 horas: todavía sirve")
+        #expect(await lists.eventIds() == ["ev_play"])
+
+        clock.now = december12.addingTimeInterval(7 * 86_400 + 60)
+        await model.load()
+        #expect(model.stage == .failed(AppError(.offline)))
+        #expect(model.failureMessage == "Hace más de 7 días que no podemos revisar tus permisos. Conéctate para seguir.")
+        #expect(await lists.eventIds() == [], "Se borran las listas de la cuenta")
+        #expect(await profiles.contents == nil)
+
+        // Otro arranque, igual de viejo: tampoco.
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: .sample, savedAt: december12))
+        let cold = entry(repository)
+        await cold.load()
+        #expect(cold.stage == .failed(AppError(.offline)))
+    }
+
+    @Test func theDayRuleKeepsAnEventWhereAnotherCheckinIsInForce() async {
+        let event = staffEvent(grants: [grant(.checkin, dayId: "d_1", expiresAt: december12), grant(.checkin, dayId: "d_2")])
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([event]), savedAt: december12.addingTimeInterval(-3_600)))
+        await savedList(scope: "day:d_1,day:d_2")
+        clock.now = december12.addingTimeInterval(25 * 3_600)
+        await entry(FakeStaffRepository(failing: true)).load()
+        #expect(await lists.eventIds() == ["ev_1"], "Me queda Entrada el otro día")
+    }
+
+    @Test func whenTheNetworkIsBackTodayReloads() async {
+        let repository = FakeStaffRepository(profile: profile([staffEvent(grants: [grant(.checkin)])]))
+        let model = entry(repository)
+        await model.load()
+        await repository.setFailure(AppError(.offline))
+        await model.load()
+        let clock = clock
+        let today = TodayViewModel(
+            repository: repository, session: session, profile: { model.profile }, source: { model.source },
+            refresh: { await model.recheck() }, now: { clock.now }
+        )
+        await today.load()
+        #expect(today.isOffline)
+        let key = today.reloadKey
+        // Vuelve la red: la raíz vuelve a pedir mis permisos.
+        await repository.setFailure(nil)
+        await model.load()
+        #expect(today.reloadKey != key, "«Hoy» vuelve a cargar")
+        await today.load()
+        #expect(!today.isOffline)
     }
 
     // MARK: - Revisión del PR #10

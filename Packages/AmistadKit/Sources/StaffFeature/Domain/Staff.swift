@@ -51,6 +51,9 @@ public struct StaffGrant: Identifiable, Hashable, Sendable {
     /// El servidor lo acaba de dar por vigente aunque el reloj del teléfono ya pasó `expiresAt` (el teléfono va
     /// adelantado): cuenta hasta la siguiente respuesta. Ver `StaffProfile.confirmed(at:)`.
     public let inForceUntilNextAnswer: Bool
+    /// La hora más tarde que ya se vio con estos permisos (la de la respuesta, o una posterior): se compara contra
+    /// `max(hora, notBefore)`, así un reloj movido hacia atrás no revive un permiso vencido.
+    public let notBefore: Date?
 
     public init(
         id: String,
@@ -59,7 +62,8 @@ public struct StaffGrant: Identifiable, Hashable, Sendable {
         sessionId: String?,
         expiresAt: Date?,
         grantedBy: String,
-        inForceUntilNextAnswer: Bool = false
+        inForceUntilNextAnswer: Bool = false,
+        notBefore: Date? = nil
     ) {
         self.id = id
         self.permission = permission
@@ -68,6 +72,7 @@ public struct StaffGrant: Identifiable, Hashable, Sendable {
         self.expiresAt = expiresAt?.wholeMilliseconds
         self.grantedBy = grantedBy
         self.inForceUntilNextAnswer = inForceUntilNextAnswer
+        self.notBefore = notBefore
     }
 
     /// Para todo el evento: sin día ni función.
@@ -76,7 +81,8 @@ public struct StaffGrant: Identifiable, Hashable, Sendable {
     /// Sigue vigente a esa hora del teléfono (la API ya no da los vencidos, pero uno puede vencer con la app abierta
     /// o sin red).
     public func isActive(at date: Date) -> Bool {
-        inForceUntilNextAnswer || (expiresAt.map { $0 > date } ?? true)
+        let at = notBefore.map { max(date, $0) } ?? date
+        return inForceUntilNextAnswer || (expiresAt.map { $0 > at } ?? true)
     }
 }
 
@@ -236,27 +242,39 @@ public struct StaffProfile: Hashable, Sendable {
         }.map(\.id))
     }
 
-    /// Lo que el servidor acaba de contestar, a la hora del teléfono: sus permisos están vigentes (la API no da los
-    /// vencidos). Uno que el teléfono ya da por vencido (va adelantado) sigue en vigor hasta la siguiente respuesta;
-    /// los demás vencen con el reloj del teléfono, como siempre.
+    /// Lo que el servidor contestó a esa hora del teléfono (la de la respuesta, o la de lo guardado): sus permisos
+    /// estaban vigentes (la API no da los vencidos). Uno que el teléfono ya daba por vencido (iba adelantado) sigue en
+    /// vigor hasta la siguiente respuesta; los demás vencen con el reloj del teléfono, nunca antes de esa hora.
     public func confirmed(at date: Date) -> StaffProfile {
+        mappingGrants { grant in
+            StaffGrant(
+                id: grant.id, permission: grant.permission, dayId: grant.dayId, sessionId: grant.sessionId,
+                expiresAt: grant.expiresAt, grantedBy: grant.grantedBy,
+                inForceUntilNextAnswer: grant.expiresAt.map { $0 <= date } ?? false,
+                notBefore: date
+            )
+        }
+    }
+
+    /// Los mismos permisos, comparados contra la hora más tarde que ya se vio (`date`), si es más tarde que la que
+    /// tenían.
+    public func floored(at date: Date) -> StaffProfile {
+        mappingGrants { grant in
+            StaffGrant(
+                id: grant.id, permission: grant.permission, dayId: grant.dayId, sessionId: grant.sessionId,
+                expiresAt: grant.expiresAt, grantedBy: grant.grantedBy,
+                inForceUntilNextAnswer: grant.inForceUntilNextAnswer,
+                notBefore: max(grant.notBefore ?? date, date)
+            )
+        }
+    }
+
+    private func mappingGrants(_ transform: (StaffGrant) -> StaffGrant) -> StaffProfile {
         StaffProfile(
             personId: personId,
             name: name,
             events: events.map { event in
-                StaffEvent(
-                    id: event.id,
-                    title: event.title,
-                    startsOn: event.startsOn,
-                    endsOn: event.endsOn,
-                    grants: event.grants.map { grant in
-                        StaffGrant(
-                            id: grant.id, permission: grant.permission, dayId: grant.dayId, sessionId: grant.sessionId,
-                            expiresAt: grant.expiresAt, grantedBy: grant.grantedBy,
-                            inForceUntilNextAnswer: grant.expiresAt.map { $0 <= date } ?? false
-                        )
-                    }
-                )
+                StaffEvent(id: event.id, title: event.title, startsOn: event.startsOn, endsOn: event.endsOn, grants: event.grants.map(transform))
             },
             accessRequests: accessRequests,
             ticketKeys: ticketKeys

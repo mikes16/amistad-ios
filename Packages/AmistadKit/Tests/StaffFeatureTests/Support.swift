@@ -114,6 +114,34 @@ final class GatedRosterStore: RosterStore, Sendable {
     func retryRemovals() async -> Bool { true }
 }
 
+/// Un almacén de listas cuyo guardado termina cuando la prueba quiere (para borrar a media escritura).
+actor SlowSaveStore: RosterStore {
+    nonisolated let saves = Gate<Bool>()
+    private var rosters: [String: StoredRoster] = [:]
+
+    func load(eventId: String) async -> StoredRoster? { rosters[eventId] }
+    func save(_ roster: StoredRoster) async -> Bool {
+        _ = try? await saves.wait()
+        rosters[roster.eventId] = roster
+        return true
+    }
+    func remove(eventId: String) async -> Bool {
+        rosters[eventId] = nil
+        return true
+    }
+    func eventIds() async -> [String] { rosters.keys.sorted() }
+    func retryRemovals() async -> Bool { true }
+}
+
+/// Los mismos permisos (eventos y permisos por id), sin contar la hora contra la que se comparan.
+func samePermissions(_ profile: StaffProfile?, _ other: StaffProfile) -> Bool {
+    guard let profile else { return false }
+    return profile.personId == other.personId
+        && profile.events.map { $0.grants.map(\.id) } == other.events.map { $0.grants.map(\.id) }
+        && profile.events.map(\.id) == other.events.map(\.id)
+        && profile.ticketKeys == other.ticketKeys
+}
+
 /// Lo que se pidió de la lista, en orden.
 actor RequestLog {
     struct Request: Equatable {

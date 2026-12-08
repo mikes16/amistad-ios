@@ -43,6 +43,7 @@ public final class TodayViewModel {
     private let repository: any StaffRepository
     private let session: any SessionStatus
     private let profile: @MainActor () -> StaffProfile?
+    private let profileSource: @MainActor () -> StaffEntryViewModel.Source?
     private let refreshProfile: @MainActor () async -> Void
     private let permissions: (any NotificationPermissions)?
     private let now: @Sendable () -> Date
@@ -50,6 +51,8 @@ public final class TodayViewModel {
 
     /// - Parameters:
     ///   - profile: mis permisos (de la entrada), para saludar y para los eventos de hoy sin red.
+    ///   - source: de dónde salieron mis permisos (de la entrada): cuando vuelven a venir del servidor (volvió la red),
+    ///     la pantalla vuelve a cargar.
     ///   - refresh: jalar para refrescar también vuelve a pedir mis permisos.
     ///   - permissions: las notificaciones, para ofrecer activarlas.
     ///   - sleep: cómo se espera entre revisiones de la fecha; las pruebas no esperan.
@@ -57,6 +60,7 @@ public final class TodayViewModel {
         repository: any StaffRepository,
         session: any SessionStatus,
         profile: @escaping @MainActor () -> StaffProfile?,
+        source: @escaping @MainActor () -> StaffEntryViewModel.Source? = { nil },
         refresh: @escaping @MainActor () async -> Void = {},
         permissions: (any NotificationPermissions)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
@@ -65,14 +69,19 @@ public final class TodayViewModel {
         self.repository = repository
         self.session = session
         self.profile = profile
+        profileSource = source
         refreshProfile = refresh
         self.permissions = permissions
         self.now = now
         self.sleep = sleep
     }
 
-    /// Cambia con cada entrada y cada salida, y con la fecha de la iglesia: la pantalla vuelve a cargar.
-    public var reloadKey: String { "\(session.generation)|\(CalendarDay(now()).iso)" }
+    /// Cambia con cada entrada y cada salida, con la fecha de la iglesia y cuando cambia de dónde salieron mis permisos
+    /// (volvió la red): la pantalla vuelve a cargar.
+    public var reloadKey: String {
+        let source = profileSource().map { if case .saved(let date) = $0 { "guardados \(date.millisecondsSince1970)" } else { "servidor" } } ?? "-"
+        return "\(session.generation)|\(CalendarDay(now()).iso)|\(source)"
+    }
 
     /// «Sábado 12 de diciembre».
     public var today: String { Fmt.longDay(now()) }

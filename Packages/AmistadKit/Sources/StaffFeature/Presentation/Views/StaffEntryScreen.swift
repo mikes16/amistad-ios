@@ -37,7 +37,7 @@ public struct StaffEntryScreen<SignIn: View, Account: View>: View {
                 case .noAccess:
                     noAccess
                 case .failed(let error):
-                    Banner(error.message, tone: .warning)
+                    Banner(model.failureMessage ?? error.message, tone: .warning)
                     Button("Reintentar") {
                         Task { await model.load() }
                     }
@@ -104,6 +104,15 @@ public struct StaffEntryScreen<SignIn: View, Account: View>: View {
         Text("Tu cuenta todavía no tiene permisos")
             .textStyle(.titleMd)
             .foregroundStyle(palette.ink)
+        if let offline = model.noAccessOfflineNotice {
+            // Lo de arriba sale de lo guardado: sin red no se pudo revisar si hay permisos nuevos.
+            Banner(offline, tone: .warning)
+            Button("Reintentar") {
+                Task { await model.recheck() }
+            }
+            .buttonStyle(.amistad(.outline, height: .medium))
+            .disabled(model.isRechecking)
+        }
         Text("Pídele a tu líder de equipo que te dé acceso desde el panel, o pídelo aquí. Te avisamos en cuanto esté listo.")
             .textStyle(.body)
             .foregroundStyle(palette.inkMuted)

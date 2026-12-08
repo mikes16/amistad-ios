@@ -17,6 +17,10 @@ import Testing
 /// ocupaba el actor sin parar: donde las tareas tienen prioridad (en Apple), la prueba, si corría con más prioridad
 /// que la tarea que tenía que llegar a `wait()`, podía no dejarla entrar al actor hasta que se le acababa el tiempo.
 ///
+/// El tope de `requested()` es de 30 s: es el de una falla, no una espera (una prueba que pasa no tarda más). En el
+/// simulador de la compilación automática, con mil pruebas en paralelo en un runner lento, 10 s llegaron a no
+/// alcanzar. El de una petición sin contestar (60 s) queda por encima.
+///
 /// Una espera que vence dice qué sí llegó (cuántas peticiones, cuántas sin contestar, cuántas contestadas y desde
 /// cuándo existe la compuerta). Y si después llega la petición, se anota cuánto tardó: así una falla dice si algo se
 /// perdió (un defecto) o solo tardó más que el tope (una máquina ocupada).
@@ -36,7 +40,7 @@ public actor Gate<Value: Sendable> {
     private let created = ContinuousClock.now
     private let answerLimit: Duration
 
-    public init(answerLimit: Duration = .seconds(30)) {
+    public init(answerLimit: Duration = .seconds(60)) {
         self.answerLimit = answerLimit
     }
 
@@ -66,7 +70,7 @@ public actor Gate<Value: Sendable> {
     /// prueba falla.
     public func requested(
         _ count: Int = 1,
-        within limit: Duration = .seconds(10),
+        within limit: Duration = .seconds(30),
         file: StaticString = #fileID,
         line: UInt = #line
     ) async {

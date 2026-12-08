@@ -418,6 +418,22 @@ struct OfflineRostersTests {
         #expect(await store.eventIds() == [], "No queda guardada después de perder el permiso")
     }
 
+    @Test func aRemovalDuringTheSaveDoesNotLeaveTheListInMemory() async {
+        let slow = SlowSaveStore()
+        let model = OfflineRosters(store: slow, session: session, repository: FakeStaffRepository(registrations: [registration("r_1")]))
+        let sync = Task { await model.sync(eventId: "ev_1", scope: "event", keys: []) }
+        await slow.saves.requested()
+        // Mientras se escribe: la Entrada lleva más de 24 h vencida, o es el segundo evento de un `keep`.
+        let forgetting = Task { await model.forget(["ev_1"]) }
+        await settle()
+        await slow.saves.answer(true)
+        let result = await sync.value
+        await forgetting.value
+        #expect(result.status == .noPermission)
+        #expect(await slow.eventIds() == [])
+        #expect(await model.saved(eventId: "ev_1", scope: "event") == nil, "Tampoco queda en memoria")
+    }
+
     @Test func aSaveThatFailsIsReportedAndNothingIsShownAsSaved() async {
         await store.setFailures(save: true)
         let model = rosters(FakeStaffRepository(registrations: [registration("r_1")]))

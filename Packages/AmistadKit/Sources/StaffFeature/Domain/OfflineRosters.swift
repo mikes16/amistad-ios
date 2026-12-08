@@ -234,6 +234,9 @@ public final class OfflineRosters {
             guard await queue.value({ [store] in await store.save(roster) }) else {
                 return Result(roster: current, status: .notSaved)
             }
+            // Un borrado que llegó mientras se escribía: el archivo ya se quitó (va después en la fila); la lista
+            // tampoco se queda en memoria.
+            guard removals[eventId, default: 0] == removed else { return Result(roster: nil, status: .noPermission) }
             cache[eventId] = roster
             changed(eventId)
             return Result(roster: roster, status: .synced)

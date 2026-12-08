@@ -10,9 +10,16 @@ import Observation
 /// - **Con permisos:** la app (Hoy, Eventos, Yo).
 ///
 /// Mis permisos (`staffMe`) se vuelven a pedir al abrir, al cambiar la sesión, al volver al frente, al volver la red y
-/// al jalar para refrescar. Cada respuesta se guarda en el teléfono (`OfflineProfile`). Si el servidor no contesta
-/// (sin red, una falla del servidor, mantenimiento; no si la sesión terminó), se entra con lo guardado y se dice
-/// («Sin conexión · permisos de hace 3 h»); sin nada guardado, el error.
+/// al jalar para refrescar. Una sola petición a la vez por sesión: las que se piden mientras tanto se juntan a ella y,
+/// al terminar, se pide una vez más; así una respuesta vieja nunca pisa una más nueva. Cada respuesta se guarda en el
+/// teléfono (`OfflineProfile`). Si el servidor no contesta (sin red, una falla del servidor, mantenimiento; no si la
+/// sesión terminó), se sigue con lo último que contestó en esta sesión o, al arrancar, con lo guardado, y se dice
+/// («Sin conexión · permisos de hace 3 h»); sin nada, el error. Lo guardado deja de servir a los 7 días sin
+/// respuesta: se pide conexión y se borran las listas.
+///
+/// **La hora que cuenta** es la del teléfono, pero nunca antes de la más tarde que ya se vio con estos permisos (la de
+/// la respuesta, o una posterior, también guardada): un reloj movido hacia atrás no revive un permiso vencido ni
+/// rejuvenece lo guardado.
 ///
 /// **Qué se borra.** Si el servidor contestó, las listas guardadas de los eventos donde ya no tengo Entrada
 /// (`OfflineRosters.keep(only:)`). Si no contestó, solo las de una Entrada vencida hace más de 24 h según el teléfono
@@ -83,6 +90,16 @@ public final class StaffEntryViewModel {
     private var loadedSource: Source = .server
     private var loadedEmail: String?
     private var loadedGeneration: Int?
+    /// Cuándo contestó el servidor lo que se ve, en esta sesión.
+    private var answeredAt: Date?
+    /// La hora más tarde que se vio en esta sesión con estos permisos.
+    private var latest: Date?
+    /// Lo guardado ya no sirve: más de 7 días sin respuesta del servidor.
+    private var savedTooOld = false
+    /// La carga en camino (una por sesión) y si se pidió otra mientras tanto.
+    private var loading: Task<Void, Never>?
+    private var loadingGeneration: Int?
+    private var loadAgain = false
     private let repository: any StaffRepository
     private let account: (any StaffAccountRepository)?
     private let session: any StaffAccountSession
@@ -92,6 +109,8 @@ public final class StaffEntryViewModel {
 
     /// Sin respuesta del servidor, las listas de una Entrada vencida hace más de esto (según el teléfono) se borran.
     public static let lapsedListsLast: TimeInterval = 24 * 60 * 60
+    /// Sin respuesta del servidor, lo guardado sirve para entrar hasta esto después de la última respuesta.
+    public static let savedProfileLasts: TimeInterval = 7 * 24 * 60 * 60
 
     /// - Parameters:
     ///   - account: mi cuenta, para decir con cuál entré; sin ella no se dice el correo.
@@ -129,8 +148,27 @@ public final class StaffEntryViewModel {
         case .failed(let error):
             return .failed(error)
         case .loaded(let profile):
-            return profile.hasAccess(at: now()) ? .ready : .noAccess
+            return profile.hasAccess(at: clock()) ? .ready : .noAccess
         }
+    }
+
+    /// La hora que cuenta: la del teléfono, nunca antes de la más tarde que ya se vio con estos permisos.
+    private func clock() -> Date {
+        max(now(), latest ?? .distantPast)
+    }
+
+    /// El texto del error: si lo guardado ya no sirve, lo dice.
+    public var failureMessage: String? {
+        guard case .failed(let error) = stage else { return nil }
+        return savedTooOld
+            ? "Hace más de 7 días que no podemos revisar tus permisos. Conéctate para seguir."
+            : error.message
+    }
+
+    /// Sin permisos vigentes, pero sin haber podido preguntarle al servidor: se dice y se ofrece reintentar.
+    public var noAccessOfflineNotice: String? {
+        guard stage == .noAccess, case .saved? = source else { return nil }
+        return "Sin conexión: no pudimos revisar tus permisos."
     }
 
     /// Mis permisos, con acceso y de esta sesión. Lo usan Hoy, Eventos y la pantalla de un evento.
@@ -141,7 +179,7 @@ public final class StaffEntryViewModel {
     /// «Sin conexión · permisos de hace 3 h», si se entró con lo guardado.
     public var offlineNotice: String? {
         guard case .saved(let date)? = source else { return nil }
-        return "Sin conexión · permisos de \(StaffText.age(of: date, now: now()))"
+        return "Sin conexión · permisos de \(StaffText.age(of: date, now: clock()))"
     }
 
     /// Mi nombre, o «Tu cuenta» si no lo tengo.
@@ -178,7 +216,8 @@ public final class StaffEntryViewModel {
         stage == .noAccess && !hasPendingEntryRequest && !isRequesting
     }
 
-    /// Al abrir, cada vez que cambia la sesión, al volver al frente, al volver la red y al jalar para refrescar.
+    /// Al abrir, cada vez que cambia la sesión, al volver al frente, al volver la red y al jalar para refrescar. Si ya
+    /// hay una en camino de esta sesión, se junta a ella y, al terminar, se pide una vez más; quien llama espera a esa.
     public func load() async {
         guard session.isSignedIn else {
             loadedState = .loading
@@ -192,34 +231,103 @@ public final class StaffEntryViewModel {
             loadedSource = .server
             loadedGeneration = generation
             loadedEmail = nil
+            answeredAt = nil
+            latest = nil
+            savedTooOld = false
             requestNotice = nil
             requestProblem = nil
         }
+        if let loading, loadingGeneration == generation {
+            loadAgain = true
+            await loading.value
+            return
+        }
+        loadAgain = false
+        let task = Task {
+            while true {
+                await loadOnce(generation: generation)
+                // Lo que se pidió mientras iba esta (aunque fuera antes de salir la petición): una vez más.
+                guard loadAgain, session.isSignedIn, session.generation == generation else { break }
+                loadAgain = false
+            }
+            // En el mismo turno en que se decide no repetir: quien pida después empieza otra.
+            if loadingGeneration == generation {
+                loading = nil
+                loadingGeneration = nil
+            }
+        }
+        loading = task
+        loadingGeneration = generation
+        await task.value
+    }
+
+    /// Anota la hora (al irse la app al fondo): si después alguien atrasa el reloj, lo guardado no rejuvenece.
+    public func noteTime() async {
+        guard session.isSignedIn, loadedState.value != nil else { return }
+        let date = clock()
+        latest = date
+        await savedProfile?.seen(at: date)
+    }
+
+    private func loadOnce(generation: Int) async {
         async let email = accountEmail()
         do {
             let answer = try await repository.me()
             let mail = await email
             // Una respuesta pedida con otra sesión (otra cuenta, o ninguna) se descarta.
             guard session.isSignedIn, session.generation == generation else { return }
-            let date = now()
+            let date = clock()
             let profile = answer.confirmed(at: date)
             loadedState = .loaded(profile)
             loadedSource = .server
+            answeredAt = date
+            latest = date
+            savedTooOld = false
             if let mail { loadedEmail = mail }
             await savedProfile?.save(answer, at: date)
             await rosters.keep(only: profile.checkinEventIds(at: date))
         } catch {
             _ = await email
             guard session.isSignedIn, session.generation == generation, !isCancellation(error) else { return }
-            if Self.serverDidNotAnswer(error), let saved = await savedProfile?.saved() {
-                guard session.isSignedIn, session.generation == generation else { return }
-                loadedState = .loaded(saved.profile)
-                loadedSource = .saved(at: saved.savedAt)
-                await rosters.forget(saved.profile.checkinLapsed(for: Self.lapsedListsLast, at: now()))
-            } else {
+            guard Self.serverDidNotAnswer(error) else {
                 loadedState.fail(with: error)
+                return
             }
+            await continueWithoutAnswer(error, generation: generation)
         }
+    }
+
+    /// El servidor no contestó: sigue con lo último que contestó en esta sesión (con lo que dio por vigente) o, si no
+    /// hay, con lo guardado, como lo contestó a esa hora. Pasados 7 días ya no sirve.
+    private func continueWithoutAnswer(_ error: any Error, generation: Int) async {
+        let known: (profile: StaffProfile, answeredAt: Date)
+        if let current = loadedState.value, let answeredAt {
+            known = (current, answeredAt)
+        } else if let saved = await savedProfile?.saved() {
+            guard session.isSignedIn, session.generation == generation else { return }
+            latest = max(latest ?? saved.seenAt, saved.seenAt)
+            answeredAt = saved.savedAt
+            known = (saved.profile.confirmed(at: saved.savedAt), saved.savedAt)
+        } else {
+            loadedState.fail(with: error)
+            return
+        }
+        let date = clock()
+        latest = date
+        guard date.timeIntervalSince(known.answeredAt) <= Self.savedProfileLasts else {
+            // Demasiado sin respuesta: un permiso que el servidor quitó no sigue entrando sin red.
+            savedTooOld = true
+            loadedState = .failed(AppError(error))
+            answeredAt = nil
+            await rosters.keep(only: [])
+            await savedProfile?.remove()
+            return
+        }
+        let profile = known.profile.floored(at: date)
+        loadedState = .loaded(profile)
+        loadedSource = .saved(at: known.answeredAt)
+        await savedProfile?.seen(at: date)
+        await rosters.forget(profile.checkinLapsed(for: Self.lapsedListsLast, at: date))
     }
 
     /// El servidor no contestó mis permisos: sin red, una falla suya o mantenimiento. No cuenta una respuesta que
@@ -277,5 +385,7 @@ public final class StaffEntryViewModel {
         loadedState = .loading
         loadedGeneration = nil
         loadedEmail = nil
+        answeredAt = nil
+        latest = nil
     }
 }

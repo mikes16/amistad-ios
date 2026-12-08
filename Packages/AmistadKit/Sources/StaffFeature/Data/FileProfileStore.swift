@@ -76,6 +76,8 @@ struct StoredProfileDTO: Codable, Sendable {
     let version: Int
     let owner: String
     let savedAt: Int64
+    /// La hora más tarde que se vio usando estos permisos; sin ella, `savedAt`.
+    let seenAt: Int64?
     let personId: String
     let name: String
     let events: [Event]
@@ -124,6 +126,7 @@ struct StoredProfileDTO: Codable, Sendable {
         version = Self.currentVersion
         owner = stored.owner
         savedAt = stored.savedAt.millisecondsSince1970
+        seenAt = stored.seenAt.millisecondsSince1970
         personId = profile.personId
         name = profile.name
         events = profile.events.map { event in
@@ -192,6 +195,8 @@ struct StoredProfileDTO: Codable, Sendable {
                 TicketKey(keyId: $0.keyId, algorithm: $0.algorithm, publicKey: $0.publicKey, pem: $0.pem, isCurrent: $0.current)
             }
         )
-        return StoredStaffProfile(owner: owner, profile: profile, savedAt: Date(milliseconds: savedAt))
+        return StoredStaffProfile(
+            owner: owner, profile: profile, savedAt: Date(milliseconds: savedAt), seenAt: seenAt.map(Date.init(milliseconds:))
+        )
     }
 }

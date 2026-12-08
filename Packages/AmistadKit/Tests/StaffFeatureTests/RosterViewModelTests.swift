@@ -388,6 +388,42 @@ struct RosterFollowsTests {
         #expect(!list.canSearchServer)
     }
 
+    /// La del revisor (segunda ronda): la lista sigue mi huella, se entera de otras sincronizaciones y las dos
+    /// pantallas no se provocan bajadas completas.
+    @Test func theListFollowsMyScopeTheSyncsAndDoesNotPingPong() async {
+        let clock = Clock(december12)
+        let box = ProfileBox(profile([staffEvent(grants: [grant(.checkin)])]))
+        let repository = FakeStaffRepository(registrations: [registration("r_1", sessionId: "se_1"), registration("r_2", sessionId: "se_2")])
+        let rosters = OfflineRosters(store: store, session: session, repository: repository)
+        let list = RosterViewModel(eventId: "ev_1", title: "X", repository: repository, rosters: rosters, session: session, profile: { box.value }, now: { clock.now })
+        await list.refresh()
+        #expect(list.rows.count == 2)
+        let before = list.reloadKey
+
+        await repository.setChanges([registration("r_1", status: .cancelled), registration("r_3", "Beto")], serverTime: Date(timeIntervalSince1970: 2_000))
+        _ = await rosters.sync(eventId: "ev_1", scope: "event", keys: [])
+        #expect(list.reloadKey != before)
+        await list.load()
+        #expect(list.rows.map(\.id).sorted() == ["r_2", "r_3"])
+
+        // Ahora solo tengo una función y no hay red: la lista de todo el evento no se ve, ni en memoria.
+        box.value = profile([staffEvent(grants: [grant(.checkin, sessionId: "se_1")])])
+        await repository.setFailure(AppError(.offline))
+        #expect(list.rows.isEmpty, "En el momento")
+        await list.load()
+        await list.refresh()
+        #expect(list.rows.isEmpty)
+
+        // Con red, las dos pantallas piden con la misma huella: una sola bajada completa más.
+        await repository.setFailure(nil)
+        let asked = await repository.rosterRequests.filter { $0.since == nil }.count
+        for _ in 0 ..< 3 {
+            _ = await rosters.sync(eventId: "ev_1", scope: "session:se_1", keys: [])
+            await list.refresh()
+        }
+        #expect(await repository.rosterRequests.filter { $0.since == nil }.count == asked + 1)
+    }
+
     @Test func withoutCheckinNothingIsShownNorSearched() async {
         await _ = store.save(stored([registration("r_1")]))
         let list = RosterViewModel(
