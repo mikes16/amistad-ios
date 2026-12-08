@@ -43,6 +43,20 @@ public struct Palette: Sendable {
     public let warningTint: Color
     /// Texto e icono sobre `warning-tint`, y los errores de un campo y las acciones destructivas sobre `bg` y `surface`. Un valor por tema: el café de Amistad no se lee sobre el fondo oscuro de Servidores. Acompáñalo siempre de palabras; el color solo no avisa.
     public let warningText: Color
+    /// Riel del interruptor encendido, en los dos temas, con la perilla `on-brand` encima. Desde un solo lugar (`amistadSwitch()`): el tinte de Servidores (`tint`, claro) dejaba la perilla blanca sin contraste.
+    public let switchOn: Color
+    /// Fondo opaco del veredicto «Pasa» del escáner, a pantalla completa encima de la cámara. Propio: no cambia con los tintes.
+    public let doorPass: Color
+    /// Texto e iconos sobre `door-pass`.
+    public let onDoorPass: Color
+    /// Fondo opaco del veredicto de atención del escáner («Ya entró», «Falta pagar», «No se puede comprobar»). Opaco a propósito: va encima de la cámara y se lee a un brazo de distancia.
+    public let doorCaution: Color
+    /// Texto e iconos sobre `door-caution`.
+    public let onDoorCaution: Color
+    /// Fondo opaco del veredicto «No pasa» del escáner.
+    public let doorStop: Color
+    /// Texto e iconos sobre `door-stop`.
+    public let onDoorStop: Color
     /// Relleno de lo elegido en navegación y filtros: píldora del destino activo en la barra inferior de Android, chip de filtro elegido y día elegido en Servidores.
     public let inverse: Color
     /// Texto e icono sobre `inverse`.
@@ -96,6 +110,13 @@ public extension Palette {
         successText: Color(.sRGB, red: 20 / 255, green: 82 / 255, blue: 47 / 255, opacity: 1),
         warningTint: Color(.sRGB, red: 246 / 255, green: 231 / 255, blue: 200 / 255, opacity: 1),
         warningText: Color(.sRGB, red: 107 / 255, green: 67 / 255, blue: 0 / 255, opacity: 1),
+        switchOn: Color(.sRGB, red: 35 / 255, green: 63 / 255, blue: 143 / 255, opacity: 1),
+        doorPass: Color(.sRGB, red: 30 / 255, green: 107 / 255, blue: 69 / 255, opacity: 1),
+        onDoorPass: Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 1),
+        doorCaution: Color(.sRGB, red: 246 / 255, green: 231 / 255, blue: 200 / 255, opacity: 1),
+        onDoorCaution: Color(.sRGB, red: 107 / 255, green: 67 / 255, blue: 0 / 255, opacity: 1),
+        doorStop: Color(.sRGB, red: 200 / 255, green: 16 / 255, blue: 46 / 255, opacity: 1),
+        onDoorStop: Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 1),
         inverse: Color(.sRGB, red: 28 / 255, green: 26 / 255, blue: 23 / 255, opacity: 1),
         onInverse: Color(.sRGB, red: 245 / 255, green: 241 / 255, blue: 234 / 255, opacity: 1),
         media: Color(.sRGB, red: 35 / 255, green: 32 / 255, blue: 32 / 255, opacity: 1),
@@ -133,6 +154,13 @@ public extension Palette {
         successText: Color(.sRGB, red: 20 / 255, green: 82 / 255, blue: 47 / 255, opacity: 1),
         warningTint: Color(.sRGB, red: 242 / 255, green: 196 / 255, blue: 109 / 255, opacity: 0.16),
         warningText: Color(.sRGB, red: 242 / 255, green: 196 / 255, blue: 109 / 255, opacity: 1),
+        switchOn: Color(.sRGB, red: 35 / 255, green: 63 / 255, blue: 143 / 255, opacity: 1),
+        doorPass: Color(.sRGB, red: 30 / 255, green: 107 / 255, blue: 69 / 255, opacity: 1),
+        onDoorPass: Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 1),
+        doorCaution: Color(.sRGB, red: 246 / 255, green: 231 / 255, blue: 200 / 255, opacity: 1),
+        onDoorCaution: Color(.sRGB, red: 107 / 255, green: 67 / 255, blue: 0 / 255, opacity: 1),
+        doorStop: Color(.sRGB, red: 200 / 255, green: 16 / 255, blue: 46 / 255, opacity: 1),
+        onDoorStop: Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 1),
         inverse: Color(.sRGB, red: 245 / 255, green: 241 / 255, blue: 234 / 255, opacity: 1),
         onInverse: Color(.sRGB, red: 28 / 255, green: 26 / 255, blue: 23 / 255, opacity: 1),
         media: Color(.sRGB, red: 31 / 255, green: 29 / 255, blue: 27 / 255, opacity: 1),

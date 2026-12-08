@@ -91,7 +91,26 @@ struct DesignContrastTests {
         ("success-text", ["success-tint"], 4.5),
         // El contorno de los campos: un control.
         ("border-strong", ["bg", "surface"], 3),
+        // La perilla del interruptor sobre su riel encendido: un control.
+        ("on-brand", ["switch-on"], 3),
+        // Los veredictos del escáner, a pantalla completa encima de la cámara.
+        ("on-door-pass", ["door-pass"], 4.5),
+        ("on-door-caution", ["door-caution"], 4.5),
+        ("on-door-stop", ["door-stop"], 4.5),
     ]
+
+    /// Lo que va encima de algo que no es un color liso (la cámara) tiene que ser opaco: un fondo translúcido deja
+    /// el texto sobre lo que haya detrás.
+    private static let opaque = ["door-pass", "door-caution", "door-stop", "switch-on"]
+
+    @Test func whatGoesOverTheCameraIsOpaqueInBothThemes() throws {
+        let tokens = try Tokens()
+        for theme in tokens.themes {
+            for name in Self.opaque {
+                #expect(try tokens.color(name, theme).a == 1, "\(theme): \(name) es translúcido")
+            }
+        }
+    }
 
     @Test func everyTextReadsOnItsBackgroundsInBothThemes() throws {
         let tokens = try Tokens()

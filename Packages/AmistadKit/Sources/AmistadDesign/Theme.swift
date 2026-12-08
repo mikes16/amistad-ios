@@ -15,6 +15,12 @@ public extension EnvironmentValues {
 }
 
 public extension View {
+    /// Un interruptor (`Toggle`) con su color de encendido (`switch-on`), el mismo en los dos temas: el tinte de Servidores
+    /// es claro y dejaría la perilla blanca sin contraste. Todo `Toggle` lo usa.
+    func amistadSwitch() -> some View {
+        modifier(SwitchTint())
+    }
+
     /// Fija el tema para toda la jerarquía: colores, tinte de los controles del sistema y esquema claro u oscuro.
     func amistadTheme(_ palette: Palette, dark: Bool = false) -> some View {
         environment(\.palette, palette)
@@ -88,5 +94,13 @@ public extension View {
     /// Etiqueta en mono y mayúsculas sobre un título: categoría, fecha, paso.
     func overlineStyle() -> some View {
         textStyle(.overline).textCase(.uppercase)
+    }
+}
+
+private struct SwitchTint: ViewModifier {
+    @Environment(\.palette) private var palette
+
+    func body(content: Content) -> some View {
+        content.tint(palette.switchOn)
     }
 }
