@@ -3,63 +3,128 @@ import AmistadAPI
 import AmistadCore
 import Foundation
 import Observation
+import StaffFeature
 
-/// Arma Servidores: la sesión, las notificaciones y el repositorio de la cuenta, y fabrica los view models.
+/// Arma Servidores: la sesión, las notificaciones, los repositorios y las listas guardadas, y fabrica los view models.
 ///
-/// Es el único lugar que conoce las implementaciones. Viaja a las vistas por `.environment`.
+/// Es el único lugar que conoce las implementaciones. Cada pantalla recibe su view model ya armado; cada view model
+/// recibe protocolos por su inicializador. Viaja a las vistas por `.environment`.
 @MainActor
 @Observable
 final class AppContainer {
     let session: any AccountSession
-    let notifications: any NotificationPermissions
+    let notifications: any PushNotifications
+    /// El sitio público: contra él se leen los enlaces (`/servidores/eventos/<id>`).
+    let siteURL: URL
     /// «Completar perfil» y los avisos de la sesión, encima de toda la app.
     let profile: CompleteProfileViewModel
+    /// La entrada: sin sesión, sin permisos o con permisos. Vive lo que vive la app; Hoy, Eventos y cada evento leen de
+    /// ella mis permisos.
+    let entry: StaffEntryViewModel
+    /// Las listas de asistentes guardadas en el teléfono. La raíz avisa cada cambio de sesión.
+    let rosters: OfflineRosters
 
+    private let staffSession: StaffSessionAdapter
     private let account: any AccountRepository
+    private let staff: any StaffRepository
     private let nonces: any AppleNonceProviding
     private let allowsDevToken: Bool
 
     init(
         session: any AccountSession,
         nonces: any AppleNonceProviding,
-        notifications: any NotificationPermissions,
+        notifications: any PushNotifications,
         account: any AccountRepository,
+        staff: any StaffRepository & RosterRepository,
+        rosterStore: any RosterStore,
+        siteURL: URL,
         allowsDevToken: Bool
     ) {
+        let staffSession = StaffSessionAdapter(session: session)
+        let rosters = OfflineRosters(store: rosterStore, session: staffSession, repository: staff)
         self.session = session
+        self.staffSession = staffSession
         self.nonces = nonces
         self.notifications = notifications
         self.account = account
+        self.staff = staff
+        self.siteURL = siteURL
         self.allowsDevToken = allowsDevToken
+        self.rosters = rosters
         profile = CompleteProfileViewModel(repository: account, session: session)
+        entry = StaffEntryViewModel(
+            repository: staff,
+            account: StaffAccount(account: account),
+            session: staffSession,
+            rosters: rosters
+        )
     }
 
     /// La app de verdad: la API, Supabase Auth y Firebase.
     convenience init(live services: LiveServices) {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
         self.init(
             session: services.session,
             nonces: services.nonces,
             notifications: services.push,
             account: AccountFeature.liveRepository(api: services.api),
+            staff: StaffFeature.liveRepository(api: services.api),
+            rosterStore: StaffFeature.rosterStore(directory: support.appendingPathComponent("Rosters", isDirectory: true)),
+            siteURL: AppInfo.siteURL,
             allowsDevToken: AppInfo.allowsDevToken
         )
+        // Lo guardado sin sesión era de una sesión que ya terminó (salvo antes del primer desbloqueo).
+        let rosters = rosters
+        let protectedData = services.isProtectedDataAvailable
+        Task { await rosters.launched(protectedDataAvailable: protectedData) }
     }
 
-    /// Sin red: el repositorio falso de Cuenta, con sesión. Para vistas previas.
+    /// Sin red: los repositorios falsos, con sesión. Para vistas previas.
     static var preview: AppContainer {
         AppContainer(
             session: FakeAccountSession(isSignedIn: true),
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(.notDetermined),
             account: FakeAccountRepository(),
+            staff: FakeStaffRepository(),
+            rosterStore: MemoryRosterStore(),
+            siteURL: URL(string: "https://somosamistad.org")!,
             allowsDevToken: true
         )
     }
 
     // MARK: - View models
 
-    func makeStaffWelcome() -> StaffWelcomeViewModel {
-        StaffWelcomeViewModel(repository: account, session: session, permissions: notifications)
+    func makeToday() -> TodayViewModel {
+        TodayViewModel(repository: staff, session: staffSession, profile: { [entry] in entry.profile }, permissions: notifications)
+    }
+
+    /// «Eventos»: de lo que la entrada ya pidió; jalar para refrescar vuelve a pedir mis permisos.
+    func makeEvents() -> StaffEventsViewModel {
+        StaffEventsViewModel(profile: { [entry] in entry.profile }, refresh: { [entry] in await entry.recheck() })
+    }
+
+    func makeEvent(id: String) -> StaffEventViewModel {
+        StaffEventViewModel(eventId: id, repository: staff, rosters: rosters, session: staffSession, profile: { [entry] in entry.profile })
+    }
+
+    /// La lista de un evento, con mis permisos de Entrada de ahora.
+    func makeRoster(eventId: String) -> RosterViewModel {
+        let event = entry.profile?.event(eventId)
+        return RosterViewModel(
+            eventId: eventId,
+            title: event?.title.localized ?? "Lista",
+            scope: event?.checkinScope(at: Date()) ?? "",
+            keys: entry.profile?.ticketKeys ?? [],
+            repository: staff,
+            rosters: rosters,
+            session: staffSession
+        )
+    }
+
+    func makeRosterEntry(_ registration: RosterRegistration, sessions: [StaffSession]) -> RosterEntryViewModel {
+        RosterEntryViewModel(registration: registration, sessions: sessions)
     }
 
     func makeSignIn() -> SignInViewModel {
@@ -68,5 +133,33 @@ final class AppContainer {
 
     func makeAccount() -> AccountViewModel {
         AccountViewModel(repository: account, session: session)
+    }
+}
+
+/// La sesión de Cuenta, como la usa Servidores: saber cuál es y salir.
+@MainActor
+private final class StaffSessionAdapter: StaffAccountSession {
+    let session: any AccountSession
+
+    init(session: any AccountSession) {
+        self.session = session
+    }
+
+    var isSignedIn: Bool { session.isSignedIn }
+    var generation: Int { session.generation }
+    var accountKey: String? { session.accountKey }
+    var isSigningOut: Bool { session.isSigningOut }
+
+    func signOut() async {
+        await session.signOut()
+    }
+}
+
+/// Mi cuenta para la entrada de Servidores, de Cuenta: Servidores no la conoce.
+private struct StaffAccount: StaffAccountRepository {
+    let account: any AccountRepository
+
+    func me() async throws -> Me {
+        try await account.me()
     }
 }

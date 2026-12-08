@@ -20,6 +20,7 @@ let features = [
     "GroupsFeature",
     "FamilyFeature",
     "AccountFeature",
+    "StaffFeature",
 ]
 
 // Modo de lenguaje 5 con las advertencias de concurrencia encendidas (docs/ARQUITECTURA.md,

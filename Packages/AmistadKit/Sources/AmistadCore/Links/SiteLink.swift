@@ -3,9 +3,10 @@ import Foundation
 /// Una página del sitio que tiene equivalente en la app. Las formas son las que manda la API
 /// (`PublicLinksService`): `/a/<id>` es un aviso, `/eventos/<id>` un evento, `/registros/<id>` un registro,
 /// `/boleto/<token>` un boleto compartido, `/familia` mi familia y `/familia/invitacion/<token>` una invitación a
-/// una familia. `/e/<id>` es la forma corta de un evento que la app ya leía.
+/// una familia. `/e/<id>` es la forma corta de un evento que la app ya leía. `/servidores` y
+/// `/servidores/eventos/<id>` son de la app Servidores (`PublicLinksService.staffEvent`).
 ///
-/// Solo lee la dirección; a qué pantalla lleva lo decide `LinkTarget`.
+/// Solo lee la dirección; a qué pantalla lleva lo decide `LinkTarget` (Amistad) o `StaffLinkTarget` (Servidores).
 public enum SiteLink: Hashable, Sendable {
     case announcement(id: String)
     case event(id: String)
@@ -16,6 +17,10 @@ public enum SiteLink: Hashable, Sendable {
     case family
     /// Una invitación a unirme a una familia (`createFamilyInvitation`): el token del enlace.
     case familyInvitation(token: String)
+    /// Servidores, sin evento.
+    case staffHome
+    /// Un evento en Servidores (mis permisos ahí).
+    case staffEvent(id: String)
 
     /// `nil` si la dirección no es del sitio o no es una de esas páginas (`/servidores/…` es de Servidores).
     public init?(_ url: URL, site: URL) {
@@ -27,6 +32,8 @@ public enum SiteLink: Hashable, Sendable {
         switch parts.count {
         case 1 where parts[0] == "familia":
             self = .family
+        case 1 where parts[0] == "servidores":
+            self = .staffHome
         case 2 where !parts[1].isEmpty:
             switch parts[0] {
             case "a": self = .announcement(id: parts[1])
@@ -37,6 +44,8 @@ public enum SiteLink: Hashable, Sendable {
             }
         case 3 where parts[0] == "familia" && parts[1] == "invitacion" && !parts[2].isEmpty:
             self = .familyInvitation(token: parts[2])
+        case 3 where parts[0] == "servidores" && parts[1] == "eventos" && !parts[2].isEmpty:
+            self = .staffEvent(id: parts[2])
         default:
             return nil
         }

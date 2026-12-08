@@ -116,18 +116,6 @@ public struct Ticket: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Cómo cuenta una entrada en un evento (`CheckinMode` de la API).
-public enum CheckinMode: String, Hashable, Sendable {
-    case singleUse = "single_use"
-    case perSession = "per_session"
-    case perDay = "per_day"
-    case unknown
-
-    public init(apiValue: String) {
-        self = CheckinMode(rawValue: apiValue) ?? .unknown
-    }
-}
-
 /// Quiénes de un boleto ya entraron donde cuenta ahora (`Ticket.entry(now:)`).
 public struct TicketEntry: Equatable, Sendable {
     /// Dónde cuentan las entradas.

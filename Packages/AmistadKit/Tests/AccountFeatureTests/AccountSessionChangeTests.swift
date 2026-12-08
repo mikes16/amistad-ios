@@ -81,43 +81,6 @@ struct SessionChangeTests {
         #expect(model.account == .placeholder)
     }
 
-    @Test func staffWelcomeDiscardsTheOtherAccount() async {
-        let repository = GatedAccountRepository()
-        let session = FakeAccountSession(isSignedIn: true)
-        let model = StaffWelcomeViewModel(
-            repository: repository,
-            session: session,
-            permissions: FixedNotificationPermissions(.authorized)
-        )
-
-        let loading = Task { await model.load() }
-        await repository.meAnswers.requested()
-        session.switchAccount()
-        await repository.meAnswers.answer(.sample)
-        await loading.value
-
-        #expect(model.stage == .loading)
-        #expect(model.greeting == "Hola")
-    }
-
-    @Test func staffWelcomeDiscardsAFailureFromTheOtherAccount() async {
-        let repository = GatedAccountRepository()
-        let session = FakeAccountSession(isSignedIn: true)
-        let model = StaffWelcomeViewModel(
-            repository: repository,
-            session: session,
-            permissions: FixedNotificationPermissions(.authorized)
-        )
-
-        let loading = Task { await model.load() }
-        await repository.meAnswers.requested()
-        session.switchAccount()
-        await repository.meAnswers.fail(AppError(.offline))
-        await loading.value
-
-        #expect(model.stage == .loading)
-    }
-
     @Test func myAccountDiscardsTheOtherAccount() async {
         let repository = GatedAccountRepository()
         let session = FakeAccountSession(isSignedIn: true)

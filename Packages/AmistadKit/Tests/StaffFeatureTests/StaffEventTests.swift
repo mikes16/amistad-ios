@@ -1,0 +1,374 @@
+import AmistadCore
+import AmistadTestSupport
+import Foundation
+import Testing
+@testable import StaffFeature
+
+/// Una hora del 12 de diciembre en la iglesia.
+private func at(_ hour: Int, _ minute: Int = 0, day: Int = 12) -> Date {
+    ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute)) ?? december12
+}
+
+/// Un evento como lo da `staffAssignments` en un día.
+private func assignment(
+    _ id: String = "ev_1",
+    cancelled: Bool = false,
+    mode: CheckinMode = .perSession,
+    reentry: Bool = false,
+    credentials: [CredentialKind] = [],
+    days: [StaffDay] = [],
+    sessions: [StaffSession] = []
+) -> StaffAssignment {
+    StaffAssignment(
+        id: id, title: LocalizedText(es: "Obra de Navidad"), startsOn: CalendarDay(december12), endsOn: CalendarDay(december12),
+        cancelled: cancelled, ticketing: .perPerson, checkinMode: mode, reentryAllowed: reentry, credentials: credentials,
+        points: [], grants: [], days: days, sessions: sessions
+    )
+}
+
+private func function(_ id: String, at date: Date, title: String? = nil) -> StaffSession {
+    StaffSession(id: id, title: title.map { LocalizedText(es: $0) }, startsAt: date, endsAt: nil, dayId: nil, cancelled: false)
+}
+
+/// Una lista guardada del evento, de la cuenta con sesión.
+private func saved(_ registrations: [RosterRegistration], scope: String = "event", syncedAt: Date) -> StoredRoster {
+    StoredRoster(
+        eventId: "ev_1", owner: "cuenta-1", scope: scope, registrations: registrations,
+        since: Date(timeIntervalSince1970: 500), syncedAt: syncedAt, ticketKeys: []
+    )
+}
+
+/// Cuánto se pidió esperar.
+private actor Waits {
+    private(set) var all: [Duration] = []
+    func add(_ duration: Duration) { all.append(duration) }
+}
+
+@MainActor
+@Suite("Servidores: un evento")
+struct StaffEventTests {
+    private let session = FakeStaffSession()
+    private let store = MemoryRosterStore()
+
+    private func screen(
+        _ events: [StaffEvent],
+        requests: [StaffAccessRequest] = [],
+        repository: any StaffRepository = FakeStaffRepository(),
+        roster: (any RosterRepository)? = nil,
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in throw CancellationError() }
+    ) -> StaffEventViewModel {
+        let mine = profile(events, requests: requests)
+        let rosters = OfflineRosters(
+            store: store, session: session, repository: roster ?? FakeStaffRepository(profile: mine), now: { december12 }
+        )
+        return StaffEventViewModel(
+            eventId: "ev_1", repository: repository, rosters: rosters, session: session,
+            profile: { mine }, now: { december12 }, sleep: sleep
+        )
+    }
+
+    // MARK: - Permisos y alcance
+
+    @Test func eachPermissionSaysWhatItReaches() async {
+        let event = staffEvent(grants: [
+            grant(.totals, id: "g3", sessionId: "se_1"),
+            grant(.boxOffice, id: "g2", dayId: "d_1"),
+            grant(.checkin, id: "g1", expiresAt: at(23)),
+            grant(.unknown, id: "g4"),
+            grant(.coordination, id: "g5", expiresAt: december12.addingTimeInterval(-1)),
+        ])
+        let details = assignment(
+            days: [StaffDay(id: "d_1", date: CalendarDay(december12), startTime: "17:00", endTime: nil)],
+            sessions: [function("se_1", at: at(18), title: "Auditorio A")]
+        )
+        let repository = FakeStaffRepository(assignments: [CalendarDay(december12): [details]])
+        let model = screen([event], repository: repository)
+        #expect(model.title == "Obra de Navidad")
+        #expect(model.dates == "Sábado 12 de diciembre")
+        // Sin los días y funciones, se dice qué alcanza sin nombrarlos.
+        #expect(model.permissionRows == [
+            .init(id: "g1", title: "Entrada", scope: "Todo el evento", expiry: "Vence el sábado 12 de diciembre, 11:00 p.m."),
+            .init(id: "g2", title: "Taquilla", scope: "Un día del evento", expiry: nil),
+            .init(id: "g3", title: "Totales", scope: "Una función del evento", expiry: nil),
+        ], "Lo vencido y lo desconocido no se muestran")
+        await model.loadDetails()
+        #expect(model.permissionRows.map(\.scope) == [
+            "Todo el evento",
+            "El sábado 12 de diciembre",
+            "Función del sábado 12 de diciembre, 6:00 p.m. · Auditorio A",
+        ])
+        #expect(model.entryRules == "Una entrada por función")
+    }
+
+    @Test func theListFollowsMyScopeByDayAndBySession() async {
+        var mine = profile([staffEvent(grants: [grant(.checkin, sessionId: "se_1"), grant(.checkin, dayId: "d_1")])])
+        let repository = FakeStaffRepository(profile: mine)
+        let model = StaffEventViewModel(
+            eventId: "ev_1", repository: repository,
+            rosters: OfflineRosters(store: store, session: session, repository: repository, now: { december12 }),
+            session: session, profile: { mine }, now: { december12 }
+        )
+        await model.open()
+        #expect(model.roster?.scope == "day:d_1,session:se_1")
+        await model.sync()
+        #expect(await repository.rosterRequests.map { $0.since == nil } == [true, false], "Después, solo lo que cambió")
+
+        // Me quitaron el día: la lista guardada ya no es la que me toca y se baja completa.
+        mine = profile([staffEvent(grants: [grant(.checkin, sessionId: "se_1")])])
+        await model.sync()
+        #expect(model.roster?.scope == "session:se_1")
+        #expect(await repository.rosterRequests.last?.since == nil)
+    }
+
+    @Test func theDetailsComeFromEachDayOfTheEvent() async {
+        let event = staffEvent(grants: [grant(.checkin)], startsOn: CalendarDay(year: 2026, month: 12, day: 11), endsOn: CalendarDay(year: 2026, month: 12, day: 13))
+        let first = function("se_a", at: at(18, day: 11))
+        let repository = FakeStaffRepository(assignments: [
+            CalendarDay(year: 2026, month: 12, day: 11): [assignment(
+                mode: .perDay, reentry: true, credentials: [.badge, .wristband],
+                days: [StaffDay(id: "d_11", date: CalendarDay(year: 2026, month: 12, day: 11), startTime: nil, endTime: nil)],
+                sessions: [first]
+            )],
+            CalendarDay(year: 2026, month: 12, day: 12): [assignment("ev_other")],
+            CalendarDay(year: 2026, month: 12, day: 13): [assignment(
+                cancelled: true, mode: .perDay, reentry: true, credentials: [.badge, .wristband],
+                days: [StaffDay(id: "d_13", date: CalendarDay(year: 2026, month: 12, day: 13), startTime: nil, endTime: nil)],
+                sessions: [first, function("se_b", at: at(18, day: 13))]
+            )],
+        ])
+        let model = screen([event], repository: repository)
+        #expect(model.entryRules == nil)
+        await model.loadDetails()
+        #expect(await repository.assignmentRequests == [11, 12, 13].map { CalendarDay(year: 2026, month: 12, day: $0) })
+        #expect(model.details?.days.map(\.id) == ["d_11", "d_13"])
+        #expect(model.details?.sessions.map(\.id) == ["se_a", "se_b"])
+        #expect(model.isCancelled)
+        #expect(model.entryRules == "Una entrada por día · Se permite reingreso · Se entrega: gafete, pulsera")
+    }
+
+    @Test func aLongEventAsksForTwoWeeksAtMostAndAFailureLeavesNoDetails() async {
+        let long = staffEvent(grants: [grant(.checkin)], startsOn: CalendarDay(year: 2026, month: 12, day: 1), endsOn: CalendarDay(year: 2026, month: 12, day: 20))
+        let repository = FakeStaffRepository()
+        await screen([long], repository: repository).loadDetails()
+        #expect(await repository.assignmentRequests.count == 14)
+
+        let failing = screen([staffEvent(grants: [grant(.checkin)])], repository: FakeStaffRepository(failing: true))
+        await failing.loadDetails()
+        #expect(failing.details == nil)
+        #expect(failing.permissionRows.map(\.scope) == ["Todo el evento"])
+    }
+
+    @Test func theDaysOfAnEvent() {
+        let days = StaffEventViewModel.days(from: CalendarDay(year: 2026, month: 12, day: 30), to: CalendarDay(year: 2027, month: 1, day: 2))
+        #expect(days == [
+            CalendarDay(year: 2026, month: 12, day: 30), CalendarDay(year: 2026, month: 12, day: 31),
+            CalendarDay(year: 2027, month: 1, day: 1), CalendarDay(year: 2027, month: 1, day: 2),
+        ])
+    }
+
+    // MARK: - Sin Entrada
+
+    @Test func withoutCheckinThereIsNoListButICanAskForIt() async {
+        let repository = FakeStaffRepository()
+        let roster = FakeStaffRepository()
+        let model = screen([staffEvent(grants: [grant(.boxOffice)])], repository: repository, roster: roster)
+        await store.save(saved([registration("r1")], syncedAt: december12))
+        #expect(!model.hasNoPermissions)
+        #expect(!model.canCheckIn)
+        await model.open()
+        #expect(await roster.rosterRequests.isEmpty)
+        #expect(model.roster == nil)
+        #expect(model.rosterNotice(at: december12) == nil)
+
+        await model.requestCheckin()
+        #expect(await repository.accessRequests.map { "\($0.eventId ?? "") \($0.permission?.rawValue ?? "")" } == ["ev_1 checkin"])
+        #expect(model.hasPendingCheckinRequest)
+        await model.requestCheckin()
+        #expect(await repository.accessRequests.count == 1, "No se pide dos veces")
+    }
+
+    @Test func aPendingCheckinRequestFromBeforeIsNotAskedAgain() async {
+        let pending = { (eventId: String) in
+            StaffAccessRequest(id: "rq", eventId: eventId, eventTitle: nil, permission: .checkin, status: .pending, createdAt: december12, decidedAt: nil)
+        }
+        let repository = FakeStaffRepository()
+        let model = screen([staffEvent(grants: [grant(.boxOffice)])], requests: [pending("ev_1")], repository: repository)
+        #expect(model.hasPendingCheckinRequest)
+        await model.requestCheckin()
+        #expect(await repository.accessRequests.isEmpty)
+
+        let elsewhere = screen([staffEvent(grants: [grant(.boxOffice)])], requests: [pending("ev_other")], repository: repository)
+        #expect(!elsewhere.hasPendingCheckinRequest)
+        await elsewhere.requestCheckin()
+        #expect(await repository.accessRequests.count == 1)
+    }
+
+    @Test func aFailedCheckinRequestSaysWhy() async {
+        let model = screen([staffEvent(grants: [grant(.boxOffice)])], repository: FakeStaffRepository(failing: true))
+        await model.requestCheckin()
+        #expect(model.requestProblem == AppError(.offline).message)
+        #expect(!model.hasPendingCheckinRequest)
+    }
+
+    @Test func anEventWhereIHaveNothing() async {
+        let roster = FakeStaffRepository()
+        let model = screen([staffEvent("ev_other", grants: [grant(.checkin)])], roster: roster)
+        #expect(model.hasNoPermissions)
+        #expect(model.title == "Evento")
+        #expect(model.dates == nil)
+        #expect(model.permissionRows.isEmpty)
+        await model.open()
+        #expect(await roster.rosterRequests.isEmpty)
+    }
+
+    // MARK: - La lista
+
+    @Test func openingShowsTheSavedListAtOnceAndThenUpdatesIt() async {
+        let gated = GatedRoster()
+        let stored = saved([registration("r1")], syncedAt: december12.addingTimeInterval(-30 * 60))
+        await store.save(stored)
+        let model = screen([staffEvent(grants: [grant(.checkin)])], roster: gated)
+        let opening = Task { await model.open() }
+        await gated.pages.requested()
+        #expect(model.roster == stored, "Lo guardado se ve de inmediato")
+        #expect(model.isSyncing)
+        #expect(model.rosterAge(at: december12) == "Lista de hace 30 min")
+        #expect(model.rosterSummary == "1 registro · 1 persona")
+        #expect(model.rosterNotice(at: december12) == nil)
+        await gated.pages.answer(page([registration("r2", "Luis Gómez")]))
+        await opening.value
+        #expect(await gated.log.requests.map(\.since) == [stored.since])
+        #expect(model.roster?.registrations.map(\.id) == ["r1", "r2"])
+        #expect(model.syncStatus == .synced)
+        #expect(!model.isSyncing)
+        #expect(model.rosterAge(at: december12) == "Lista de hace un momento")
+    }
+
+    @Test func theFirstDownloadSaysHowFarItGoes() async {
+        let gated = GatedRoster()
+        let model = screen([staffEvent(grants: [grant(.checkin)])], roster: gated)
+        let opening = Task { await model.open() }
+        await gated.pages.requested()
+        #expect(model.rosterNotice(at: december12) == .init(text: "Descargando la lista…", isWarning: false))
+        await gated.pages.answer(page([registration("r1")], next: "c1"))
+        await gated.pages.requested()
+        #expect(model.rosterNotice(at: december12) == .init(text: "Descargando la lista… 1 registro.", isWarning: false))
+        #expect(model.roster == nil, "A medias no se muestra")
+        await gated.pages.answer(page([registration("r2", "Luis Gómez")]))
+        await opening.value
+        #expect(model.rosterNotice(at: december12) == nil)
+        #expect(model.rosterSummary == "2 registros · 2 personas")
+    }
+
+    @Test func withoutConnectionTheSavedListIsUsedAndItsAgeIsSaid() async {
+        let repository = FakeStaffRepository(failing: true)
+        let model = screen([staffEvent(grants: [grant(.checkin)])], roster: repository)
+        await model.open()
+        #expect(model.rosterNotice(at: december12) == .init(text: "Sin conexión y sin lista guardada. Conéctate para descargarla.", isWarning: true))
+
+        await store.save(saved([registration("r1")], syncedAt: december12.addingTimeInterval(-12 * 60)))
+        let withList = screen([staffEvent(grants: [grant(.checkin)])], roster: repository)
+        await withList.open()
+        #expect(withList.roster != nil)
+        #expect(withList.syncStatus == .offline)
+        #expect(withList.rosterAge(at: december12) == "Lista de hace 12 min")
+        #expect(withList.rosterNotice(at: december12) == .init(text: "Sin conexión: usas la lista guardada.", isWarning: true))
+        #expect(withList.rosterNotice(at: december12.addingTimeInterval(60 * 60)) == .init(
+            text: "Sin conexión. La lista tiene más de una hora: puede faltar quien se registró o pagó después.", isWarning: true
+        ))
+    }
+
+    @Test func aFailureKeepsTheSavedListAndSaysSo() async {
+        let repository = FakeStaffRepository()
+        await repository.setFailure(AppError(.failed))
+        await store.save(saved([registration("r1")], syncedAt: december12))
+        let model = screen([staffEvent(grants: [grant(.checkin)])], roster: repository)
+        await model.open()
+        #expect(model.roster != nil)
+        #expect(model.rosterNotice(at: december12) == .init(
+            text: "No pudimos actualizar la lista. Inténtalo de nuevo. Usas la lista guardada.", isWarning: true
+        ))
+    }
+
+    @Test func losingCheckinRemovesTheSavedList() async {
+        let repository = FakeStaffRepository()
+        await repository.setFailure(AppError(.failed, code: "permission_denied"))
+        await store.save(saved([registration("r1")], syncedAt: december12))
+        let model = screen([staffEvent(grants: [grant(.checkin)])], roster: repository)
+        await model.open()
+        #expect(model.roster == nil)
+        #expect(await store.eventIds().isEmpty)
+        #expect(model.rosterNotice(at: december12) == .init(
+            text: "Ya no tienes el permiso de Entrada en este evento. La lista guardada se borró.", isWarning: true
+        ))
+    }
+
+    @Test func anOldListIsAWarningEvenAfterSyncing() async {
+        let model = screen([staffEvent(grants: [grant(.checkin)])])
+        await model.open()
+        #expect(model.syncStatus == .synced)
+        #expect(model.rosterNotice(at: december12.addingTimeInterval(59 * 60)) == nil)
+        #expect(model.rosterNotice(at: december12.addingTimeInterval(61 * 60)) == .init(
+            text: "La lista tiene más de una hora: puede faltar quien se registró o pagó después.", isWarning: true
+        ))
+    }
+
+    @Test func whileVisibleItSyncsEveryTwoMinutesUntilItLeaves() async {
+        let ticks = Gate<Void>()
+        let waits = Waits()
+        let roster = FakeStaffRepository()
+        let model = screen([staffEvent(grants: [grant(.checkin)])], roster: roster) { duration in
+            await waits.add(duration)
+            try await ticks.wait()
+        }
+        let keeping = Task { await model.keepSynced() }
+        await ticks.requested()
+        #expect(await roster.rosterRequests.isEmpty, "Espera antes de la primera")
+        await ticks.answer(())
+        await ticks.requested()
+        #expect(await roster.rosterRequests.count == 1)
+        await ticks.answer(())
+        await ticks.requested()
+        #expect(await roster.rosterRequests.count == 2)
+        keeping.cancel()
+        await ticks.fail(CancellationError())
+        await keeping.value
+        #expect(await waits.all == [.seconds(120), .seconds(120), .seconds(120)])
+        #expect(await roster.rosterRequests.count == 2, "Al irse ya no sincroniza")
+    }
+
+    // MARK: - Otra sesión
+
+    @Test func aListThatArrivesWithAnotherSessionIsNotShown() async {
+        let gated = GatedRoster()
+        let model = screen([staffEvent(grants: [grant(.checkin)])], roster: gated)
+        let opening = Task { await model.open() }
+        await gated.pages.requested()
+        session.switchAccount()
+        await gated.pages.answer(page([registration("r1")]))
+        await opening.value
+        #expect(model.roster == nil)
+        #expect(model.syncStatus == nil)
+        #expect(await store.eventIds().isEmpty)
+    }
+
+    @Test func detailsAndRequestsThatArriveWithAnotherSessionAreNotShown() async {
+        let gated = GatedStaff()
+        let model = screen([staffEvent(grants: [grant(.boxOffice)])], repository: gated)
+        let loading = Task { await model.loadDetails() }
+        await gated.assignments.requested()
+        session.switchAccount()
+        await gated.assignments.answer([assignment(cancelled: true)])
+        await loading.value
+        #expect(model.details == nil)
+        #expect(!model.isCancelled)
+
+        let asking = Task { await model.requestCheckin() }
+        await gated.request.requested()
+        #expect(model.isRequesting)
+        session.switchAccount()
+        await gated.request.answer(StaffAccessRequest(id: "rq", eventId: "ev_1", eventTitle: nil, permission: .checkin, status: .pending, createdAt: december12, decidedAt: nil))
+        await asking.value
+        #expect(!model.requestedCheckin)
+    }
+}

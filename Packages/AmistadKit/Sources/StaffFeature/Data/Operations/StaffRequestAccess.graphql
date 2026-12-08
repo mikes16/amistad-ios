@@ -1,0 +1,14 @@
+mutation StaffRequestAccess($input: StaffRequestAccessInput!) {
+  staffRequestAccess(input: $input) {
+    id
+    eventId
+    eventTitle {
+      es
+      en
+    }
+    permission
+    status
+    createdAt
+    decidedAt
+  }
+}

@@ -21,6 +21,18 @@ public enum TicketKind: String, Sendable {
     }
 }
 
+/// Cómo cuenta una entrada en un evento (`CheckinMode` de la API). Lo usan Registro (los boletos) y Servidores.
+public enum CheckinMode: String, Hashable, Sendable {
+    case singleUse = "single_use"
+    case perSession = "per_session"
+    case perDay = "per_day"
+    case unknown
+
+    public init(apiValue: String) {
+        self = CheckinMode(rawValue: apiValue) ?? .unknown
+    }
+}
+
 public enum TicketStatus: String, Sendable {
     case active, void, unknown
 

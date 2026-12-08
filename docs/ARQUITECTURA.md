@@ -52,7 +52,7 @@ Así se cumplen los principios SOLID sin ceremonia:
 
 ## Módulos
 
-Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b, los boletos, la billetera y la lista de espera en el 3c, `FamilyFeature` en el 6, y `StaffFeature` llega con el paso 7.
+Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b, los boletos, la billetera y la lista de espera en el 3c, `FamilyFeature` en el 6 y `StaffFeature` en el 7a; escanear (7b) y taquilla, totales y equipo (7c) van ahí mismo.
 
 ```
 Packages/AmistadKit/Sources/
@@ -74,13 +74,16 @@ Packages/AmistadKit/Sources/
                             «¿Eres tú?» para aceptar una invitación
   AnnouncementsFeature/     Buzón de avisos y preferencias de notificación
   AccountFeature/           Sesión y perfil
-  StaffFeature/             Servidores: hoy, escanear, taquilla
+  StaffFeature/             Servidores: la entrada (tres estados), «Hoy», mis eventos, un
+                            evento según mis permisos, la lista guardada sin red y buscar
+                            (7a); escanear (7b); taquilla, totales y equipo (7c)
 Apps/
   Shared/                   Lo que comparten las dos apps: arranque, inicio de sesión (Supabase),
                             notificaciones, llavero
   Amistad/                  AppContainer, rutas y barra inferior de Amistad; la hoja de pago
                             con tarjeta (Stripe), solo aquí
-  Servidores/               AppContainer, rutas y barra inferior de Servidores
+  Servidores/               AppContainer, rutas (StaffRoute), enlaces (StaffLinks) y
+                            pestañas de Servidores
 ```
 
 Reglas entre módulos:
@@ -216,7 +219,7 @@ No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son b
 - Cada pestaña tiene su `NavigationStack` con una lista de rutas tipadas.
 - Las rutas de toda la app viven en la app (`AppRoute`), no en las funcionalidades.
 - Una funcionalidad no sabe a dónde lleva un toque: avisa con un closure («tocaron este evento») y la app decide.
-- Los enlaces de una notificación y los del sitio (`/a/<id>`, `/eventos/<id>`, `/registros/<id>`, `/boleto/<token>`, `/familia`, `/familia/invitacion/<token>`) se convierten a `AppRoute` en un solo lugar: qué abre cada uno lo decide `LinkTarget` (`AmistadCore`, con pruebas) y `AppLinks` lo vuelve ruta.
+- Los enlaces de una notificación y los del sitio (`/a/<id>`, `/eventos/<id>`, `/registros/<id>`, `/boleto/<token>`, `/familia`, `/familia/invitacion/<token>`) se convierten a `AppRoute` en un solo lugar: qué abre cada uno lo decide `LinkTarget` (`AmistadCore`, con pruebas) y `AppLinks` lo vuelve ruta. En Servidores, igual: `/servidores` y `/servidores/eventos/<id>` los decide `StaffLinkTarget` y `StaffLinks` los vuelve `StaffRoute`.
 - Elegir, confirmar y pagar van en hoja inferior (`.sheet`), como marca el design system.
 
 ## Datos
@@ -225,7 +228,7 @@ No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son b
 - **Errores.** La capa de datos convierte los errores de la API a `AppError`. La app decide por el `code` (`unauthenticated`, `maintenance`, `update_required`), nunca por el mensaje. Con `validation_failed`, la API dice además qué dato está mal y por qué (`extensions.fields`): `ServerError.fields` lo trae y la capa de datos de cada funcionalidad lo convierte a los datos de su pantalla (Familia: `MemberRejected`), para mostrar el mensaje junto a su campo.
 - **Reintentos.** Las mutaciones que registran, cobran o marcan una entrada llevan `Idempotency-Key`; la llave se crea en el caso de uso y se repite en el reintento.
 - **Caché.** Cada repositorio guarda en memoria lo último que trajo, para pintar de inmediato al volver a la pantalla. Los boletos y la última configuración se guardan en disco, porque deben abrir sin señal.
-- **Sin conexión en Servidores.** La lista de asistentes y la cola de entradas pendientes se guardan en una base local. Se decide entre SwiftData y GRDB al construir esa parte.
+- **Sin conexión en Servidores.** La lista de asistentes de cada evento se guarda en un archivo por evento, detrás de un protocolo de dominio (`RosterStore`), con dueño, protegido y fuera de los respaldos; no en SwiftData ni GRDB. Por qué, y con qué tiempos con 5 000 registros, en «La lista sin red: la decisión del almacén» («Cómo quedó el paso 7a»). La cola de entradas pendientes llega en el 7b.
 
 ### Por qué no Apollo
 
@@ -267,7 +270,7 @@ Cómo se arma:
 - Si al pedir el token Supabase ya no tiene la sesión, también se cierra con el aviso, una vez.
 - Los topes los pone `withDeadline` (`AccountFeature/Presentation/Deadline.swift`): pasado el tiempo sigue sin esperar y **cancela** lo que tardaba. La cancelación es cooperativa: lo que siga después de una pausa revisa `Task.isCancelled` (las llamadas de red lo hacen solas).
 
-**Generación.** `SessionStatus.generation` cambia en cada entrada y cada salida. Los view models que guardan datos de la cuenta (lo mío de Inicio, «Más», «Mi cuenta», «Completar perfil», la entrada de Servidores, el buzón de avisos y las preferencias de notificaciones) anotan con qué generación pidieron cada cosa: una respuesta que llega con otra generación se descarta, y lo que ya tenían de otra generación no se muestra. Por lo mismo, toda pantalla con datos de la cuenta recarga cuando cambia la generación (`.task(id: model.sessionGeneration)`), no cuando cambia `isSignedIn`: un cambio de generación sin cambio de `isSignedIn` la dejaría en carga. Lo que muestra mis registros (Inicio, «Mis eventos», el detalle de un registro y la barra de registro de un evento) recarga también cuando me registro o cancelo, con `.task(id: model.reloadKey)`: ver «Mis registros cambian sin reiniciar» en «Cómo quedó el paso 3a». Lo que muestra mi familia («Mi familia» y la barra) recarga igual cuando cambia (`FamilyChanges`), y unirme a una familia o salir de una cuenta también como cambio de mis registros: ver «Cómo quedó el paso 6».
+**Generación.** `SessionStatus.generation` cambia en cada entrada y cada salida. Los view models que guardan datos de la cuenta (lo mío de Inicio, «Más», «Mi cuenta», «Completar perfil», la entrada de Servidores y sus pantallas, el buzón de avisos y las preferencias de notificaciones) anotan con qué generación pidieron cada cosa: una respuesta que llega con otra generación se descarta, y lo que ya tenían de otra generación no se muestra. Por lo mismo, toda pantalla con datos de la cuenta recarga cuando cambia la generación (`.task(id: model.sessionGeneration)`), no cuando cambia `isSignedIn`: un cambio de generación sin cambio de `isSignedIn` la dejaría en carga. Lo que muestra mis registros (Inicio, «Mis eventos», el detalle de un registro y la barra de registro de un evento) recarga también cuando me registro o cancelo, con `.task(id: model.reloadKey)`: ver «Mis registros cambian sin reiniciar» en «Cómo quedó el paso 3a». Lo que muestra mi familia («Mi familia» y la barra) recarga igual cuando cambia (`FamilyChanges`), y unirme a una familia o salir de una cuenta también como cambio de mis registros: ver «Cómo quedó el paso 6».
 
 **Lo que se lanzó para una sesión no actúa sobre la siguiente.**
 
@@ -394,7 +397,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - «La capa de datos convierte los errores» se cumple sin código en cada repositorio: el repositorio deja pasar el `APIError` y el view model lo vuelve `AppError` con `AppError(error)` (lo hace `ViewState.fail(with:)`). La app decide por `reason`, que sale del `code`.
 - En `AmistadCore` también viven `Me`, `MyRegistration` y `RemoteConfig` (los usan dos funcionalidades), la lectura de notificaciones y enlaces (`PushDestination`, `SiteLink`), los protocolos que las funcionalidades le piden a la app (`SessionStatus`, `SessionAccount` —la sesión con la llave de la cuenta, para lo que se guarda por cuenta—, `NotificationPermissions`) y, en `Preview/`, datos de ejemplo y versiones fijas de esos protocolos.
 - `RemoteConfig` en el dominio no trae `settings`: ninguna pantalla lo usa. El DTO sí lo decodifica y su prueba lo revisa.
-- «Mis eventos» y los boletos quedaron en `EventsFeature` hasta que exista `RegistrationFeature` (paso 3; se movieron en el 3a). La bienvenida de Servidores y la entrada a la cuenta viven en `AccountFeature` hasta `StaffFeature` (paso 7).
+- «Mis eventos» y los boletos quedaron en `EventsFeature` hasta que exista `RegistrationFeature` (paso 3; se movieron en el 3a). La bienvenida de Servidores y la entrada a la cuenta viven en `AccountFeature` hasta `StaffFeature` (paso 7; se movió en el 7a).
 - El registro del teléfono (`DeviceRegistry`) es de `AnnouncementsFeature` y lo usa `PushManager` en `Apps/Shared`, así que Servidores también enlaza esa funcionalidad.
 - Además de los repositorios reales de `<Funcionalidad>.swift`, son públicos los protocolos, los view models, las pantallas y los falsos de `Preview/`: la app y las vistas previas los usan.
 - El buzón devuelve `AnnouncementInbox` (la página más `unreadCount`), no `Page<Announcement>` como en el ejemplo de «Anatomía».
@@ -405,7 +408,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 - El view model de Inicio vive en el contenedor lo que vive la app: «Mis eventos» lee de ahí mis registros, como antes (desde el paso 3a los pide a la API). La configuración remota que trae Inicio la guarda `RemoteConfigStore`; «Más» lee de ahí los textos legales. (Desde el paso 5 vive en `HomeFeature` y recuerda las funciones encendidas entre arranques: ver «Cómo quedó el paso 5».)
 - «Más» usa filas `NavigationLink(value:)` con el valor de ruta que le da la app, en lugar de un closure: así conserva la fila nativa con su flecha. La pantalla sigue sin saber a dónde lleva.
 - Una notificación abre su pantalla en una hoja con «Cerrar» (una `AppRoute` presentada), como antes. `AppLinks` es el único lugar que hace esa conversión. `/e/<id>` sigue abriendo el sitio: la app no tiene registrada la operación que pide un evento por id; llega con el paso 3 (desde el 3a, `/eventos/<id>` y `/registros/<id>`, las formas que manda la API, abren la app; ver «Rutas y enlaces» del paso 3a). Lo único nuevo: un enlace `/a/<id>` en una notificación que no es de aviso abre el aviso en la app y no en el sitio.
-- Servidores tiene una sola pantalla y todavía no tiene `AppRoute`; llega con sus pantallas en el paso 7.
+- Servidores tiene una sola pantalla y todavía no tiene `AppRoute`; llega con sus pantallas en el paso 7 (llegó en el 7a: `StaffRoute`).
 - Diferencia visible mínima: las listas empiezan con el indicador de carga en lugar de mostrar un instante el estado vacío. Al jalar para refrescar se queda como antes: sin datos en pantalla (vacía o con error) vuelve el indicador (`ViewState.startLoading()`); con datos, se quedan mientras llega lo nuevo.
 - Todavía sin caché: la app no la tenía y este paso no cambia comportamiento.
 - `NotificationPermission` tiene un caso `.unknown` para un estado de permiso que iOS agregue después: como antes, en Notificaciones no se muestra nada (ni «Abrir Ajustes» ni el texto de notificaciones apagadas), Servidores no ofrece activarlas y no se manda el token. Qué ofrecer lo decide el view model (`permissionAction`), así que tiene prueba.
@@ -448,8 +451,8 @@ Sesión real con Supabase, «Completar perfil» y «Mi cuenta». Lo que se decid
 - «Iniciar sesión» es una hoja con Apple y Google (`SignInScreen`); los botones (`SignInButtons`) son los mismos en la entrada de Servidores. Cancelar no es error.
 - «Completar perfil» se presenta a pantalla completa, sin poder cerrarse, mientras la cuenta no tenga nombre. Lo hace el modificador `.accountGate(_:)` en la raíz de cada app, que revisa al cambiar la sesión y al volver al frente, y que también muestra una vez el aviso de sesión vencida o cuenta borrada. Nunca se presenta encima de otra hoja (ver «Sesión»). Desde ahí se puede cerrar sesión.
 - El perfil se valida con las mismas reglas que la API (`ProfileForm`): nombre obligatorio de hasta 200 caracteres; celular opcional (`+`, dígitos, espacios, guiones y paréntesis, de 7 a 25); fecha opcional entre 1900 y hoy. `updateMe` recibe solo lo que cambió (`ProfileChanges`): lo que no se manda no cambia y un `null` borra el celular o la fecha.
-- «Mi cuenta» (`AccountScreen`) se abre desde la fila de la cuenta en «Más» (`AppRoute.account`) y, en Servidores, desde el botón de la barra. Cerrar sesión se movió de «Más» a «Mi cuenta», y está también mientras cargan los datos o si fallaron. Borrar la cuenta pide confirmación; si la API contesta `HasActiveRegistrations`, se explica cuántos registros y lugares en lista de espera lo impiden y qué hacer.
-- Servidores tiene tres estados (`StaffWelcomeViewModel.stage`): sin sesión, la entrada; con sesión sin `hasStaffAccess`, la explicación con «Revisar de nuevo» y «Entrar con otra cuenta»; con acceso, la pantalla de hoy. Mientras carga o si falló, se puede cerrar sesión ahí mismo.
+- «Mi cuenta» (`AccountScreen`) se abre desde la fila de la cuenta en «Más» (`AppRoute.account`) y, en Servidores, desde el botón de la barra (desde el 7a, la pestaña «Yo»). Cerrar sesión se movió de «Más» a «Mi cuenta», y está también mientras cargan los datos o si fallaron. Borrar la cuenta pide confirmación; si la API contesta `HasActiveRegistrations`, se explica cuántos registros y lugares en lista de espera lo impiden y qué hacer.
+- Servidores tiene tres estados (`StaffWelcomeViewModel.stage`): sin sesión, la entrada; con sesión sin `hasStaffAccess`, la explicación con «Revisar de nuevo» y «Entrar con otra cuenta»; con acceso, la pantalla de hoy. Mientras carga o si falló, se puede cerrar sesión ahí mismo. (Desde el 7a es `StaffEntryViewModel`, en `StaffFeature`, con mis permisos de `staffMe`: ver «Cómo quedó el paso 7a».)
 
 **Datos y pruebas**
 
@@ -986,6 +989,102 @@ Lo que le falta a la API:
 - Al aceptar, el nombre de mi perfil cambia por el que me puso la familia sin avisarme: ni la vista previa ni la respuesta lo dicen (la app lo explica antes de aceptar).
 - Al salir, quien se va conserva sus boletos pero pierde el registro: no lo puede pagar, cancelar ni ver en «Mis eventos». La API no ofrece mover el registro ni dividirlo.
 
+## Cómo quedó el paso 7a
+
+El paso 7 (Servidores) va en tres partes: **7a** la base y la lista sin red, **7b** escanear y **7c** taquilla, totales y equipo. En el 7a Servidores dejó de ser una pantalla de bienvenida: es una app con su contenedor, sus rutas y sus pestañas, que sabe mis permisos de verdad, baja la lista de asistentes de cada evento donde tengo Entrada y busca en ella con o sin señal. Lo que se decidió aquí y lo que se hizo distinto, y por qué.
+
+**Lo compartido**
+
+- **Módulo nuevo `StaffFeature`**: la entrada, «Hoy», «Eventos», un evento, la lista y un registro. Amistad no lo enlaza: nada de Servidores entra en Amistad.
+- **La bienvenida se mudó** de `AccountFeature` a `StaffFeature` (`StaffWelcomeViewModel` y su pantalla se quitaron; ahora es `StaffEntryViewModel`). Los botones de «Iniciar sesión» (`SignInButtons`) se hicieron públicos para que la entrada de Servidores los use; «Mi cuenta» sigue siendo la de `AccountFeature` (pestaña «Yo»).
+- **`CheckinMode` pasó de Registro a `AmistadCore`**: lo usan Registro (el pase) y Servidores (cómo es la entrada).
+- **La app** (`Apps/Servidores`): `AppContainer` arma la sesión, los repositorios, el almacén de listas y los view models; `StaffRoute` (evento, lista, registro) y `StaffStack` son las pilas de «Hoy» y «Eventos»; `StaffLinks` convierte notificaciones y enlaces en rutas. La sesión de Cuenta llega a Servidores por un adaptador (`StaffAccountSession`: saber cuál es y salir) y mi correo por otro (`StaffAccountRepository`): `StaffFeature` no importa `AccountFeature`.
+- **Enlaces y notificaciones.** `SiteLink` lee `/servidores` y `/servidores/eventos/<id>` (`PublicLinksService.staffEvent`). En Amistad (`LinkTarget`) se abren en el sitio; en Servidores, `StaffLinkTarget` (`AmistadCore`, con pruebas) los vuelve «Hoy» o el evento, que se abre en la pila de «Hoy» (no en una hoja). Las notificaciones de Servidores (`type: 'staff'`: me cambiaron los permisos, me aprobaron una solicitud) traen ese enlace. Si la app no está lista (sin sesión, cargando o con «Completar perfil» encima), el destino espera.
+- **Operaciones nuevas**: `StaffMe` (con `ticketKeys`, que se guardan con la lista para el 7b), `StaffAssignments`, `StaffRequestAccess`, `StaffRoster` y `StaffSearch`. Son 53, con sus respuestas de ejemplo y el manifiesto al día.
+
+**La entrada: tres estados**
+
+- **Sin sesión:** «Iniciar sesión».
+- **Con sesión y sin permisos vigentes:** la explicación, «Pedir acceso» (`staffRequestAccess` sin evento), mis solicitudes con su estado (pendiente, aprobada, rechazada, cancelada) y cuándo las pedí, «Revisar de nuevo» y «Entrar con otra cuenta» (sale; con el correo de la cuenta con que entré). Con una solicitud de entrada pendiente no se ofrece pedir otra (la API regresaría la misma).
+- **Con permisos:** la app, con tres pestañas: «Hoy», «Eventos» y «Yo» («Mi cuenta»).
+- Mis permisos (`staffMe`) se piden al abrir, al cambiar la sesión y al volver al frente. Un permiso vencido no cuenta (la app revisa `expiresAt` con la hora, también entre una lectura y otra). Si ya no tengo ninguno, la app regresa a «sin permisos». Cada vez, las listas guardadas de los eventos donde ya no tengo Entrada se borran (`OfflineRosters.keep(only:)`).
+- Mientras carga o si falló, se puede cerrar sesión ahí mismo.
+
+**«Hoy» y «Eventos»**
+
+- **«Hoy»** pide `staffAssignments` con la fecha de la iglesia (no la del teléfono): los eventos de hoy donde tengo un permiso que alcanza hoy, con mis funciones («Funciones: 6:00 p.m. y 8:00 p.m.») o el horario del día, y qué puedo hacer («Entrada · Taquilla»). Un evento cancelado lo dice. Ofrece activar las notificaciones mientras no se ha preguntado.
+- **«Eventos»** son todos los eventos donde tengo permisos (`staffMe.events`): los que no han terminado primero, por fecha; los que terminaron, al final. Sirve para abrir uno de otro día y bajar su lista antes de llegar. Jalar para refrescar vuelve a pedir mis permisos.
+
+**Un evento, según mis permisos**
+
+- Mis permisos y qué alcanza cada uno: «Todo el evento», «El sábado 12 de diciembre» o «Función del sábado 12 de diciembre, 6:00 p.m. · Auditorio A»; si vence, «Vence el…». Los nombres de días y funciones salen de `staffAssignments` en cada día del evento (hasta 14): `staffMe` solo da sus ids. Sin ellos se dice «Un día del evento» o «Una función del evento». De ahí sale también cómo es la entrada («Una entrada por función · Se permite reingreso · Se entrega: pulsera») y si el evento se canceló.
+- **Con Entrada:** la lista guardada (cuántos registros y personas, de cuándo es) con «Ver la lista y buscar» y «Actualizar ahora». **Sin Entrada:** se explica y se ofrece «Pedir permiso de Entrada» (`staffRequestAccess` con el evento), o se dice que ya está pedido.
+- **Solo lo que ya funciona en el 7a**: la lista y buscar. Escanear (7b) y taquilla, totales y equipo (7c) no tienen botón todavía.
+
+**La lista sin red: la decisión del almacén**
+
+La lista de asistentes de cada evento se guarda en **un archivo por evento** (`FileRosterStore`, en `StaffFeature/Data`), detrás de un protocolo de dominio (`RosterStore`: leer, guardar, quitar, listar). Las reglas viven en `OfflineRosters` (dominio, probado en Linux); el almacén solo guarda. No se usa SwiftData ni GRDB:
+
+- **SwiftData** no existe en Linux: las reglas y sus pruebas (dueño, borrado, corte de escritura) solo correrían en una Mac.
+- **GRDB** sería la primera dependencia externa del paquete en el teléfono (en Linux solo está `swift-crypto`, en lugar de CryptoKit), con soporte de Linux de la comunidad, para algo que no necesita consultas: la lista se lee entera, se busca en memoria y se escribe entera.
+- **El tamaño no lo pide.** Con 5 000 registros (tres personas y tres pases cada uno; la prueba `fiveThousandRegistrations`), medido en Linux: el archivo pesa 3.8 MB; guardarlo, 0.14–0.23 s; abrirlo, 0.14 s; aplicar un cambio, 0.02 s; ordenar y normalizar los nombres una vez, 0.14 s; cada búsqueda, menos de 0.02 s (cuatro en 0.07 s). Nada es cuadrático: aplicar cambios va por diccionario y buscar recorre la lista una vez, con los nombres ya normalizados.
+- **Lo que pide la privacidad sale igual que con los boletos**: cada archivo lleva dueño (la llave de la cuenta) y versión; se escribe de una vez (`.atomic`: una escritura que se corta deja la anterior), con `completeFileProtectionUntilFirstUserAuthentication` y fuera de los respaldos, en `Application Support/Rosters`. Uno de otra versión, sin dueño, de otro evento o que no se entiende no se entrega y se quita. Un borrado que falla escribe encima un archivo sin dueño, que nadie lee; si tampoco se puede, se vuelve a intentar. El nombre del archivo solo admite ids seguros.
+
+**Las reglas de la lista** (`OfflineRosters`)
+
+- **Dueño.** La lista solo se entrega a la cuenta que la bajó; la de otra no se entrega y se borra. Al terminar la sesión (salir, vencer, otra cuenta) y al arrancar sin sesión se borran todas (salvo antes del primer desbloqueo, cuando no se pueden leer). Al perder Entrada en un evento (al releer mis permisos, o la API que contesta `permission_denied`), se borra la de ese evento. Lo pedido con otra sesión no se guarda ni se muestra.
+- **Bajar.** La primera vez, completa, por páginas de 100. Mientras baja no se guarda ni se muestra (se dice «Descargando la lista… 240 registros.»). Si se corta, lo que llegó se queda en memoria y la siguiente vez sigue desde esa página, solo con la misma cuenta, la misma sesión y los mismos permisos; si no, se empieza de nuevo. Nunca queda una lista a medias presentada como completa.
+- **Actualizar.** Después, solo lo que cambió: `since` es el `serverTime` de la primera página de la bajada anterior (la API ya le resta un minuto). Lo que llega reemplaza; lo cancelado o vencido se quita; aplicar lo mismo dos veces da lo mismo. Si se corta, no se aplica nada y la siguiente vez se pide desde el mismo `since`.
+- **Mis permisos de Entrada tienen huella** (`checkinScope`: todo el evento, o los días y funciones). Si cambia, la lista guardada ya no es la que me toca: se baja completa otra vez.
+- **Una a la vez por evento.** Si se pide otra mientras una va en camino, al terminar esa se pide una vez más con lo último que se pidió, y quien pidió espera a esa última: no se pierde. Eventos distintos no se esperan. La sincronización va en su propia tarea: cancelar la pantalla no deja nada a medias.
+- **Cuándo:** al abrir el evento, al volver al frente, al jalar para refrescar (en el evento y en la lista) y cada 2 minutos con el evento a la vista.
+- **Sin red** se usa lo guardado y se dice de cuándo es («Lista de hace 12 min», que avanza sola). Más de una hora es una lista vieja: se avisa («puede faltar quien se registró o pagó después»), con o sin red. Un error de la API lo dice y sigue con lo guardado.
+- **Privacidad:** la lista trae nombres y los últimos 4 dígitos del celular de otras personas. No se escribe en registros ni en textos de error, y lo guardado no sobrevive a la sesión que lo bajó.
+
+**Buscar**
+
+- **Local e inmediato**, con y sin red: el nombre sin acentos ni mayúsculas (cada palabra, en un mismo nombre: el de contacto o el de una persona, también las que ya no van) o los últimos 4 dígitos del celular (se puede escribir el número completo, con espacios, guiones o paréntesis). Las mismas reglas que `staffSearch`: «Escribe al menos 2 letras.», «Escribe al menos 4 dígitos del celular.». Sin nada escrito, toda la lista por nombre.
+- Con red y sin resultados en la lista, se ofrece **«Buscar en el servidor»** (`staffSearch`; trae también cancelados y vencidos, que se marcan). Una respuesta para algo que ya se cambió, o de otra sesión, no se muestra. Sin red se dice que solo se busca en la lista guardada.
+- Cada resultado abre **el registro, solo para ver**: a nombre de quién, su estado, el pago («Falta pagar $250», «Reembolsado · puede entrar»), su función, cada persona (también las que ya no van) con su pase, sus entradas ya marcadas y lo que se le entregó, y el boleto del registro.
+
+**Sesión y doble toque**
+
+- Todo anota la generación: la entrada, «Hoy», el evento (sus días, su lista y su solicitud), la lista (su refresco y la búsqueda en el servidor). Lo de otra sesión no se muestra y una carga vieja no detiene a la de la sesión nueva. Cancelada no es error.
+- Pedir acceso, pedir Entrada, buscar en el servidor y refrescar no se piden dos veces mientras van.
+
+**Lo que hace la API (leído en `modules/staff` del backend)**
+
+- `staffRoster` exige Entrada en alguna parte del evento (`permission_denied` si no), da hasta 100 por página y solo lo que alcanzan mis permisos. Sin `since`, los confirmados y los apartados; con `since`, todo lo que cambió menos la lista de espera (así llegan los cancelados y vencidos). `serverTime` es la hora del servidor menos un minuto, en cada página.
+- `staffSearch` busca por celular si lo escrito son dígitos (al menos 4) y si no por palabras (al menos 2 letras); hasta 30; incluye cancelados y vencidos.
+- `staffRequestAccess`: una pendiente por persona, evento y permiso (regresa la que había); «No encontramos ese evento.», «Ese evento ya terminó.».
+- `staffMe`: las solicitudes decididas se muestran 30 días, hasta 50. `staffAssignments(date)`: por omisión la fecha de la iglesia; sin borradores; solo los días y funciones de mi alcance.
+- Avisa por notificación (`type: 'staff'`, enlace `/servidores/eventos/<id>`) cuando cambian mis permisos y cuando me aprueban una solicitud; no cuando la rechazan.
+
+**Lo que no está en el lienzo, o está distinto**
+
+- «Eventos» del lienzo es «¿Qué vas a escanear?» (elegir función, con «Descargar lista» por función): eso es del 7b. Aquí «Eventos» son mis eventos, cada uno con su pantalla, y la lista se baja por evento con todo lo que alcanzan mis permisos.
+- «Yo y mis permisos» del lienzo (mis permisos por tipo, quién me dio acceso, la lista descargada y «Vibrar y sonar al escanear») queda para el 7b y el 7c: «Yo» es «Mi cuenta», y mis permisos se ven en cada evento y en «Eventos». «Abrir la app Amistad» no se agregó.
+- «Hoy» del lienzo trae «Ya entraron X de Y» y «Escanear»: son del 7b (los totales, del 7c).
+- Pantallas que no estaban en el lienzo: un evento con mis permisos y su alcance, la tarjeta de la lista (de cuándo es, vieja, sin red, descargando), mis solicitudes en «sin permisos», «Pedir permiso de Entrada» en un evento, la lista completa con buscar y «Buscar en el servidor», y el registro para ver.
+
+**Pendientes conocidos**
+
+Solo se pueden comprobar en un teléfono:
+
+- Que un enlace `/servidores/eventos/<id>` abra Servidores: necesita el dominio asociado en el target Servidores y esas rutas, con el bundle de Servidores, en el `apple-app-site-association` del sitio (ver el README).
+- Que la notificación de permisos abra el evento en «Hoy», también con la app cerrada y sin sesión todavía.
+- Que la lista guardada no se lea antes del primer desbloqueo y no aparezca en un respaldo.
+- Que «Lista de hace…» avance sola con la pantalla abierta y que la lista se actualice al volver al frente.
+- El permiso de cámara es del 7b.
+
+Lo que le falta a la API:
+
+- **Lo que sale de mi alcance no llega como cambio.** Si un registro se cambia a una función que no me toca, `staffRoster` con `since` ya no lo trae (filtra por alcance) y se queda en mi lista hasta la siguiente bajada completa. Hace falta una señal de «ya no te toca» (o que los cambios fuera de alcance lleguen como quitados).
+- `staffAssignments` solo es por fecha: para nombrar los días y funciones de un evento la app lo pide una vez por día del evento. Un `staffEvent(eventId)` con días, funciones y reglas de entrada lo haría en una.
+- `staffMe.events` no dice si el evento se canceló: «Eventos» no lo puede marcar (el evento sí, por `staffAssignments`).
+- `staffRoster` no da cuántos registros son en total: la bajada dice cuántos lleva, no cuántos faltan.
+- Rechazar una solicitud no avisa: la persona lo ve al volver a la app o con «Revisar de nuevo».
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
@@ -997,9 +1096,11 @@ Lo que le falta a la API:
 4. **Mensajes:** reproductor y «Seguir viendo» (hecho; ver «Cómo quedó el paso 4»).
 5. **Grupos:** detalle y «Quiero unirme» (hecho; ver «Cómo quedó el paso 5»).
 6. **Familia** (hecho; ver «Cómo quedó el paso 6»).
-7. **Servidores:** hoy, escanear sin señal y taquilla.
+7. **Servidores**, en tres partes:
+   - **7a. La base y la lista sin red** (hecho; ver «Cómo quedó el paso 7a»): la entrada con mis permisos, «Hoy», mis eventos, un evento según mis permisos, la lista de asistentes guardada y buscar en ella.
+   - **7b. Escanear**, con y sin señal: el escáner, las firmas de los boletos, marcar entradas y entregar credenciales, la cola de lo marcado sin señal.
+   - **7c. Taquilla, totales y equipo.**
 
 ## Decisiones abiertas
 
 - **Copia del schema en este repositorio.** `scripts/operations/check_operations.mjs` recibe la ruta del `schema.graphql` de la API y deja aquí solo las respuestas de ejemplo. Para que la compilación automática también valide las operaciones haría falta una copia del schema aquí; este repositorio es público, así que conviene agregarla cuando sea privado.
-- **Base local de Servidores:** SwiftData o GRDB. Se decide al llegar al paso 7.

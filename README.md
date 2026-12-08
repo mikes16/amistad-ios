@@ -3,7 +3,7 @@
 Las dos apps de Amistad Saltillo para iPhone, en SwiftUI:
 
 - **Amistad**, para toda la iglesia: Inicio, eventos, mensajes, grupos, avisos y boletos.
-- **Servidores**, para quienes reciben a la gente en la entrada. Hoy es la base (tema oscuro, sesión, acceso solo para cuentas con permiso y notificaciones); sus pantallas se construyen sobre ella.
+- **Servidores**, para quienes reciben a la gente en la entrada: mis permisos (o pedirlos), «Hoy», mis eventos y, con el permiso de Entrada, la lista de asistentes guardada en el teléfono para buscar con o sin señal. Escanear (paso 7b) y taquilla, totales y equipo (7c) se construyen sobre esa base.
 
 Las dos hablan con la misma API de GraphQL (`amistad-api`) y comparten los componentes del design system «Amistad SLW».
 
@@ -32,14 +32,15 @@ Apps/
                                    (SupabaseAuthenticator, el único archivo que importa Supabase),
                                    llavero y notificaciones (PushManager, el único que importa Firebase)
   Amistad/Sources/                 AppContainer, rutas (AppRoute), enlaces (AppLinks) y barra inferior
-  Servidores/Sources/              AppContainer y su pantalla de entrada
+  Servidores/Sources/              AppContainer, rutas (StaffRoute), enlaces (StaffLinks) y pestañas
 Packages/AmistadKit/
   Sources/AmistadCore/             Dominio compartido: entidades, CalendarDay, LocalizedText, Page,
                                    ViewState, AppError, formato de fechas. Solo Foundation
   Sources/AmistadAPI/              Transporte de GraphQL: cliente, encabezados, errores y operaciones
                                    registradas. Sin modelos de negocio
   Sources/AmistadDesign/           Tokens y componentes del design system
-  Sources/<Funcionalidad>Feature/  Home, Announcements, Events, Messages, Groups y Account:
+  Sources/<Funcionalidad>Feature/  Home, Announcements, Events, Registration, Messages, Groups, Family,
+                                   Account y Staff (Servidores):
     Domain/                        Protocolos de repositorio y entidades propias
     Data/Operations/*.graphql      Una operación por archivo
     Data/                          DTO internos, mapeo a entidades y repositorio real
@@ -167,7 +168,13 @@ Los boletos con QR viven en `RegistrationFeature` y abren sin señal: los activo
 
 Sin eso, los enlaces se siguen abriendo en el sitio, como hoy.
 
+**En Servidores**, lo mismo para `/servidores` y `/servidores/eventos/<id>` (los que mandan las notificaciones de permisos): *Associated Domains* en `org.somosamistad.servidores`, el archivo de permisos del target Servidores con el mismo `applinks:` y esas dos rutas, con el bundle de Servidores, en el mismo `apple-app-site-association` (y fuera de las de Amistad). El código ya está listo (`StaffLinks`).
+
 **«Agendar».** El detalle del evento agrega el evento (o la función que se elija) al calendario con la hoja del sistema (`EKEventEditViewController`). Desde iOS 17 esa hoja no pide acceso al calendario: no hay que agregar textos de permiso al Info.plist.
+
+### La lista de Servidores sin red
+
+Con el permiso de Entrada, Servidores guarda la lista de asistentes de cada evento en el teléfono (`Application Support/Rosters`, un archivo por evento, protegido hasta el primer desbloqueo y fuera de los respaldos), con la cuenta que la bajó, y la borra al cerrar sesión, cambiar de cuenta o perder el permiso. La primera vez baja completa; después, solo lo que cambió. Detalle, y por qué archivos y no SwiftData ni GRDB, en «Cómo quedó el paso 7a», en `docs/ARQUITECTURA.md`.
 
 ## Compilación automática
 
@@ -189,6 +196,6 @@ swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, c
 ## Lo que falta
 
 - El dominio asociado para que los enlaces del sitio abran la app (ver «Boletos, Apple Wallet y enlaces»); sin él, una invitación a la familia se abre en el sitio, no en la app.
-- Las pantallas de Servidores: Hoy, escanear, taquilla.
+- Servidores: escanear (paso 7b) y taquilla, totales y equipo (7c).
 - Fuentes de la marca e icono de cada app.
 - Lo que el Inicio nuevo pide y la API todavía no trae (tipos de grupo con color, «Invita», tarjetas de «Conoce Amistad», serie actual): está descrito en el documento de contratos del backend.

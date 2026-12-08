@@ -32,9 +32,14 @@ struct LinkTests {
         #expect(SiteLink(URL(string: "https://somosamistad.org/dar")!, site: site) == nil)
         #expect(SiteLink(URL(string: "https://otro.org/a/an_1")!, site: site) == nil)
         #expect(SiteLink(URL(string: "https://somosamistad.org/a/an_1/extra")!, site: site) == nil)
-        // Servidores no es de Amistad.
-        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores/eventos/ev_1")!, site: site) == nil)
-        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores")!, site: site) == nil)
+        // Las de Servidores (`PublicLinksService.staffEvent`): las lee Servidores, no Amistad.
+        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores/eventos/ev_1")!, site: site) == .staffEvent(id: "ev_1"))
+        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores")!, site: site) == .staffHome)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores/eventos")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores/ev_1")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores/otra/ev_1")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/servidores/eventos/ev_1/extra")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://otro.org/servidores/eventos/ev_1")!, site: site) == nil)
         // Otras páginas del sitio que la app todavía no tiene.
         #expect(SiteLink(URL(string: "https://somosamistad.org/registro/token")!, site: site) == nil)
         #expect(SiteLink(URL(string: "https://somosamistad.org/boleto")!, site: site) == nil)
@@ -67,7 +72,9 @@ struct LinkTests {
         #expect(target("/registros/r_1", signedIn: false) == .web(URL(string: "https://somosamistad.org/registros/r_1")!),
                 "Sin sesión, mi registro se ve en el sitio")
         #expect(target("/boleto/tok_1", signedIn: false) == .sharedTicket(token: "tok_1"), "Un boleto compartido se ve sin sesión")
-        #expect(target("/servidores/eventos/ev_1") == .web(URL(string: "https://somosamistad.org/servidores/eventos/ev_1")!))
+        #expect(target("/servidores/eventos/ev_1") == .web(URL(string: "https://somosamistad.org/servidores/eventos/ev_1")!),
+                "Lo de Servidores no se abre en Amistad")
+        #expect(target("/servidores") == .web(URL(string: "https://somosamistad.org/servidores")!))
         #expect(target("/dar") == .web(URL(string: "https://somosamistad.org/dar")!))
         // Una invitación a una familia se ve sin sesión (aceptarla pide entrar); mi familia, solo con sesión.
         #expect(target("/familia/invitacion/tok_1", signedIn: false) == .familyInvitation(token: "tok_1"))
@@ -108,6 +115,29 @@ struct LinkTests {
         #expect(LinkTarget(push: push(.family, "https://somosamistad.org/familia"), site: site, isSignedIn: false)
             == .web(URL(string: "https://somosamistad.org/familia")!))
         #expect(LinkTarget(push: push(.eventReminder, nil), site: site, isSignedIn: true) == nil, "Sin enlace no hay nada que abrir")
+    }
+
+    @Test func whatServidoresOpens() {
+        func target(_ address: String) -> StaffLinkTarget {
+            StaffLinkTarget(url: URL(string: address)!, site: site)
+        }
+        #expect(target("https://somosamistad.org/servidores/eventos/ev_1") == .event(id: "ev_1"))
+        #expect(target("https://www.somosamistad.org/servidores/eventos/ev_1") == .event(id: "ev_1"))
+        #expect(target("https://somosamistad.org/servidores") == .home)
+        // Lo que Servidores no tiene (un evento de Amistad, otra página, otro sitio) se abre en el navegador.
+        #expect(target("https://somosamistad.org/eventos/ev_1") == .web(URL(string: "https://somosamistad.org/eventos/ev_1")!))
+        #expect(target("https://somosamistad.org/familia") == .web(URL(string: "https://somosamistad.org/familia")!))
+        #expect(target("https://otro.org/servidores/eventos/ev_1") == .web(URL(string: "https://otro.org/servidores/eventos/ev_1")!))
+
+        // Las notificaciones de Servidores (`type: 'staff'`): permisos que cambiaron, una solicitud aprobada.
+        let push = PushDestination(userInfo: [
+            "type": "staff", "id": "ev_1", "link": "https://somosamistad.org/servidores/eventos/ev_1",
+        ])
+        #expect(push?.kind == .staff)
+        #expect(push.flatMap { StaffLinkTarget(push: $0, site: site) } == .event(id: "ev_1"))
+        #expect(StaffLinkTarget(push: PushDestination(kind: .staff, refId: "x", link: URL(string: "https://somosamistad.org/servidores")), site: site)
+            == .home)
+        #expect(StaffLinkTarget(push: PushDestination(kind: .staff, refId: "x", link: nil), site: site) == nil, "Sin enlace no hay nada que abrir")
     }
 
     @Test func webURLOnlyAcceptsAddresses() {

@@ -243,6 +243,36 @@
       "body": "query SharedTicket($token: String!) {\n  sharedTicket(token: $token) {\n    code\n    kind\n    status\n    holderNames\n    sessionStartsAt\n    expiresAt\n    claimed\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
     },
     {
+      "id": "cb21d642e1909baf0b200cf52e6902810345d1dbf9c66e02946c3334a0edfcc0",
+      "name": "StaffAssignments",
+      "type": "query",
+      "body": "query StaffAssignments($date: Date) {\n  staffAssignments(date: $date) {\n    eventId\n    title {\n      es\n      en\n    }\n    startsOn\n    endsOn\n    cancelled\n    ticketing\n    checkinMode\n    reentryAllowed\n    credentials\n    points\n    grants {\n      id\n      permission\n      dayId\n      sessionId\n      expiresAt\n      grantedBy {\n        id\n        name\n      }\n    }\n    days {\n      id\n      date\n      startTime\n      endTime\n    }\n    sessions {\n      id\n      title {\n        es\n        en\n      }\n      startsAt\n      endsAt\n      dayId\n      cancelled\n    }\n  }\n}"
+    },
+    {
+      "id": "bb33252587911747d142d78164c4744d0637a833ee693d245bb28cffc970f8d5",
+      "name": "StaffMe",
+      "type": "query",
+      "body": "query StaffMe {\n  staffMe {\n    person {\n      id\n      name\n    }\n    events {\n      eventId\n      title {\n        es\n        en\n      }\n      startsOn\n      endsOn\n      grants {\n        id\n        permission\n        dayId\n        sessionId\n        expiresAt\n        grantedBy {\n          id\n          name\n        }\n      }\n    }\n    accessRequests {\n      id\n      eventId\n      eventTitle {\n        es\n        en\n      }\n      permission\n      status\n      createdAt\n      decidedAt\n    }\n    ticketKeys {\n      keyId\n      algorithm\n      publicKey\n      pem\n      current\n    }\n  }\n}"
+    },
+    {
+      "id": "e11bb2d9970a271c2de5c21cd2ab5344418d083f00f21da0330df908e9f6e4f5",
+      "name": "StaffRequestAccess",
+      "type": "mutation",
+      "body": "mutation StaffRequestAccess($input: StaffRequestAccessInput!) {\n  staffRequestAccess(input: $input) {\n    id\n    eventId\n    eventTitle {\n      es\n      en\n    }\n    permission\n    status\n    createdAt\n    decidedAt\n  }\n}"
+    },
+    {
+      "id": "1d99f8fbb54155950f80c7b00b5741f7ceda978356029be9f9772aea873fb745",
+      "name": "StaffRoster",
+      "type": "query",
+      "body": "query StaffRoster($eventId: ID!, $first: Int!, $after: String, $since: DateTime) {\n  staffRoster(eventId: $eventId, first: $first, after: $after, since: $since) {\n    nodes {\n      id\n      status\n      sessionId\n      contactName\n      phoneLast4\n      paymentState\n      amountDueCents\n      attendees {\n        id\n        name\n        active\n      }\n      tickets {\n        id\n        kind\n        status\n        codeHash\n        attendeeId\n      }\n      checkins {\n        id\n        attendeeId\n        sessionId\n        dayId\n        point\n        scannedAt\n        scannedBy\n      }\n      credentials {\n        attendeeId\n        kind\n        deliveredAt\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n    serverTime\n  }\n}"
+    },
+    {
+      "id": "8121fe9daaa12b1e9cbf74b8410eef7b71e8a12caeadf7ce603c2c7a41d2326c",
+      "name": "StaffSearch",
+      "type": "query",
+      "body": "query StaffSearch($eventId: ID!, $query: String!) {\n  staffSearch(eventId: $eventId, query: $query) {\n    id\n    status\n    sessionId\n    contactName\n    phoneLast4\n    paymentState\n    amountDueCents\n    attendees {\n      id\n      name\n      active\n    }\n    tickets {\n      id\n      kind\n      status\n      codeHash\n      attendeeId\n    }\n    checkins {\n      id\n      attendeeId\n      sessionId\n      dayId\n      point\n      scannedAt\n      scannedBy\n    }\n    credentials {\n      attendeeId\n      kind\n      deliveredAt\n    }\n  }\n}"
+    },
+    {
       "id": "d93f400bba999abe837442db9e2946643ce93ccb4317b4e28c94681e6bb10b1c",
       "name": "Ticket",
       "type": "query",

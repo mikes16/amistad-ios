@@ -1,5 +1,7 @@
 import AccountFeature
+import AmistadCore
 import AmistadDesign
+import StaffFeature
 import SwiftUI
 
 @main
@@ -17,22 +19,118 @@ struct ServidoresApp: App {
 
 /// Servidores: la app de quienes reciben a la gente en la entrada.
 ///
-/// Por ahora es una sola pantalla, sin rutas: la entrada sin sesión, la explicación si la cuenta no tiene
-/// permiso y, con permiso, la bienvenida con el permiso de notificaciones. «Mi cuenta» se abre desde ahí.
-/// Las pantallas de la entrada (Hoy, escanear, taquilla) llegan en el paso 7 del plan, y con ellas su
-/// `AppRoute`.
+/// Sin sesión, sin permisos, mientras carga o si falló, la entrada (`StaffEntryScreen`). Con permisos, tres pestañas:
+/// Hoy, Eventos y Yo («Mi cuenta»), cada una con su pila de rutas (`StaffRoute`). Mis permisos se vuelven a pedir al
+/// abrir, al cambiar la sesión y al volver al frente; si se quitaron, la app regresa a la entrada y se borran las
+/// listas de esos eventos.
 struct RootView: View {
     @Environment(AppContainer.self) private var container
+    @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
+
+    @State private var tab: StaffTab = .today
+    @State private var todayPath: [StaffRoute] = []
+    @State private var eventsPath: [StaffRoute] = []
+    /// Lo que abrió una notificación o un enlace antes de tener la app a la vista (sin sesión, cargando o con
+    /// «Completar perfil» encima): espera.
+    @State private var waiting: StaffLinks.Destination?
 
     var body: some View {
-        NavigationStack {
-            StaffWelcomeScreen(
-                model: container.makeStaffWelcome(),
-                signIn: container.makeSignIn(),
-                makeAccount: { container.makeAccount() }
-            )
+        Group {
+            if container.entry.stage == .ready {
+                tabs
+            } else {
+                NavigationStack {
+                    StaffEntryScreen(model: container.entry) {
+                        SignInButtons(model: container.makeSignIn())
+                    } account: {
+                        AccountScreen(model: container.makeAccount())
+                    }
+                }
+            }
+        }
+        .task(id: container.session.generation) { await container.entry.load() }
+        // Cada entrada y cada salida: las listas guardadas de una sesión que terminó se borran.
+        .onChange(of: container.session.generation) {
+            Task { await container.rosters.sessionChanged() }
+            todayPath = []
+            eventsPath = []
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                // A lo mejor me dieron (o me quitaron) permisos desde el panel.
+                Task { await container.entry.load() }
+                Task { await container.notifications.refreshPermission() }
+            }
+        }
+        .onChange(of: container.notifications.opened) { _, push in
+            guard let push else { return }
+            if let destination = StaffLinks.destination(for: push, site: container.siteURL) {
+                open(destination)
+            }
+            container.notifications.opened = nil
+        }
+        .onOpenURL { url in
+            if let destination = StaffLinks.appLink(for: url, site: container.siteURL) {
+                open(destination)
+            }
+        }
+        .onChange(of: isReady) { _, ready in
+            guard ready, let destination = waiting else { return }
+            waiting = nil
+            show(destination)
         }
         .accountGate(container.profile)
+    }
+
+    private var tabs: some View {
+        TabView(selection: $tab) {
+            StaffStack(path: $todayPath) {
+                TodayScreen(model: container.makeToday(), open: { todayPath.append(.event(id: $0)) })
+            }
+            .tabItem { Label("Hoy", systemImage: "sun.max") }
+            .tag(StaffTab.today)
+
+            StaffStack(path: $eventsPath) {
+                StaffEventsScreen(model: container.makeEvents(), open: { eventsPath.append(.event(id: $0)) })
+            }
+            .tabItem { Label("Eventos", systemImage: "calendar") }
+            .tag(StaffTab.events)
+
+            NavigationStack {
+                AccountScreen(model: container.makeAccount())
+            }
+            .tabItem { Label("Yo", systemImage: "person.crop.circle") }
+            .tag(StaffTab.me)
+        }
+    }
+
+    /// La app está a la vista: con permisos y sin «Completar perfil» encima.
+    private var isReady: Bool {
+        container.entry.stage == .ready && !container.profile.isCovering && !container.profile.hasOpenSheet
+    }
+
+    private func open(_ destination: StaffLinks.Destination) {
+        if case .web(let url) = destination {
+            openURL(url)
+        } else if isReady {
+            show(destination)
+        } else {
+            waiting = destination
+        }
+    }
+
+    /// Un evento se abre en la pila de «Hoy» (encima de lo que haya ahí), sin hoja.
+    private func show(_ destination: StaffLinks.Destination) {
+        switch destination {
+        case .home:
+            tab = .today
+        case .today(let route):
+            tab = .today
+            todayPath.append(route)
+        case .web(let url):
+            openURL(url)
+        }
     }
 }
 

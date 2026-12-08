@@ -43,7 +43,8 @@ public enum LinkTarget: Hashable, Sendable {
             self = isSignedIn ? .family : .web(url)
         case .familyInvitation(let token):
             self = .familyInvitation(token: token)
-        case nil:
+        // Lo de Servidores no se abre en Amistad.
+        case .staffHome, .staffEvent, nil:
             self = .web(url)
         }
     }

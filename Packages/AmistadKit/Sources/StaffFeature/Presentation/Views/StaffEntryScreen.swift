@@ -2,29 +2,26 @@ import AmistadCore
 import AmistadDesign
 import SwiftUI
 
-/// Servidores: la app de quienes reciben a la gente en la entrada.
+/// La entrada de Servidores cuando todavía no se ve la app: sin sesión (entrar), cargando, sin permisos (con «Pedir
+/// acceso» y mis solicitudes) o si falló. Con permisos, la app muestra Hoy, Eventos y Yo.
 ///
-/// Sin sesión pide entrar; con sesión y sin permisos de servidor lo explica; con permisos muestra la base
-/// de hoy (tema oscuro, registro del teléfono y el estado del acceso). Las pantallas de la entrada (Hoy,
-/// escanear, taquilla) se construyen sobre esto en el paso 7.
-///
-/// Con sesión siempre se puede salir: desde «Mi cuenta» y, mientras carga o si falló, desde aquí mismo.
-public struct StaffWelcomeScreen: View {
+/// Los botones para entrar (`signIn`) y «Mi cuenta» (`account`) los pone la app: son de Cuenta. Con sesión siempre se
+/// puede salir: desde «Mi cuenta» y, mientras carga, si falló o sin permisos, desde aquí mismo.
+public struct StaffEntryScreen<SignIn: View, Account: View>: View {
     @Environment(\.palette) private var palette
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var model: StaffWelcomeViewModel
-    @State private var signIn: SignInViewModel
+    @State private var model: StaffEntryViewModel
     @State private var isShowingAccount = false
-    private let makeAccount: () -> AccountViewModel
+    private let signIn: () -> SignIn
+    private let account: () -> Account
 
     public init(
-        model: StaffWelcomeViewModel,
-        signIn: SignInViewModel,
-        makeAccount: @escaping () -> AccountViewModel
+        model: StaffEntryViewModel,
+        @ViewBuilder signIn: @escaping () -> SignIn,
+        @ViewBuilder account: @escaping () -> Account
     ) {
         _model = State(initialValue: model)
-        _signIn = State(initialValue: signIn)
-        self.makeAccount = makeAccount
+        self.signIn = signIn
+        self.account = account
     }
 
     public var body: some View {
@@ -33,14 +30,12 @@ public struct StaffWelcomeScreen: View {
                 switch model.stage {
                 case .signedOut:
                     signedOut
-                case .loading:
+                case .loading, .ready:
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 200)
                     signOutButton("Cerrar sesión")
-                case .noAccess(let me):
-                    noAccess(me)
-                case .ready:
-                    ready
+                case .noAccess:
+                    noAccess
                 case .failed(let error):
                     Banner(error.message, tone: .warning)
                     Button("Reintentar") {
@@ -68,14 +63,7 @@ public struct StaffWelcomeScreen: View {
             }
         }
         .navigationDestination(isPresented: $isShowingAccount) {
-            AccountScreen(model: makeAccount())
-        }
-        .task(id: model.sessionGeneration) { await model.load() }
-        .onChange(of: scenePhase) { _, phase in
-            // A lo mejor ya le dieron permisos desde el panel.
-            if phase == .active {
-                Task { await model.load() }
-            }
+            account()
         }
     }
 
@@ -89,14 +77,14 @@ public struct StaffWelcomeScreen: View {
         Text("La app del equipo que sirve.")
             .textStyle(.titleLg)
             .foregroundStyle(palette.ink)
-        Text("Escanea boletos, recibe a la gente y cobra en puerta, según los permisos que te dio tu líder.")
+        Text("Recibe a la gente con la lista del evento en tu teléfono, aunque no haya señal, según los permisos que te dio tu líder.")
             .textStyle(.body)
             .foregroundStyle(palette.inkMuted)
 
-        SignInButtons(model: signIn)
+        signIn()
             .padding(.top, Space.s14)
 
-        Text("Entra con la misma cuenta que usas en la app Amistad. Solo entran cuentas con permiso.")
+        Text("Entra con la misma cuenta que usas en la app Amistad. Solo entran cuentas con permiso; si no tienes, puedes pedirlo.")
             .textStyle(.footnote)
             .foregroundStyle(palette.inkMuted)
             .multilineTextAlignment(.center)
@@ -106,7 +94,7 @@ public struct StaffWelcomeScreen: View {
     // MARK: - Sin permisos
 
     @ViewBuilder
-    private func noAccess(_ me: Me) -> some View {
+    private var noAccess: some View {
         Image(systemName: "lock")
             .font(.system(size: 28, weight: .semibold))
             .foregroundStyle(palette.ink)
@@ -116,16 +104,62 @@ public struct StaffWelcomeScreen: View {
         Text("Tu cuenta todavía no tiene permisos")
             .textStyle(.titleMd)
             .foregroundStyle(palette.ink)
-        Text("Pídele a tu líder de equipo que te dé acceso desde el panel.")
+        Text("Pídele a tu líder de equipo que te dé acceso desde el panel, o pídelo aquí. Te avisamos en cuanto esté listo.")
             .textStyle(.body)
             .foregroundStyle(palette.inkMuted)
 
-        ListRow(title: me.name.isEmpty ? "Mi cuenta" : me.name, subtitle: me.email) {
-            Avatar(name: me.name.isEmpty ? "A" : me.name)
+        ListRow(title: model.name, subtitle: model.email) {
+            Avatar(name: model.name)
         } trailing: {
             EmptyView()
         }
         .amistadCard(padding: Space.s14)
+
+        if let notice = model.requestNotice {
+            Banner(notice)
+        }
+        if let problem = model.requestProblem {
+            Banner(problem, tone: .warning)
+        }
+        if model.hasPendingEntryRequest {
+            Button("Solicitud enviada") {}
+                .buttonStyle(.amistad(.inverse, fullWidth: true))
+                .disabled(true)
+        } else {
+            Button {
+                Task { await model.requestAccess() }
+            } label: {
+                if model.isRequesting {
+                    ProgressView()
+                } else {
+                    Text("Pedir acceso")
+                }
+            }
+            .buttonStyle(.amistad(.inverse, fullWidth: true))
+            .disabled(!model.canRequestAccess)
+        }
+
+        if !model.requests.isEmpty {
+            VStack(alignment: .leading, spacing: Space.s8) {
+                Text("Mis solicitudes")
+                    .overlineStyle()
+                    .foregroundStyle(palette.inkMuted)
+                VStack(spacing: 0) {
+                    ForEach(model.requests) { request in
+                        ListRow(title: request.title, subtitle: request.detail) {
+                            Image(systemName: request.isPending ? "hourglass" : "doc.text")
+                                .foregroundStyle(palette.inkMuted)
+                                .frame(width: Size.avatar)
+                        } trailing: {
+                            StatusTag(request.status, tone: request.isPending ? .warning : .neutral)
+                        }
+                        .padding(.vertical, Space.s6)
+                    }
+                }
+                .amistadCard(padding: Space.s14)
+            }
+            .padding(.top, Space.s8)
+        }
 
         Button {
             Task { await model.recheck() }
@@ -136,7 +170,7 @@ public struct StaffWelcomeScreen: View {
                 Text("Revisar de nuevo")
             }
         }
-        .buttonStyle(.amistad(.inverse, fullWidth: true))
+        .buttonStyle(.amistad(.outline, fullWidth: true))
         .disabled(model.isRechecking)
         .padding(.top, Space.s8)
 
@@ -160,45 +194,15 @@ public struct StaffWelcomeScreen: View {
         .buttonStyle(.amistad(.outline, fullWidth: true))
         .disabled(model.isSigningOut)
     }
-
-    // MARK: - Con permisos
-
-    @ViewBuilder
-    private var ready: some View {
-        Text(model.today)
-            .overlineStyle()
-            .foregroundStyle(palette.inkMuted)
-        Text(model.greeting)
-            .textStyle(.titleLg)
-            .foregroundStyle(palette.ink)
-        Banner("Tu acceso está activo. Aquí vas a ver los eventos de hoy.")
-
-        if model.offersNotifications {
-            Button("Activar notificaciones") {
-                Task { await model.requestNotifications() }
-            }
-            .buttonStyle(.amistad(.inverse, fullWidth: true))
-        }
-    }
-}
-
-#Preview("Con acceso") {
-    NavigationStack {
-        StaffWelcomeScreen(model: .preview(), signIn: .preview(), makeAccount: { .preview() })
-    }
-    .amistadTheme(.servidores, dark: true)
 }
 
 #Preview("Sin permisos") {
     NavigationStack {
-        StaffWelcomeScreen(model: .preview(staff: false), signIn: .preview(), makeAccount: { .preview() })
-    }
-    .amistadTheme(.servidores, dark: true)
-}
-
-#Preview("Sin sesión") {
-    NavigationStack {
-        StaffWelcomeScreen(model: .preview(signedIn: false), signIn: .preview(allowsDevToken: false), makeAccount: { .preview() })
+        StaffEntryScreen(model: .preview(profile: .noAccess)) {
+            Text("Botones para entrar")
+        } account: {
+            Text("Mi cuenta")
+        }
     }
     .amistadTheme(.servidores, dark: true)
 }

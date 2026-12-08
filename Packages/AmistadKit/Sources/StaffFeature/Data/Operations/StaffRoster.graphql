@@ -1,0 +1,44 @@
+query StaffRoster($eventId: ID!, $first: Int!, $after: String, $since: DateTime) {
+  staffRoster(eventId: $eventId, first: $first, after: $after, since: $since) {
+    nodes {
+      id
+      status
+      sessionId
+      contactName
+      phoneLast4
+      paymentState
+      amountDueCents
+      attendees {
+        id
+        name
+        active
+      }
+      tickets {
+        id
+        kind
+        status
+        codeHash
+        attendeeId
+      }
+      checkins {
+        id
+        attendeeId
+        sessionId
+        dayId
+        point
+        scannedAt
+        scannedBy
+      }
+      credentials {
+        attendeeId
+        kind
+        deliveredAt
+      }
+    }
+    pageInfo {
+      endCursor
+      hasNextPage
+    }
+    serverTime
+  }
+}

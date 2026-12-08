@@ -1,0 +1,16 @@
+{
+  "data": {
+    "staffRequestAccess": {
+      "id": "staffmyaccessrequest_1",
+      "eventId": "staffmyaccessrequest_1",
+      "eventTitle": {
+        "es": "LocalizedText.es",
+        "en": "LocalizedText.en"
+      },
+      "permission": "box_office",
+      "status": "approved",
+      "createdAt": "2026-12-13T11:00:00-06:00",
+      "decidedAt": "2026-12-13T11:00:00-06:00"
+    }
+  }
+}

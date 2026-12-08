@@ -6,12 +6,16 @@ import SwiftUI
 /// Las formas de entrar: «Continuar con Apple» (el botón del sistema, sin cambiarle nada), «Continuar con
 /// Google» y, en compilaciones de desarrollo, el token. Las usan la hoja «Iniciar sesión» y la entrada de
 /// Servidores. Ver la ficha `SystemButton`.
-struct SignInButtons: View {
+public struct SignInButtons: View {
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var colorScheme
     @Bindable var model: SignInViewModel
 
-    var body: some View {
+    public init(model: SignInViewModel) {
+        self.model = model
+    }
+
+    public var body: some View {
         VStack(spacing: Space.s10) {
             if let notice = model.configurationNotice {
                 Banner(notice)
