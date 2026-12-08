@@ -1414,6 +1414,8 @@ El 8a cierra las dos apps en lo que ve la gente: lo que una auditoría de todo e
 
 **El nombre de archivo repetido** (revisión del PR #13). `AccountFeature` tenía `Domain/ServiceGate.swift` y `Presentation/Views/ServiceGate.swift`: en Linux compilaba (las vistas no entran) y Xcode lo rechazó. La vista se llama ahora `ServiceGateScreen.swift`, y `check_architecture.py` revisa que ningún módulo repita un nombre de archivo (con sus casos en la autoprueba), para que lo detenga Linux antes del simulador.
 
+**La raíz de cada app, por partes** (revisión del CI). Con lo que se le sumó, el `body` de la raíz de Amistad ya no lo revisaba Xcode a tiempo («unable to type-check this expression in reasonable time»; en Linux la app no compila sus vistas). Ahora cada pestaña es una propiedad y lo encadenado son modificadores con nombre, pequeños y con los tipos de sus closures a la vista: en Amistad `ForegroundUpkeep`, `NotificationListener`, `RootReactions` y `Presentations`; en Servidores, igual antes de que fallara, `StaffUpkeep`, `NetworkFollow`, `StaffLinksListener`, `WhenReady` y `OthersDiscardDialog`. Sin lógica nueva en las vistas: lo que decide sigue en el paquete. Una raíz nueva sigue esta forma.
+
 **Lo que no se hizo, y por qué**
 
 - **El punto 10 no tiene prueba en Linux**: es diseño en SwiftUI (`AmistadDesign` no compila en Linux) y una regla nueva del script de arquitectura es del 8b. Se revisa en el teléfono con letra grande.
