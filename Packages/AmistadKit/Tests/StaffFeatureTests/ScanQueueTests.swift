@@ -1,3 +1,4 @@
+import AmistadAPI
 import AmistadCore
 import AmistadTestSupport
 import Foundation
@@ -751,6 +752,61 @@ struct ScanQueueTests {
         // Solo sale con «Descartar».
         #expect(await queue.discardHeld(eventId: "ev_1") == 1)
         #expect(await queue.scans(eventId: "ev_1").isEmpty)
+    }
+
+    @Test func authUnavailableLeavesTheBatchPendingNotHeld() async throws {
+        // La API no pudo comprobar el token (HTTP 503 `auth_unavailable`): no contestó. El lote se queda con su llave.
+        let repository = FailingCheckins(APIError.server([ServerError(message: "x", code: "auth_unavailable")]))
+        let queue = queue(repository)
+        #expect(await queue.record(doorScan(1)))
+        #expect(await queue.upload(eventId: "ev_1") == .offline)
+        let saved = try #require(await store.contents(owner: "cuenta-1", eventId: "ev_1"))
+        #expect(saved.scans.first?.isPending == true)
+        #expect(saved.scans.first?.isHeld == false)
+        #expect(saved.batch?.key == KeyMaker.key(1), "Se vuelve a mandar igual, con su llave")
+    }
+
+    @Test func aDisagreementIsNotSentAgainWhileMyEntradaIsTheSame() async throws {
+        let repository = ScriptedCheckins([Self.disputed])
+        let queue = queue(repository)
+        // La huella de mi Entrada cuando se retuvo: la del permiso g_1.
+        queue.checkinFingerprint = { _ in "g_1" }
+        #expect(await queue.record(doorScan(1)))
+        _ = await queue.upload(eventId: "ev_1")
+        let held = try #require(await queue.scans(eventId: "ev_1").first)
+        #expect(held.answer == .held(.disagreement, "Tu permiso es para otra función o día."))
+        #expect(held.heldFingerprint == "g_1")
+
+        // `staffMe` contesta otra vez con la misma Entrada (al volver al frente, al volver la red): no se reenvía.
+        let same = profile([staffEvent("ev_1", grants: [grant(.checkin, id: "g_1")])])
+        await queue.permissionsAnswered(same, at: doorNow)
+        await queue.permissionsAnswered(same, at: doorNow)
+        #expect(await repository.keys.count == 1)
+
+        // Cambió mi Entrada (me dieron otro permiso): se reenvía, una vez.
+        queue.checkinFingerprint = { _ in "g_1,g_2" }
+        let changed = profile([staffEvent("ev_1", grants: [grant(.checkin, id: "g_1"), grant(.checkin, id: "g_2", sessionId: "se_8")])])
+        await queue.permissionsAnswered(changed, at: doorNow)
+        #expect(await repository.keys.count == 2)
+        #expect(try #require(await queue.scans(eventId: "ev_1").first).heldFingerprint == "g_1,g_2")
+        await queue.permissionsAnswered(changed, at: doorNow)
+        #expect(await repository.keys.count == 2)
+
+        // «Subir ahora» lo manda siempre.
+        _ = await queue.upload(eventId: "ev_1", retryingHeld: true)
+        #expect(await repository.keys.count == 3)
+    }
+
+    @Test func theFingerprintOfAHeldDisagreementSurvivesReopening() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = StaffFeature.scanStore(directory: directory)
+        let queue = queue(ScriptedCheckins([Self.disputed]), store: files)
+        queue.checkinFingerprint = { _ in "g_1" }
+        #expect(await queue.record(doorScan(1)))
+        _ = await queue.upload(eventId: "ev_1")
+        let reopened = self.queue(ScriptedCheckins(nil), store: StaffFeature.scanStore(directory: directory))
+        #expect(try #require(await reopened.scans(eventId: "ev_1").first).heldFingerprint == "g_1")
     }
 
     @Test func aStaffMeAnswerWithoutEntryInTheEventReleasesNothing() async {

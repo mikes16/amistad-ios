@@ -80,6 +80,8 @@ public final class GraphQLClient: @unchecked Sendable {
     /// (`tokenRejected`) y, si la sesión se renovó, repite la misma petición una sola vez con el token nuevo:
     /// el rechazo pasa antes de ejecutar, así que también es seguro en mutaciones (la `Idempotency-Key` se
     /// repite). Si el token renovado también se rechaza, o no se pudo renovar, falla con `sessionUnverified`.
+    /// `auth_unavailable` (la API no pudo comprobar ningún token) no le pregunta nada a la sesión: falla como
+    /// `sessionUnverified`, y quien llamó lo reintenta como cualquier fallo pasajero.
     ///
     /// - Parameters:
     ///   - idempotencyKey: obligatorio en las mutaciones que crean registros, pagos, entradas o ventas de taquilla.

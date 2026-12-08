@@ -52,15 +52,16 @@ Así se cumplen los principios SOLID sin ceremonia:
 
 ## Módulos
 
-Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b, los boletos, la billetera y la lista de espera en el 3c, `FamilyFeature` en el 6 y `StaffFeature` en el 7a, con escanear en el 7b; taquilla, totales y equipo (7c) van ahí mismo.
+Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b, los boletos, la billetera y la lista de espera en el 3c, `FamilyFeature` en el 6 y `StaffFeature` en el 7a, con escanear en el 7b y taquilla, totales y equipo en el 7c.
 
 ```
 Packages/AmistadKit/Sources/
-  AmistadDesign/            Design system: tokens, componentes, RemoteImage
+  AmistadDesign/            Design system: tokens, componentes, RemoteImage, el QR de un boleto
   AmistadCore/              Dominio compartido: Event, Message, Group, Announcement, Person,
                             FamilyMember, PagedList (las cargas de una lista por páginas),
                             RegistrationChanges y FamilyChanges (quién cambió qué),
-                            LocalizedText, CalendarDay, Page, AppError, ViewState
+                            LocalizedText, CalendarDay, Page, AppError, ViewState,
+                            RetryKey (una llave por acción) y Money (pesos a centavos)
   AmistadAPI/               Transporte de GraphQL: cliente, encabezados, errores,
                             operaciones registradas. Sin modelos de negocio
   HomeFeature/
@@ -76,7 +77,8 @@ Packages/AmistadKit/Sources/
   AccountFeature/           Sesión y perfil
   StaffFeature/             Servidores: la entrada (tres estados), «Hoy», mis eventos, un
                             evento según mis permisos, la lista guardada sin red y buscar
-                            (7a); escanear (7b); taquilla, totales y equipo (7c)
+                            (7a); escanear (7b); taquilla, totales y equipo (7c), con los
+                            cobros sin confirmar guardados por cuenta y evento
 Apps/
   Shared/                   Lo que comparten las dos apps: arranque, inicio de sesión (Supabase),
                             notificaciones, llavero
@@ -590,7 +592,7 @@ Pago con tarjeta, solo en Amistad. Lo que se decidió aquí y lo que se hizo dis
 - Con la misma llave, la API contesta el registro como está ahora, no como quedó la primera vez (guarda la referencia, no una copia). Al confirmar otra vez después de perder la respuesta, el registro puede llegar vencido, cancelado o ya pagado: «¡Listo!» solo con lo que de verdad quedó (confirmado, o apartado para pagar en la iglesia, con su anticipo pagado si lo pedía); vencido o cancelado se dice así y se ofrece «Empezar de nuevo»; lista de espera o un estado que esta versión no conoce, con su texto y sin palomita. `DoneContent` tiene un texto por estado, sin un «todo lo demás está confirmado». Lo mismo con `payRegistration`: `CardCheckout` no abre la hoja para un registro que ya no es un apartado.
 - El apartado vence (antes de abrir la hoja, con la hoja abierta o mientras se confirma): no se abre la hoja con un apartado vencido; se dice que venció y se ofrece «Empezar de nuevo» (si la API todavía guarda el apartado, se cancela para soltar los lugares). Si vence después de que la hoja terminó, se dice lo que hace la API: si el cobro entra y todavía hay lugar, el registro se confirma; si no, se devuelve completo.
 - Pagar lo que falta desde el detalle de mi registro, si las reglas con que se hizo aceptan tarjeta: el saldo de un apartado, el anticipo pendiente o el mismo pago otra vez. `payRegistration` con `expectedBalanceDue` = el saldo que se vio; cada rama tiene su texto (`HoldExpired`, `PaymentFailed`, `PaymentMethodNotAllowed`, `PriceChanged`, el registro). Con `PriceChanged` se muestra el saldo nuevo y se pide confirmar otra vez.
-- `payRegistration` lleva su propia llave (`PayRegistration`, con `RetryKey`): el mismo registro con el mismo saldo esperado repite la llave tras un fallo sin respuesta; una respuesta la gasta; otro saldo lleva otra. Tocar dos veces «Pagar» no abre dos hojas ni manda dos llamadas.
+- `payRegistration` lleva su propia llave (`PayRegistration`, con `RetryKey`, que en el 7c pasó a `AmistadCore`): el mismo registro con el mismo saldo esperado repite la llave tras un fallo sin respuesta; una respuesta la gasta; otro saldo lleva otra. Tocar dos veces «Pagar» no abre dos hojas ni manda dos llamadas.
 - Todo anota la sesión: una respuesta o un resultado de la hoja que llega con otra sesión no se muestra ni avisa cambios, y si la sesión termina con la hoja abierta, la raíz la cierra (Stripe contesta `canceled`).
 
 **El reloj del apartado**
@@ -640,7 +642,7 @@ Boletos, Apple Wallet, lista de espera y «Agendar». Lo que se decidió aquí y
 
 **Boletos**
 
-- Se rehicieron en `RegistrationFeature`. «Mis boletos» (`TicketsViewModel`, alcance `.all`, desde el botón de «Mis eventos») los agrupa por evento; «Ver boletos» de un registro usa el mismo view model con alcance `.registration(id)`. Cada boleto se abre a pantalla completa (`TicketViewModel`): el QR grande, quién entra con él, la función y si sirve para entrar. El view model solo entrega el `code`: el QR lo dibuja la vista con CoreImage (`QRCodeImage`), sobre blanco. Mientras se ve un boleto, el brillo sube al máximo y regresa al salir (`FullBrightness`, en su propio archivo, con la pantalla de la ventana, no `UIScreen.main`). También regresa cuando la app deja de estar al frente (otra app, el centro de control, el bloqueo) y vuelve a subir al regresar con el boleto a la vista.
+- Se rehicieron en `RegistrationFeature`. «Mis boletos» (`TicketsViewModel`, alcance `.all`, desde el botón de «Mis eventos») los agrupa por evento; «Ver boletos» de un registro usa el mismo view model con alcance `.registration(id)`. Cada boleto se abre a pantalla completa (`TicketViewModel`): el QR grande, quién entra con él, la función y si sirve para entrar. El view model solo entrega el `code`: el QR lo dibuja la vista con CoreImage (`QRCodeImage`, que en el 7c pasó a `AmistadDesign` para que también lo use la taquilla de Servidores), sobre blanco. Mientras se ve un boleto, el brillo sube al máximo y regresa al salir (`FullBrightness`, en su propio archivo, con la pantalla de la ventana, no `UIScreen.main`). También regresa cuando la app deja de estar al frente (otra app, el centro de control, el bloqueo) y vuelve a subir al regresar con el boleto a la vista.
 - Estado: activo; anulado («ya no sirve para entrar», sin QR); de un evento cancelado o que ya terminó (lo dice, sin QR); un estado que la app no conoce («No pudimos confirmar este boleto», nunca válido ni anulado); o ya usado, con el QR atenuado, solo cuando **ya entraron todos** y el código ya no sirve: de un solo uso, o en la función del boleto. Por día no se atenúa (un congreso deja volver a entrar): solo se dice «Hoy ya entraron todos…». Cómo cuenta lo dice el modo de entrada de cada `checkin` (`mode`, como en `staff-checkins.service.ts`): `single_use` (la «Función con boleto»: una entrada por persona en todo el evento, sin función ni día), `per_session` (por persona en la función del boleto) y `per_day` (por persona hoy, en hora de Saltillo). Las entradas se cuentan por persona (`attendeeId` en `holders` y en `checkins`): mientras falta alguien, «Ya entraron 1 de 3» y el QR se ve normal (`Ticket.entry(now:)`, probado con entradas como las guarda el servicio en cada modo). Un pase muestra además sus entradas una por una.
 - La función se nombra con su día: «Función del viernes 18 de diciembre, 6:00 p.m.» (en la lista, el boleto y el boleto compartido).
 - Operaciones: `Tickets`, `Ticket` (el boleto como está ahora), `ShareTicket`, `SharedTicket`, `ClaimSharedTicket`. El checador de operaciones no recorre fragmentos, así que la selección del boleto se repite en las tres que lo traen.
@@ -1040,7 +1042,7 @@ El paso 7 (Servidores) va en tres partes: **7a** la base y la lista sin red, **7
 - Mis permisos y qué alcanza cada uno: «Todo el evento», «El sábado 12 de diciembre» o «Función del sábado 12 de diciembre, 6:00 p.m. · Auditorio A»; si vence, «Vence el…». Los nombres de días y funciones salen de `staffAssignments` en cada día del evento (hasta 14): `staffMe` solo da sus ids. Sin ellos se dice «Un día del evento» o «Una función del evento». De ahí sale también cómo es la entrada («Una entrada por función · Se permite reingreso · Se entrega: pulsera») y si el evento se canceló.
 - **Con Entrada:** la lista guardada (cuántos registros y personas, de cuándo es) con «Ver la lista y buscar» y «Actualizar ahora». **Sin Entrada:** se explica y se ofrece «Pedir permiso de Entrada» (`staffRequestAccess` con el evento), o se dice que ya está pedido; en un evento que ya terminó no se ofrece («Este evento ya terminó.»). Si la API no acepta la solicitud, se dice su motivo (`validation_failed` en `input.eventId`: «Ese evento ya terminó.», que la app recibe como `StaffRejected`).
 - La pantalla vuelve a cargar días, funciones y lista cada vez que cambian mis permisos en el evento (`.task(id: permissionKey)`): la notificación «te dieron Entrada» puede abrirla antes de que lleguen.
-- **Solo lo que ya funciona en el 7a**: la lista y buscar. Escanear llegó en el 7b; taquilla, totales y equipo (7c) no tienen botón todavía.
+- **Solo lo que ya funciona en el 7a**: la lista y buscar. Escanear llegó en el 7b y taquilla, totales y equipo en el 7c; en el 7a no tenían botón.
 
 **La lista sin red: la decisión del almacén**
 
@@ -1192,7 +1194,7 @@ Una copia de `staff-checkins.service.ts`, en su mismo orden, con lo que sabe el 
 - Verde «Pasa» (con quiénes y, si toca, qué entregar), amarillo para fijarse («Ya entró», «Falta pagar» con cuánto, «No se puede comprobar») y rojo «No pasa» con el motivo («Código falso», «No está en la lista», «No es un boleto de Amistad»). Letras grandes, para leerse a un brazo de distancia.
 - **Con un pase, o un registro de una sola persona, se marca de inmediato**. Con un boleto de varias, se eligen quiénes entran (por omisión, todas las que pueden) y «Registrar entrada de N». «Pasa» se quita solo a los 2.5 s; lo demás, con «Escanear otro». El mismo código no vuelve a contar hasta 10 s después de que se quitó su resultado: quien acaba de pasar y sigue con el teléfono enfrente no se lleva un «Ya entró» con sonido de error.
 - Vibración (`sensoryFeedback`: éxito o error) y sonido del sistema distintos para pasa y no pasa (`DoorSound`).
-- «Falta pagar» dice que pase a Taquilla: cobrar es del 7c.
+- «Falta pagar» dice que pase a Taquilla; con Taquilla y red, el 7c agrega «Cobrar $250» ahí mismo (ver «Cómo quedó el paso 7c»).
 
 **La cola: primero en el teléfono** (`ScanQueue`, `FileScanStore`)
 
@@ -1234,7 +1236,7 @@ Una copia de `staff-checkins.service.ts`, en su mismo orden, con lo que sabe el 
 
 - «Registrar llegada» con «Gafete entregado» y «Pulsera puesta» para marcar: la API registra las credenciales sola en la primera llegada (no hay mutación para entregarlas), así que se dice qué entregar («Primera llegada: entrega gafete y pulsera.»), sin casillas.
 - Un pase o un registro de una persona se marcan sin tocar «Registrar»: la fila no se detiene. «¿Quiénes entran?» queda para un boleto de varias personas (y a mano).
-- «Cobrar $100 y dar entrada» es de Taquilla (7c): aquí se dice cuánto falta y que pase a Taquilla.
+- «Cobrar $100 y dar entrada» es de Taquilla: el 7b dice cuánto falta y que pase a Taquilla; el 7c lo cobra ahí mismo y regresa a marcar la entrada.
 - «¿Dónde estás sirviendo?» elige el día en el lienzo: aquí el día sale de la fecha (decisión del encargo). Los puntos no traen descripción (la API da solo su nombre).
 - Pantallas que no estaban: elegir la función del turno (con «Cambió la fecha» o «La función de tu turno ya terminó» cuando hay que volver a elegir), el historial del turno (con lo retenido y «Descartar», y «Descartar lo que no se pudo leer»), sin permiso de cámara, «No se puede comprobar», «Código falso», «No está en la lista», «Revisando en el servidor…», «No se guardó», sin lista o sin reglas guardadas, «Terminar» con entradas sin subir, los avisos de entradas sin subir (en «Mi cuenta», en la entrada y de otra cuenta) y «Escanear boletos» en el evento.
 
@@ -1282,6 +1284,101 @@ Lo que le falta a la API (reportado o por reportar):
 - **Pruebas para cinco mutaciones que sobrevivían**: «Descartar» no toca lo pendiente; `not_found` queda retenido con su motivo; `staffMe` sin Entrada (o sin el evento) no suelta nada; `staffMe` no suelta lo rechazado por sus datos; «Subir ahora» del historial manda lo retenido.
 
 
+## Cómo quedó el paso 7c
+
+En el 7c Servidores vende y cobra en puerta, dice cómo va el evento y deja a quien coordina dar y quitar permisos a su equipo. Con esto se cierra el plan. Lo que se decidió, lo que es distinto del encargo o del lienzo, y lo que le falta a la API.
+
+**Lo compartido**
+
+- **`RetryKey` pasó a `AmistadCore`** (era de `RegistrationFeature`): la misma llave mientras una acción no tiene respuesta, una nueva cuando la tuvo (`isPending` dice si hay una sin respuesta). La usan el registro, la cancelación y el pago con tarjeta (Amistad). La venta y el cobro en puerta no: su llave se guarda en el teléfono con el cobro (`PendingCharges`, abajo).
+- **`Money` en `AmistadCore`**: lo escrito en pesos («1,250.50», «250.5», «$1,250», «.50») a centavos sin flotantes: dígitos ASCII, comas de miles bien puestas, hasta dos decimales y hasta el tope de la API (1 000 000 de pesos). Lo demás (letras, negativos, tres decimales, comas mal puestas, desbordes) no es un monto. `Money.pesosText` lo escribe para editar; `Fmt.money`, para mostrar. El dinero va en centavos enteros de punta a punta.
+- **`QRCodeImage` pasó a `AmistadDesign`** (era de `RegistrationFeature`): lo usan los boletos de Amistad y los de la venta en taquilla.
+- **`StaffRejected` trae el motivo de cada dato** (`fields`, por su ruta: `input.payment.reference`, `input.attendees.1.name`, `input.permissions.0.expiresAt`): la pantalla lo muestra junto a lo que marca.
+- **Las respuestas reales** de la revisión del PR #12 (97: cotizar, vender con la misma llave y con otra, cada rechazo, cobrar todo o una parte, cada motivo de un pago no aceptado, los totales por función y por día, el equipo de cada alcance y fijar permisos con cada error) están en `Tests/StaffFeatureTests/Responses/Real/` y pasan por el repositorio real con el estado HTTP con que llegaron (`RealBoxOfficeTests`); algunas, también por las pantallas.
+- **Seis operaciones nuevas** (60 en el manifiesto), con sus respuestas de ejemplo (dos por cada caso de cada unión): `StaffBoxOfficeQuote`, `StaffBoxOfficeSale`, `StaffRecordPayment`, `StaffTotals`, `StaffPermissions` y `StaffSetPermissions`. Repositorios nuevos en el dominio (`BoxOfficeRepository`, `TotalsRepository`, `TeamRepository`), todos en `GraphQLStaffRepository`; `StaffAPI` los junta para el contenedor.
+
+**Taquilla: vender en puerta** (`BoxOfficeViewModel`)
+
+- **Solo con red.** Cobrar mueve dinero y lugares: sin red la pantalla lo dice («Taquilla necesita conexión… No se cobró nada.») y no se manda ni se guarda nada «para después». No hay cola de cobros.
+- **Tres pasos.** Quiénes: la función y cada persona con nombre, celular opcional y fecha de nacimiento para el precio de niño, **vacía hasta que el cajero la pone** (en una hoja, con «Listo»; sin ella no se manda y es precio de adulto). Cada persona se edita por su identidad: quitar a otra con un campo en uso no cambia a quién se escribe. La cotización (`staffBoxOfficeQuote`): cada persona con su precio, el total, los lugares que quedan y las formas de pago que acepta el evento; no cobra ni aparta. El cobro: efectivo, o terminal con su folio (que se pide antes de mandar).
+- **Las funciones.** Las de hoy, sin canceladas, que todavía venden (hasta su fin o, sin hora de fin, hasta que acaba su día) y dentro de mi Taquilla. **Si hoy no hay ninguna, las próximas** (el servidor vende hoy la función de mañana), o se dice que no hay. Lo de hoy se pide siempre al día; para los demás días se usan primero las funciones que ya se conocen (las de la pantalla del evento, o las reglas guardadas del escáner) y solo si no alcanzan se piden, día por día de ayer a hoy + 12, **hasta el primero con una función que vender** (antes, hasta 13 peticiones seguidas en cada evento sin función hoy). Si no se pudieron traer (sin red, una falla), se dice con «Reintentar». Si la API pide una función que no se conoce (`input.sessionId`), se muestra.
+- **Sin doble cobro**: el cobro sin confirmar (abajo). Con el cobro en camino el botón no se puede tocar otra vez, ni desde otra pantalla del mismo evento.
+- **El precio que cambió.** La venta manda `expectedTotal` = el total cotizado; con `priceChanged` se regresa a la cotización **sin total** y se vuelve a cotizar: con el precio nuevo a la vista («El precio cambió: ahora el total es $800. Revísalo antes de cobrar.»), o, si esa cotización falla, con «Ver el precio nuevo» y sin manera de cobrar el de antes. El siguiente cobro lleva otra llave.
+- **Cada rechazo tiene su texto y su salida**: alguien que ya tiene lugar (a la lista, para cobrarle desde su registro) y demasiadas personas regresan a quiénes; sin lugar y el evento que ya no vende, a la cotización; una forma de pago que el evento no acepta, al cobro (dice cuáles sí). Lo que la API no acepta de una persona (`input.attendees.<i>.name`, `.phone`, `.birthDate`) se dice junto a esa persona; el folio repetido, junto al folio. **Lo que marca de un dato que no está a la vista** (el folio pagando en efectivo, una persona que ya no está) **se dice arriba**: ningún error del servidor se queda sin verse.
+- **Después de vender**: el registro nuevo entra a la lista guardada con lo que contestó la venta (`OfflineRosters.insert`, sin esperar a la sincronización; mismas reglas de dueño y sesión que `record`), los boletos se muestran con su QR (el código solo vive en esa pantalla; la lista guarda su huella) y, con Entrada, «Marcar entrada ahora» abre el escáner con ese registro: pasa por la puerta a mano, con las mismas reglas y la misma cola del 7b (si todavía no hay turno, se marca al elegirlo).
+
+**El cobro sin confirmar** (`PendingCharges`, `FilePendingChargeStore`; revisión del PR #12)
+
+- **Primero en el teléfono.** Una venta o un cobro se escribe (su llave, exactamente lo que se manda y cuándo salió) **antes** de mandarlo, por cuenta y evento (`charge-<evento>-<cuenta>.json`, con las reglas de los demás almacenes: `ProtectedFiles`, su `FileQueue`, la cuenta dueña adentro y las fechas en milisegundos). Si no se pudo escribir, no sale. Con respuesta del servidor (vendido, cobrado, un rechazo, un error que dice que no cobró) se borra; sin respuesta (sin red, tiempo agotado, una falla suya, una respuesta que no se entiende, `idempotency_in_progress`, `auth_unavailable`) se queda.
+- **Uno a la vez por evento.** Mientras haya uno sin confirmar en un evento, ahí no se empieza otra venta ni otro cobro, venga de donde venga: la taquilla y el cobro de un registro abren en **«Hay un cobro sin confirmar · Revisar»** (con qué fue, a quiénes, cuánto y cuándo salió) desde la pestaña, un enlace o después de reiniciar la app. «Revisar» lo manda otra vez con la misma llave y lo mismo que se mandó; el servidor contesta lo que pasó la primera vez (o, si no le llegó, lo hace ahora: el dinero ya se recibió) y la respuesta lo resuelve como siempre (vendido, rechazado). Dos pantallas que lo revisan a la vez mandan uno solo. Si «Revisar» tampoco tiene respuesta, se dice («Tampoco hubo respuesta esta vez», con la hora del último intento, y cuántos van). Resuelto donde se resuelva, una venta muestra lo vendido con sus boletos (en la taquilla, en el cobro de un registro o en la pantalla del evento). **Salir no lo olvida** («Salir sin revisar» solo sale de la pantalla) y siempre hay salida, salvo con el cobro en camino. Sin Taquilla (se quitó o venció) se sigue viendo, se puede revisar (la API contesta lo de la primera vez antes de revisar el permiso) y se puede salir.
+- **6 horas** (segunda revisión del PR #12). La llave vale 24 h en el servidor desde que salió; pasado ese plazo, mandarla otra vez sería otro cobro, y el teléfono no sabe la hora del servidor: con 23 h, un reloj atrasado 3 h a las 25 h reales cobraba dos veces (se reprodujo contra el servidor). Por eso se deja de reenviar **a las 6 h** (`PendingCharges.window`; una prueba fija el número y que nunca pase de 12, la mitad de lo que vive la llave): un cobro sin confirmar se resuelve en el turno, y para que el reloj haga daño tendría que estar mal por más de 18 h. Se mide con la hora de la entrada de Servidores (no va hacia atrás) **y con la más tarde que se vio con el cobro** (`seenAt`, guardada con él al mandarlo, al leerlo y al irse la app al fondo): reabrir la app con el reloj atrasado no lo rejuvenece, y un reloj más de 10 min atrás de esa hora no se cree. Pasado el plazo, o si el servidor dice que la llave ya se usó con otro contenido (`idempotency_conflict`), queda **«No se pudo confirmar»** con los datos para revisarlo en el panel, y solo sale con «Descartar», confirmado («¿Ya lo revisaste en el panel?»). Un archivo que esta versión no entiende no se borra ni se ignora: cuenta igual (sin datos) hasta que se descarte. **Uno que existe y no se pudo leer ahora** (antes del primer desbloqueo, un error del disco) no cuenta como «no hay»: bloquea el evento, lo dice y se vuelve a intentar leer («Volver a intentar»; también al abrir).
+- **Dónde se ve.** En la taquilla y en el cobro de un registro del evento, y **en la pantalla del evento, con o sin Taquilla** (se revisa o se descarta ahí aunque se haya quitado el permiso). «Mi cuenta» (antes de «Cerrar sesión») y la entrada de Servidores cuentan en cuántos eventos hay uno, junto a las entradas sin subir: no se borran al salir.
+- **Lo que dice cada error** (`ChargeError`): `permission_denied`, `not_found`, `validation_failed` (también el de las variables, HTTP 400) y los datos que la API no acepta son respuesta: no cobró, y tampoco hay un envío anterior que sí (con la misma llave la API habría contestado lo de entonces). Lo que se decide antes de correr la operación (`unauthenticated`, `update_required`, `rate_limited`, `maintenance`) no dice nada de un envío anterior: resuelve solo el primer envío de esa llave; en un reintento, el cobro sigue sin confirmar.
+- **Dueño.** La llave es de la cuenta que lo mandó (la API la guarda por cuenta: con otra sería otro cobro). Otra cuenta en el mismo teléfono no lo ve ni lo manda (la sesión se revisa justo antes de mandarlo), y no se borra al salir: espera a su cuenta. Lo que llega con otra sesión no se muestra ni toca nada; lo guardado se queda para su cuenta.
+
+**Taquilla: cobrar lo que falta** (`CollectPaymentViewModel`)
+
+- Desde el registro (la lista o la búsqueda: «Cobrar $250») y desde el resultado «Falta pagar» del escáner. Con Taquilla que alcanza el registro (uno a todo el evento lo alcanza cualquier Taquilla; uno de una función, la de esa función o la de su día) y con red.
+- Por omisión cobra todo el saldo. «Cobrar solo una parte» se ofrece hasta que la API dice que ese registro se paga completo (`partial_not_allowed`: se explica y ya no se ofrece); un monto que no se entiende, en cero o más grande que el saldo no se manda. Efectivo, o terminal con su folio.
+- Sin doble cobro, igual que la venta (`PendingCharges`): un cobro sin confirmar del evento, sea de este registro, de otro o una venta, también se ve y se revisa aquí. Cada motivo de `PaymentNotAccepted` tiene su texto; con `not_payable`, `nothing_due` y `no_room` solo queda cerrar; con `amount_too_large` se toma el saldo que dice la API. El monto que la API no acepta se dice junto al monto (o arriba, si no se está cobrando una parte).
+- La ruta lleva las funciones que se conocen, para saber el día de la del registro: una Taquilla de ese día también cobra (desde el registro y desde «Buscar en la lista» de la taquilla).
+- Al cobrar, el registro de la lista guardada queda con lo que contestó la API (`OfflineRosters.paid`: estado, lo que falta, pagado o no) y se dicen el total, lo pagado y lo que falta. **Si venía de un escaneo y quedó pagado, «Marcar entrada» regresa al escáner, que primero actualiza la lista** (con tope, y se puede dejar de esperar): un registro con pago pendiente no tiene boletos (se emiten al confirmarse) y la respuesta del pago no los trae. Mientras tanto dice «Pagado · Actualizando la lista para marcar la entrada…»; con la lista nueva, las personas del registro pasan por la puerta a mano; si no llegó a tiempo, «Pagado» con «Reintentar» y «Buscar a mano». Nunca un «No pasa» con sonido de error a quien acaba de pagar.
+- «Marcar entrada ahora» después de vender pasa por la puerta una sola vez: volver al escáner (del historial, de un registro) no lo repite.
+
+**Totales** (`TotalsViewModel`)
+
+- Una pantalla de lectura: por función (o por día, con una entrada por día) y el total, cada uno con inscritos, llegadas y las que faltan, gafetes, pulseras y kits entregados, pagos por forma de pago (cuántos y cuánto) y cuántas personas deben y cuánto. Se piden al abrir, al jalar y cada minuto con la pantalla a la vista, y dicen de cuándo son («Actualizado a las 6:42 p.m. · hace 1 min», de `generatedAt`). Sin red se queda lo último con su hora. No se guardan entre sesiones ni en el teléfono.
+- El nombre de cada fila sale de la etiqueta de la API («2026-12-12» es un día y «2026-12-12 18:00» una función, en la hora de la iglesia); lo que no se entienda se dice tal cual.
+
+**Equipo** (`TeamViewModel`, `TeamMemberEditor`)
+
+- Cada persona con sus permisos, su alcance (con el nombre del día o la función si se conoce: los de ayer a hoy + 12) y su vencimiento; los vencidos, marcados. Yo aparezco primero y sin poder editarme. Coordinación se ve con «La da la iglesia desde el panel.»; lo de fuera de mi alcance, con «Fuera de tu alcance.».
+- **Cambiar los de una persona como conjunto**: se editan, agregan o quitan los que puedo cambiar y se manda el conjunto entero (`staffSetPermissions`). **Qué puedo cambiar lo dice la API** (`editable`, que ella misma revisa): no hay una regla de alcance local que lo contradiga (una función de un día que coordino y que el calendario no trajo se manda igual). Lo que no puedo cambiar no se manda (la API lo deja como está). Un permiso que no se tocó regresa con su vencimiento tal como llegó (el texto de la API); eso **no** arregla un vencimiento con milisegundos: la API lo entrega sin ellos (ver lo que le falta a la API). **Si la persona tiene un permiso que puedo cambiar y que esta versión no conoce, no se edita** («Actualiza la app»): mandar el conjunto sin él lo quitaría. Antes de mandar, las reglas de la API: nunca Coordinación (no se ofrece), los alcances para uno nuevo son los de mi Coordinación (todo el evento si la mía es de todo el evento; los días con sus funciones; las funciones), sin repetir uno, sin fechas pasadas (uno vencido se renueva o se quita) y **el vencimiento topado por el mío** (si mi Coordinación vence, cada permiso tiene que vencer a más tardar entonces; uno nuevo empieza con ese vencimiento). Lo que la API no acepte (`input.permissions.<i>.…`) se muestra junto a ese permiso.
+- Una respuesta (la lista del equipo, o la de guardar) que llega con otra sesión no se muestra ni cierra la hoja.
+
+**Permisos, sesión y privacidad**
+
+- Cada sección del evento (Taquilla, Totales, Equipo) aparece solo con su permiso y dice su alcance. Si el permiso se quita o vence a medio uso, la pantalla se cierra con el aviso y nada queda a medias: no se manda nada más; un cobro sin confirmar se sigue viendo (con «Revisar») y siempre hay «Cerrar» o «Salir».
+- Todo anota la generación de la sesión: una respuesta que llega con otra sesión no se muestra ni toca la lista guardada.
+- Nombres, celulares y folios no van a registros ni a textos de error. Los datos de un cobro sin confirmar (a quiénes, cuánto, el folio, cuándo) se muestran aparte, como datos, para revisarlo en el panel; en el teléfono viven en su archivo protegido.
+
+**`auth_unavailable`** (las dos apps)
+
+- La API contestará **HTTP 503 `auth_unavailable`** (con `Retry-After`) cuando no pueda comprobar un token porque Supabase no le da sus llaves. `APIError` lo convierte en `sessionUnverified` («No pudimos verificar tu sesión. Inténtalo de nuevo en un momento.»): el cliente no le pregunta nada a la sesión (no renueva ni la cierra) y quien llamó lo reintenta como cualquier fallo pasajero. En Servidores cuenta como «el servidor no contestó»: se entra con los permisos guardados (`StaffEntryViewModel.serverDidNotAnswer`) y un lote de entradas queda pendiente, no retenido. `Retry-After` no se lee: las apps ya reintentan a su ritmo (la entrada al volver al frente o la red, la cola cada 2 minutos).
+
+**Pendientes del 7b que entraron aquí**
+
+- **Descartar lo apartado primero intenta juntarlo** (`FileScanStore.discardSetAside`): un apartado que ya se entiende y todavía no se juntó se junta, y solo se borra lo que sigue sin entenderse.
+- **Un desacuerdo no se reenvía en cada respuesta de `staffMe`**: cada entrada retenida por desacuerdo guarda la huella de mi Entrada en el evento cuando se retuvo (`StaffEvent.checkinFingerprint`: mis permisos de Entrada vigentes, uno por uno; uno que se quita, se da o se devuelve es otro), y se vuelve a mandar sola solo si la huella cambió (o con «Subir ahora»). La huella se guarda con la entrada y sobrevive a cerrar la app.
+- «Falta pagar» del escáner ya lleva a cobrar (arriba).
+
+**Lo que es distinto del encargo o del lienzo, y por qué**
+
+- **Siempre por nombre, nunca `personId`.** La lista no trae el `personId` de nadie (sus ids son de las personas del registro), así que la venta siempre manda nombre, celular y fecha; con nombre y celular iguales a los de una persona existente, la API toma esa persona. «Buscar en la lista» lleva a la lista para encontrar a quien ya tiene registro (y cobrarle lo que falta), no a agregarlo a la venta.
+- **La fecha de nacimiento siempre es opcional** y empieza vacía («Agregar fecha de nacimiento (precio de niño)»): `staffAssignments` no dice si el evento tiene precio de niño.
+- **Cobrar lo que falta muestra el saldo antes y el total y lo pagado después**: la lista solo trae lo que falta. Por lo mismo, el pago parcial se ofrece hasta que la API dice que no (no se sabe la fecha límite de pago), y se ofrecen las dos formas de pago (la API no revisa las del evento en un cobro).
+- **Cobrar a un registro pide también Entrada**: la búsqueda (`staffSearch`) y la lista son de Entrada. Una Taquilla sin Entrada solo vende.
+- **«Marcar entrada ahora»** pasa por el escáner a mano (con el turno y la puerta del 7b, eligiendo quiénes entran), no marca sola: así respeta las mismas reglas y la misma cola. Sin Entrada no se ofrece.
+- **El equipo solo cambia a quien ya está en él**: la API no da cómo buscar a una persona ni las solicitudes de acceso (se aprueban en el panel).
+- **Del lienzo**: la venta no es «Personas: de 1 a 6» con un solo nombre sino una persona por renglón (cada una con su precio y su fecha); «Se lo mandamos por WhatsApp» no se dice (la API no lo manda); «Volver a puntos» es «Vender a otra persona» o regresar; en Totales no hay «Ver inscritos» (la lista ya está en el evento) y «Llegaron hoy» es «Llegaron» por función o «Llegaron ese día» por día.
+
+**Pantallas que no estaban en el lienzo**: la cotización, el cobro con folio, «Hay un cobro sin confirmar · Revisar» y «No se pudo confirmar · Descartar» (también en la pantalla del evento y en el cobro de un registro, donde una venta resuelta muestra lo vendido), la hoja de la fecha de nacimiento, «Pagado · Actualizando la lista…» en la puerta, los boletos vendidos con su QR, cobrar lo que falta (desde el registro y desde el escáner), el equipo y los permisos de una persona, las secciones del evento con su alcance y los avisos de permiso perdido.
+
+**Lo que le falta a la API** (por reportar)
+
+- **Buscar registros con Taquilla**: `staffSearch` y `staffRoster` son de Entrada; una Taquilla sin Entrada no puede encontrar a quién cobrarle.
+- **El `personId` de cada persona en la lista**, para vender a alguien que ya existe sin depender de nombre y celular.
+- **Total, pagado y fecha límite de pago en la lista** (o una consulta del registro), para mostrar el total antes de cobrar y saber si se acepta un pago parcial.
+- **`staffRecordPayment` no regresa los boletos** (ni el registro): un apartado no tiene boletos y nacen al confirmarse, así que para marcar la entrada de quien acaba de pagar el escáner tiene que pedir la lista al día. Con los boletos en la respuesta, entraría sin esperar a la red.
+- **`staffBoxOfficeSale` acepta terminal sin folio** (caso 30 de la revisión): la app lo pide antes de mandar, pero la API no lo exige, y sin folio un pago con terminal no se puede conciliar.
+- **`AlreadyRegistered` no dice quién**: trae el registro, no cuál de las personas ya tiene lugar ni su nombre; la pantalla solo puede decir «alguien de este grupo».
+- **Una Coordinación con vencimiento no puede conservar el permiso sin vencimiento de otra persona** (caso 83): el conjunto se manda entero y un permiso sin vencimiento (dado en el panel) choca con el tope («No puede vencer después que tu permiso de Coordinación»); para guardar cualquier cambio de esa persona hay que ponerle vencimiento. Faltaría que la API deje pasar sin cambios lo que ya estaba así.
+- **`DateTime` se responde sin milisegundos y `staffSetPermissions` compara el vencimiento exacto** (caso c3): un permiso que el panel dio con milisegundos (`…:51.700`) llega como `…:51`, y guardar sin tocarlo lo quita y lo vuelve a dar a nombre de quien coordina. Desde la app no tiene arreglo (nunca ve los milisegundos): falta que la API responda con milisegundos o compare al segundo.
+- **Preguntar por una llave sin ejecutar nada** («¿esta llave ya tiene respuesta?, ¿cuál?»): es lo que haría seguro «Revisar» a cualquier hora. Hoy «Revisar» vuelve a mandar el cobro, y si la llave ya venció en el servidor (24 h) lo ejecuta otra vez; por eso la app deja de reenviar a las 6 h y lo de después se revisa en el panel.
+- **Si el evento tiene precio de niño y qué formas de pago acepta en puerta**, antes de cotizar (`staffAssignments`).
+- **Buscar personas y ver las solicitudes de acceso desde Servidores**, para que Coordinación sume a alguien nuevo sin pasar por el panel.
+- (Del 7b, sigue) un resultado propio para «fuera de tu alcance» en vez de `wrong_session`.
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
@@ -1296,7 +1393,35 @@ Lo que le falta a la API (reportado o por reportar):
 7. **Servidores**, en tres partes:
    - **7a. La base y la lista sin red** (hecho; ver «Cómo quedó el paso 7a»): la entrada con mis permisos, «Hoy», mis eventos, un evento según mis permisos, la lista de asistentes guardada y buscar en ella.
    - **7b. Escanear**, con y sin señal (hecho; ver «Cómo quedó el paso 7b»): el escáner, las firmas de los boletos, marcar entradas (también a mano) y las credenciales de la primera llegada, la cola de lo marcado sin señal y su subida.
-   - **7c. Taquilla, totales y equipo.**
+   - **7c. Taquilla, totales y equipo** (hecho; ver «Cómo quedó el paso 7c»): vender y cobrar en puerta (solo con red, sin doble cobro), los totales del evento y los permisos del equipo.
+
+Los siete pasos están cerrados. Lo que queda antes de publicar está en «Antes de publicar».
+
+## Antes de publicar
+
+**Lo que el dueño debe configurar** (nada de esto va al repositorio con valores inventados; los pasos están en el README):
+
+- **Supabase Auth**: el proveedor de Apple con los dos identificadores (`org.somosamistad.amistad,org.somosamistad.servidores`), el cliente OAuth de Google (tipo *Aplicación web*, redirección `https://<proyecto>.supabase.co/auth/v1/callback`) en el proveedor de Google, las URLs de regreso `org.somosamistad.amistad://auth-callback` y `org.somosamistad.servidores://auth-callback`, y `SUPABASE_URL` y `SUPABASE_ANON_KEY` en `project.yml`.
+- **Firebase y APNs**: una app de iOS por identificador, la llave de APNs de la cuenta de Apple y el `GoogleService-Info.plist` de cada app en su carpeta `Resources/` (no se commitea).
+- **Stripe** (solo Amistad): la llave publicable `STRIPE_PUBLISHABLE_KEY` en `project.yml` (de la misma cuenta que usa la API) y la tarjeta como método de pago.
+- **Apple Pay** (opcional): el Merchant ID, su certificado en Stripe, la capacidad en el identificador de Amistad, `APPLE_PAY_MERCHANT_ID` y el permiso `com.apple.developer.in-app-payments`.
+- **Apple Wallet**: el certificado del Pass Type ID en la API (`APPLE_WALLET_*`); la app no necesita nada.
+- **Enlaces universales** (las dos apps): *Associated Domains* en los dos identificadores, el archivo de permisos de cada target con `applinks:somosamistad.org`, y el `apple-app-site-association` del sitio con las rutas de cada app (las de Amistad, y `/servidores` y `/servidores/eventos/*` con el bundle de Servidores).
+- **El panel, para la taquilla**: cada evento que venda en puerta necesita un precio de taquilla vigente (canal `box_office`) y efectivo o terminal entre sus formas de pago; los permisos de Servidores se dan desde el panel (Coordinación, solo desde ahí).
+- **Fuentes de la marca e icono de cada app** (README, «Lo que falta»).
+- La API acepta tokens `dev:<uuid>` solo con `AUTH_DEV_TOKENS=true`, para desarrollo local; en producción, nunca.
+
+**Lo que solo se comprueba en un teléfono** (las pruebas corren en Linux y en el simulador, sin cámara, sin proveedores reales y sin pantallas a la vista). Lo de cada paso está en su sección («Pendientes conocidos»); juntos:
+
+- **Sesión (2)**: el orden de las hojas («Iniciar sesión», «Completar perfil», una notificación) y su red de seguridad de un segundo; el llavero y `UserDefaults` antes del primer desbloqueo; Apple y Google de verdad; la hoja web de Google de regreso a la app; `UIApplication.shared` al crear los servicios; «Iniciar sesión con Apple» en Servidores.
+- **Registro y pago (3a, 3b)**: que el registro se abra solo después de «Iniciar sesión»; la hoja real de Stripe (que se abra encima de la del registro, cobre y conteste, se cierre al terminar la sesión y regrese si no logra presentarse), 3-D Secure y su regreso, Apple Pay, y los relojes de «Mis eventos».
+- **Boletos (3c)**: que Servidores lea el QR (también desde Apple Wallet, con poco brillo o la pantalla rota), el brillo al abrir un boleto, los enlaces y notificaciones que abren en Inicio, «Agendar» (días completos y la hora de Saltillo), Apple Wallet con un pase real, los enlaces universales y lo guardado después de reiniciar el teléfono.
+- **Mensajes (4)**: la reproducción real, la pantalla completa del sistema, «Seguir viendo» en el segundo exacto, la rotación, un video sin permiso de embebido, un solo reproductor a la vez y el audio en segundo plano y con AirPlay.
+- **Grupos (5)**: la confirmación después de «Iniciar sesión» y la pestaña que se apaga con `features.groups`.
+- **Familia (6)**: el enlace de invitación, la hoja de compartir, «Agregar a otra persona» encima del registro y el selector de fecha sin días futuros.
+- **Servidores, la lista (7a)**: los enlaces `/servidores/eventos/<id>`, la notificación de permisos con la app cerrada, que lo guardado no se lea antes del primer desbloqueo ni quede en un respaldo, «Lista de hace…» que avanza, y la app en modo avión hasta la lista.
+- **Servidores, escanear (7b)**: leer QR reales con y sin linterna, la velocidad de la fila y el antirrebote, la vibración y los sonidos, dos teléfonos sin señal, que la pantalla no se apague y la cámara se pause con un resultado, y lo marcado al cerrar la app a la fuerza.
+- **Servidores, taquilla, totales y equipo (7c)**: una venta real en efectivo y con terminal contra la API (con el folio repetido y el precio que cambió); cortar la red a mitad de un cobro y que «Revisar» no cobre dos veces; **cerrar la app a la fuerza con un cobro en camino y que al volver la taquilla (y el cobro de cualquier registro del evento, y la pantalla del evento) abra en «Hay un cobro sin confirmar»**; atrasar el reloj del teléfono con un cobro sin confirmar y que no se reenvíe; reiniciar el teléfono y abrir la app antes de desbloquearlo con un cobro guardado; «Mi cuenta» con uno pendiente; la taquilla y un cobro abiertos en dos pestañas a la vez; que otro teléfono lea el QR de lo vendido; el teclado del monto y del celular, la hoja de la fecha de nacimiento y quitar a una persona con su campo en uso; «Marcar entrada ahora» hasta el escáner y volver del historial sin que se repita; cobrar desde «Falta pagar» con la hoja encima del resultado (la cámara en pausa) y regresar a marcar tras actualizar la lista; los totales que se refrescan cada minuto y al jalar; la hoja de permisos con el tope de vencimiento; y que la sesión siga cuando la API conteste `auth_unavailable`.
 
 ## Decisiones abiertas
 

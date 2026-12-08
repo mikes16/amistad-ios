@@ -127,7 +127,7 @@ struct RealResponsesTests {
             _ = try await StaffFeature.liveRepository(api: api.client).search(eventId: "ev", query: "a")
             Issue.record("Debía fallar")
         } catch {
-            #expect(error as? StaffRejected == StaffRejected(message: "Escribe al menos 2 letras."))
+            #expect((error as? StaffRejected)?.message == "Escribe al menos 2 letras.")
         }
     }
 

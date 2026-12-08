@@ -1,0 +1,12 @@
+{
+  "data": {
+    "staffBoxOfficeQuote": {
+      "__typename": "PaymentMethodNotAllowed",
+      "code": "PaymentMethodNotAllowed.code",
+      "message": "PaymentMethodNotAllowed.message",
+      "allowedMethods": [
+        "card"
+      ]
+    }
+  }
+}

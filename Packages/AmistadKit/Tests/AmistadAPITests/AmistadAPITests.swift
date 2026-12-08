@@ -310,6 +310,20 @@ final class TokenRejectionTests: XCTestCase {
         XCTAssertNil(api.requests.first?.header("Authorization"))
     }
 
+    func testAuthUnavailableNeitherRenewsNorEndsTheSession() async {
+        // HTTP 503 con `auth_unavailable`: la API no pudo comprobar ningún token (el servicio de inicio de sesión no le
+        // dio sus llaves). No es la sesión: no se pide renovar ni se da por terminada; falla como «no se pudo
+        // verificar» y se reintenta.
+        let tokens = ScriptedTokens(token: .bearer("abc"), decision: .sessionEnded)
+        let api = RecordingAPI(tokenProvider: tokens, respondHTTP: { _ in (503, Self.failure("auth_unavailable")) })
+
+        let reason = await reason(api)
+
+        XCTAssertEqual(reason, .sessionUnverified)
+        XCTAssertEqual(tokens.rejected, [], "Ni renovar ni terminar la sesión")
+        XCTAssertEqual(api.requests.count, 1, "Sin repetir la llamada")
+    }
+
     func testOtherErrorsAreNotReported() async {
         let tokens = ScriptedTokens(token: .bearer("abc"))
         let api = RecordingAPI(responding: Self.failure("forbidden"), tokenProvider: tokens)
@@ -443,6 +457,7 @@ final class AppErrorConversionTests: XCTestCase {
             ("maintenance", .maintenance),
             ("update_required", .updateRequired),
             ("not_found", .failed),
+            ("auth_unavailable", .sessionUnverified),
         ]
         for (code, reason) in cases {
             let error = AppError(APIError.server([ServerError(message: "x", code: code)]))

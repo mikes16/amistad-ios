@@ -29,3 +29,31 @@ public extension ScanQueue {
         self.init(store: store, session: session, repository: repository, rosters: rosters, changes: ScanLog(), deviceId: deviceId, now: now)
     }
 }
+
+/// Los cambios a los cobros sin confirmar (`ChargeChanges`), observables: la taquilla y el cobro de un registro abiertos
+/// a la vez (en dos pestañas) se ponen al día cuando uno de ellos lo resuelve.
+@MainActor
+@Observable
+public final class ChargeLog: ChargeChanges {
+    public private(set) var version = 0
+
+    public init() {}
+
+    public func record() {
+        version += 1
+    }
+}
+
+public extension PendingCharges {
+    /// Con su propio `ChargeLog`.
+    convenience init(
+        store: any PendingChargeStore,
+        session: any SessionAccount,
+        repository: any BoxOfficeRepository,
+        rosters: OfflineRosters,
+        now: @escaping @MainActor () -> Date = { Date() },
+        makeKey: @escaping () -> UUID = { UUID() }
+    ) {
+        self.init(store: store, session: session, repository: repository, rosters: rosters, changes: ChargeLog(), now: now, makeKey: makeKey)
+    }
+}

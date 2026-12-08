@@ -56,6 +56,11 @@ final class FileScanStore: ScanStore, @unchecked Sendable {
 
     func discardSetAside(owner: String) async -> Int {
         await queue.run {
+            // Primero se intenta juntar cada uno (como al leer): uno que ya se entiende y todavía no se juntó trae
+            // entradas legibles, que no se tiran. Solo se borra lo que sigue sin entenderse.
+            for key in Set(self.setAsideNow().compactMap(\.1)) where key.owner == owner {
+                _ = self.loadNow(key)
+            }
             var count = 0
             for (url, key) in self.setAsideNow() where key?.owner == owner {
                 let entries = Self.unsentEntries(in: self.files.read(url))
@@ -264,9 +269,11 @@ struct StoredScansDTO: Codable, Sendable {
         let targetSessionId: String?
         let targetDayId: String?
         let scannedBy: String
-        /// Retenida: por qué (`permission`, `rejected`) y el motivo para mostrar.
+        /// Retenida: por qué (`permission`, `disagreement`, `rejected`) y el motivo para mostrar.
         let held: String?
         let heldReason: String?
+        /// Retenida por desacuerdo: la huella de mi Entrada cuando se retuvo. Falta en los archivos de antes: `nil`.
+        let heldFingerprint: String?
         /// Los resultados de la API; `nil` mientras no tiene respuesta.
         let outcomes: [SavedOutcome]?
         let answeredAt: Int64?
@@ -337,8 +344,8 @@ struct StoredScansDTO: Codable, Sendable {
                 scannedAt: scan.scannedAt.millisecondsSince1970, point: scan.point, sessionId: scan.sessionId,
                 offline: scan.offline, registrationId: scan.registrationId,
                 contactName: scan.contactName, targetSessionId: scan.target.sessionId, targetDayId: scan.target.dayId,
-                scannedBy: scan.scannedBy, held: held?.kind, heldReason: held?.reason, outcomes: outcomes,
-                answeredAt: scan.answeredAt?.millisecondsSince1970
+                scannedBy: scan.scannedBy, held: held?.kind, heldReason: held?.reason, heldFingerprint: scan.heldFingerprint,
+                outcomes: outcomes, answeredAt: scan.answeredAt?.millisecondsSince1970
             )
         }
         batch = stored.batch.map { SavedBatch(key: $0.key.uuidString.lowercased(), scanIds: $0.scanIds) }
@@ -408,7 +415,8 @@ struct StoredScansDTO: Codable, Sendable {
                     offline: scan.offline, registrationId: scan.registrationId,
                     contactName: scan.contactName,
                     target: CheckinTarget(sessionId: scan.targetSessionId, dayId: scan.targetDayId),
-                    scannedBy: scan.scannedBy, answer: answer, answeredAt: scan.answeredAt.map(Date.init(milliseconds:))
+                    scannedBy: scan.scannedBy, answer: answer, answeredAt: scan.answeredAt.map(Date.init(milliseconds:)),
+                    heldFingerprint: scan.heldFingerprint
                 )
             },
             batch: parsedBatch

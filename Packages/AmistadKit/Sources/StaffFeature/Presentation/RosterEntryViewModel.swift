@@ -2,8 +2,9 @@ import AmistadCore
 import Foundation
 import Observation
 
-/// Un registro de la lista, solo para ver (en el paso 7a): a nombre de quién, su estado, el pago, cada persona
-/// (activa o no) con su pase, las entradas ya marcadas y lo que se le entregó, y los boletos del registro.
+/// Un registro de la lista: a nombre de quién, su estado, el pago, cada persona (activa o no) con su pase, las entradas
+/// ya marcadas y lo que se le entregó, y los boletos del registro. Si le falta pagar y tengo Taquilla que lo alcanza
+/// (con red), se le puede cobrar («Cobrar $250»). Se vuelve a leer de la lista guardada cuando cambia (al cobrarle).
 @MainActor
 @Observable
 public final class RosterEntryViewModel {
@@ -20,13 +21,38 @@ public final class RosterEntryViewModel {
         public let credentials: [String]
     }
 
-    public let registration: RosterRegistration
+    public private(set) var registration: RosterRegistration
     private let sessions: [StaffSession]
+    private let canCollect: @MainActor () -> Bool
+    private let latest: @MainActor () async -> RosterRegistration?
 
-    /// - Parameter sessions: las funciones del evento, para nombrar la del registro.
-    public init(registration: RosterRegistration, sessions: [StaffSession] = []) {
+    /// - Parameters:
+    ///   - sessions: las funciones del evento, para nombrar la del registro.
+    ///   - canCollect: tengo Taquilla que alcanza este registro y hay red.
+    ///   - latest: el registro como está ahora en la lista guardada, si sigue ahí.
+    public init(
+        registration: RosterRegistration,
+        sessions: [StaffSession] = [],
+        canCollect: @escaping @MainActor () -> Bool = { false },
+        latest: @escaping @MainActor () async -> RosterRegistration? = { nil }
+    ) {
         self.registration = registration
         self.sessions = sessions
+        self.canCollect = canCollect
+        self.latest = latest
+    }
+
+    /// «Cobrar $250»: cuánto falta, si se le puede cobrar aquí.
+    public var collectCents: Int? {
+        guard registration.paymentState == .pending, registration.amountDueCents > 0, canCollect() else { return nil }
+        return registration.amountDueCents
+    }
+
+    /// Vuelve a leerlo de la lista guardada (otra pantalla le cobró o la actualizó).
+    public func refresh() async {
+        if let fresh = await latest(), fresh.id == registration.id {
+            registration = fresh
+        }
     }
 
     public var title: String {

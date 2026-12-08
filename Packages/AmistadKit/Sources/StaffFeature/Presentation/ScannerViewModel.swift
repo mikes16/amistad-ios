@@ -64,6 +64,10 @@ public final class ScannerViewModel {
             case verdict
             /// No se pudo escribir en el teléfono: no se marcó.
             case notSaved
+            /// Acaba de pagar: se está actualizando la lista para marcar su entrada.
+            case paidUpdating
+            /// Acaba de pagar, pero la lista no llegó a tiempo con sus boletos: «Reintentar».
+            case paidNotUpdated
         }
 
         public enum Tone: Equatable, Sendable {
@@ -94,6 +98,8 @@ public final class ScannerViewModel {
         public let registration: RosterRegistration?
         /// Se ofrece buscar a mano (no se pudo comprobar, o no está en la lista).
         public let offersSearch: Bool
+        /// «Falta pagar» y puedo cobrarlo aquí (Taquilla que alcanza el registro, con red): cuánto.
+        public var collectCents: Int?
     }
 
     /// La señal (vibración y sonido) del último resultado: cambia con cada uno.
@@ -160,6 +166,14 @@ public final class ScannerViewModel {
     private var signals = 0
     /// Si mis permisos recién pedidos llegaron del servidor (al revisar una llave que no tengo).
     @ObservationIgnored private var profileAnswered = false
+    /// El registro al que se le está cobrando desde «Falta pagar», con el código escaneado.
+    @ObservationIgnored private var collecting: (registrationId: String, code: String?)?
+    /// Un registro recién vendido en taquilla que hay que marcar en cuanto se pueda («Marcar entrada ahora»).
+    @ObservationIgnored private var admitting: RosterRegistration?
+    /// Los registros vendidos que ya se pidió marcar: volver al escáner no los vuelve a pasar.
+    @ObservationIgnored private var admitted: Set<String> = []
+    /// El registro que acaba de pagar desde «Falta pagar» y espera la lista al día para marcar su entrada.
+    @ObservationIgnored private var paidRegistration: (id: String, name: String)?
     private let repository: any StaffRepository
     private let rosters: OfflineRosters
     private let scans: ScanQueue
@@ -354,9 +368,11 @@ public final class ScannerViewModel {
         draftSession = openSession(of: shift)
         await refresh()
         loadedGeneration = generation
+        await admitPending()
         async let loadingRules: Void = loadRules()
         async let syncing: Void = sync(full: true)
         _ = await (loadingRules, syncing)
+        await admitPending()
     }
 
     /// Vuelve a leer la lista guardada y lo marcado aquí (otra pantalla actualizó la lista, llegó una respuesta).
@@ -438,6 +454,22 @@ public final class ScannerViewModel {
         choosingShift = false
         await scans.save(shift: chosen, eventId: eventId)
         updateArrivals()
+        await admitPending()
+    }
+
+    /// «Marcar entrada ahora» después de vender en taquilla: el registro vendido pasa por la puerta a mano (las mismas
+    /// reglas y la misma cola), en cuanto haya turno. Si todavía hay que elegir dónde se escanea, se marca al empezar.
+    /// Una vez por venta: volver al escáner (del historial, de un registro) no lo repite.
+    public func admit(_ registration: RosterRegistration) async {
+        guard admitted.insert(registration.id).inserted else { return }
+        admitting = registration
+        await admitPending()
+    }
+
+    private func admitPending() async {
+        guard let registration = admitting, stage == .scanning, !isBusy else { return }
+        admitting = nil
+        await manual(registration)
     }
 
     /// «Cambiar»: volver a elegir punto y función (explícito, a medio turno).
@@ -512,6 +544,7 @@ public final class ScannerViewModel {
         if let shownCode, result != nil {
             quiet = (shownCode, now().addingTimeInterval(Self.quietAfterResult))
         }
+        paidRegistration = nil
         result = nil
         decision = nil
         selection = []
@@ -638,8 +671,74 @@ public final class ScannerViewModel {
             emit(passes: true)
             return
         }
-        result = DoorText.verdict(decision, reach: reach)
+        var verdict = DoorText.verdict(decision, reach: reach)
+        if case .paymentPending(let due) = decision.verdict, let registration = decision.registration, canCollect(registration) {
+            verdict.collectCents = due
+        }
+        result = verdict
         emit(passes: decision.verdict == .reentry)
+    }
+
+    // MARK: - Cobrar lo que falta
+
+    /// Puedo cobrarle a ese registro aquí: con Taquilla que lo alcanza y con red (cobrar es solo con red).
+    private func canCollect(_ registration: RosterRegistration) -> Bool {
+        guard isOnline(), let event else { return false }
+        let day = registration.sessionId.flatMap { rules?.session($0)?.dayId }
+        return event.canCollect(sessionId: registration.sessionId, sessionDayId: day, at: permissionTime())
+    }
+
+    /// El día de la función de un registro, si se sabe (para el alcance de Taquilla).
+    public func sessionDay(of registration: RosterRegistration) -> String? {
+        registration.sessionId.flatMap { rules?.session($0)?.dayId }
+    }
+
+    /// «Cobrar $250» en el resultado «Falta pagar»: el registro a cobrar. Se recuerda (con su código, si se escaneó) para
+    /// marcar la entrada en cuanto quede pagado.
+    public func startCollecting() -> RosterRegistration? {
+        guard let result, result.collectCents != nil, let registration = decision?.registration else { return nil }
+        collecting = (registration.id, decision?.ticketCode)
+        return registration
+    }
+
+    /// Terminó el cobro. Si quedó pagado, se regresa a marcar la entrada a mano, por las personas del registro. Antes se
+    /// actualiza la lista (con tope, y se puede dejar de esperar): un registro con pago pendiente no tiene boletos (se
+    /// emiten al confirmarse) y la respuesta del pago no los trae. Mientras tanto se dice «Pagado. Actualizando la
+    /// lista…»; si no llegó a tiempo, «Reintentar». Nunca un «No pasa» a quien acaba de pagar.
+    public func finishedCollecting(paid: Bool) async {
+        guard let collecting else { return }
+        self.collecting = nil
+        dismiss()
+        guard paid else { return }
+        let name = currentRoster?.registrations.first { $0.id == collecting.registrationId }?.contactName ?? ""
+        paidRegistration = (collecting.registrationId, name)
+        await admitPaid()
+    }
+
+    /// «Reintentar»: vuelve a pedir la lista para marcar la entrada de quien acaba de pagar.
+    public func retryAdmitPaid() async {
+        await admitPaid()
+    }
+
+    private func admitPaid() async {
+        guard let paid = paidRegistration, stage == .scanning, !isBusy else { return }
+        let generation = session.generation
+        isBusy = true
+        result = DoorText.paid(name: paid.name, updating: true)
+        let arrived = await waitForServer {
+            await self.sync()
+            await self.refresh()
+        }
+        isBusy = false
+        guard session.generation == generation, paidRegistration?.id == paid.id else { return }
+        let fresh = currentRoster?.registrations.first { $0.id == paid.id }
+        guard arrived, let fresh, fresh.tickets.contains(where: { $0.status == .active }) else {
+            result = DoorText.paid(name: paid.name, updating: false)
+            return
+        }
+        paidRegistration = nil
+        result = nil
+        await manual(fresh)
     }
 
     /// Escribe la entrada en el teléfono y, solo si quedó escrita, dice «pasa». Luego la sube si hay red.

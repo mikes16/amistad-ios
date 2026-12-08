@@ -1,0 +1,28 @@
+{
+  "data": {
+    "staffPermissions": [
+      {
+        "person": {
+          "id": "staffpersonref_1",
+          "name": "StaffPersonRef.name"
+        },
+        "isMe": true,
+        "grants": [
+          {
+            "id": "staffteamgrant_1",
+            "permission": "box_office",
+            "dayId": null,
+            "sessionId": null,
+            "expiresAt": null,
+            "expired": true,
+            "editable": true,
+            "grantedBy": {
+              "id": "staffpersonref_1",
+              "name": "StaffPersonRef.name"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

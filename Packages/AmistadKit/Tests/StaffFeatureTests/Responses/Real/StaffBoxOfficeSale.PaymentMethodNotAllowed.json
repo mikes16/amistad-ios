@@ -1,0 +1,1 @@
+{"data":{"staffBoxOfficeSale":{"__typename":"PaymentMethodNotAllowed","code":"payment_method_not_allowed","message":"Este evento no acepta pago con terminal.","allowedMethods":["cash"]}}}

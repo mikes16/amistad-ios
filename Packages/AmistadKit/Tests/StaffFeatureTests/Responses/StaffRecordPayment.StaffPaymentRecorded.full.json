@@ -1,0 +1,20 @@
+{
+  "data": {
+    "staffRecordPayment": {
+      "__typename": "StaffPaymentRecorded",
+      "registrationId": "staffpaymentrecorded_1",
+      "registrationStatus": "cancelled",
+      "totalCents": 1,
+      "amountPaidCents": 1,
+      "balanceDueCents": 1,
+      "payment": {
+        "id": "staffdoorpayment_1",
+        "method": "card",
+        "amountCents": 1,
+        "currency": "StaffDoorPayment.currency",
+        "reference": "StaffDoorPayment.reference",
+        "createdAt": "2026-12-13T11:00:00-06:00"
+      }
+    }
+  }
+}

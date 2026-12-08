@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":1,"column":27}],"message":"Variable \"$input\" got invalid value \"2019-13-45\" at \"input.attendees[0].birthDate\"; Value is not a valid LocalDate: 2019-13-45","extensions":{"code":"validation_failed","requestId":"01a25656-1a31-705e-aa1b-7582d8b98f32"}}]}

@@ -1,0 +1,49 @@
+query StaffBoxOfficeQuote($input: StaffBoxOfficeQuoteInput!) {
+  staffBoxOfficeQuote(input: $input) {
+    __typename
+    ... on StaffBoxOfficeQuote {
+      totalCents
+      currency
+      lines {
+        personId
+        name
+        priceLabel {
+          es
+          en
+        }
+        amountCents
+      }
+      methods
+      places
+      placesLeft
+    }
+    ... on AlreadyRegistered {
+      code
+      message
+      registrationId
+    }
+    ... on EventFull {
+      code
+      message
+    }
+    ... on EventNotOpen {
+      code
+      message
+    }
+    ... on PartyTooLarge {
+      code
+      message
+      maxPartySize
+    }
+    ... on PaymentMethodNotAllowed {
+      code
+      message
+      allowedMethods
+    }
+    ... on PriceChanged {
+      code
+      message
+      newTotal
+    }
+  }
+}

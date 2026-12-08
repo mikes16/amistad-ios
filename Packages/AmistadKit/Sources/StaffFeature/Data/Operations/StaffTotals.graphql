@@ -1,0 +1,43 @@
+query StaffTotals($eventId: ID!) {
+  staffTotals(eventId: $eventId) {
+    eventId
+    checkinMode
+    generatedAt
+    total {
+      sessionId
+      dayId
+      label
+      registered
+      arrived
+      pendingPayment
+      amountDueCents
+      payments {
+        method
+        count
+        amountCents
+      }
+      credentials {
+        kind
+        count
+      }
+    }
+    rows {
+      sessionId
+      dayId
+      label
+      registered
+      arrived
+      pendingPayment
+      amountDueCents
+      payments {
+        method
+        count
+        amountCents
+      }
+      credentials {
+        kind
+        count
+      }
+    }
+  }
+}

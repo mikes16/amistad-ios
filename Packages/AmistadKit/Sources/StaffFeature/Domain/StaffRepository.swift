@@ -13,6 +13,10 @@ public protocol StaffRepository: Sendable {
     func search(eventId: String, query: String) async throws -> [RosterRegistration]
 }
 
+/// Todo Servidores en la API: lo que la app le da al contenedor.
+public typealias StaffAPI = StaffRepository & RosterRepository & CheckinRepository & BoxOfficeRepository & TotalsRepository
+    & TeamRepository
+
 /// La lista de un evento por páginas (permiso Entrada). Sin `since`, la lista completa de registros vigentes; con
 /// `since`, solo lo que cambió después (también cancelaciones y boletos anulados).
 public protocol RosterRepository: Sendable {
@@ -36,9 +40,14 @@ public protocol StaffAccountSession: SessionAccount {
 /// La API no aceptó lo que se pidió y dijo por qué (`validation_failed`): «Ese evento ya terminó.», «Escribe al
 /// menos 2 letras.». El texto es para mostrarlo tal cual.
 public struct StaffRejected: Error, Hashable, Sendable {
+    /// El motivo principal (el del dato que importa, o el primero).
     public let message: String
+    /// El motivo de cada dato, por su ruta como la escribió la app (`input.payment.reference`,
+    /// `input.attendees.0.name`, `input.permissions.2.expiresAt`): se muestra junto a lo que marca.
+    public let fields: [String: String]
 
-    public init(message: String) {
+    public init(message: String, fields: [String: String] = [:]) {
         self.message = message
+        self.fields = fields
     }
 }

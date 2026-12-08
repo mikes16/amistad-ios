@@ -1,0 +1,11 @@
+{
+  "data": {
+    "staffRecordPayment": {
+      "__typename": "PaymentNotAccepted",
+      "code": "PaymentNotAccepted.code",
+      "message": "PaymentNotAccepted.message",
+      "reason": "amount_too_large",
+      "balanceDue": 1
+    }
+  }
+}

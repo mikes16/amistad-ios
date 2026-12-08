@@ -29,12 +29,15 @@ final class AppContainer {
     /// se queda para su cuenta. La raíz avisa cada cambio de sesión y la sube al volver la red, al volver al frente y
     /// cada cierto tiempo.
     let scans: ScanQueue
+    /// Los cobros en puerta (ventas y pagos) que salieron sin respuesta, por cuenta y evento: mientras haya uno en un
+    /// evento, ahí no se cobra otra cosa, desde ninguna pantalla y tampoco después de reiniciar. No se borran al salir.
+    let charges: PendingCharges
     /// Si hay red: la raíz lo pone al día (`NetworkWatch`); el escáner lo lee al marcar cada entrada.
     let connectivity = Connectivity()
 
     private let staffSession: StaffSessionAdapter
     private let account: any AccountRepository
-    private let staff: any StaffRepository
+    private let staff: any StaffAPI
     private let crypto: any TicketCrypto
     private let nonces: any AppleNonceProviding
     private let allowsDevToken: Bool
@@ -44,10 +47,11 @@ final class AppContainer {
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         account: any AccountRepository,
-        staff: any StaffRepository & RosterRepository & CheckinRepository,
+        staff: any StaffAPI,
         rosterStore: any RosterStore,
         profileStore: any StaffProfileStore,
         scanStore: any ScanStore,
+        chargeStore: any PendingChargeStore,
         crypto: any TicketCrypto,
         deviceId: String?,
         siteURL: URL,
@@ -70,7 +74,14 @@ final class AppContainer {
         self.scans = scans
         self.crypto = crypto
         profile = CompleteProfileViewModel(repository: account, session: session)
-        entry = StaffEntryViewModel(
+        // El plazo de un cobro sin confirmar se mide con la hora de la entrada, que no va hacia atrás (la entrada se
+        // arma después: la caja la tiene en cuanto existe).
+        let permissionTime = PermissionTime()
+        let charges = PendingCharges(
+            store: chargeStore, session: staffSession, repository: staff, rosters: rosters, now: { [permissionTime] in permissionTime.now() }
+        )
+        self.charges = charges
+        let entry = StaffEntryViewModel(
             repository: staff,
             account: StaffAccount(account: account),
             session: staffSession,
@@ -80,12 +91,19 @@ final class AppContainer {
                 _ = scans.version
                 return scans.pendingTotal
             },
+            unconfirmedCharges: { [charges] in charges.count },
             // El servidor contestó mis permisos: lo retenido por permiso donde volví a tener Entrada se sube. Sin
             // esperar: la entrada no se detiene por la subida.
             serverAnswered: { [scans] profile, date in
                 Task { await scans.permissionsAnswered(profile, at: date) }
             }
         )
+        self.entry = entry
+        permissionTime.entry = entry
+        // La huella de mi Entrada en un evento, para no reenviar un desacuerdo que se repetiría igual.
+        scans.checkinFingerprint = { [entry] eventId in
+            entry.profile?.event(eventId)?.checkinFingerprint(at: entry.permissionTime())
+        }
     }
 
     /// La app de verdad: la API, Supabase Auth y Firebase.
@@ -101,6 +119,7 @@ final class AppContainer {
             rosterStore: StaffFeature.rosterStore(directory: support.appendingPathComponent("Rosters", isDirectory: true)),
             profileStore: StaffFeature.profileStore(directory: support.appendingPathComponent("Staff", isDirectory: true)),
             scanStore: StaffFeature.scanStore(directory: support.appendingPathComponent("Scans", isDirectory: true)),
+            chargeStore: StaffFeature.chargeStore(directory: support.appendingPathComponent("Charges", isDirectory: true)),
             crypto: StaffFeature.ticketCrypto,
             deviceId: Installation.id,
             siteURL: AppInfo.siteURL,
@@ -111,12 +130,15 @@ final class AppContainer {
         let rosters = rosters
         let savedProfile = savedProfile
         let scans = scans
+        let charges = charges
         let protectedData = services.isProtectedDataAvailable
         Task {
             await rosters.launched(protectedDataAvailable: protectedData)
             await savedProfile.launched(protectedDataAvailable: protectedData)
             await scans.launched(protectedDataAvailable: protectedData)
             await scans.refreshCounts()
+            // Los cobros sin confirmar de esta cuenta, para contarlos en «Mi cuenta».
+            await charges.loadAll()
         }
     }
 
@@ -131,6 +153,7 @@ final class AppContainer {
             rosterStore: MemoryRosterStore(),
             profileStore: MemoryProfileStore(),
             scanStore: MemoryScanStore(),
+            chargeStore: MemoryPendingChargeStore(),
             crypto: PreviewTicketCrypto(),
             deviceId: nil,
             siteURL: URL(string: "https://somosamistad.org")!,
@@ -157,7 +180,9 @@ final class AppContainer {
     }
 
     func makeEvent(id: String) -> StaffEventViewModel {
-        StaffEventViewModel(eventId: id, repository: staff, rosters: rosters, session: staffSession, profile: { [entry] in entry.profile })
+        StaffEventViewModel(
+            eventId: id, repository: staff, rosters: rosters, charges: charges, session: staffSession, profile: { [entry] in entry.profile }
+        )
     }
 
     /// La lista de un evento. La huella de mi Entrada y las llaves las lee de mis permisos en cada uso.
@@ -172,8 +197,82 @@ final class AppContainer {
         )
     }
 
-    func makeRosterEntry(_ registration: RosterRegistration, sessions: [StaffSession]) -> RosterEntryViewModel {
-        RosterEntryViewModel(registration: registration, sessions: sessions)
+    /// Un registro de la lista: se le puede cobrar con Taquilla que lo alcanza y con red, y se vuelve a leer de la lista
+    /// guardada cuando cambia.
+    func makeRosterEntry(eventId: String, registration: RosterRegistration, sessions: [StaffSession]) -> RosterEntryViewModel {
+        let day = registration.sessionId.flatMap { id in sessions.first { $0.id == id }?.dayId }
+        return RosterEntryViewModel(
+            registration: registration,
+            sessions: sessions,
+            canCollect: { [entry, connectivity] in
+                connectivity.isOnline
+                    && (entry.profile?.event(eventId)?.canCollect(sessionId: registration.sessionId, sessionDayId: day, at: entry.permissionTime()) ?? false)
+            },
+            latest: { [entry, rosters] in
+                guard let scope = entry.profile?.event(eventId)?.checkinScope(at: entry.permissionTime()) else { return nil }
+                return await rosters.saved(eventId: eventId, scope: scope)?.registrations.first { $0.id == registration.id }
+            }
+        )
+    }
+
+    /// Cambia cuando cambia la lista guardada del evento.
+    func rosterKey(_ eventId: String) -> String {
+        "\(rosters.version(of: eventId))"
+    }
+
+    /// Tengo Entrada en el evento ahora.
+    func canCheckIn(_ eventId: String) -> Bool {
+        entry.profile?.event(eventId)?.canCheckIn(at: entry.permissionTime()) ?? false
+    }
+
+    /// Vender en puerta (solo con red). Las funciones que ya se conocen (las de la pantalla del evento o, si no, las de
+    /// las reglas guardadas del escáner) no se vuelven a pedir.
+    func makeBoxOffice(eventId: String, sessions: [StaffSession]) -> BoxOfficeViewModel {
+        BoxOfficeViewModel(
+            eventId: eventId,
+            repository: staff,
+            charges: charges,
+            knownSessions: { [scans] in
+                guard sessions.isEmpty else { return sessions }
+                return await scans.setup(eventId: eventId).rules?.sessions ?? []
+            },
+            session: staffSession,
+            profile: { [entry] in entry.profile },
+            isOnline: { [connectivity] in connectivity.isOnline }
+        )
+    }
+
+    /// Cobrar lo que le falta a un registro (solo con red), con el día de su función (de las que se conocen).
+    func makePayment(eventId: String, registration: RosterRegistration, sessions: [StaffSession]) -> CollectPaymentViewModel {
+        let day = registration.sessionId.flatMap { id in sessions.first { $0.id == id }?.dayId }
+        return makePayment(eventId: eventId, registration: registration, sessionDayId: day)
+    }
+
+    /// Cobrar lo que le falta a un registro (solo con red).
+    func makePayment(eventId: String, registration: RosterRegistration, sessionDayId: String?) -> CollectPaymentViewModel {
+        CollectPaymentViewModel(
+            eventId: eventId,
+            registration: registration,
+            sessionDayId: sessionDayId,
+            charges: charges,
+            session: staffSession,
+            profile: { [entry] in entry.profile },
+            isOnline: { [connectivity] in connectivity.isOnline }
+        )
+    }
+
+    func makeTotals(eventId: String) -> TotalsViewModel {
+        TotalsViewModel(eventId: eventId, repository: staff, session: staffSession, profile: { [entry] in entry.profile })
+    }
+
+    func makeTeam(eventId: String) -> TeamViewModel {
+        TeamViewModel(
+            eventId: eventId,
+            repository: staff,
+            session: staffSession,
+            profile: { [entry] in entry.profile },
+            isOnline: { [connectivity] in connectivity.isOnline }
+        )
     }
 
     /// Escanear en un evento: con la lista del evento para buscar y marcar a mano.
@@ -210,9 +309,13 @@ final class AppContainer {
     }
 
     func makeAccount() -> AccountViewModel {
-        AccountViewModel(repository: account, session: session, signOutWarning: { [scans] in
+        AccountViewModel(repository: account, session: session, signOutWarning: { [scans, charges] in
             _ = scans.version
-            return ScanText.unsentBeforeSignOut(scans.pendingTotal, setAside: scans.hasSetAside)
+            let parts = [
+                ScanText.unsentBeforeSignOut(scans.pendingTotal, setAside: scans.hasSetAside),
+                ChargeText.unconfirmedBeforeSignOut(charges.count),
+            ].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " ")
         })
     }
 }
@@ -223,6 +326,16 @@ final class AppContainer {
 @Observable
 final class Connectivity {
     var isOnline = true
+}
+
+/// La hora que cuenta para mis permisos (la de la entrada de Servidores), para quien se arma antes que la entrada.
+@MainActor
+private final class PermissionTime {
+    weak var entry: StaffEntryViewModel?
+
+    func now() -> Date {
+        entry?.permissionTime() ?? Date()
+    }
 }
 
 /// La sesión de Cuenta, como la usa Servidores: saber cuál es y salir.

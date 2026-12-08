@@ -1,0 +1,10 @@
+{
+  "data": {
+    "staffBoxOfficeQuote": {
+      "__typename": "AlreadyRegistered",
+      "code": "AlreadyRegistered.code",
+      "message": "AlreadyRegistered.message",
+      "registrationId": null
+    }
+  }
+}

@@ -1,0 +1,22 @@
+query StaffPermissions($eventId: ID!) {
+  staffPermissions(eventId: $eventId) {
+    person {
+      id
+      name
+    }
+    isMe
+    grants {
+      id
+      permission
+      dayId
+      sessionId
+      expiresAt
+      expired
+      editable
+      grantedBy {
+        id
+        name
+      }
+    }
+  }
+}

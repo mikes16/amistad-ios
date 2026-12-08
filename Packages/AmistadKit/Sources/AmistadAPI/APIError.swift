@@ -110,6 +110,11 @@ public extension APIError {
     /// La sesión venció o la operación pide iniciar sesión.
     var isUnauthenticated: Bool { code == "unauthenticated" }
 
+    /// La API no pudo comprobar el token porque el servicio de inicio de sesión no le dio sus llaves (HTTP 503 con
+    /// `Retry-After`). No dice nada de la sesión: es un fallo pasajero del servidor, como si no hubiera contestado.
+    /// Nunca cierra la sesión ni pide renovar el token.
+    var isAuthUnavailable: Bool { code == "auth_unavailable" }
+
     /// La API está en mantenimiento.
     var isMaintenance: Bool { code == "maintenance" }
 
@@ -131,6 +136,9 @@ extension APIError: AppErrorConvertible {
             return AppError(.offline)
         case .server where isUnauthenticated:
             return AppError(.unauthenticated, code: code)
+        case .server where isAuthUnavailable:
+            // No se pudo verificar la sesión, y la sesión sigue: lo mismo que un token que no se pudo confirmar.
+            return AppError(.sessionUnverified, code: code)
         case .server where isMaintenance:
             return AppError(.maintenance, code: code)
         case .server where isUpdateRequired:

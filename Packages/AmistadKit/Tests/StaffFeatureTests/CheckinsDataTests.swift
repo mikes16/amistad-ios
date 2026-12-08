@@ -108,7 +108,7 @@ struct SubmitCheckinsTests {
             _ = try await StaffFeature.liveRepository(api: api.client).submitCheckins(eventId: "ev_1", deviceId: nil, scans: [doorScan(1)], idempotencyKey: UUID())
             Issue.record("Debía fallar")
         } catch {
-            #expect(error as? StaffRejected == StaffRejected(message: "Fecha inválida."))
+            #expect(error as? StaffRejected == StaffRejected(message: "Fecha inválida.", fields: ["input.checkins.0.scannedAt": "Fecha inválida."]))
         }
     }
 
@@ -274,6 +274,28 @@ struct FileScanStoreTests {
         #expect(await store.setAside().count == 2, "Sigue sin entenderse: se queda")
         #expect(await store.discardSetAside(owner: "cuenta-1") == 1)
         #expect(await store.setAside().map(\.key?.owner) == ["cuenta-2"], "Lo de otra cuenta no se toca")
+    }
+
+    @Test func discardingFirstJoinsWhatIsAlreadyUnderstood() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileScanStore(files: ProtectedFiles(directory: directory))
+        let key = ScanFileKey(owner: "cuenta-1", eventId: "ev_1")
+        #expect(await store.save(stored()))
+        let file = directory.appendingPathComponent("scans-ev_1-6375656e74612d31.json")
+        let original = try Data(contentsOf: file)
+        try Data("no es json".utf8).write(to: file)
+        #expect(await store.load(key) == nil)
+        // Una versión que lo entiende, antes de leer ese archivo, y además otro apartado que no se entiende.
+        let readable = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.path).first { $0.hasSuffix(".unreadable") })
+        try original.write(to: directory.appendingPathComponent(readable))
+        #expect(await store.save(stored(eventId: "ev_2")))
+        try Data("tampoco".utf8).write(to: directory.appendingPathComponent("scans-ev_2-6375656e74612d31.json"))
+        #expect(await store.load(ScanFileKey(owner: "cuenta-1", eventId: "ev_2")) == nil)
+
+        // «Descartar lo que no se pudo leer»: el que ya se entiende se junta, solo el otro se borra.
+        #expect(await store.discardSetAside(owner: "cuenta-1") == 1)
+        #expect(await store.setAside().isEmpty)
+        #expect(await store.load(key)?.scans.map(\.id) == stored().scans.map(\.id), "Sus entradas no se perdieron")
     }
 
     @Test func aFileWhoseOwnerInsideIsNotTheOneOfItsNameIsNotDelivered() async throws {

@@ -1,0 +1,1 @@
+{"data":{"staffBoxOfficeQuote":{"__typename":"StaffBoxOfficeQuote","totalCents":25000,"currency":"MXN","lines":[{"personId":null,"name":"Caro Cash","priceLabel":{"es":"General","en":"General"},"amountCents":25000}],"methods":["cash"],"places":1,"placesLeft":null}}}

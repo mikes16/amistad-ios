@@ -214,6 +214,26 @@ public final class OfflineRosters {
     /// evento, si es de la cuenta con sesión, para que la puerta lo sepa sin red. No cambia `since`: la siguiente
     /// actualización trae la verdad del servidor. Si mientras tanto se borró la lista o cambió la sesión, no se anota.
     public func record(checkins: [RosterCheckin], credentials: [RosterCredential], eventId: String) async {
+        await change(eventId) { $0.recording(checkins: checkins, credentials: credentials) }
+    }
+
+    /// Un registro que acaba de vender la taquilla, como lo contestó la API: entra a la lista guardada del evento (o
+    /// reemplaza al que tenga su id) sin esperar a la siguiente sincronización, para dejar pasar a sus personas de
+    /// inmediato. Mismas reglas que `record`: solo en la lista de la cuenta con sesión y si nadie la borró mientras
+    /// tanto; no cambia `since`.
+    public func insert(_ registration: RosterRegistration, eventId: String) async {
+        await change(eventId) { $0.inserting(registration) }
+    }
+
+    /// Un pago que acaba de cobrar la taquilla: el registro de la lista guardada queda con lo que contestó la API (su
+    /// estado y lo que falta). Mismas reglas que `record`.
+    public func paid(_ payment: PaymentRecorded, eventId: String) async {
+        await change(eventId) { $0.paying(payment) }
+    }
+
+    /// Cambia la lista guardada del evento, si es de la cuenta con sesión; no si se borró o cambió la sesión mientras
+    /// tanto.
+    private func change(_ eventId: String, _ transform: (StoredRoster) -> StoredRoster) async {
         await checkSession()
         guard session.isSignedIn, let owner = session.accountKey else { return }
         let generation = session.generation
@@ -227,7 +247,7 @@ public final class OfflineRosters {
         guard session.generation == generation, removals[eventId, default: 0] == removed, let current, current.owner == owner else {
             return
         }
-        let updated = current.recording(checkins: checkins, credentials: credentials)
+        let updated = transform(current)
         guard updated != current, await queue.value({ [store] in await store.save(updated) }) else { return }
         // Un borrado que llegó mientras se escribía va después en la fila: el archivo se quita y la lista no se queda.
         guard session.generation == generation, removals[eventId, default: 0] == removed else { return }

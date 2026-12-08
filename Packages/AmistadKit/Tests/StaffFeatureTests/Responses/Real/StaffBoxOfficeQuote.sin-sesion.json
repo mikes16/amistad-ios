@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffBoxOfficeQuote"],"message":"Tu sesión no es válida. Inicia sesión de nuevo.","extensions":{"code":"unauthenticated","requestId":"01a25656-1a91-73ec-8946-76a88f038a53"}}],"data":null}

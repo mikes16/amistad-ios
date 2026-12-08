@@ -264,6 +264,8 @@ func eventually(
 /// Lo que contesta la API.
 enum Reply {
     static let unauthenticated = Data(#"{"errors":[{"message":"Inicia sesión.","extensions":{"code":"unauthenticated"}}]}"#.utf8)
+    /// HTTP 503: la API no pudo comprobar el token (el servicio de inicio de sesión no le dio sus llaves).
+    static let authUnavailable = Data(#"{"errors":[{"message":"No se pudo verificar.","extensions":{"code":"auth_unavailable"}}]}"#.utf8)
 
     /// Una respuesta de ejemplo de `Responses/`, tal como la manda la API.
     static func sample(_ name: String) throws -> Data {

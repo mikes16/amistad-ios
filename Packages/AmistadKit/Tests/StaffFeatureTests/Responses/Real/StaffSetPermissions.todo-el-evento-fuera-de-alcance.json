@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffSetPermissions"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.permissions.1.permission","message":"Está fuera de tu alcance en este evento."}],"code":"validation_failed","requestId":"01a25656-20b3-74f8-8336-4b47199163d2"}}],"data":null}

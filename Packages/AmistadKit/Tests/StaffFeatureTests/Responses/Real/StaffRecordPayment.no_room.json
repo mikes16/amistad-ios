@@ -1,0 +1,1 @@
+{"data":{"staffRecordPayment":{"__typename":"PaymentNotAccepted","code":"payment_not_accepted","message":"Ya no hay lugar para reactivar este registro.","reason":"no_room","balanceDue":25000}}}

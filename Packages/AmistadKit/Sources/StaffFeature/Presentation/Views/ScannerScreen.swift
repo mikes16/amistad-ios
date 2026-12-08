@@ -20,22 +20,34 @@ public struct ScannerScreen: View {
     @State private var torch = false
     @State private var isSearching = false
     @State private var leftPending: Int?
+    /// El registro al que se le cobra desde «Falta pagar».
+    @State private var collecting: CollectPaymentViewModel?
+    /// Al cerrarse el cobro: si quedó pagado (para regresar a marcar la entrada).
+    @State private var paidOnClose = false
     /// El escáner está a la vista (no hay otra pantalla encima en la pila).
     @State private var appeared = false
     private let openHistory: () -> Void
     private let openRegistration: (RosterRegistration, [StaffSession]) -> Void
+    private let makePayment: ((RosterRegistration, String?) -> CollectPaymentViewModel)?
+    private let admit: RosterRegistration?
 
     /// - Parameters:
     ///   - openHistory: el historial del turno.
     ///   - openRegistration: un registro, solo para ver («Ver registro»).
+    ///   - makePayment: cobrarle a un registro desde «Falta pagar» (con Taquilla), con el día de su función.
+    ///   - admit: un registro recién vendido en taquilla para marcar su entrada en cuanto haya turno.
     public init(
         model: ScannerViewModel,
         openHistory: @escaping () -> Void,
-        openRegistration: @escaping (RosterRegistration, [StaffSession]) -> Void
+        openRegistration: @escaping (RosterRegistration, [StaffSession]) -> Void,
+        makePayment: ((RosterRegistration, String?) -> CollectPaymentViewModel)? = nil,
+        admit: RosterRegistration? = nil
     ) {
         _model = State(initialValue: model)
         self.openHistory = openHistory
         self.openRegistration = openRegistration
+        self.makePayment = makePayment
+        self.admit = admit
     }
 
     public var body: some View {
@@ -71,7 +83,13 @@ public struct ScannerScreen: View {
                             model.dismiss()
                             isSearching = true
                         },
-                        openRegistration: { openRegistration($0, model.sessions) }
+                        openRegistration: { openRegistration($0, model.sessions) },
+                        retryPaid: { Task { await model.retryAdmitPaid() } },
+                        collect: makePayment == nil ? nil : {
+                            if let registration = model.startCollecting(), let makePayment {
+                                collecting = makePayment(registration, model.sessionDay(of: registration))
+                            }
+                        }
                     )
                     .transition(.opacity)
                 }
@@ -82,6 +100,19 @@ public struct ScannerScreen: View {
             }
             .onChange(of: model.signal) { _, signal in
                 if let signal { DoorSound.play(passes: signal.passes) }
+            }
+            .sheet(item: $collecting, onDismiss: {
+                // Pagado: se regresa a marcar la entrada. Cerrada sin cobrar (o deslizando): no se marca nada.
+                let paid = paidOnClose
+                paidOnClose = false
+                Task { await model.finishedCollecting(paid: paid) }
+            }) { payment in
+                NavigationStack {
+                    CollectPaymentScreen(model: payment, fromScan: true) { paid in
+                        paidOnClose = paid
+                        collecting = nil
+                    }
+                }
             }
             .sheet(isPresented: $isSearching) {
                 NavigationStack {
@@ -107,8 +138,12 @@ public struct ScannerScreen: View {
             } message: {
                 Text("Se suben solas en cuanto haya señal, con la app abierta. Si cierras sesión, se subirán cuando vuelvas a entrar con esta cuenta.")
             }
-            // Una vez por sesión: volver del historial o de un registro no la repite.
-            .task { await model.open() }
+            // Una vez por sesión: volver del historial o de un registro no la repite (y el registro vendido se marca
+            // una sola vez).
+            .task {
+                if let admit { await model.admit(admit) }
+                await model.open()
+            }
             .task(id: model.refreshKey) { await model.refresh() }
             .task { await model.keepSynced() }
             .task {
@@ -134,7 +169,7 @@ public struct ScannerScreen: View {
 
     /// A la vista, al frente y sin nada encima: solo entonces lee la cámara.
     private var isReading: Bool {
-        appeared && !isSearching && leftPending == nil && scenePhase == .active
+        appeared && !isSearching && collecting == nil && leftPending == nil && scenePhase == .active
     }
 
     @ViewBuilder
@@ -386,6 +421,10 @@ private struct DoorResultView: View {
     let stopChecking: () -> Void
     let search: () -> Void
     let openRegistration: (RosterRegistration) -> Void
+    /// «Reintentar» actualizar la lista para marcar la entrada de quien acaba de pagar.
+    let retryPaid: () -> Void
+    /// «Cobrar $250» en «Falta pagar», si se puede.
+    let collect: (() -> Void)?
 
     var body: some View {
         ZStack {
@@ -475,11 +514,16 @@ private struct DoorResultView: View {
     private var actions: some View {
         VStack(spacing: Space.s10) {
             switch result.kind {
-            case .checking:
+            case .checking, .paidUpdating:
                 ProgressView()
                     .tint(foreground)
                     .frame(maxWidth: .infinity)
                 secondary("Dejar de esperar", action: stopChecking)
+            case .paidNotUpdated:
+                Button("Reintentar", action: retryPaid)
+                    .buttonStyle(.amistad(.inverse, fullWidth: true))
+                secondary("Buscar a mano", action: search)
+                secondary("Escanear otro", action: dismiss)
             case .choose:
                 Button(action: confirm) {
                     if isRecording {
@@ -492,8 +536,12 @@ private struct DoorResultView: View {
                 .disabled(selection.isEmpty || isRecording)
                 secondary("No dar entrada", action: dismiss)
             case .entered, .verdict, .notSaved:
+                if let cents = result.collectCents, let collect {
+                    Button("Cobrar \(Fmt.money(cents))", action: collect)
+                        .buttonStyle(.amistad(.inverse, fullWidth: true))
+                }
                 Button("Escanear otro", action: dismiss)
-                    .buttonStyle(.amistad(.inverse, fullWidth: true))
+                    .buttonStyle(.amistad(result.collectCents != nil && collect != nil ? .outline : .inverse, fullWidth: true))
                 if result.offersSearch {
                     secondary("Buscar a mano", action: search)
                 }

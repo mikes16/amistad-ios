@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffPermissions"],"message":"Esto necesita permiso","extensions":{"code":"permission_denied","requestId":"01a25656-1fed-76da-a968-b17ba2060674"}}],"data":null}

@@ -2,9 +2,10 @@ import AmistadAPI
 import AmistadCore
 import Foundation
 
-/// Servidores contra la API de GraphQL. Solo subir entradas pide `Idempotency-Key`: pedir acceso dos veces regresa la
-/// misma solicitud pendiente, y las demás solo leen.
-struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinRepository {
+/// Servidores contra la API de GraphQL. Subir entradas, vender en puerta y cobrar piden `Idempotency-Key`: pedir
+/// acceso dos veces regresa la misma solicitud pendiente, fijar los permisos de alguien da lo mismo dos veces, y las
+/// demás solo leen.
+struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinRepository, BoxOfficeRepository, TotalsRepository, TeamRepository {
     let api: GraphQLClient
 
     /// Cuánto se espera la respuesta de un lote: la API los atiende de uno en uno por evento (un candado), así que uno
@@ -36,14 +37,105 @@ struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinReposit
     }
 
     /// Con `validation_failed`, el motivo que da la API («Ese evento ya terminó.», «Escribe al menos 2 letras.»):
-    /// el de `field` si viene, si no el primero. Cualquier otro error sigue como llegó.
-    private func rejecting<Value>(field: String, _ operation: () async throws -> Value) async throws -> Value {
+    /// el de `field` si viene, si no el primero, y el de cada dato. Cualquier otro error sigue como llegó.
+    private func rejecting<Value>(field: String?, _ operation: () async throws -> Value) async throws -> Value {
         do {
             return try await operation()
         } catch let error as APIError {
             let messages = error.fieldMessages
-            guard let message = messages[field] ?? messages.sorted(by: { $0.key < $1.key }).first?.value else { throw error }
-            throw StaffRejected(message: message)
+            guard let message = field.flatMap({ messages[$0] }) ?? messages.sorted(by: { $0.key < $1.key }).first?.value else {
+                throw error
+            }
+            throw StaffRejected(message: message, fields: messages)
+        }
+    }
+
+    // MARK: - Taquilla
+
+    func quote(_ request: BoxOfficeRequest, expectedTotalCents: Int?) async throws -> BoxOfficeQuoteOutcome {
+        var input = Self.people(request)
+        if let expectedTotalCents { input["expectedTotal"] = .int(expectedTotalCents) }
+        return try await rejecting(field: nil) {
+            try await api.perform(Operations.staffBoxOfficeQuote, variables: ["input": .object(input)]).toDomain()
+        }
+    }
+
+    func sell(
+        _ request: BoxOfficeRequest,
+        expectedTotalCents: Int,
+        payment: DoorPaymentInput,
+        idempotencyKey: UUID
+    ) async throws -> BoxOfficeSaleOutcome {
+        var input = Self.people(request)
+        input["expectedTotal"] = .int(expectedTotalCents)
+        input["payment"] = .object(Self.payment(payment))
+        return try await rejecting(field: "input.payment.reference") {
+            try await api.perform(Operations.staffBoxOfficeSale, variables: ["input": .object(input)], idempotencyKey: idempotencyKey)
+                .toDomain()
+        }
+    }
+
+    func recordPayment(_ request: PaymentRequest, idempotencyKey: UUID) async throws -> PaymentOutcome {
+        var input: [String: JSONValue] = [
+            "eventId": .string(request.eventId),
+            "registrationId": .string(request.registrationId),
+            "amount": .int(request.amountCents),
+        ]
+        input.merge(Self.payment(request.payment)) { _, new in new }
+        return try await rejecting(field: "input.reference") {
+            try await api.perform(Operations.staffRecordPayment, variables: ["input": .object(input)], idempotencyKey: idempotencyKey)
+                .toDomain()
+        }
+    }
+
+    /// Las personas de una venta como las pide `StaffBoxOfficeAttendeeInput`: siempre por nombre (la lista no da el
+    /// `personId`), con fecha de nacimiento y celular si se dieron.
+    static func people(_ request: BoxOfficeRequest) -> [String: JSONValue] {
+        var input: [String: JSONValue] = [
+            "eventId": .string(request.eventId),
+            "attendees": .array(request.people.map { person in
+                var item: [String: JSONValue] = ["name": .string(person.name)]
+                if let birthDate = person.birthDate { item["birthDate"] = .string(birthDate.iso) }
+                if let phone = person.phone, !phone.isEmpty { item["phone"] = .string(phone) }
+                return .object(item)
+            }),
+        ]
+        if let sessionId = request.sessionId { input["sessionId"] = .string(sessionId) }
+        return input
+    }
+
+    /// Cómo se pagó: `method` y, con terminal, `reference` (el folio).
+    static func payment(_ payment: DoorPaymentInput) -> [String: JSONValue] {
+        var item: [String: JSONValue] = ["method": .string(payment.method.rawValue)]
+        if let reference = payment.reference, !reference.isEmpty { item["reference"] = .string(reference) }
+        return item
+    }
+
+    // MARK: - Totales y equipo
+
+    func totals(eventId: String) async throws -> StaffTotals {
+        try await api.perform(Operations.staffTotals, variables: ["eventId": .string(eventId)]).toDomain()
+    }
+
+    func team(eventId: String) async throws -> [TeamMember] {
+        try await api.perform(Operations.staffPermissions, variables: ["eventId": .string(eventId)]).staffPermissions.map { $0.toDomain() }
+    }
+
+    func setPermissions(eventId: String, personId: String, permissions: [PermissionInput]) async throws -> TeamMember {
+        let input: [String: JSONValue] = [
+            "eventId": .string(eventId),
+            "personId": .string(personId),
+            "permissions": .array(permissions.map { permission in
+                var item: [String: JSONValue] = ["permission": .string(permission.permission.rawValue)]
+                item["dayId"] = permission.dayId.map(JSONValue.string) ?? .null
+                item["sessionId"] = permission.sessionId.map(JSONValue.string) ?? .null
+                // Uno que no se tocó regresa exactamente como llegó.
+                item["expiresAt"] = permission.expiresAt.map { .string(permission.expiresAtText ?? Self.dateTime($0)) } ?? .null
+                return .object(item)
+            }),
+        ]
+        return try await rejecting(field: nil) {
+            try await api.perform(Operations.staffSetPermissions, variables: ["input": .object(input)]).staffSetPermissions.toDomain()
         }
     }
 
@@ -105,4 +197,10 @@ enum Operations {
     static let staffRoster = GraphQLOperation<StaffRosterResponse>("StaffRoster", bundle: .module)
     static let staffSearch = GraphQLOperation<StaffSearchResponse>("StaffSearch", bundle: .module)
     static let staffSubmitCheckins = GraphQLOperation<StaffSubmitCheckinsResponse>("StaffSubmitCheckins", bundle: .module)
+    static let staffBoxOfficeQuote = GraphQLOperation<StaffBoxOfficeQuoteResponse>("StaffBoxOfficeQuote", bundle: .module)
+    static let staffBoxOfficeSale = GraphQLOperation<StaffBoxOfficeSaleResponse>("StaffBoxOfficeSale", bundle: .module)
+    static let staffRecordPayment = GraphQLOperation<StaffRecordPaymentResponse>("StaffRecordPayment", bundle: .module)
+    static let staffTotals = GraphQLOperation<StaffTotalsResponse>("StaffTotals", bundle: .module)
+    static let staffPermissions = GraphQLOperation<StaffPermissionsResponse>("StaffPermissions", bundle: .module)
+    static let staffSetPermissions = GraphQLOperation<StaffSetPermissionsResponse>("StaffSetPermissions", bundle: .module)
 }

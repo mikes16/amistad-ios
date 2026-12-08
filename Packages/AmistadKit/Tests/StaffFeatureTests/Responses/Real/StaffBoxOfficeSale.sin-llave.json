@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffBoxOfficeSale"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"Idempotency-Key","message":"El encabezado Idempotency-Key es obligatorio y debe ser un UUID."}],"code":"validation_failed","requestId":"01a25656-1c79-72f6-bb32-aa2eb9ee64a4"}}],"data":null}

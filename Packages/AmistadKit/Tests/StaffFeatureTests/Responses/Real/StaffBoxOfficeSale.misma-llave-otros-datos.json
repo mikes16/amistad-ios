@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffBoxOfficeSale"],"message":"La llave de idempotencia ya se usó con otro contenido.","extensions":{"code":"idempotency_conflict","requestId":"01a25656-1b1c-7512-80a3-5db00505436f"}}],"data":null}

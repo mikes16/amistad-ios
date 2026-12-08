@@ -1,0 +1,22 @@
+mutation StaffSetPermissions($input: StaffSetPermissionsInput!) {
+  staffSetPermissions(input: $input) {
+    person {
+      id
+      name
+    }
+    isMe
+    grants {
+      id
+      permission
+      dayId
+      sessionId
+      expiresAt
+      expired
+      editable
+      grantedBy {
+        id
+        name
+      }
+    }
+  }
+}

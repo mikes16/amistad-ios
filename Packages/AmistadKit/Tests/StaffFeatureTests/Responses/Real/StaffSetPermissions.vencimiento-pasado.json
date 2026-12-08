@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffSetPermissions"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.permissions.0.expiresAt","message":"La fecha de vencimiento ya pasó."}],"code":"validation_failed","requestId":"01a25656-202a-7347-8cdd-410805b20565"}}],"data":null}

@@ -239,6 +239,35 @@ public struct StoredRoster: Hashable, Sendable {
         )
     }
 
+    /// La lista con un registro agregado (o en lugar del que tenga su id); uno que ya no tiene lugar se quita.
+    public func inserting(_ registration: RosterRegistration) -> StoredRoster {
+        var byId = Dictionary(registrations.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        byId[registration.id] = registration.isGone ? nil : registration
+        return StoredRoster(
+            eventId: eventId, owner: owner, scope: scope, registrations: byId.values.sorted { $0.id < $1.id }, since: since,
+            syncedAt: syncedAt, ticketKeys: ticketKeys
+        )
+    }
+
+    /// La lista con lo que contestó un pago en puerta: el registro queda con su estado nuevo y lo que falta (pagado si
+    /// ya no falta nada). Lo demás queda igual.
+    public func paying(_ payment: PaymentRecorded) -> StoredRoster {
+        let changed = registrations.map { registration -> RosterRegistration in
+            guard registration.id == payment.registrationId else { return registration }
+            return RosterRegistration(
+                id: registration.id, status: payment.status, sessionId: registration.sessionId,
+                contactName: registration.contactName, phoneLast4: registration.phoneLast4,
+                paymentState: payment.balanceDueCents == 0 ? .paid : .pending, amountDueCents: payment.balanceDueCents,
+                attendees: registration.attendees, tickets: registration.tickets, checkins: registration.checkins,
+                credentials: registration.credentials
+            )
+        }
+        return StoredRoster(
+            eventId: eventId, owner: owner, scope: scope, registrations: changed, since: since, syncedAt: syncedAt,
+            ticketKeys: ticketKeys
+        )
+    }
+
     /// Cuántas personas con lugar hay.
     public var activePeople: Int {
         registrations.reduce(0) { $0 + $1.attendees.filter(\.isActive).count }

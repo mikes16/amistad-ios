@@ -1,0 +1,1 @@
+{"data":{"staffRecordPayment":{"__typename":"PaymentNotAccepted","code":"payment_not_accepted","message":"El monto pasa de lo que falta por pagar.","reason":"amount_too_large","balanceDue":5000}}}

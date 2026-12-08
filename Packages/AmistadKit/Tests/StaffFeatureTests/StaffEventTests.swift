@@ -68,6 +68,85 @@ struct StaffEventTests {
         )
     }
 
+    // MARK: - El cobro sin confirmar
+
+    @Test func anUnconfirmedChargeOfMyAccountIsShownAndReviewedEvenWithoutBoxOffice() async throws {
+        // Ya no tengo Taquilla (solo Entrada), y quedó una venta sin confirmar de mi cuenta en este evento.
+        let charge = PendingCharge(
+            owner: "cuenta-1", eventId: "ev_1", key: KeyMaker.key(5),
+            content: .sale(
+                BoxOfficeRequest(eventId: "ev_1", sessionId: nil, people: [WalkIn(name: "Karla Ibarra")]), expectedTotalCents: 35000,
+                payment: DoorPaymentInput(method: .cash, reference: nil)
+            ),
+            sentAt: december12.addingTimeInterval(-600), attempts: 1
+        )
+        let chargeStore = MemoryPendingChargeStore([charge])
+        let gated = GatedBoxOffice(FakeStaffRepository())
+        let charges = PendingCharges(
+            store: chargeStore, session: session, repository: gated,
+            rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: FakeStaffRepository()), now: { december12 }
+        )
+        let mine = profile([staffEvent(grants: [grant(.checkin)])])
+        let model = StaffEventViewModel(
+            eventId: "ev_1", repository: FakeStaffRepository(), rosters: OfflineRosters(store: self.store, session: session, repository: FakeStaffRepository()),
+            charges: charges, session: session, profile: { mine }, now: { december12 }
+        )
+        await model.loadPending()
+        guard case .unconfirmed(let shown) = model.pending else {
+            Issue.record("Se ve en la pantalla del evento")
+            return
+        }
+        #expect(shown.key == KeyMaker.key(5))
+
+        // «Revisar» sin respuesta: se dice.
+        let first = Task { await model.reviewPending() }
+        await gated.sales.requested()
+        await gated.sales.fail(AppError(.offline))
+        await first.value
+        #expect(model.pendingProblem?.hasPrefix("Tampoco hubo respuesta esta vez") == true)
+
+        // Con respuesta: era una venta y se vendió; se ve lo vendido.
+        let second = Task { await model.reviewPending() }
+        await gated.sales.requested()
+        await gated.sales.answer(soldOutcome("r_k", total: 35000, people: ["Karla Ibarra"]))
+        await second.value
+        #expect(model.pending == nil)
+        #expect(model.resolvedSale?.tickets.count == 1)
+        #expect(model.pendingNotice == "La venta que estaba sin confirmar sí quedó registrada. Ya puedes cobrar aquí.")
+        let charges2 = await gated.log.charges
+        #expect(charges2.map(\.key) == [KeyMaker.key(5), KeyMaker.key(5)], "Con la misma llave")
+    }
+
+    @Test func oneThatCannotBeConfirmedIsDiscardedFromTheEvent() async {
+        let charge = PendingCharge(
+            owner: "cuenta-1", eventId: "ev_1", key: KeyMaker.key(6),
+            content: .payment(
+                PaymentRequest(eventId: "ev_1", registrationId: "r_2", amountCents: 100, payment: DoorPaymentInput(method: .cash, reference: nil)),
+                names: ["Laura Méndez"]
+            ),
+            sentAt: december12.addingTimeInterval(-7 * 3600)
+        )
+        let chargeStore = MemoryPendingChargeStore([charge])
+        let charges = PendingCharges(
+            store: chargeStore, session: session, repository: GatedBoxOffice(FakeStaffRepository()),
+            rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: FakeStaffRepository()), now: { december12 }
+        )
+        let model = StaffEventViewModel(
+            eventId: "ev_1", repository: FakeStaffRepository(), rosters: OfflineRosters(store: self.store, session: session, repository: FakeStaffRepository()),
+            charges: charges, session: session, profile: { nil }, now: { december12 }
+        )
+        await model.loadPending()
+        guard case .cannotConfirm(let shown?) = model.pending else {
+            Issue.record("También sin ningún permiso en el evento")
+            return
+        }
+        #expect(shown.key == charge.key)
+        #expect(shown.seenAt == december12, "Al leerlo queda la hora más tarde vista")
+        await model.discardPending()
+        #expect(model.pending == nil)
+        #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") == .none)
+    }
+
     // MARK: - Permisos y alcance
 
     @Test func eachPermissionSaysWhatItReaches() async {
@@ -119,6 +198,28 @@ struct StaffEventTests {
         await model.sync()
         #expect(model.roster?.scope == "session:se_1")
         #expect(await repository.rosterRequests.last?.since == nil)
+    }
+
+    @Test func eachSectionOnlyWithItsPermissionAndItsScope() async {
+        let onlyCheckin = screen([staffEvent(grants: [grant(.checkin)])])
+        #expect(!onlyCheckin.canSell)
+        #expect(!onlyCheckin.canSeeTotals)
+        #expect(!onlyCheckin.canCoordinate)
+        #expect(onlyCheckin.scope(of: .boxOffice) == nil)
+
+        let all = screen([staffEvent(grants: [
+            grant(.boxOffice, sessionId: "se_6"), grant(.boxOffice, sessionId: "se_8"), grant(.totals), grant(.coordination, dayId: "d_12"),
+        ])])
+        #expect(all.canSell)
+        #expect(all.canSeeTotals)
+        #expect(all.canCoordinate)
+        #expect(all.scope(of: .totals) == "Todo el evento")
+        #expect(all.scope(of: .boxOffice) == "Una función del evento", "Sin los nombres todavía")
+        #expect(all.scope(of: .coordination) == "Un día del evento")
+
+        // Uno que vence a medio uso deja de mostrarse en ese momento.
+        let expiring = screen([staffEvent(grants: [grant(.checkin), grant(.totals, expiresAt: december12.addingTimeInterval(-1))])])
+        #expect(!expiring.canSeeTotals)
     }
 
     @Test func theDetailsComeFromEachDayOfTheEvent() async {

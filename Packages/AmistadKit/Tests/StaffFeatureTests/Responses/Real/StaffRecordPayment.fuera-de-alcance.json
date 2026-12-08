@@ -1,0 +1,1 @@
+{"errors":[{"locations":[{"line":2,"column":3}],"path":["staffRecordPayment"],"message":"Tu permiso es para otra función o día.","extensions":{"code":"permission_denied","requestId":"01a25656-1efc-77f7-811d-8fbd9797f32e"}}],"data":null}

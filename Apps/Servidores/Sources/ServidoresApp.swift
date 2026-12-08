@@ -66,6 +66,7 @@ struct RootView: View {
                 await container.savedProfile.sessionChanged()
                 await container.scans.sessionChanged()
                 await container.scans.refreshCounts()
+                await container.charges.loadAll()
             }
             todayPath = []
             eventsPath = []
@@ -79,6 +80,7 @@ struct RootView: View {
             } else if phase == .background {
                 // Si alguien atrasa el reloj mientras tanto, lo guardado no rejuvenece.
                 Task { await container.entry.noteTime() }
+                Task { await container.charges.noteTime() }
             }
         }
         .onAppear { container.connectivity.isOnline = network.isOnline }

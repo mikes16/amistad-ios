@@ -31,6 +31,25 @@ public extension StaffProfile {
         ticketKeys: [TicketKey(keyId: "k1", algorithm: "Ed25519", publicKey: "AAAA", pem: "-----BEGIN PUBLIC KEY-----", isCurrent: true)]
     )
 
+    /// Daniel, con los cuatro permisos en la Obra de Navidad (para las vistas previas de taquilla, totales y equipo).
+    static let everything = StaffProfile(
+        personId: "p_staff",
+        name: "Daniel Ramírez",
+        events: [
+            StaffEvent(
+                id: "ev_play",
+                title: LocalizedText(es: "Obra de Navidad"),
+                startsOn: CalendarDay(year: 2026, month: 12, day: 12),
+                endsOn: CalendarDay(year: 2026, month: 12, day: 12),
+                grants: StaffPermission.known.enumerated().map { index, permission in
+                    StaffGrant(id: "g_all_\(index)", permission: permission, dayId: nil, sessionId: nil, expiresAt: nil, grantedBy: "Pastor Juan")
+                }
+            ),
+        ],
+        accessRequests: [],
+        ticketKeys: []
+    )
+
     /// Sin permisos: una solicitud pendiente.
     static let noAccess = StaffProfile(
         personId: "p_new",
@@ -71,6 +90,49 @@ public extension StaffAssignment {
     )
 }
 
+public extension StaffTotals {
+    /// Una función de la obra: 240 inscritos, 86 ya llegaron.
+    static func sample(eventId: String = "ev_play", at date: Date = Date(timeIntervalSince1970: 1_797_000_000)) -> StaffTotals {
+        let row = TotalsRow(
+            sessionId: "se_1", dayId: nil, label: "2026-12-12 18:00", registered: 240, arrived: 86, pendingPayment: 12,
+            amountDueCents: 300_000,
+            payments: [
+                TotalsRow.Payments(method: .card, count: 180, amountCents: 4_500_000),
+                TotalsRow.Payments(method: .cash, count: 31, amountCents: 1_085_000),
+            ],
+            credentials: [TotalsRow.Credentials(kind: .wristband, count: 80)]
+        )
+        return StaffTotals(
+            eventId: eventId, checkinMode: .perSession, generatedAt: date,
+            total: TotalsRow(
+                sessionId: nil, dayId: nil, label: "Total", registered: row.registered, arrived: row.arrived,
+                pendingPayment: row.pendingPayment, amountDueCents: row.amountDueCents, payments: row.payments,
+                credentials: row.credentials
+            ),
+            rows: [row]
+        )
+    }
+}
+
+public extension TeamMember {
+    /// Yo (Coordinación), Ana con Entrada y Taquilla, y Luis con un permiso vencido.
+    static let samples: [TeamMember] = [
+        TeamMember(personId: "p_staff", name: "Daniel Ramírez", isMe: true, grants: [
+            TeamGrant(id: "g_c", permission: .coordination, dayId: nil, sessionId: nil, expiresAt: nil, expired: false, editable: false, grantedBy: "Pastor Juan"),
+        ]),
+        TeamMember(personId: "p_ana", name: "Ana Torres", isMe: false, grants: [
+            TeamGrant(id: "g_a1", permission: .checkin, dayId: nil, sessionId: nil, expiresAt: nil, expired: false, editable: true, grantedBy: "Daniel Ramírez"),
+            TeamGrant(id: "g_a2", permission: .boxOffice, dayId: nil, sessionId: "se_1", expiresAt: nil, expired: false, editable: true, grantedBy: "Daniel Ramírez"),
+        ]),
+        TeamMember(personId: "p_luis", name: "Luis Treviño", isMe: false, grants: [
+            TeamGrant(
+                id: "g_l1", permission: .totals, dayId: nil, sessionId: nil,
+                expiresAt: Date(timeIntervalSince1970: 1_790_000_000), expired: true, editable: true, grantedBy: "Laura Méndez"
+            ),
+        ]),
+    ]
+}
+
 public extension RosterRegistration {
     /// Unos registros de ejemplo: pagado, con falta de pago y con una persona que ya no va.
     static let samples: [RosterRegistration] = [
@@ -100,8 +162,9 @@ public extension RosterRegistration {
 }
 
 /// Servidores sin red, para vistas previas y pruebas: mis permisos fijos, los eventos de una fecha, pedir acceso, la
-/// lista por páginas (con `since`, lo que se le diga que cambió) y subir entradas (todas `accepted`).
-public actor FakeStaffRepository: StaffRepository, RosterRepository, CheckinRepository {
+/// lista por páginas (con `since`, lo que se le diga que cambió), subir entradas (todas `accepted`), la taquilla ($350
+/// por persona, o lo que se le diga), los totales y el equipo.
+public actor FakeStaffRepository: StaffAPI {
     private var profile: StaffProfile
     private var assignmentsByDay: [CalendarDay: [StaffAssignment]]
     private var registrations: [RosterRegistration]
@@ -117,6 +180,20 @@ public actor FakeStaffRepository: StaffRepository, RosterRepository, CheckinRepo
     public private(set) var assignmentRequests: [CalendarDay] = []
     /// Los lotes de entradas que se subieron, con su llave.
     public private(set) var batches: [(key: UUID, scans: [DoorScan])] = []
+    /// Lo que se cotizó, se vendió y se cobró, en orden, con su llave.
+    public private(set) var quotes: [(request: BoxOfficeRequest, expectedTotalCents: Int?)] = []
+    public private(set) var sales: [(request: BoxOfficeRequest, expectedTotalCents: Int, payment: DoorPaymentInput, key: UUID)] = []
+    public private(set) var payments: [(request: PaymentRequest, key: UUID)] = []
+    public private(set) var totalsRequests = 0
+    public private(set) var teamRequests = 0
+    /// Los conjuntos de permisos que se fijaron.
+    public private(set) var permissionSets: [(personId: String, permissions: [PermissionInput])] = []
+    /// Lo que contestan la taquilla, los totales y el equipo; `nil`: lo de siempre.
+    private var quoteAnswer: BoxOfficeQuoteOutcome?
+    private var saleAnswer: BoxOfficeSaleOutcome?
+    private var paymentAnswer: PaymentOutcome?
+    private var totalsAnswer: StaffTotals?
+    private var teamAnswer: [TeamMember] = TeamMember.samples
 
     public init(
         profile: StaffProfile = .sample,
@@ -131,6 +208,12 @@ public actor FakeStaffRepository: StaffRepository, RosterRepository, CheckinRepo
         self.serverTime = serverTime
         error = failing ? AppError(.offline) : nil
     }
+
+    public func setQuote(_ answer: BoxOfficeQuoteOutcome?) { quoteAnswer = answer }
+    public func setSale(_ answer: BoxOfficeSaleOutcome?) { saleAnswer = answer }
+    public func setPayment(_ answer: PaymentOutcome?) { paymentAnswer = answer }
+    public func setTotals(_ answer: StaffTotals?) { totalsAnswer = answer }
+    public func setTeam(_ answer: [TeamMember]) { teamAnswer = answer }
 
     /// Desde ahora todo falla con `error` (`nil`: ya no).
     public func setFailure(_ error: (any Error)?) { self.error = error }
@@ -201,6 +284,110 @@ public actor FakeStaffRepository: StaffRepository, RosterRepository, CheckinRepo
             serverTime: serverTime
         )
     }
+
+    // MARK: - Taquilla, totales y equipo
+
+    /// $350 por persona.
+    public static let doorPriceCents = 35000
+
+    public func quote(_ request: BoxOfficeRequest, expectedTotalCents: Int?) async throws -> BoxOfficeQuoteOutcome {
+        quotes.append((request, expectedTotalCents))
+        if let error { throw error }
+        if let quoteAnswer { return quoteAnswer }
+        return .quote(BoxOfficeQuote(
+            totalCents: Self.doorPriceCents * request.people.count,
+            currency: "MXN",
+            lines: request.people.map {
+                BoxOfficeQuote.Line(personId: nil, name: $0.name, priceLabel: LocalizedText(es: "Día del evento"), amountCents: Self.doorPriceCents)
+            },
+            methods: [.cash, .terminal],
+            places: request.people.count,
+            placesLeft: 20
+        ))
+    }
+
+    public func sell(
+        _ request: BoxOfficeRequest,
+        expectedTotalCents: Int,
+        payment: DoorPaymentInput,
+        idempotencyKey: UUID
+    ) async throws -> BoxOfficeSaleOutcome {
+        sales.append((request, expectedTotalCents, payment, idempotencyKey))
+        if let error { throw error }
+        if let saleAnswer { return saleAnswer }
+        let number = sales.count
+        let attendees = request.people.enumerated().map { RosterAttendee(id: "door_\(number)_a\($0.offset)", name: $0.element.name, isActive: true) }
+        let tickets = attendees.map {
+            SoldTicket(id: "t_\($0.id)", kind: .pass, status: .active, attendeeId: $0.id, codeHash: "hash-\($0.id)", code: "AMS1.k1.\($0.id)")
+        }
+        let registration = RosterRegistration(
+            id: "r_door_\(number)", status: .confirmed, sessionId: request.sessionId,
+            contactName: request.people.first?.name ?? "", phoneLast4: nil, paymentState: expectedTotalCents > 0 ? .paid : .free,
+            amountDueCents: 0, attendees: attendees,
+            tickets: tickets.map { RosterTicket(id: $0.id, kind: $0.kind, status: $0.status, codeHash: $0.codeHash, attendeeId: $0.attendeeId) },
+            checkins: [], credentials: []
+        )
+        return .sold(BoxOfficeSale(
+            totalCents: expectedTotalCents,
+            payment: expectedTotalCents > 0
+                ? DoorPayment(id: "pay_\(number)", method: payment.method, amountCents: expectedTotalCents, reference: payment.reference, createdAt: serverTime)
+                : nil,
+            registration: registration,
+            tickets: tickets
+        ))
+    }
+
+    public func recordPayment(_ request: PaymentRequest, idempotencyKey: UUID) async throws -> PaymentOutcome {
+        payments.append((request, idempotencyKey))
+        if let error { throw error }
+        if let paymentAnswer { return paymentAnswer }
+        let due = registrations.first { $0.id == request.registrationId }?.amountDueCents ?? request.amountCents
+        let left = max(0, due - request.amountCents)
+        return .recorded(PaymentRecorded(
+            registrationId: request.registrationId,
+            status: left == 0 ? .confirmed : .pendingPayment,
+            totalCents: due,
+            amountPaidCents: due - left,
+            balanceDueCents: left,
+            payment: DoorPayment(
+                id: "pay_\(payments.count)", method: request.payment.method, amountCents: request.amountCents,
+                reference: request.payment.reference, createdAt: serverTime
+            )
+        ))
+    }
+
+    public func totals(eventId: String) async throws -> StaffTotals {
+        totalsRequests += 1
+        if let error { throw error }
+        return totalsAnswer ?? StaffTotals.sample(eventId: eventId, at: serverTime)
+    }
+
+    public func team(eventId: String) async throws -> [TeamMember] {
+        teamRequests += 1
+        if let error { throw error }
+        return teamAnswer
+    }
+
+    public func setPermissions(eventId: String, personId: String, permissions: [PermissionInput]) async throws -> TeamMember {
+        permissionSets.append((personId, permissions))
+        if let error { throw error }
+        let current = teamAnswer.first { $0.personId == personId }
+        let kept = current?.grants.filter { !$0.editable } ?? []
+        let member = TeamMember(
+            personId: personId,
+            name: current?.name ?? "",
+            isMe: false,
+            grants: kept + permissions.enumerated().map { index, permission in
+                TeamGrant(
+                    id: "g_set_\(permissionSets.count)_\(index)", permission: permission.permission, dayId: permission.dayId,
+                    sessionId: permission.sessionId, expiresAt: permission.expiresAt, expired: false, editable: true,
+                    grantedBy: profile.name
+                )
+            }
+        )
+        teamAnswer = teamAnswer.map { $0.personId == personId ? member : $0 }
+        return member
+    }
 }
 
 /// Las listas guardadas en memoria, para vistas previas y pruebas. Un borrado que falla deja la lista marcada: no se
@@ -256,6 +443,66 @@ public actor MemoryRosterStore: RosterStore {
         marked = []
         return true
     }
+}
+
+/// Los cobros sin confirmar en memoria, para vistas previas y pruebas. Guardar puede fallar (sin espacio), como en un
+/// archivo: lo de antes se queda.
+public actor MemoryPendingChargeStore: PendingChargeStore {
+    private var files: [String: SavedCharge] = [:]
+    private var unreadableNow: Set<String> = []
+    private var failsSave = false
+    public private(set) var saves = 0
+
+    public init(_ charges: [PendingCharge] = []) {
+        for charge in charges { files[Self.name(charge.owner, charge.eventId)] = .charge(charge) }
+    }
+
+    /// Desde ahora guardar falla (o ya no).
+    public func setFailures(save: Bool) {
+        failsSave = save
+    }
+
+    /// Deja en su lugar algo que esta versión no entiende.
+    public func setUnreadable(owner: String, eventId: String) {
+        files[Self.name(owner, eventId)] = .unreadable
+    }
+
+    /// Desde ahora lo de esa cuenta y evento no se puede leer (o ya sí: `false`), como un archivo antes del primer
+    /// desbloqueo.
+    public func setUnavailable(_ unavailable: Bool, owner: String, eventId: String) {
+        if unavailable { unreadableNow.insert(Self.name(owner, eventId)) } else { unreadableNow.remove(Self.name(owner, eventId)) }
+    }
+
+    /// Lo que hay escrito de una cuenta en un evento.
+    public func contents(owner: String, eventId: String) -> SavedCharge {
+        files[Self.name(owner, eventId)] ?? .none
+    }
+
+    public func load(owner: String, eventId: String) async -> SavedCharge {
+        guard !unreadableNow.contains(Self.name(owner, eventId)) else { return .unavailable }
+        return contents(owner: owner, eventId: eventId)
+    }
+
+    public func eventIds(owner: String) async -> [String] {
+        files.keys.compactMap { name in
+            let parts = name.split(separator: "|", maxSplits: 1).map(String.init)
+            return parts.count == 2 && parts[0] == owner ? parts[1] : nil
+        }.sorted()
+    }
+
+    public func save(_ charge: PendingCharge) async -> Bool {
+        guard !failsSave else { return false }
+        saves += 1
+        files[Self.name(charge.owner, charge.eventId)] = .charge(charge)
+        return true
+    }
+
+    public func remove(owner: String, eventId: String) async -> Bool {
+        files[Self.name(owner, eventId)] = nil
+        return true
+    }
+
+    private static func name(_ owner: String, _ eventId: String) -> String { "\(owner)|\(eventId)" }
 }
 
 /// Las entradas marcadas en memoria, para vistas previas y pruebas. Guardar puede fallar (sin espacio), como en un
@@ -496,5 +743,66 @@ public extension ScanHistoryViewModel {
         let repository = FakeStaffRepository()
         let scans = ScanQueue(store: MemoryScanStore(), session: session, repository: repository, rosters: nil, deviceId: nil)
         return ScanHistoryViewModel(eventId: "ev_play", scans: scans, session: session, isOnline: { false })
+    }
+}
+
+public extension PendingCharges {
+    /// Sin cobros sin confirmar, en memoria.
+    static func preview(session: FakeStaffSession = FakeStaffSession(), repository: FakeStaffRepository = FakeStaffRepository()) -> PendingCharges {
+        PendingCharges(
+            store: MemoryPendingChargeStore(),
+            session: session,
+            repository: repository,
+            rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: repository)
+        )
+    }
+}
+
+public extension BoxOfficeViewModel {
+    static func preview() -> BoxOfficeViewModel {
+        let session = FakeStaffSession()
+        let repository = FakeStaffRepository(profile: .everything)
+        return BoxOfficeViewModel(
+            eventId: "ev_play",
+            repository: repository,
+            charges: .preview(session: session, repository: repository),
+            session: session,
+            profile: { .everything },
+            isOnline: { true },
+            now: { ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 17)) ?? Date() }
+        )
+    }
+}
+
+public extension CollectPaymentViewModel {
+    static func preview() -> CollectPaymentViewModel {
+        let session = FakeStaffSession()
+        let repository = FakeStaffRepository(profile: .everything)
+        return CollectPaymentViewModel(
+            eventId: "ev_play",
+            registration: RosterRegistration.samples[1],
+            charges: .preview(session: session, repository: repository),
+            session: session,
+            profile: { .everything },
+            isOnline: { true }
+        )
+    }
+}
+
+public extension TotalsViewModel {
+    static func preview() -> TotalsViewModel {
+        TotalsViewModel(eventId: "ev_play", repository: FakeStaffRepository(), session: FakeStaffSession(), profile: { .everything })
+    }
+}
+
+public extension TeamViewModel {
+    static func preview() -> TeamViewModel {
+        TeamViewModel(
+            eventId: "ev_play",
+            repository: FakeStaffRepository(profile: .everything),
+            session: FakeStaffSession(),
+            profile: { .everything },
+            now: { CalendarDay(year: 2026, month: 12, day: 12).date ?? Date() }
+        )
     }
 }

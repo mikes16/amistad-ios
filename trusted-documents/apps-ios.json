@@ -249,10 +249,34 @@
       "body": "query StaffAssignments($date: Date) {\n  staffAssignments(date: $date) {\n    eventId\n    title {\n      es\n      en\n    }\n    startsOn\n    endsOn\n    cancelled\n    ticketing\n    checkinMode\n    reentryAllowed\n    credentials\n    points\n    grants {\n      id\n      permission\n      dayId\n      sessionId\n      expiresAt\n      grantedBy {\n        id\n        name\n      }\n    }\n    days {\n      id\n      date\n      startTime\n      endTime\n    }\n    sessions {\n      id\n      title {\n        es\n        en\n      }\n      startsAt\n      endsAt\n      dayId\n      cancelled\n    }\n  }\n}"
     },
     {
+      "id": "e4ad04b197e63e5cae606d70668bada78d97b9fb2d9c2686e0905da2068c89c5",
+      "name": "StaffBoxOfficeQuote",
+      "type": "query",
+      "body": "query StaffBoxOfficeQuote($input: StaffBoxOfficeQuoteInput!) {\n  staffBoxOfficeQuote(input: $input) {\n    __typename\n    ... on StaffBoxOfficeQuote {\n      totalCents\n      currency\n      lines {\n        personId\n        name\n        priceLabel {\n          es\n          en\n        }\n        amountCents\n      }\n      methods\n      places\n      placesLeft\n    }\n    ... on AlreadyRegistered {\n      code\n      message\n      registrationId\n    }\n    ... on EventFull {\n      code\n      message\n    }\n    ... on EventNotOpen {\n      code\n      message\n    }\n    ... on PartyTooLarge {\n      code\n      message\n      maxPartySize\n    }\n    ... on PaymentMethodNotAllowed {\n      code\n      message\n      allowedMethods\n    }\n    ... on PriceChanged {\n      code\n      message\n      newTotal\n    }\n  }\n}"
+    },
+    {
+      "id": "66f9a5bef47ec8344eeae63792554378d7b5a7559bc42f7461fa6fde37c54951",
+      "name": "StaffBoxOfficeSale",
+      "type": "mutation",
+      "body": "mutation StaffBoxOfficeSale($input: StaffBoxOfficeSaleInput!) {\n  staffBoxOfficeSale(input: $input) {\n    __typename\n    ... on StaffBoxOfficeSold {\n      totalCents\n      payment {\n        id\n        method\n        amountCents\n        currency\n        reference\n        createdAt\n      }\n      registration {\n        id\n        status\n        sessionId\n        contactName\n        phoneLast4\n        paymentState\n        amountDueCents\n        attendees {\n          id\n          name\n          active\n        }\n        tickets {\n          id\n          kind\n          status\n          codeHash\n          attendeeId\n        }\n        checkins {\n          id\n          attendeeId\n          sessionId\n          dayId\n          point\n          scannedAt\n          scannedBy\n        }\n        credentials {\n          attendeeId\n          kind\n          deliveredAt\n        }\n      }\n      tickets {\n        id\n        kind\n        status\n        attendeeId\n        codeHash\n        code\n      }\n    }\n    ... on AlreadyRegistered {\n      code\n      message\n      registrationId\n    }\n    ... on EventFull {\n      code\n      message\n    }\n    ... on EventNotOpen {\n      code\n      message\n    }\n    ... on PartyTooLarge {\n      code\n      message\n      maxPartySize\n    }\n    ... on PaymentMethodNotAllowed {\n      code\n      message\n      allowedMethods\n    }\n    ... on PriceChanged {\n      code\n      message\n      newTotal\n    }\n  }\n}"
+    },
+    {
       "id": "bb33252587911747d142d78164c4744d0637a833ee693d245bb28cffc970f8d5",
       "name": "StaffMe",
       "type": "query",
       "body": "query StaffMe {\n  staffMe {\n    person {\n      id\n      name\n    }\n    events {\n      eventId\n      title {\n        es\n        en\n      }\n      startsOn\n      endsOn\n      grants {\n        id\n        permission\n        dayId\n        sessionId\n        expiresAt\n        grantedBy {\n          id\n          name\n        }\n      }\n    }\n    accessRequests {\n      id\n      eventId\n      eventTitle {\n        es\n        en\n      }\n      permission\n      status\n      createdAt\n      decidedAt\n    }\n    ticketKeys {\n      keyId\n      algorithm\n      publicKey\n      pem\n      current\n    }\n  }\n}"
+    },
+    {
+      "id": "17017fd9a96fa4e9a8a83f03d97d458f349344fc99230bbff41df45709204274",
+      "name": "StaffPermissions",
+      "type": "query",
+      "body": "query StaffPermissions($eventId: ID!) {\n  staffPermissions(eventId: $eventId) {\n    person {\n      id\n      name\n    }\n    isMe\n    grants {\n      id\n      permission\n      dayId\n      sessionId\n      expiresAt\n      expired\n      editable\n      grantedBy {\n        id\n        name\n      }\n    }\n  }\n}"
+    },
+    {
+      "id": "680bdafaad601fba5f0920a5be52f3b4299c6e6ad6f2752f77574f66bf4aca8c",
+      "name": "StaffRecordPayment",
+      "type": "mutation",
+      "body": "mutation StaffRecordPayment($input: StaffRecordPaymentInput!) {\n  staffRecordPayment(input: $input) {\n    __typename\n    ... on StaffPaymentRecorded {\n      registrationId\n      registrationStatus\n      totalCents\n      amountPaidCents\n      balanceDueCents\n      payment {\n        id\n        method\n        amountCents\n        currency\n        reference\n        createdAt\n      }\n    }\n    ... on PaymentNotAccepted {\n      code\n      message\n      reason\n      balanceDue\n    }\n  }\n}"
     },
     {
       "id": "e11bb2d9970a271c2de5c21cd2ab5344418d083f00f21da0330df908e9f6e4f5",
@@ -273,10 +297,22 @@
       "body": "query StaffSearch($eventId: ID!, $query: String!) {\n  staffSearch(eventId: $eventId, query: $query) {\n    id\n    status\n    sessionId\n    contactName\n    phoneLast4\n    paymentState\n    amountDueCents\n    attendees {\n      id\n      name\n      active\n    }\n    tickets {\n      id\n      kind\n      status\n      codeHash\n      attendeeId\n    }\n    checkins {\n      id\n      attendeeId\n      sessionId\n      dayId\n      point\n      scannedAt\n      scannedBy\n    }\n    credentials {\n      attendeeId\n      kind\n      deliveredAt\n    }\n  }\n}"
     },
     {
+      "id": "08fe5a2a8f5ba674effc00b17a47d09eef03420770ec351fdba59a65b99649da",
+      "name": "StaffSetPermissions",
+      "type": "mutation",
+      "body": "mutation StaffSetPermissions($input: StaffSetPermissionsInput!) {\n  staffSetPermissions(input: $input) {\n    person {\n      id\n      name\n    }\n    isMe\n    grants {\n      id\n      permission\n      dayId\n      sessionId\n      expiresAt\n      expired\n      editable\n      grantedBy {\n        id\n        name\n      }\n    }\n  }\n}"
+    },
+    {
       "id": "fdb370d181578f29ca1d307c52a0f26ee13323dab848e2005f227ffb073d5ad0",
       "name": "StaffSubmitCheckins",
       "type": "mutation",
       "body": "mutation StaffSubmitCheckins($input: StaffSubmitCheckinsInput!) {\n  staffSubmitCheckins(input: $input) {\n    results {\n      clientId\n      attendeeId\n      result\n      checkinId\n      message\n      firstScannedAt\n      firstScannedBy\n      replacedLaterScan\n      scannedAtAdjusted\n    }\n  }\n}"
+    },
+    {
+      "id": "6ecb7e88728d49804009f1bed80d9a5a3b594e73749f40d1640c22722264c890",
+      "name": "StaffTotals",
+      "type": "query",
+      "body": "query StaffTotals($eventId: ID!) {\n  staffTotals(eventId: $eventId) {\n    eventId\n    checkinMode\n    generatedAt\n    total {\n      sessionId\n      dayId\n      label\n      registered\n      arrived\n      pendingPayment\n      amountDueCents\n      payments {\n        method\n        count\n        amountCents\n      }\n      credentials {\n        kind\n        count\n      }\n    }\n    rows {\n      sessionId\n      dayId\n      label\n      registered\n      arrived\n      pendingPayment\n      amountDueCents\n      payments {\n        method\n        count\n        amountCents\n      }\n      credentials {\n        kind\n        count\n      }\n    }\n  }\n}"
     },
     {
       "id": "d93f400bba999abe837442db9e2946643ce93ccb4317b4e28c94681e6bb10b1c",

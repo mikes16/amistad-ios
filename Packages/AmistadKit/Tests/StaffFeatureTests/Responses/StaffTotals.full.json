@@ -1,0 +1,55 @@
+{
+  "data": {
+    "staffTotals": {
+      "eventId": "stafftotals_1",
+      "checkinMode": "per_day",
+      "generatedAt": "2026-12-13T11:00:00-06:00",
+      "total": {
+        "sessionId": "stafftotalsrow_1",
+        "dayId": "stafftotalsrow_1",
+        "label": "StaffTotalsRow.label",
+        "registered": 1,
+        "arrived": 1,
+        "pendingPayment": 1,
+        "amountDueCents": 1,
+        "payments": [
+          {
+            "method": "card",
+            "count": 1,
+            "amountCents": 1
+          }
+        ],
+        "credentials": [
+          {
+            "kind": "badge",
+            "count": 1
+          }
+        ]
+      },
+      "rows": [
+        {
+          "sessionId": "stafftotalsrow_1",
+          "dayId": "stafftotalsrow_1",
+          "label": "StaffTotalsRow.label",
+          "registered": 1,
+          "arrived": 1,
+          "pendingPayment": 1,
+          "amountDueCents": 1,
+          "payments": [
+            {
+              "method": "card",
+              "count": 1,
+              "amountCents": 1
+            }
+          ],
+          "credentials": [
+            {
+              "kind": "badge",
+              "count": 1
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
