@@ -12,11 +12,19 @@ import Testing
 /// colgar la corrida), y de ahí en adelante `wait()` falla de inmediato y contestar sin petición no hace nada. Y una
 /// petición que nadie contesta (una que la prueba no esperaba) falla con `Expired` pasado `answerLimit`, en lugar
 /// de colgar la corrida.
+///
+/// `requested()` se suspende hasta que `wait()` la despierta; no pregunta en un ciclo. Un ciclo con `Task.yield()`
+/// ocupaba el actor sin parar: donde las tareas tienen prioridad (en Apple), la prueba, si corría con más prioridad
+/// que la tarea que tenía que llegar a `wait()`, podía no dejarla entrar al actor hasta que se le acababa el tiempo.
 public actor Gate<Value: Sendable> {
     /// La petición no llegó a tiempo, o nadie la contestó.
     public struct Expired: Error {}
 
     private var pending: [(id: Int, continuation: CheckedContinuation<Value, any Error>)] = []
+    /// Quien espera en `requested()` a que haya `count` peticiones: se le contesta `true` al llegar, `false` si se
+    /// le acabó el tiempo.
+    private var watchers: [(id: Int, count: Int, continuation: CheckedContinuation<Bool, Never>)] = []
+    private var watches = 0
     private var expired = false
     private var requests = 0
     private let answerLimit: Duration
@@ -35,7 +43,10 @@ public actor Gate<Value: Sendable> {
             try? await Task.sleep(for: limit)
             await self?.expire(id)
         }
-        return try await withCheckedThrowingContinuation { pending.append((id, $0)) }
+        return try await withCheckedThrowingContinuation {
+            pending.append((id, $0))
+            wakeWatchers()
+        }
     }
 
     /// Espera a que haya `count` peticiones sin contestar (una, si no se dice), hasta `limit`. Si no llegan, la
@@ -46,14 +57,17 @@ public actor Gate<Value: Sendable> {
         file: StaticString = #fileID,
         line: UInt = #line
     ) async {
-        let deadline = ContinuousClock.now + limit
-        while pending.count < count {
-            if ContinuousClock.now > deadline {
-                expired = true
-                Self.fail("La petición no llegó en \(limit) (\(file):\(line))")
-                return
-            }
-            await Task.yield()
+        guard pending.count < count else { return }
+        watches += 1
+        let id = watches
+        Task { [weak self] in
+            try? await Task.sleep(for: limit)
+            await self?.stopWatching(id)
+        }
+        let arrived = await withCheckedContinuation { watchers.append((id, count, $0)) }
+        if !arrived {
+            expired = true
+            Self.fail("La petición no llegó en \(limit) (\(file):\(line))")
         }
     }
 
@@ -73,6 +87,21 @@ public actor Gate<Value: Sendable> {
     public func fail(_ error: any Error) {
         guard !pending.isEmpty else { return }
         pending.removeFirst().continuation.resume(throwing: error)
+    }
+
+    /// Llegó una petición: despierta a quien ya tiene las que esperaba.
+    private func wakeWatchers() {
+        let ready = watchers.filter { pending.count >= $0.count }
+        watchers.removeAll { pending.count >= $0.count }
+        for watcher in ready {
+            watcher.continuation.resume(returning: true)
+        }
+    }
+
+    /// Se le acabó el tiempo a quien esperaba en `requested()`, si sigue esperando.
+    private func stopWatching(_ id: Int) {
+        guard let index = watchers.firstIndex(where: { $0.id == id }) else { return }
+        watchers.remove(at: index).continuation.resume(returning: false)
     }
 
     /// Nadie contestó a tiempo esta petición.

@@ -937,6 +937,12 @@ Familia: armarla en la app (agregar a los hijos y a otros adultos, corregir sus 
 
 - Nuevas: `FamilyMembers`, `AddFamilyMember`, `UpdateFamilyMember`, `RemoveFamilyMember`, `CreateFamilyInvitation`, `CancelFamilyInvitation`, `LeaveFamily`, `FamilyInvitation` y `AcceptFamilyInvitation`. Son 48, con sus respuestas de ejemplo (cada caso de cada unión) y el manifiesto al día.
 
+**La compuerta de las pruebas**
+
+- En la primera corrida del PR, en el simulador, falló una prueba que este paso no toca (`PayFromDetailTests.tappingPayTwiceOpensOneSheet`): «La petición no llegó en 10 segundos». No se reprodujo en Linux (cientos de corridas, sola, con la suite completa y con la máquina cargada), y en el pago no se encontró una carrera: el segundo toque sale por `isPaying`, que se marca antes de la primera espera, y la hoja se pide sin esperas reales (están inyectadas).
+- Lo que sí dependía de un orden no garantizado es la prueba (es la explicación más probable; no se pudo comprobar sin una Mac): `Gate.requested()` preguntaba en un ciclo con `Task.yield()`, ocupando el actor de la compuerta. En Apple las tareas tienen prioridad (y se escalan); en Linux no. Si la prueba corría con más prioridad que la tarea que tenía que llegar a `wait()`, el ciclo podía no dejarla entrar hasta que se acababa el tope.
+- Ahora `requested()` se suspende y `wait()` la despierta al llegar la petición, con el mismo tope de 10 segundos: no hay ciclo que gane el turno. Lo que comprueba cada prueba no cambia. La compuerta tiene sus propias pruebas (también con la tarea que llega con prioridad de fondo).
+
 **Lo que hace la API (leído en el backend)**
 
 - Toda cuenta nueva nace con su familia, sola. `family` es `null` solo si la cuenta no pertenece a ninguna; agregar sin familia es `not_found`.
