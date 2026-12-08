@@ -1,0 +1,21 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "staffRoster"
+      ],
+      "message": "Esto necesita permiso",
+      "extensions": {
+        "code": "permission_denied",
+        "requestId": "01a25477-e5f4-76cb-ab7c-3f291ba1c75d"
+      }
+    }
+  ],
+  "data": null
+}

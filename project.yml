@@ -157,6 +157,9 @@ targets:
       - Apps/Shared/Sources
       - Apps/Servidores/Sources
       - Apps/Servidores/Resources
+    dependencies:
+      - package: AmistadKit
+        product: StaffFeature
     info:
       path: Apps/Servidores/Info.plist
       properties:

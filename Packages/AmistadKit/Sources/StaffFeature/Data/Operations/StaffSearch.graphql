@@ -1,0 +1,37 @@
+query StaffSearch($eventId: ID!, $query: String!) {
+  staffSearch(eventId: $eventId, query: $query) {
+    id
+    status
+    sessionId
+    contactName
+    phoneLast4
+    paymentState
+    amountDueCents
+    attendees {
+      id
+      name
+      active
+    }
+    tickets {
+      id
+      kind
+      status
+      codeHash
+      attendeeId
+    }
+    checkins {
+      id
+      attendeeId
+      sessionId
+      dayId
+      point
+      scannedAt
+      scannedBy
+    }
+    credentials {
+      attendeeId
+      kind
+      deliveredAt
+    }
+  }
+}

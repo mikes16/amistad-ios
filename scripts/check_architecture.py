@@ -60,12 +60,19 @@ WRAPPERS = {
     "CryptoKit": "Packages/AmistadKit/Sources/AmistadAPI/GraphQLOperation.swift",
 }
 
-# Marcos de Apple que viven en un solo archivo: la hoja de Apple Wallet y la de «Agendar».
+# Marcos de Apple que viven en un solo archivo: la hoja de Apple Wallet, la de «Agendar» y saber si hay red en
+# Servidores.
 SINGLE_FILE = {
     "PassKit": "Packages/AmistadKit/Sources/RegistrationFeature/Presentation/Views/WalletPass.swift",
     "EventKit": "Packages/AmistadKit/Sources/EventsFeature/Presentation/Views/AddToCalendarSheet.swift",
     "EventKitUI": "Packages/AmistadKit/Sources/EventsFeature/Presentation/Views/AddToCalendarSheet.swift",
+    "Network": "Apps/Servidores/Sources/NetworkWatch.swift",
 }
+
+# Qué funcionalidades entran en cada app. Lo de Servidores no entra en Amistad; lo que es solo de Amistad (toda
+# funcionalidad que no esté en estas dos listas) no entra en Servidores ni en Apps/Shared, que compila en las dos.
+SHARED_FEATURES = {"AccountFeature", "AnnouncementsFeature"}
+SERVIDORES_FEATURES = {"StaffFeature"}
 
 # Lo que compila también en Linux.
 PORTABLE = {"Foundation", "FoundationNetworking", "Observation", "Dispatch"}
@@ -88,6 +95,7 @@ INTERFACE = {
     "AuthenticationServices",
     "SafariServices",
     "Combine",
+    "Network",
 }
 
 TESTING = {"Testing", "XCTest"}
@@ -327,6 +335,24 @@ def check_apps(layout: Layout, problems: list[str]) -> None:
                 problems.append(f"{layout.name(path)}:{number}: importa {name}, que es solo para las pruebas")
 
 
+def check_app_features(layout: Layout, all_features: list[str], problems: list[str]) -> None:
+    """Cada app importa solo sus funcionalidades: Servidores no entra en Amistad, ni Amistad en Servidores."""
+    for path in layout.swift(layout.apps):
+        name = layout.name(path)
+        if name.startswith("Apps/Amistad/"):
+            allowed, owner = set(all_features) - SERVIDORES_FEATURES, "Amistad"
+        elif name.startswith("Apps/Servidores/"):
+            allowed, owner = SHARED_FEATURES | SERVIDORES_FEATURES, "Servidores"
+        elif name.startswith("Apps/Shared/"):
+            allowed, owner = set(SHARED_FEATURES), "Apps/Shared (compila en las dos apps)"
+        else:
+            continue
+        for number, module in imports(path):
+            if module in all_features and module not in allowed:
+                only = "Servidores" if module in SERVIDORES_FEATURES else "Amistad"
+                problems.append(f"{name}:{number}: {owner} importa {module}, que es solo de {only}")
+
+
 def check_known_modules(layout: Layout, all_features: list[str], problems: list[str]) -> None:
     """Un módulo que el script no conoce es una dependencia nueva: hay que decidir su regla aquí."""
     known = BASE_MODULES | set(all_features) | PORTABLE | INTERFACE | TESTING | TEST_SUPPORT | set(WRAPPERS)
@@ -418,6 +444,7 @@ def run(layout: Layout) -> tuple[list[str], list[str]]:
     check_package(layout, all_features, problems)
     check_tests(layout, all_features, problems)
     check_apps(layout, problems)
+    check_app_features(layout, all_features, problems)
     check_known_modules(layout, all_features, problems)
     check_anatomy(layout, all_features, problems)
     check_coding(layout, all_features, problems)
@@ -456,6 +483,7 @@ APP = "Apps/Amistad/Sources/AmistadApp.swift"
 AUTHENTICATOR = "Apps/Shared/Sources/SupabaseAuthenticator.swift"
 CARD_SHEET = "Apps/Amistad/Sources/Payments/StripeCardSheet.swift"
 PLAYER = "Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift"
+SERVIDORES = "Apps/Servidores/Sources/ServidoresApp.swift"
 
 
 def feature_tree(feature: str, thing: str) -> dict[str, str]:
@@ -521,13 +549,16 @@ def base_tree() -> dict[str, str]:
             "@testable import AmistadAPI\nimport XCTest\n\nfinal class ClientTests: XCTestCase {\n    func testNothing() {}\n}\n"
         ),
         "Apps/Shared/Sources/PushManager.swift": "import FirebaseCore\nimport FirebaseMessaging\nimport UserNotifications\n",
-        AUTHENTICATOR: "import Auth\nimport AuthenticationServices\nimport DemoFeature\n",
+        AUTHENTICATOR: "import Auth\nimport AuthenticationServices\nimport AccountFeature\n",
+        SERVIDORES: "import AccountFeature\nimport StaffFeature\nimport SwiftUI\n",
         CARD_SHEET: "import Observation\nimport DemoFeature\nimport StripePaymentSheet\nimport SwiftUI\n",
         PLAYER: "import Combine\nimport DemoFeature\nimport SwiftUI\nimport YouTubePlayerKit\n",
         APP: "import DemoFeature\nimport SwiftUI\n",
     }
     tree |= feature_tree("DemoFeature", "Thing")
     tree |= feature_tree("OtherFeature", "Item")
+    tree |= feature_tree("AccountFeature", "Profile")
+    tree |= feature_tree("StaffFeature", "Shift")
     return tree
 
 
@@ -588,6 +619,16 @@ CASES = [
     ("una funcionalidad importa el reproductor", before(SCREEN, "import YouTubePlayerKit\n"), "es una librería externa"),
     ("una pantalla importa PassKit fuera de su archivo", before(SCREEN, "import PassKit\n"),
      "solo se importa en Packages/AmistadKit/Sources/RegistrationFeature/Presentation/Views/WalletPass.swift"),
+    # Cada app, sus funcionalidades.
+    ("Amistad importa StaffFeature", before(APP, "import StaffFeature\n"), "Amistad importa StaffFeature, que es solo de Servidores"),
+    ("Servidores importa una de Amistad", before(SERVIDORES, "import DemoFeature\n"), "Servidores importa DemoFeature, que es solo de Amistad"),
+    ("Apps/Shared importa StaffFeature", before(AUTHENTICATOR, "import StaffFeature\n"),
+     "Apps/Shared (compila en las dos apps) importa StaffFeature, que es solo de Servidores"),
+    ("Apps/Shared importa una de Amistad", before(AUTHENTICATOR, "import DemoFeature\n"),
+     "Apps/Shared (compila en las dos apps) importa DemoFeature, que es solo de Amistad"),
+    ("Amistad importa las compartidas", before(APP, "import AccountFeature\n"), None),
+    ("Network fuera de su archivo", before(SERVIDORES, "import Network\n"),
+     "solo se importa en Apps/Servidores/Sources/NetworkWatch.swift"),
     ("la app importa EventKit", before(APP, "import EventKit\n"),
      "solo se importa en Packages/AmistadKit/Sources/EventsFeature/Presentation/Views/AddToCalendarSheet.swift"),
     ("un view model importa EventKitUI", before(VIEW_MODEL, "import EventKitUI\n"), "importa EventKitUI fuera de AmistadDesign"),

@@ -20,6 +20,7 @@ let features = [
     "GroupsFeature",
     "FamilyFeature",
     "AccountFeature",
+    "StaffFeature",
 ]
 
 // Modo de lenguaje 5 con las advertencias de concurrencia encendidas (docs/ARQUITECTURA.md,
@@ -55,7 +56,7 @@ var targets: [Target] = [
     // un producto y vive junto a ellas.
     .target(
         name: "AmistadTestSupport",
-        dependencies: ["AmistadAPI"],
+        dependencies: ["AmistadAPI", "AmistadCore"],
         path: "Tests/AmistadTestSupport",
         swiftSettings: swiftSettings
     ),

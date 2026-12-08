@@ -247,30 +247,3 @@ public extension AccountViewModel {
         )
     }
 }
-
-public extension StaffWelcomeViewModel {
-    /// - Parameter staff: si la cuenta tiene permisos de servidor.
-    static func preview(
-        signedIn: Bool = true,
-        staff: Bool = true,
-        permission: NotificationPermission = .notDetermined
-    ) -> StaffWelcomeViewModel {
-        let me = Me.sample
-        let account = Me(
-            personId: me.personId,
-            name: me.name,
-            email: me.email,
-            phone: me.phone,
-            birthDate: me.birthDate,
-            language: me.language,
-            hasStaffAccess: staff,
-            hasPanelAccess: me.hasPanelAccess
-        )
-        return StaffWelcomeViewModel(
-            repository: FakeAccountRepository(me: account),
-            session: FakeAccountSession(isSignedIn: signedIn),
-            permissions: FixedNotificationPermissions(permission),
-            now: { Sample.now }
-        )
-    }
-}

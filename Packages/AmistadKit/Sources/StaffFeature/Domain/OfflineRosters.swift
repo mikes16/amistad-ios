@@ -1,0 +1,371 @@
+import AmistadCore
+import Foundation
+
+/// Las listas de asistentes guardadas en el teléfono, una por evento, para buscar (y, en el 7b, escanear) sin red.
+/// Aquí viven sus reglas; el almacén (`RosterStore`) solo guarda, lee y borra.
+///
+/// **Dueño.** Cada lista lleva la llave de la cuenta que la bajó (`SessionAccount.accountKey`) y solo se entrega a
+/// esa cuenta: la de otra no se entrega y se borra. Al terminar la sesión (salir, vencer, entrar otra cuenta) y al
+/// arrancar sin sesión se borran todas. Un borrado que falla deja la lista marcada en el almacén: no se vuelve a
+/// entregar (tampoco a la misma cuenta, ni después de reiniciar) y se reintenta en cada operación y al arrancar.
+///
+/// **Permisos.** Solo se entrega con la misma huella de Entrada con que se bajó (`saved(eventId:scope:)`); la de
+/// otra huella se queda sin mostrarse hasta que la siguiente sincronización la reemplace. Cuando el servidor contesta
+/// mis permisos, se borran las listas de los eventos donde ya no tengo Entrada (`keep(only:)`); sin respuesta del
+/// servidor, solo las de una Entrada vencida hace más de 24 h según el teléfono (`forget(_:)`). Si la API contesta
+/// `permission_denied`, se borra la de ese evento. Una sincronización en camino cuando se borra su evento se detiene
+/// y no guarda nada.
+///
+/// **Bajar.** La primera vez, completa, por páginas. Mientras baja no se guarda ni se muestra: solo al terminar.
+/// Si se corta, lo que llegó se queda en memoria y la siguiente vez sigue desde ahí (misma cuenta, misma sesión,
+/// mismos permisos); si no, se descarta. Una página que dice «hay más» sin cursor es una bajada fallida. Nunca queda
+/// una lista a medias presentada como completa.
+///
+/// **Actualizar.** Después, solo lo que cambió: `since` es el `serverTime` de la primera página de la bajada
+/// anterior. Lo que llega reemplaza; lo cancelado o vencido se quita; aplicar lo mismo dos veces da lo mismo. Si se
+/// corta, no se aplica nada y la siguiente vez se pide desde el mismo `since`.
+///
+/// **Una a la vez por evento.** Si se pide otra mientras una va en camino, al terminar esa se pide una vez más (con
+/// lo último que se pidió), y quien la pidió espera a que termine esa última. Las peticiones van en una tarea propia:
+/// cancelar la tarea de quien la pidió no deja nada a medias.
+///
+/// **Avisa.** Cada vez que cambia lo guardado de un evento (se guardó o se borró), lo anota en `RosterChanges` y
+/// cambia `version(of:)`: la pantalla de la lista abierta se pone al día aunque la sincronización la haya pedido otra.
+///
+/// **Sesión.** Lo que se pidió con otra sesión no se guarda ni se entrega.
+@MainActor
+public final class OfflineRosters {
+    /// Cómo terminó una sincronización.
+    public enum Status: Equatable, Sendable {
+        /// Llegó todo lo que faltaba y quedó guardado.
+        case synced
+        /// No hubo conexión: se queda lo guardado.
+        case offline
+        /// La API contestó con un error: se queda lo guardado.
+        case failed(AppError)
+        /// Llegó, pero no se pudo guardar en el teléfono (sin espacio): se queda lo que había.
+        case notSaved
+        /// Ya no tengo Entrada en el evento: lo guardado se borró.
+        case noPermission
+        /// La sesión cambió mientras tanto: no se guardó nada.
+        case sessionChanged
+    }
+
+    /// La lista que hay después de sincronizar (la nueva, o la guardada si no se pudo) y cómo terminó.
+    public struct Result: Equatable, Sendable {
+        public let roster: StoredRoster?
+        public let status: Status
+    }
+
+    /// Lo que se pidió sincronizar de un evento: con qué permisos y qué llaves guardar.
+    private struct Request {
+        let scope: String
+        let keys: [TicketKey]
+    }
+
+    /// Una bajada completa que se cortó: para seguir desde ahí.
+    private struct Partial {
+        let owner: String
+        let generation: Int
+        let scope: String
+        var serverTime: Date?
+        var cursor: String?
+        var registrations: [String: RosterRegistration] = [:]
+        var pages = 0
+    }
+
+    /// Una página dijo que hay más, pero no trajo cómo pedirla.
+    private struct IncompletePage: Error {}
+    private struct SessionChanged: Error {}
+    /// Se borró lo del evento mientras llegaba.
+    private struct Removed: Error {}
+
+    private let store: any RosterStore
+    private let changes: any RosterChanges
+    private let session: any SessionAccount
+    private let repository: any RosterRepository
+    private let pageSize: Int
+    private let now: @Sendable () -> Date
+    private let queue = InOrder()
+    /// La última sesión que se vio: su generación y si tenía sesión.
+    private var seen: (generation: Int, isSignedIn: Bool)
+    /// Un borrado no se pudo: se vuelve a intentar.
+    private var needsRetry = false
+    /// La sincronización en camino de cada evento.
+    private var syncing: [String: Task<Result, Never>] = [:]
+    /// Se pidió otra mientras una iba en camino.
+    private var again: Set<String> = []
+    private var requests: [String: Request] = [:]
+    private var partials: [String: Partial] = [:]
+    /// Cuántas veces se borró lo de cada evento: una sincronización que empezó antes de un borrado se detiene.
+    private var removals: [String: Int] = [:]
+    /// Lo último leído o guardado de cada evento en esta sesión: volver a leerlo no abre el archivo.
+    private var cache: [String: StoredRoster] = [:]
+
+    /// - Parameters:
+    ///   - changes: dónde se anota cada cambio a lo guardado de un evento (la presentación lo observa).
+    ///   - pageSize: registros por página (la API acepta hasta 100).
+    public init(
+        store: any RosterStore,
+        session: any SessionAccount,
+        repository: any RosterRepository,
+        changes: any RosterChanges,
+        pageSize: Int = 100,
+        now: @escaping @Sendable () -> Date = { Date() }
+    ) {
+        self.store = store
+        self.changes = changes
+        self.session = session
+        self.repository = repository
+        self.pageSize = pageSize
+        self.now = now
+        seen = (session.generation, session.isSignedIn)
+    }
+
+    /// Cambia cada vez que se guarda o se borra la lista del evento.
+    public func version(of eventId: String) -> Int {
+        changes.version(of: eventId)
+    }
+
+    /// Al arrancar. Sin sesión, lo guardado era de una sesión que ya terminó: se borra. Con sesión, se vuelven a
+    /// intentar los borrados que fallaron antes. Si los datos del teléfono todavía no se pueden leer (antes del
+    /// primer desbloqueo), no se toca; el dueño decide al leer.
+    public func launched(protectedDataAvailable: Bool) async {
+        seen = (session.generation, session.isSignedIn)
+        guard protectedDataAvailable else { return }
+        if session.isSignedIn {
+            await retryRemovals()
+        } else {
+            await clear()
+        }
+    }
+
+    /// La sesión cambió (otra generación). Si había sesión, terminó: lo guardado era suyo y se borra.
+    public func sessionChanged() async {
+        await checkSession()
+    }
+
+    /// La lista guardada de un evento, si es de la cuenta con sesión y se bajó con la huella `scope`. La de otra
+    /// cuenta no se entrega y se borra; la de otra huella no se entrega (la siguiente sincronización la reemplaza).
+    public func saved(eventId: String, scope: String) async -> StoredRoster? {
+        await checkSession()
+        let generation = session.generation
+        guard session.isSignedIn, let owner = session.accountKey else { return nil }
+        if let cached = cache[eventId] {
+            return cached.scope == scope ? cached : nil
+        }
+        let stored = await queue.value { [store] in await store.load(eventId: eventId) }
+        guard session.isSignedIn, session.generation == generation, let stored else { return nil }
+        guard stored.owner == owner else {
+            await remove(eventId)
+            return nil
+        }
+        cache[eventId] = stored
+        return stored.scope == scope ? stored : nil
+    }
+
+    /// El servidor contestó mis permisos: se borran las listas (y las bajadas a medias) de los eventos donde ya no
+    /// tengo Entrada.
+    public func keep(only eventIds: Set<String>) async {
+        await forget(Set(await storedOrStarted()).subtracting(eventIds))
+    }
+
+    /// Se borran las listas (y las bajadas a medias) de estos eventos. Sin respuesta del servidor, para los de una
+    /// Entrada vencida hace más de 24 h según el teléfono.
+    public func forget(_ eventIds: Set<String>) async {
+        await checkSession()
+        for eventId in eventIds.sorted() {
+            await remove(eventId)
+        }
+    }
+
+    /// Baja o actualiza la lista de un evento. Una a la vez por evento; ver arriba.
+    ///
+    /// - Parameters:
+    ///   - scope: la huella de mis permisos de Entrada en el evento (`StaffEvent.checkinScope`).
+    ///   - keys: las llaves que se guardan con la lista.
+    public func sync(eventId: String, scope: String, keys: [TicketKey]) async -> Result {
+        requests[eventId] = Request(scope: scope, keys: keys)
+        if let running = syncing[eventId] {
+            again.insert(eventId)
+            return await running.value
+        }
+        let task = Task { () -> Result in
+            var result: Result
+            repeat {
+                again.remove(eventId)
+                result = await syncOnce(eventId: eventId)
+            } while again.contains(eventId)
+            // En el mismo turno en que se decide no repetir: quien pida después empieza una nueva.
+            syncing[eventId] = nil
+            return result
+        }
+        syncing[eventId] = task
+        return await task.value
+    }
+
+    /// Cuántos registros lleva una bajada completa en camino (o cortada); `nil` si no hay.
+    public func downloading(eventId: String) -> Int? {
+        partials[eventId].map(\.registrations.count)
+    }
+
+    // MARK: - Privado
+
+    private func syncOnce(eventId: String) async -> Result {
+        await checkSession()
+        guard let request = requests[eventId], session.isSignedIn, session.accountKey != nil else {
+            return Result(roster: nil, status: .sessionChanged)
+        }
+        let generation = session.generation
+        let current = await saved(eventId: eventId, scope: request.scope)
+        guard session.generation == generation, let owner = session.accountKey else {
+            return Result(roster: nil, status: .sessionChanged)
+        }
+        // Después de leer: leer puede borrar la lista de otra cuenta, y eso no detiene esta.
+        let removed = removals[eventId, default: 0]
+        do {
+            let roster: StoredRoster
+            if let current {
+                roster = try await update(current, eventId: eventId, request: request, generation: generation, removed: removed)
+            } else {
+                // Sin lista, o con otros permisos: se baja completa.
+                roster = try await download(eventId: eventId, owner: owner, request: request, generation: generation, removed: removed)
+            }
+            guard await queue.value({ [store] in await store.save(roster) }) else {
+                return Result(roster: current, status: .notSaved)
+            }
+            // Un borrado que llegó mientras se escribía: el archivo ya se quitó (va después en la fila); la lista
+            // tampoco se queda en memoria.
+            guard removals[eventId, default: 0] == removed else { return Result(roster: nil, status: .noPermission) }
+            cache[eventId] = roster
+            changed(eventId)
+            return Result(roster: roster, status: .synced)
+        } catch is SessionChanged {
+            return Result(roster: nil, status: .sessionChanged)
+        } catch is Removed {
+            return Result(roster: nil, status: .noPermission)
+        } catch {
+            guard session.generation == generation else { return Result(roster: nil, status: .sessionChanged) }
+            if error is IncompletePage {
+                partials[eventId] = nil
+                return Result(roster: current, status: .failed(AppError(.failed)))
+            }
+            let appError = AppError(error)
+            if appError.code == "permission_denied" {
+                await remove(eventId)
+                return Result(roster: nil, status: .noPermission)
+            }
+            return Result(roster: current, status: appError.reason == .offline ? .offline : .failed(appError))
+        }
+    }
+
+    /// Después de cada página: sigue siendo de esta sesión y nadie borró lo del evento.
+    private func check(_ eventId: String, generation: Int, removed: Int) throws {
+        guard session.generation == generation else {
+            partials[eventId] = nil
+            throw SessionChanged()
+        }
+        guard removals[eventId, default: 0] == removed else { throw Removed() }
+    }
+
+    /// La primera bajada: todas las páginas, siguiendo una que se cortó si es de esta cuenta, sesión y permisos.
+    private func download(eventId: String, owner: String, request: Request, generation: Int, removed: Int) async throws -> StoredRoster {
+        var partial = partials[eventId].flatMap {
+            $0.owner == owner && $0.generation == generation && $0.scope == request.scope ? $0 : nil
+        } ?? Partial(owner: owner, generation: generation, scope: request.scope)
+        partials[eventId] = partial
+        while true {
+            let page = try await repository.roster(eventId: eventId, first: pageSize, after: partial.cursor, since: nil)
+            try check(eventId, generation: generation, removed: removed)
+            if page.hasNextPage, page.endCursor == nil { throw IncompletePage() }
+            partial.serverTime = partial.serverTime ?? page.serverTime
+            for registration in page.registrations where !registration.isGone {
+                partial.registrations[registration.id] = registration
+            }
+            partial.pages += 1
+            partial.cursor = page.endCursor
+            partials[eventId] = partial
+            if !page.hasNextPage { break }
+        }
+        partials[eventId] = nil
+        return StoredRoster(
+            eventId: eventId,
+            owner: owner,
+            scope: request.scope,
+            registrations: partial.registrations.values.sorted { $0.id < $1.id },
+            since: partial.serverTime ?? now(),
+            syncedAt: now(),
+            ticketKeys: request.keys
+        )
+    }
+
+    /// Solo lo que cambió desde la bajada anterior. Se aplica todo junto al final.
+    private func update(_ base: StoredRoster, eventId: String, request: Request, generation: Int, removed: Int) async throws -> StoredRoster {
+        var changes: [RosterRegistration] = []
+        var cursor: String?
+        var serverTime: Date?
+        while true {
+            let page = try await repository.roster(eventId: eventId, first: pageSize, after: cursor, since: base.since)
+            try check(eventId, generation: generation, removed: removed)
+            if page.hasNextPage, page.endCursor == nil { throw IncompletePage() }
+            serverTime = serverTime ?? page.serverTime
+            changes += page.registrations
+            cursor = page.endCursor
+            if !page.hasNextPage { break }
+        }
+        return base.applying(changes, since: serverTime ?? base.since, syncedAt: now(), ticketKeys: request.keys)
+    }
+
+    /// Los eventos con lista guardada o con una bajada a medias.
+    private func storedOrStarted() async -> [String] {
+        await checkSession()
+        let stored = await queue.value { [store] in await store.eventIds() }
+        return Array(Set(stored).union(partials.keys))
+    }
+
+    /// Borra lo de un evento (la lista y la bajada a medias) y avisa. Una sincronización en camino se detiene.
+    private func remove(_ eventId: String) async {
+        removals[eventId, default: 0] += 1
+        partials[eventId] = nil
+        cache[eventId] = nil
+        if !(await queue.value({ [store] in await store.remove(eventId: eventId) })) { needsRetry = true }
+        changed(eventId)
+    }
+
+    private func changed(_ eventId: String) {
+        changes.record(eventId)
+    }
+
+    /// Si la generación cambió desde lo último que se vio y había sesión, esa sesión terminó: se borra todo. Un
+    /// borrado que había fallado se vuelve a intentar.
+    private func checkSession() async {
+        let current = (generation: session.generation, isSignedIn: session.isSignedIn)
+        if current.generation != seen.generation {
+            let ended = seen.isSignedIn
+            seen = current
+            partials = [:]
+            cache = [:]
+            if ended {
+                await clear()
+                return
+            }
+        }
+        if needsRetry {
+            await retryRemovals()
+        }
+    }
+
+    private func retryRemovals() async {
+        needsRetry = !(await queue.value { [store] in await store.retryRemovals() })
+    }
+
+    private func clear() async {
+        partials = [:]
+        cache = [:]
+        let stored = await queue.value { [store] in await store.eventIds() }
+        for eventId in stored {
+            await remove(eventId)
+        }
+        await retryRemovals()
+    }
+}

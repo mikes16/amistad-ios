@@ -344,6 +344,17 @@ struct FileTicketStoreTests {
         #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("tickets.json").path))
     }
 
+    @Test func theFileIsWrittenAtOnceProtectedAndOutOfBackups() async throws {
+        let directory = folder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = FileLog()
+        let store = FileTicketStore(files: log.files(directory: directory))
+        await store.save(SavedTickets(tickets: Ticket.samples, savedAt: Sample.now, owner: "cuenta-1"))
+
+        #expect(log.written == [.init(name: "tickets.json", options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])])
+        #expect(log.excludedFromBackup == [directory.lastPathComponent, "tickets.json"], "La carpeta y el archivo")
+    }
+
     @Test func whenTheFileCannotBeRemovedItIsEmptied() async throws {
         let directory = folder()
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -40,8 +40,31 @@ struct GateTests {
         let gate = Gate<Int>()
         await withKnownIssue {
             await gate.requested(within: .milliseconds(50))
+        } matching: { issue in
+            issue.comments.contains { $0.rawValue.contains("se esperaban 1 sin contestar y había 0; llegaron 0") }
         }
-        // Una petición que llega tarde ya no espera: falla de inmediato.
-        await #expect(throws: Gate<Int>.Expired.self) { try await gate.wait() }
+        // Una petición que llega tarde ya no espera: falla de inmediato, y dice cuánto tardó.
+        await withKnownIssue {
+            await #expect(throws: Gate<Int>.Expired.self) { try await gate.wait() }
+        } matching: { issue in
+            issue.comments.contains { $0.rawValue.contains("La petición llegó tarde") && $0.rawValue.contains("GateTests.swift") }
+        }
+    }
+
+    @Test func aTimeoutSaysWhatDidArrive() async throws {
+        let gate = Gate<Int>()
+        let first = Task { try await gate.wait() }
+        await gate.requested()
+        await gate.answer(1)
+        _ = try await first.value
+        let second = Task { try? await gate.wait() }
+        await gate.requested()
+        await withKnownIssue {
+            await gate.requested(2, within: .milliseconds(50))
+        } matching: { issue in
+            issue.comments.contains { $0.rawValue.contains("se esperaban 2 sin contestar y había 1; llegaron 2") && $0.rawValue.contains("se contestaron 1") }
+        }
+        await gate.answer(2)
+        _ = await second.value
     }
 }

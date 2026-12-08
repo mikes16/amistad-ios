@@ -1,0 +1,47 @@
+query StaffMe {
+  staffMe {
+    person {
+      id
+      name
+    }
+    events {
+      eventId
+      title {
+        es
+        en
+      }
+      startsOn
+      endsOn
+      grants {
+        id
+        permission
+        dayId
+        sessionId
+        expiresAt
+        grantedBy {
+          id
+          name
+        }
+      }
+    }
+    accessRequests {
+      id
+      eventId
+      eventTitle {
+        es
+        en
+      }
+      permission
+      status
+      createdAt
+      decidedAt
+    }
+    ticketKeys {
+      keyId
+      algorithm
+      publicKey
+      pem
+      current
+    }
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "data": {
+    "staffSearch": [
+      {
+        "id": "01a25469-7f36-764f-b385-a80dd3928171",
+        "status": "confirmed",
+        "sessionId": "01a25469-7ed7-7619-9352-7a510c14b2a1",
+        "contactName": "Ana Prueba",
+        "phoneLast4": "4567",
+        "paymentState": "free",
+        "amountDueCents": 0,
+        "attendees": [
+          {
+            "id": "01a25469-7f39-7287-9434-026a82735ee3",
+            "name": "Ana Prueba",
+            "active": true
+          },
+          {
+            "id": "01a25469-7f39-7287-9434-05764e2a6cc7",
+            "name": "Beto Prueba",
+            "active": true
+          }
+        ],
+        "tickets": [
+          {
+            "id": "01a25469-7f42-73bb-ab62-3a9ad1b8aac6",
+            "kind": "ticket",
+            "status": "active",
+            "codeHash": "IjR52zavYvJhkA76r5zs210DxK7sysPHIzUIhhhPif4",
+            "attendeeId": null
+          }
+        ],
+        "checkins": [
+          {
+            "id": "01a25469-80a8-76b3-8f57-353603571d8c",
+            "attendeeId": "01a25469-7f39-7287-9434-026a82735ee3",
+            "sessionId": null,
+            "dayId": null,
+            "point": "Puerta 1",
+            "scannedAt": "2026-12-08T00:43:50-06:00",
+            "scannedBy": "Saúl Servidor"
+          },
+          {
+            "id": "01a25469-80aa-729b-aac9-6278575d53a7",
+            "attendeeId": "01a25469-7f39-7287-9434-05764e2a6cc7",
+            "sessionId": null,
+            "dayId": null,
+            "point": "Puerta 1",
+            "scannedAt": "2026-12-08T00:43:50-06:00",
+            "scannedBy": "Saúl Servidor"
+          }
+        ],
+        "credentials": []
+      }
+    ]
+  }
+}
