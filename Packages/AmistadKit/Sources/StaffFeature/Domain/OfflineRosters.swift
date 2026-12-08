@@ -96,6 +96,8 @@ public final class OfflineRosters {
     /// Se pidió otra mientras una iba en camino.
     private var again: Set<String> = []
     private var requests: [String: Request] = [:]
+    /// Se pidió bajar la lista completa (aunque haya una guardada) y todavía no se empieza.
+    private var fullRequested: Set<String> = []
     private var partials: [String: Partial] = [:]
     /// Cuántas veces se borró lo de cada evento: una sincronización que empezó antes de un borrado se detiene.
     private var removals: [String: Int] = [:]
@@ -184,8 +186,12 @@ public final class OfflineRosters {
     /// - Parameters:
     ///   - scope: la huella de mis permisos de Entrada en el evento (`StaffEvent.checkinScope`).
     ///   - keys: las llaves que se guardan con la lista.
-    public func sync(eventId: String, scope: String, keys: [TicketKey]) async -> Result {
+    ///   - full: bajarla completa aunque haya una guardada (al abrir el turno de escaneo): los cambios con `since` no
+    ///     traen un registro que se movió fuera de mi alcance ni un cambio de nombre o celular. Mientras baja, la
+    ///     guardada sigue sirviendo; al terminar, la reemplaza.
+    public func sync(eventId: String, scope: String, keys: [TicketKey], full: Bool = false) async -> Result {
         requests[eventId] = Request(scope: scope, keys: keys)
+        if full { fullRequested.insert(eventId) }
         if let running = syncing[eventId] {
             again.insert(eventId)
             return await running.value
@@ -202,6 +208,31 @@ public final class OfflineRosters {
         }
         syncing[eventId] = task
         return await task.value
+    }
+
+    /// Lo que la API contestó a las entradas que subió este teléfono (`ScanQueue`): se anota en la lista guardada del
+    /// evento, si es de la cuenta con sesión, para que la puerta lo sepa sin red. No cambia `since`: la siguiente
+    /// actualización trae la verdad del servidor. Si mientras tanto se borró la lista o cambió la sesión, no se anota.
+    public func record(checkins: [RosterCheckin], credentials: [RosterCredential], eventId: String) async {
+        await checkSession()
+        guard session.isSignedIn, let owner = session.accountKey else { return }
+        let generation = session.generation
+        let removed = removals[eventId, default: 0]
+        let current: StoredRoster?
+        if let cached = cache[eventId] {
+            current = cached
+        } else {
+            current = await queue.value { [store] in await store.load(eventId: eventId) }
+        }
+        guard session.generation == generation, removals[eventId, default: 0] == removed, let current, current.owner == owner else {
+            return
+        }
+        let updated = current.recording(checkins: checkins, credentials: credentials)
+        guard updated != current, await queue.value({ [store] in await store.save(updated) }) else { return }
+        // Un borrado que llegó mientras se escribía va después en la fila: el archivo se quita y la lista no se queda.
+        guard session.generation == generation, removals[eventId, default: 0] == removed else { return }
+        cache[eventId] = updated
+        changed(eventId)
     }
 
     /// Cuántos registros lleva una bajada completa en camino (o cortada); `nil` si no hay.
@@ -223,12 +254,13 @@ public final class OfflineRosters {
         }
         // Después de leer: leer puede borrar la lista de otra cuenta, y eso no detiene esta.
         let removed = removals[eventId, default: 0]
+        let full = fullRequested.remove(eventId) != nil
         do {
             let roster: StoredRoster
-            if let current {
+            if let current, !full {
                 roster = try await update(current, eventId: eventId, request: request, generation: generation, removed: removed)
             } else {
-                // Sin lista, o con otros permisos: se baja completa.
+                // Sin lista, con otros permisos o pedida completa: se baja completa.
                 roster = try await download(eventId: eventId, owner: owner, request: request, generation: generation, removed: removed)
             }
             guard await queue.value({ [store] in await store.save(roster) }) else {

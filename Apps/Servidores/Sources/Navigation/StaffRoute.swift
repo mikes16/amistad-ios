@@ -18,6 +18,10 @@ enum StaffRoute: Hashable {
     case roster(eventId: String, sessions: [StaffSession])
     /// Un registro de la lista, solo para ver.
     case registration(RosterRegistration, sessions: [StaffSession])
+    /// Escanear en un evento (el turno, la cámara y marcar a mano).
+    case scan(eventId: String)
+    /// El historial del turno: lo marcado en este teléfono y su estado.
+    case scanHistory(eventId: String)
 }
 
 /// La pantalla de cada ruta, armada con los view models del contenedor.
@@ -30,11 +34,23 @@ struct StaffRouteView: View {
     var body: some View {
         switch route {
         case .event(let id):
-            StaffEventScreen(model: container.makeEvent(id: id), openRoster: { push(.roster(eventId: id, sessions: $0)) })
+            StaffEventScreen(
+                model: container.makeEvent(id: id),
+                openRoster: { push(.roster(eventId: id, sessions: $0)) },
+                openScanner: { push(.scan(eventId: id)) }
+            )
         case .roster(let eventId, let sessions):
             RosterScreen(model: container.makeRoster(eventId: eventId), open: { push(.registration($0, sessions: sessions)) })
         case .registration(let registration, let sessions):
             RosterEntryScreen(model: container.makeRosterEntry(registration, sessions: sessions))
+        case .scan(let eventId):
+            ScannerScreen(
+                model: container.makeScanner(eventId: eventId),
+                openHistory: { push(.scanHistory(eventId: eventId)) },
+                openRegistration: { push(.registration($0, sessions: $1)) }
+            )
+        case .scanHistory(let eventId):
+            ScanHistoryScreen(model: container.makeScanHistory(eventId: eventId))
         }
     }
 }

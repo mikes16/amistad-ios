@@ -81,15 +81,23 @@ public final class GraphQLClient: @unchecked Sendable {
     /// el rechazo pasa antes de ejecutar, así que también es seguro en mutaciones (la `Idempotency-Key` se
     /// repite). Si el token renovado también se rechaza, o no se pudo renovar, falla con `sessionUnverified`.
     ///
-    /// - Parameter idempotencyKey: obligatorio en las mutaciones que crean registros, pagos, entradas o ventas
-    ///   de taquilla. Un reintento de la misma acción manda la misma llave.
+    /// - Parameters:
+    ///   - idempotencyKey: obligatorio en las mutaciones que crean registros, pagos, entradas o ventas de taquilla.
+    ///     Un reintento de la misma acción manda la misma llave.
+    ///   - timeout: cuánto se espera la respuesta; sin él, lo de siempre de `URLRequest` (60 s). Para una operación
+    ///     que puede tardar en el servidor (un lote de entradas espera su turno en el evento).
     public func perform<Response: Decodable>(
         _ operation: GraphQLOperation<Response>,
         variables: [String: JSONValue] = [:],
-        idempotencyKey: UUID? = nil
+        idempotencyKey: UUID? = nil,
+        timeout: TimeInterval? = nil
     ) async throws -> Response {
         try await withSession(
-            makeRequest: { try makeRequest(operation, variables: variables, idempotencyKey: idempotencyKey, token: $0) },
+            makeRequest: {
+                var request = try makeRequest(operation, variables: variables, idempotencyKey: idempotencyKey, token: $0)
+                if let timeout { request.timeoutInterval = timeout }
+                return request
+            },
             send: { try await send($0, as: Response.self) }
         )
     }

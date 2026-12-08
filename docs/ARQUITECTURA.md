@@ -52,7 +52,7 @@ Así se cumplen los principios SOLID sin ceremonia:
 
 ## Módulos
 
-Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b, los boletos, la billetera y la lista de espera en el 3c, `FamilyFeature` en el 6 y `StaffFeature` en el 7a; escanear (7b) y taquilla, totales y equipo (7c) van ahí mismo.
+Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b, los boletos, la billetera y la lista de espera en el 3c, `FamilyFeature` en el 6 y `StaffFeature` en el 7a, con escanear en el 7b; taquilla, totales y equipo (7c) van ahí mismo.
 
 ```
 Packages/AmistadKit/Sources/
@@ -230,7 +230,7 @@ No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son b
 - **Errores.** La capa de datos convierte los errores de la API a `AppError`. La app decide por el `code` (`unauthenticated`, `maintenance`, `update_required`), nunca por el mensaje. Con `validation_failed`, la API dice además qué dato está mal y por qué (`extensions.fields`): `ServerError.fields` lo trae y la capa de datos de cada funcionalidad lo convierte a los datos de su pantalla (Familia: `MemberRejected`), para mostrar el mensaje junto a su campo.
 - **Reintentos.** Las mutaciones que registran, cobran o marcan una entrada llevan `Idempotency-Key`; la llave se crea en el caso de uso y se repite en el reintento.
 - **Caché.** Cada repositorio guarda en memoria lo último que trajo, para pintar de inmediato al volver a la pantalla. Los boletos y la última configuración se guardan en disco, porque deben abrir sin señal.
-- **Sin conexión en Servidores.** La lista de asistentes de cada evento se guarda en un archivo por evento, detrás de un protocolo de dominio (`RosterStore`), con dueño, protegido y fuera de los respaldos; no en SwiftData ni GRDB. Mis permisos también se guardan, para entrar sin red (`OfflineProfile`). Por qué, con qué tiempos con 5 000 registros, y la regla de lo que vence sin red, en «Cómo quedó el paso 7a». La cola de entradas pendientes llega en el 7b.
+- **Sin conexión en Servidores.** La lista de asistentes de cada evento se guarda en un archivo por evento, detrás de un protocolo de dominio (`RosterStore`), con dueño, protegido y fuera de los respaldos; no en SwiftData ni GRDB. Mis permisos también se guardan, para entrar sin red (`OfflineProfile`). Por qué, con qué tiempos con 5 000 registros, y la regla de lo que vence sin red, en «Cómo quedó el paso 7a». Las entradas marcadas sin señal van en un archivo por cuenta y evento (`ScanStore`), con sus propias reglas: lo pendiente no se borra con la lista ni al cerrar sesión (ver «Cómo quedó el paso 7b»).
 
 ### Por qué no Apollo
 
@@ -315,8 +315,8 @@ Primero lo de Apple. Una librería externa entra solo si Apple no trae la pieza 
 | Billetera | PassKit | Apple | Solo bajar el pase que firma la API y entregarlo a la hoja del sistema, en un archivo (`WalletPass.swift`) |
 | Agregar al calendario | EventKitUI | Apple | La hoja del sistema (`EKEventEditViewController`): desde iOS 17 no pide acceso al calendario. En un archivo (`AddToCalendarSheet.swift`) |
 | Mapas | MapKit | Apple | |
-| Leer el QR | VisionKit o AVFoundation | Apple | |
-| Verificar boletos sin señal | CryptoKit | Apple | Los boletos van firmados con Ed25519 |
+| Leer el QR | AVFoundation | Apple | `AVCaptureMetadataOutput` con `.qr`, con linterna; en un solo archivo (`QRCamera.swift`). Por qué no VisionKit: «Cómo quedó el paso 7b» |
+| Verificar boletos sin señal | CryptoKit (swift-crypto en Linux) | Apple | Los boletos van firmados con Ed25519; la firma y las huellas viven en un solo archivo (`AmistadAPI/Cryptography.swift`) |
 | Llavero | Security | Apple | |
 | Pruebas | Swift Testing y XCTest | Apple | |
 | Formato del código | `swift format` | Apple | Viene con Xcode |
@@ -376,7 +376,7 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 - una funcionalidad importa a otra;
 - un archivo importa SwiftUI fuera de `AmistadDesign` o de una carpeta `Presentation/Views/`;
 - una librería externa se importa fuera de su archivo envoltorio;
-- PassKit, EventKit o EventKitUI se importan fuera de su único archivo (la hoja de Apple Wallet y la de «Agendar»), o Network fuera de `NetworkWatch` (Servidores);
+- PassKit, EventKit o EventKitUI se importan fuera de su único archivo (la hoja de Apple Wallet y la de «Agendar»), Network fuera de `NetworkWatch` (Servidores), AVFoundation fuera de la cámara del escáner (`QRCamera.swift`) o AudioToolbox fuera de su sonido (`DoorSound.swift`); CryptoKit y swift-crypto, fuera de `AmistadAPI/Cryptography.swift`;
 - una app importa una funcionalidad que no es suya: lo de Servidores (`StaffFeature`) no entra en Amistad, y lo que es solo de Amistad (todo menos `AccountFeature`, `AnnouncementsFeature` y `StaffFeature`) no entra en Servidores ni en `Apps/Shared`, que compila en las dos.
 
 Además aplica la tabla de capas completa (lo que no está en la lista de una capa no se permite ahí), revisa que las pruebas no importen interfaz ni otra funcionalidad, que todo módulo importado sea conocido (uno nuevo pide decidir su regla en el script) y que cada funcionalidad tenga la misma forma: `Domain/`, `Data/Operations/`, `Presentation/Views/`, `Preview/`, `<Funcionalidad>.swift` y su carpeta de pruebas. Como interfaz cuentan SwiftUI, `AmistadDesign` y los marcos de Apple que no existen en Linux (UIKit, CoreImage, UserNotifications, Security, Combine…). Un `import` cuenta escrito de cualquier forma: con modificador de acceso (`private import`…), con atributos (`@testable`, `@preconcurrency`…, también en la línea de arriba) o junto a otro en la misma línea (`import A; import B`).
@@ -1040,7 +1040,7 @@ El paso 7 (Servidores) va en tres partes: **7a** la base y la lista sin red, **7
 - Mis permisos y qué alcanza cada uno: «Todo el evento», «El sábado 12 de diciembre» o «Función del sábado 12 de diciembre, 6:00 p.m. · Auditorio A»; si vence, «Vence el…». Los nombres de días y funciones salen de `staffAssignments` en cada día del evento (hasta 14): `staffMe` solo da sus ids. Sin ellos se dice «Un día del evento» o «Una función del evento». De ahí sale también cómo es la entrada («Una entrada por función · Se permite reingreso · Se entrega: pulsera») y si el evento se canceló.
 - **Con Entrada:** la lista guardada (cuántos registros y personas, de cuándo es) con «Ver la lista y buscar» y «Actualizar ahora». **Sin Entrada:** se explica y se ofrece «Pedir permiso de Entrada» (`staffRequestAccess` con el evento), o se dice que ya está pedido; en un evento que ya terminó no se ofrece («Este evento ya terminó.»). Si la API no acepta la solicitud, se dice su motivo (`validation_failed` en `input.eventId`: «Ese evento ya terminó.», que la app recibe como `StaffRejected`).
 - La pantalla vuelve a cargar días, funciones y lista cada vez que cambian mis permisos en el evento (`.task(id: permissionKey)`): la notificación «te dieron Entrada» puede abrirla antes de que lleguen.
-- **Solo lo que ya funciona en el 7a**: la lista y buscar. Escanear (7b) y taquilla, totales y equipo (7c) no tienen botón todavía.
+- **Solo lo que ya funciona en el 7a**: la lista y buscar. Escanear llegó en el 7b; taquilla, totales y equipo (7c) no tienen botón todavía.
 
 **La lista sin red: la decisión del almacén**
 
@@ -1133,7 +1133,7 @@ Solo se pueden comprobar en un teléfono:
 - Que «Lista de hace…» avance sola con la pantalla abierta y que la lista se actualice al volver al frente.
 - Que, en modo avión, la app abra con «Sin conexión · permisos de hace…» y llegue a la lista desde «Hoy», y que al volver la red (`NetworkWatch`) vuelva a pedir mis permisos.
 - Que «Iniciar sesión con Apple» termine bien en Servidores (el arreglo B1).
-- El permiso de cámara es del 7b.
+- El permiso de cámara es del 7b (ver «Cómo quedó el paso 7b»).
 
 Lo que le falta a la API:
 
@@ -1143,6 +1143,118 @@ Lo que le falta a la API:
 - `staffMe` no da la hora del servidor: con un reloj adelantado, la app no sabe cuánto le queda a un permiso que el servidor da por vigente (cuenta hasta la siguiente respuesta), y sin red un reloj adelantado más de 24 h borra la lista de un permiso vigente. Con la hora del servidor, la app compararía contra ella.
 - `staffRoster` no da cuántos registros son en total: la bajada dice cuántos lleva, no cuántos faltan.
 - Rechazar una solicitud no avisa: la persona lo ve al volver a la app o con «Revisar de nuevo».
+
+## Cómo quedó el paso 7b
+
+En el 7b Servidores escanea: quien tiene Entrada abre el escáner de un evento, elige dónde sirve y cada boleto se decide en el teléfono, con o sin señal, en un momento. La entrada se escribe en el teléfono antes de decir «pasa» y se sube cuando hay red; el servidor tiene la última palabra y lo que diga distinto queda a la vista en el historial del turno. Lo que se decidió aquí, lo que es distinto de lo que decide el servidor y lo que falta.
+
+**Lo compartido**
+
+- **La criptografía en un archivo** (`AmistadAPI/Cryptography.swift`): `Hashing` (que estaba en `GraphQLOperation.swift`) y `Signatures.isValidEd25519`, con CryptoKit en Apple y swift-crypto en Linux. Es el único archivo que los importa (`check_architecture.py`, con casos en su autoprueba). El dominio de Servidores no lo conoce: pide `TicketCrypto` (SHA-256 y Ed25519) y la capa de datos se lo da (`SystemTicketCrypto`).
+- **`GraphQLClient.perform(…, timeout:)`**: un lote de entradas puede esperar a los de otros teléfonos (la API los atiende uno a la vez por evento, con un candado), así que se espera hasta 120 s.
+- **«Mi cuenta» avisa antes de salir** (`AccountViewModel(signOutWarning:)`): la app le dice qué agregar al «¿Cerrar sesión?»; en Servidores, cuántas entradas siguen sin subir. Cuenta no sabe de qué se trata.
+- **Operación nueva**: `StaffSubmitCheckins` (54 en el manifiesto), con sus respuestas de ejemplo.
+- **Cámara y sonido, en un archivo cada uno**: `QRCamera.swift` (AVFoundation) y `DoorSound.swift` (AudioToolbox), vigilados por el script de reglas. El texto del permiso de cámara está en `project.yml` (`NSCameraUsageDescription` del target Servidores).
+
+**Revisar un código sin red** (`TicketCode.swift`)
+
+- **La forma**: `AMS1.<keyId>.<random>.<signature>`, con la misma expresión que la API (`keyId` de 1 a 8 de `[a-z0-9]`, 22 y 86 caracteres de base64url). Lo que no la tiene es «No es un boleto de Amistad». Los espacios alrededor de lo leído se quitan, como la API (`trim`).
+- **La firma**: Ed25519 del texto `AMS1.<keyId>.<random>` con la llave de ese `keyId`, de las de mis permisos guardados (`staffMe.ticketKeys`, que sirven sin red hasta 7 días). Solo cuentan las llaves Ed25519 de 32 bytes. Sin la llave de ese `keyId` es **«No se puede comprobar»**, que no es lo mismo que **«Código falso»** (la firma no coincide). Con red, una llave desconocida vuelve a pedir mis permisos (puede ser una llave nueva) y se revisa otra vez.
+- **La huella**: `codeHash` es el SHA-256 del texto del código (UTF-8) en base64url, y con ella se busca el boleto en la lista guardada. Probado contra el código real de la API local y su `codeHash` en `staffRoster`, y contra vectores hechos con `node:crypto` como la API (la llave `dev`, una rotada, un carácter cambiado en cada parte, formas inválidas).
+- **Si la huella no está en la lista**: «No está en la lista» (no es de este evento, de mi alcance, o la lista no está al día). Con red, antes de decirlo se actualiza la lista (lo que cambió) y se revisa otra vez. No se manda el código a la API para que ella decida: si su respuesta se perdiera, la entrada podría quedar registrada en el servidor mientras la puerta decía que no.
+
+**Las reglas de la puerta** (`Door`)
+
+Una copia de `staff-checkins.service.ts`, en su mismo orden, con lo que sabe el teléfono: la lista guardada, las reglas del evento, mis permisos y lo que marcó este teléfono. Primero el lugar y mi alcance; luego el registro y el boleto; al final cada persona.
+
+- **El lugar** (`target` de la API): la función del boleto y la del turno deben coincidir («El boleto es de otra función.», en cualquier modo); con una entrada por función hace falta una («Elige la función donde escaneas.») y no puede estar cancelada; con una por día, el día sale de la fecha de la iglesia de la hora del escaneo («Hoy no es día del evento.», «El boleto es de otro día.»).
+- **Mi alcance** (`canStaff`): un permiso de todo el evento, el de esa función o el de ese día (una función lleva su día). Si no, «Tu permiso es para otra función o día.».
+- **El registro y el boleto**: cancelado, vencido, boleto anulado, falta pagar (con cuánto, de la lista) y lista de espera, en ese orden. Un boleto por registro trae a todas las personas activas («Nadie en este registro tiene lugar.» si no hay); un pase, a su dueño («Esa persona ya no tiene lugar.» si se quitó).
+- **Cada persona**: si ya entró donde cuenta (la misma función, el mismo día o el evento, según el modo), es «Ya entró» con quién y cuándo, o «Ya entró, puede pasar» si el evento permite reingreso (no se registra otra). Si la entrada guardada tiene una hora posterior a la de ahora (el reloj de otro teléfono iba adelantado), gana la de ahora, como en la API. Lo que marcó este teléfono cuenta igual que la lista, también lo pendiente: «(en este teléfono)».
+- **Primera llegada**: lo que la API anota sola (gafete, pulsera, kit) menos lo que ya se le entregó: «Primera llegada: entrega gafete y pulsera.».
+- **A mano** (`attendeeIds`, sin código): las mismas reglas, sin revisar el boleto escaneado; la persona necesita algún boleto vigente del registro («Sin boleto»).
+
+**Lo que es distinto de lo que decide el servidor** (y por qué no se puede evitar)
+
+- **base64 no canónico.** El último carácter de la firma lleva 4 bits de relleno: Node lee igual «…BQ» y «…BR», así que la API valida esa firma, y después no encuentra ese texto en la base y contesta `unknown`. El teléfono solo acepta la forma que escribe la API y dice «Código falso» de una vez. El resultado es el mismo: no pasa.
+- **Sin la llave**: el teléfono dice «No se puede comprobar»; la API, `unknown`.
+- **Un código que no está en la lista**: el teléfono no distingue otro evento (`wrong_session`, «El boleto es de otro evento.»), un registro fuera de mi alcance (`wrong_session`) ni uno que no existe (`unknown`): la lista solo trae lo de mi alcance. Dice «No está en la lista».
+- **El modo de cada entrada**: la API busca la que ya existe con el modo del evento (`c.mode`); la lista no trae el modo, así que se deduce de lo que trae (función, día o ninguno), que es como la API guarda cada modo. Solo difiere si el evento cambió de modo después de tener entradas.
+- **Días y funciones fuera de mi alcance**: las reglas salen de `staffAssignments`, que solo da lo de mi alcance. En un día del evento que no me toca, el teléfono dice «Hoy no es día del evento.» y la API «Tu permiso es para otra función o día.»; con un boleto de una función que el teléfono no conoce, no puede revisar «El boleto es de otro día.». Los dos casos no pasan en ningún lado, salvo un registro que salió de mi alcance después de bajar la lista (ver abajo).
+- **Las entradas de otros teléfonos** solo se saben con la lista al día: sin señal, el teléfono puede dejar pasar a alguien que ya entró por otra puerta. Al subir, la API contesta `duplicate` («ya había entrado a las 5:42 p.m., con Laura») y queda en el historial como corregida.
+- **El pago**: la API calcula lo que falta al subir (con reembolsos); el teléfono usa lo que dice la lista guardada.
+- **La hora**: la API cree la hora del teléfono dentro de un rango (5 min en el futuro, 24 h antes del primer día) y fuera de él usa la suya (`scannedAtAdjusted`); el teléfono decide el día con su reloj. Si el servidor la corrige, el historial lo dice como aviso de reloj mal puesto.
+- **Quiénes entran**: el teléfono siempre manda las personas que eligió (`attendeeIds`), también con un boleto por registro, así la API registra exactamente a las que dejó pasar la puerta.
+
+**El resultado, a pantalla completa**
+
+- Verde «Pasa» (con quiénes y, si toca, qué entregar), amarillo para fijarse («Ya entró», «Falta pagar» con cuánto, «No se puede comprobar») y rojo «No pasa» con el motivo («Código falso», «No está en la lista», «No es un boleto de Amistad»). Letras grandes, para leerse a un brazo de distancia.
+- **Con un pase, o un registro de una sola persona, se marca de inmediato**. Con un boleto de varias, se eligen quiénes entran (por omisión, todas las que pueden) y «Registrar entrada de N». «Pasa» se quita solo a los 2.5 s; lo demás, con «Escanear otro».
+- Vibración (`sensoryFeedback`: éxito o error) y sonido del sistema distintos para pasa y no pasa (`DoorSound`).
+- «Falta pagar» dice que pase a Taquilla: cobrar es del 7c.
+
+**La cola: primero en el teléfono** (`ScanQueue`, `FileScanStore`)
+
+- **Cada entrada se escribe antes de decir «pasa»**, con su `clientId` (un UUID del teléfono), la hora del teléfono tal cual (no la «hora que cuenta» de los permisos), el punto, la función, el día y si fue sin señal (`offline` solo cuando no había red al escanear). Si no se pudo escribir (sin espacio), dice «No se guardó» y no se marca.
+- **Un archivo por cuenta y evento** (`Application Support/Scans/scans-<evento>-<cuenta>.json`, la cuenta en hexadecimal), con las reglas del evento, el turno, las entradas y el lote en camino. Como los otros tres almacenes: `ProtectedFiles` (de una vez, protegido hasta el primer desbloqueo, fuera de los respaldos; la prueba afirma las opciones), `FileQueue` y fechas en milisegundos enteros. A diferencia de ellos, **un archivo que no se entiende no se borra**: puede traer entradas sin subir. Se aparta (`.unreadable`) y se empieza otro.
+- **No sigue las reglas de borrado de la lista.** Perder el permiso (`rosters.keep(only:)`), la regla de 24 h (`forget`) y los 7 días sin servidor (`savedProfile.remove()`) borran listas y permisos guardados, nunca una entrada pendiente (una prueba por cada camino). Solo sale de la cola lo que ya tiene respuesta del servidor.
+- **Al cerrar sesión no se borra lo pendiente**: se avisa (en «¿Cerrar sesión?» de «Mi cuenta» y en la entrada, antes de «Entrar con otra cuenta») y se sube cuando **esa misma cuenta** vuelve a entrar. Lo que ya tiene respuesta sí se borra al terminar la sesión (trae nombres) y, con sesión, a las 24 h de marcado (el historial es del turno).
+- **Si entra otra cuenta**, no ve ni sube las entradas de la primera; solo sabe cuántas hay y lo dice arriba («Hay 3 entradas sin subir de otra cuenta en este teléfono. Se sube cuando esa cuenta vuelva a entrar.»). Nunca se suben con la sesión de otra persona: si la cuenta cambia a media subida, el siguiente lote no sale. No caducan: el teléfono las guarda hasta que esa cuenta vuelva.
+- **Tamaño**: cada entrada reescribe el archivo del evento (atómico). Con 2 000 entradas, medido en Linux: 0.87 MB, 0.04 s escribir y 0.04 s leer.
+
+**Subir** (`staffSubmitCheckins`)
+
+- Por lotes de hasta 100, en el orden en que se marcaron, **uno a la vez por evento** (como la lista: quien pide mientras tanto espera a la vuelta siguiente). Cada lote lleva su `Idempotency-Key`, que **se guarda con el lote antes de mandarlo**: si no hubo respuesta (sin red, tiempo agotado, la API falló, mantenimiento, `idempotency_in_progress`), se manda igual y con la misma llave, también después de cerrar la app; la API lo contesta igual sin guardar dos veces (y el `clientId` lo hace seguro aunque pasen las 24 h de la llave). Un lote a medias no pierde nada: lo contestado queda contestado y lo demás sigue pendiente con su llave.
+- Lo que contesta la API queda en cada entrada (un resultado por persona) y se anota en la lista guardada: la entrada registrada, la que ya existía (con quién y cuándo) y las credenciales. `since` no cambia: la siguiente actualización trae la verdad del servidor.
+- **Si la API rechaza el lote entero** (`permission_denied`, `validation_failed` con su motivo, `not_found`), sus entradas quedan rechazadas con el motivo, a la vista: nunca se borran en silencio. `idempotency_conflict` (la llave ya se usó con otro lote) arma un lote nuevo. `unauthenticated` deja todo pendiente para cuando vuelva la sesión.
+- **Cuándo**: en cuanto se marca una entrada con red, cada 2 minutos con el escáner a la vista y con la app abierta, al volver la red, al volver al frente, al entrar la cuenta y con «Subir ahora» en el historial. No sube con la app en el fondo.
+
+**El turno**
+
+- Al abrir el escáner se baja la lista **completa** (`OfflineRosters.sync(…, full: true)`; mientras, la guardada sigue sirviendo) y las reglas del evento (`staffAssignments` en cada día, juntas en `DoorRules`), que se guardan para escanear sin red. Así un registro que se movió fuera de mi alcance, o que cambió de nombre o celular, no se queda viejo (la lista con `since` no los trae). A la vista, se actualiza cada 2 minutos.
+- **Se elige el punto** (de los del evento) y, **si hace falta, la función** (con una entrada por función, o si mis permisos de Entrada son solo de funciones): de las de hoy, sin canceladas, dentro de mi alcance. El día no se elige: sale de la fecha de la iglesia. Quedan a la vista («Puerta 1 · Función 6:00 p.m. · Sábado 12 de diciembre») con «Cambiar», que es explícito. El turno se guarda.
+- «Ya entraron 86 de 240» («Llegaron hoy», con una entrada por día) y las entradas sin subir siempre a la vista; tocar estas abre el historial.
+- «Terminar» sube lo pendiente y olvida el turno; si quedan sin subir, avisa cuántas.
+- **A mano**: «Buscar por nombre» abre la búsqueda del 7a (`RosterScreen`) encima del escáner; el registro elegido pasa por las mismas reglas, se eligen quiénes entran y va a la misma cola.
+
+**La cámara** (`QRCamera.swift`)
+
+- **AVFoundation, no VisionKit.** `AVCaptureMetadataOutput` con `.qr` lo detecta el propio sistema de la cámara, rápido, en cualquier iPhone con iOS 17, y deja prender la linterna (`torchMode`), que en una puerta con poca luz hace falta. `DataScannerViewController` pide A12 o más nuevo, no expone la linterna y lo que agrega (texto, resaltar) aquí no se usa.
+- No decide nada: entrega el texto de cada QR leído. **El antirrebote** está en el view model: el mismo código leído varias veces seguidas (sin otro en medio y con menos de 3 s entre lecturas) es un solo escaneo; con un resultado a la vista no se lee otro.
+- Sin permiso de cámara se explica, con «Abrir Ajustes» y «Buscar por nombre». La pantalla no se apaga mientras el escáner está abierto (`isIdleTimerDisabled`).
+
+**Sesión y permisos**
+
+- Si mi Entrada se quita o vence a medio turno (también sin red, con la regla de la hora que cuenta), se deja de escanear en ese momento; lo pendiente se sigue subiendo, y lo que la API rechace queda en el historial con su motivo.
+- Lo de otra sesión no se muestra (el historial, el resultado).
+
+**Lo que no está en el lienzo, o está distinto**
+
+- «Registrar llegada» con «Gafete entregado» y «Pulsera puesta» para marcar: la API registra las credenciales sola en la primera llegada (no hay mutación para entregarlas), así que se dice qué entregar («Primera llegada: entrega gafete y pulsera.»), sin casillas.
+- Un pase o un registro de una persona se marcan sin tocar «Registrar»: la fila no se detiene. «¿Quiénes entran?» queda para un boleto de varias personas (y a mano).
+- «Cobrar $100 y dar entrada» es de Taquilla (7c): aquí se dice cuánto falta y que pase a Taquilla.
+- «¿Dónde estás sirviendo?» elige el día en el lienzo: aquí el día sale de la fecha (decisión del encargo). Los puntos no traen descripción (la API da solo su nombre).
+- Pantallas que no estaban: elegir la función del turno, el historial del turno, sin permiso de cámara, «No se puede comprobar», «Código falso», «No está en la lista», «Revisando en el servidor…», «No se guardó», sin lista o sin reglas guardadas, «Terminar» con entradas sin subir, los avisos de entradas sin subir (en «Mi cuenta», en la entrada y de otra cuenta) y «Escanear boletos» en el evento.
+
+**Pendientes conocidos**
+
+Solo se pueden comprobar en un teléfono:
+
+- Leer un QR real del boleto de Amistad (el de la app y el de Apple Wallet), también con el brillo bajo, la pantalla rota o poca luz (con y sin linterna).
+- La velocidad: del QR frente a la cámara a «Pasa», y la fila con varios boletos seguidos (el antirrebote con el teléfono del asistente quieto frente a la cámara).
+- Que la vibración y los dos sonidos se distingan (son sonidos del sistema: respetan el interruptor de silencio) y se oigan con ruido.
+- Dos teléfonos sin señal marcando a la misma persona, y lo que dice el historial del que llega después.
+- Que la pantalla no se apague con el escáner abierto, que la cámara se pause con un resultado a la vista y que al volver de Ajustes con el permiso dado aparezca la cámara.
+- Que lo marcado sobreviva a cerrar la app a la fuerza justo después de «Pasa», y que se suba al volver a abrirla con red.
+
+Lo que le falta a la API (reportado o por reportar):
+
+- **La API cree la hora del teléfono** dentro de su rango: un reloj atrasado «gana» contra un escaneo real (reportado). La app manda siempre la hora real y `offline` solo cuando no había red.
+- **Si el permiso vence o se quita antes de subir, el lote entero se rechaza** con `permission_denied` y esas entradas no se registran (reportado). La app las conserva rechazadas, con su motivo, a la vista.
+- **Un escaneo con datos que no acepta (`validation_failed`) rechaza el lote entero**: las otras 99 entradas también. Con lo que manda la app no debería pasar; si pasa, quedan rechazadas con el motivo. Contestar por escaneo lo evitaría.
+- **La lista no dice con qué modo se guardó cada entrada** (`mode`): la app lo deduce. Con el modo, «ya entró» sería exacto aunque el evento cambie de modo.
+- **Las reglas del evento solo vienen por fecha y dentro de mi alcance** (`staffAssignments`): para revisar sin red «El boleto es de otro día.» con cualquier función, la app necesitaría todas las funciones y días del evento (un `staffEvent(eventId)`, ya pedido en el 7a).
+- **Sin la hora del servidor** (ni en `staffMe` ni en la respuesta del lote), la app no puede avisar de un reloj mal puesto antes de subir.
 
 ## Plan
 
@@ -1157,7 +1269,7 @@ Lo que le falta a la API:
 6. **Familia** (hecho; ver «Cómo quedó el paso 6»).
 7. **Servidores**, en tres partes:
    - **7a. La base y la lista sin red** (hecho; ver «Cómo quedó el paso 7a»): la entrada con mis permisos, «Hoy», mis eventos, un evento según mis permisos, la lista de asistentes guardada y buscar en ella.
-   - **7b. Escanear**, con y sin señal: el escáner, las firmas de los boletos, marcar entradas y entregar credenciales, la cola de lo marcado sin señal.
+   - **7b. Escanear**, con y sin señal (hecho; ver «Cómo quedó el paso 7b»): el escáner, las firmas de los boletos, marcar entradas (también a mano) y las credenciales de la primera llegada, la cola de lo marcado sin señal y su subida.
    - **7c. Taquilla, totales y equipo.**
 
 ## Decisiones abiertas

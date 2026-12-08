@@ -3,16 +3,26 @@ import AmistadCore
 import Foundation
 
 /// Servidores: la entrada (sin sesión, sin permisos con «Pedir acceso», con permisos), «Hoy», mis eventos, la
-/// pantalla de un evento según mis permisos y la lista de asistentes guardada en el teléfono, con su búsqueda.
+/// pantalla de un evento según mis permisos, la lista de asistentes guardada en el teléfono, con su búsqueda, y
+/// escanear en la puerta, con o sin señal.
 ///
-/// Hacia la app: los protocolos del dominio (`StaffRepository`, `RosterRepository`, `RosterStore`,
-/// `StaffProfileStore`, `StaffAccountRepository`), las reglas de lo guardado (`OfflineRosters`, `OfflineProfile`),
-/// los view models y pantallas de la presentación, el repositorio real (`liveRepository(api:)`) y los almacenes en
-/// archivos (`rosterStore(directory:)`, `profileStore(directory:)`).
+/// Hacia la app: los protocolos del dominio (`StaffRepository`, `RosterRepository`, `CheckinRepository`,
+/// `RosterStore`, `StaffProfileStore`, `ScanStore`, `StaffAccountRepository`), las reglas de lo guardado
+/// (`OfflineRosters`, `OfflineProfile`, `ScanQueue`), los view models y pantallas de la presentación, el repositorio
+/// real (`liveRepository(api:)`), los almacenes en archivos (`rosterStore(directory:)`, `profileStore(directory:)`,
+/// `scanStore(directory:)`) y la criptografía de los boletos (`ticketCrypto`).
 /// Mi cuenta (para decir con cuál entré) la da la app, con Cuenta.
 public enum StaffFeature {
-    public static func liveRepository(api: GraphQLClient) -> any StaffRepository & RosterRepository {
+    public static func liveRepository(api: GraphQLClient) -> any StaffRepository & RosterRepository & CheckinRepository {
         GraphQLStaffRepository(api: api)
+    }
+
+    /// Revisar firmas y huellas de los boletos sin red.
+    public static var ticketCrypto: any TicketCrypto { SystemTicketCrypto() }
+
+    /// Las entradas marcadas en archivos dentro de `directory` (la app le da `Application Support/Scans`).
+    public static func scanStore(directory: URL) -> any ScanStore {
+        FileScanStore(files: ProtectedFiles(directory: directory))
     }
 
     /// Las listas guardadas en archivos dentro de `directory` (la app le da `Application Support/Rosters`).

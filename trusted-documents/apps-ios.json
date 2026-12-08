@@ -273,6 +273,12 @@
       "body": "query StaffSearch($eventId: ID!, $query: String!) {\n  staffSearch(eventId: $eventId, query: $query) {\n    id\n    status\n    sessionId\n    contactName\n    phoneLast4\n    paymentState\n    amountDueCents\n    attendees {\n      id\n      name\n      active\n    }\n    tickets {\n      id\n      kind\n      status\n      codeHash\n      attendeeId\n    }\n    checkins {\n      id\n      attendeeId\n      sessionId\n      dayId\n      point\n      scannedAt\n      scannedBy\n    }\n    credentials {\n      attendeeId\n      kind\n      deliveredAt\n    }\n  }\n}"
     },
     {
+      "id": "fdb370d181578f29ca1d307c52a0f26ee13323dab848e2005f227ffb073d5ad0",
+      "name": "StaffSubmitCheckins",
+      "type": "mutation",
+      "body": "mutation StaffSubmitCheckins($input: StaffSubmitCheckinsInput!) {\n  staffSubmitCheckins(input: $input) {\n    results {\n      clientId\n      attendeeId\n      result\n      checkinId\n      message\n      firstScannedAt\n      firstScannedBy\n      replacedLaterScan\n      scannedAtAdjusted\n    }\n  }\n}"
+    },
+    {
       "id": "d93f400bba999abe837442db9e2946643ce93ccb4317b4e28c94681e6bb10b1c",
       "name": "Ticket",
       "type": "query",

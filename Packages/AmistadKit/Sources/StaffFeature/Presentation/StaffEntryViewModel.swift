@@ -106,6 +106,8 @@ public final class StaffEntryViewModel {
     private let rosters: OfflineRosters
     private let savedProfile: OfflineProfile?
     private let now: @Sendable () -> Date
+    /// Cuántas entradas marcadas de esta cuenta faltan por subir.
+    private let unsentScans: @MainActor () -> Int
 
     /// Sin respuesta del servidor, las listas de una Entrada vencida hace más de esto (según el teléfono) se borran.
     public static let lapsedListsLast: TimeInterval = 24 * 60 * 60
@@ -122,6 +124,7 @@ public final class StaffEntryViewModel {
         session: any StaffAccountSession,
         rosters: OfflineRosters,
         savedProfile: OfflineProfile? = nil,
+        unsentScans: @escaping @MainActor () -> Int = { 0 },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.repository = repository
@@ -129,7 +132,13 @@ public final class StaffEntryViewModel {
         self.session = session
         self.rosters = rosters
         self.savedProfile = savedProfile
+        self.unsentScans = unsentScans
         self.now = now
+    }
+
+    /// Antes de salir: si esta cuenta tiene entradas marcadas sin subir (no se borran; se suben cuando vuelva).
+    public var unsentNotice: String? {
+        ScanText.unsentBeforeSignOut(unsentScans())
     }
 
     public var isSignedIn: Bool { session.isSignedIn }

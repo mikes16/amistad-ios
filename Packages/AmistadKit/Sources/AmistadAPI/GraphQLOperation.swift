@@ -1,8 +1,3 @@
-#if canImport(CryptoKit)
-import CryptoKit
-#else
-import Crypto
-#endif
 import Foundation
 
 /// Una operación registrada: su texto vive en `Data/Operations/<name>.graphql` de la funcionalidad que la usa.
@@ -52,14 +47,5 @@ public enum GraphQLDocuments {
     /// Huella del documento: el sha256 de su texto, en hexadecimal. Es el `id` del manifiesto.
     public static func id(of text: String) -> String {
         Hashing.sha256Hex(text)
-    }
-}
-
-/// SHA-256 sin importar CryptoKit fuera de este archivo: la huella de las operaciones registradas, la del
-/// nonce de «Iniciar sesión con Apple» y la llave de la cuenta. Usa CryptoKit en Apple y swift-crypto en Linux.
-public enum Hashing {
-    /// El sha256 del texto en UTF-8, en hexadecimal con minúsculas.
-    public static func sha256Hex(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }

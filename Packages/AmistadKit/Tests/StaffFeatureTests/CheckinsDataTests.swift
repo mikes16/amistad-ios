@@ -1,0 +1,222 @@
+@testable import AmistadAPI
+import AmistadCore
+import AmistadTestSupport
+import Foundation
+import Testing
+@testable import StaffFeature
+
+@Suite("Servidores: subir entradas a la API")
+struct SubmitCheckinsTests {
+    @Test func theResultsOfABatch() throws {
+        let full = try GraphQLClient.decode(StaffSubmitCheckinsResponse.self, from: sample("StaffSubmitCheckins.full"), status: 200).toDomain()
+        let outcome = try #require(full.first)
+        #expect(outcome.attendeeId != nil)
+        #expect(outcome.checkinId != nil)
+        #expect(outcome.firstScannedAt != nil)
+        #expect(outcome.firstScannedBy != nil)
+        #expect(outcome.replacedLaterScan)
+        #expect(outcome.scannedAtAdjusted)
+
+        let minimal = try GraphQLClient.decode(StaffSubmitCheckinsResponse.self, from: sample("StaffSubmitCheckins.minimal"), status: 200).toDomain()
+        #expect(minimal.first?.attendeeId == nil)
+        #expect(minimal.first?.checkinId == nil)
+        #expect(minimal.first?.firstScannedAt == nil)
+    }
+
+    @Test func everyResultTheAPIKnowsAndOneItDoesNot() {
+        for value in ["accepted", "duplicate", "reentry", "wrong_session", "payment_pending", "void", "unknown"] {
+            #expect(CheckinOutcome.Result(apiValue: value).rawValue == value)
+        }
+        #expect(CheckinOutcome.Result(apiValue: "algo_nuevo") == .other)
+    }
+
+    @Test func aBatchGoesWithItsKeyAGenerousTimeoutAndExactlyTheChosenPeople() async throws {
+        let api = RecordingAPI(responding: try sample("StaffSubmitCheckins.full"))
+        let repository = StaffFeature.liveRepository(api: api.client)
+        let key = UUID(uuidString: "5E5B0C3A-1111-4222-8333-944455556666")!
+        var byHand = doorScan(2, people: ["a2", "a3"], at: Date(timeIntervalSince1970: 1_797_000_000.123), offline: false)
+        byHand = DoorScan(
+            id: byHand.id, eventId: "ev_1", ticketCode: nil, people: byHand.people, scannedAt: byHand.scannedAt, point: nil,
+            sessionId: "se_6", dayId: nil, offline: false, registrationId: "r_2", contactName: "", target: byHand.target,
+            scannedBy: ""
+        )
+        _ = try await repository.submitCheckins(
+            eventId: "ev_1", deviceId: "telefono-1", scans: [doorScan(1, at: Date(timeIntervalSince1970: 1_797_000_000)), byHand],
+            idempotencyKey: key
+        )
+        let request = try #require(api.requests.first)
+        #expect(request.operationName == "StaffSubmitCheckins")
+        #expect(request.query == (try Operations.staffSubmitCheckins.document()))
+        #expect(request.header("Idempotency-Key") == "5e5b0c3a-1111-4222-8333-944455556666")
+        #expect(request.timeout == 120)
+        #expect(request.variables == ["input": .object([
+            "eventId": .string("ev_1"),
+            "deviceId": .string("telefono-1"),
+            "checkins": .array([
+                .object([
+                    "clientId": .string("scan-1"),
+                    "ticketCode": .string(Vectors.dev),
+                    "attendeeIds": .array([.string("a1")]),
+                    "scannedAt": .string("2026-12-11T14:40:00.000Z"),
+                    "point": .string("Puerta 1"),
+                    "dayId": .string("d_12"),
+                    "offline": .bool(true),
+                ]),
+                .object([
+                    "clientId": .string("scan-2"),
+                    "attendeeIds": .array([.string("a2"), .string("a3")]),
+                    "scannedAt": .string("2026-12-11T14:40:00.123Z"),
+                    "sessionId": .string("se_6"),
+                    "offline": .bool(false),
+                ]),
+            ]),
+        ])])
+    }
+
+    @Test func theSameBatchIsSentExactlyTheSame() async throws {
+        let api = RecordingAPI(responding: try sample("StaffSubmitCheckins.full"))
+        let repository = StaffFeature.liveRepository(api: api.client)
+        let key = UUID()
+        let scans = (1 ... 3).map { doorScan($0) }
+        _ = try await repository.submitCheckins(eventId: "ev_1", deviceId: nil, scans: scans, idempotencyKey: key)
+        _ = try await repository.submitCheckins(eventId: "ev_1", deviceId: nil, scans: scans, idempotencyKey: key)
+        let requests = api.requests
+        #expect(requests[0].variables == requests[1].variables)
+        #expect(requests[0].header("Idempotency-Key") == requests[1].header("Idempotency-Key"))
+        guard case .object(let input)? = requests[0].variables["input"] else {
+            Issue.record("Sin input")
+            return
+        }
+        #expect(input["deviceId"] == nil, "Sin teléfono, no se manda")
+    }
+
+    @Test func whatTheAPIDoesNotAcceptSaysWhy() async throws {
+        let body = Data("""
+        {"errors":[{"message":"Datos inválidos","extensions":{"code":"validation_failed","fields":[{"field":"input.checkins.0.scannedAt","message":"Fecha inválida."}]}}]}
+        """.utf8)
+        let api = RecordingAPI(responding: body)
+        do {
+            _ = try await StaffFeature.liveRepository(api: api.client).submitCheckins(eventId: "ev_1", deviceId: nil, scans: [doorScan(1)], idempotencyKey: UUID())
+            Issue.record("Debía fallar")
+        } catch {
+            #expect(error as? StaffRejected == StaffRejected(message: "Fecha inválida."))
+        }
+    }
+
+    @Test func theCryptoOfTheDataLayerIsTheOneOfTheAPIModule() {
+        let crypto = StaffFeature.ticketCrypto
+        #expect(Base64URL.encode(crypto.sha256(Data(Vectors.real.utf8))) == Vectors.realHash)
+        #expect(TicketVerifier(keys: [Vectors.devKey], crypto: crypto).check(Vectors.real) != .forged)
+    }
+}
+
+@Suite("Servidores: el almacén de entradas en archivos")
+struct FileScanStoreTests {
+    private let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+
+    private func stored(owner: String = "cuenta-1", eventId: String = "ev_1") -> StoredScans {
+        var answered = doorScan(2, people: ["a2", "a3"], at: Date(timeIntervalSince1970: 1_797_000_000.456))
+        answered = answered.answered(.answered([
+            CheckinOutcome(clientId: "scan-2", attendeeId: "a2", result: .accepted, checkinId: "ci_1", message: "Entrada registrada.",
+                           firstScannedAt: nil, firstScannedBy: nil, replacedLaterScan: true, scannedAtAdjusted: false),
+            CheckinOutcome(clientId: "scan-2", attendeeId: "a3", result: .duplicate, checkinId: "ci_2", message: "Ya entró.",
+                           firstScannedAt: Date(timeIntervalSince1970: 1_796_999_000.789), firstScannedBy: "Laura", replacedLaterScan: false, scannedAtAdjusted: true),
+        ]))
+        let refused = doorScan(3).answered(.refused("Sin permiso."))
+        var rules = doorRules(.perDay, reentry: true, credentials: [.badge, .wristband])
+        rules = DoorRules(
+            eventId: eventId, startsOn: rules.startsOn, endsOn: rules.endsOn, checkinMode: rules.checkinMode,
+            reentryAllowed: rules.reentryAllowed, credentials: rules.credentials, points: rules.points, days: rules.days,
+            sessions: rules.sessions + [StaffSession(id: "se_t", title: LocalizedText(es: "Matutina", en: "Morning"), startsAt: doorNow, endsAt: doorNow.addingTimeInterval(3_600), dayId: nil, cancelled: false)]
+        )
+        return StoredScans(
+            owner: owner, eventId: eventId, rules: rules, shift: ScanShift(point: "Puerta 1", sessionId: "se_6"),
+            scans: [doorScan(1, eventId: eventId), answered, refused], batch: PendingBatch(key: KeyMaker.key(7), scanIds: ["scan-1"])
+        )
+    }
+
+    @Test func savesAndReadsTheSameWithItsOwnerProtectedAndOutOfTheBackup() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = FileLog()
+        let store = FileScanStore(files: log.files(directory: directory))
+        let key = ScanFileKey(owner: "cuenta-1", eventId: "ev_1")
+        #expect(await store.load(key) == nil)
+        #expect(await store.save(stored()))
+        #expect(await store.load(key) == stored(), "Idéntico, con las fechas en milisegundos")
+        #expect(await store.load(ScanFileKey(owner: "cuenta-2", eventId: "ev_1")) == nil)
+
+        let name = "scans-ev_1-6375656e74612d31.json"
+        #expect(log.written == [FileLog.Write(name: name, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])])
+        #expect(log.written.first?.options == ProtectedFiles.writing)
+        #expect(log.excludedFromBackup.contains(name))
+        #expect(log.excludedFromBackup.contains(directory.lastPathComponent))
+    }
+
+    @Test func eachAccountAndEventHasItsFile() async {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileScanStore(files: ProtectedFiles(directory: directory))
+        #expect(await store.save(stored()))
+        #expect(await store.save(stored(owner: "cuenta-2")))
+        #expect(await store.save(stored(eventId: "ev-2_b")))
+        #expect(await store.keys() == [
+            ScanFileKey(owner: "cuenta-1", eventId: "ev-2_b"),
+            ScanFileKey(owner: "cuenta-1", eventId: "ev_1"),
+            ScanFileKey(owner: "cuenta-2", eventId: "ev_1"),
+        ])
+        #expect(await store.load(ScanFileKey(owner: "cuenta-2", eventId: "ev_1"))?.owner == "cuenta-2")
+        #expect(await store.remove(ScanFileKey(owner: "cuenta-2", eventId: "ev_1")))
+        #expect(await store.keys().count == 2)
+        #expect(await store.save(stored(eventId: "../fuera")) == false, "Un id que no es un nombre seguro")
+    }
+
+    @Test func aWriteThatIsCutLeavesThePreviousOne() async {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let failing = FailingWrites()
+        let store = FileScanStore(files: ProtectedFiles(directory: directory, write: { data, url, options in
+            if failing.on { throw CocoaError(.fileWriteOutOfSpace) }
+            try data.write(to: url, options: options)
+        }))
+        #expect(await store.save(stored()))
+        failing.on = true
+        var changed = stored()
+        changed.scans.append(doorScan(9))
+        #expect(await store.save(changed) == false)
+        #expect(await store.load(ScanFileKey(owner: "cuenta-1", eventId: "ev_1")) == stored())
+    }
+
+    @Test func aFileThatIsNotUnderstoodIsSetAsideNotDeleted() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileScanStore(files: ProtectedFiles(directory: directory))
+        let key = ScanFileKey(owner: "cuenta-1", eventId: "ev_1")
+        #expect(await store.save(stored()))
+        let file = directory.appendingPathComponent("scans-ev_1-6375656e74612d31.json")
+        let original = try Data(contentsOf: file)
+        // Otra versión del formato (una app más nueva, y luego una vieja).
+        var json = try #require(try JSONSerialization.jsonObject(with: original) as? [String: Any])
+        json["version"] = 99
+        let newer = try JSONSerialization.data(withJSONObject: json)
+        try newer.write(to: file)
+        #expect(await store.load(key) == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try Data(contentsOf: file.appendingPathExtension("unreadable")) == newer, "Puede traer entradas sin subir: no se borra")
+        #expect(await store.keys().isEmpty, "Apartado: ya no se lee")
+        // Lo siguiente empieza uno nuevo.
+        #expect(await store.save(stored()))
+        #expect(await store.load(key) == stored())
+
+        // El que deja un borrado que no pudo quitar el archivo no trae nada.
+        try Data("{}".utf8).write(to: file)
+        #expect(await store.load(key) == nil)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+    }
+}
+
+final class FailingWrites: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    var on: Bool {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}

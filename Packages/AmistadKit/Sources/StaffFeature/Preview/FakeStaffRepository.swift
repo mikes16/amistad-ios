@@ -99,9 +99,9 @@ public extension RosterRegistration {
     ]
 }
 
-/// Servidores sin red, para vistas previas y pruebas: mis permisos fijos, los eventos de una fecha, pedir acceso y la
-/// lista por páginas (con `since`, lo que se le diga que cambió).
-public actor FakeStaffRepository: StaffRepository, RosterRepository {
+/// Servidores sin red, para vistas previas y pruebas: mis permisos fijos, los eventos de una fecha, pedir acceso, la
+/// lista por páginas (con `since`, lo que se le diga que cambió) y subir entradas (todas `accepted`).
+public actor FakeStaffRepository: StaffRepository, RosterRepository, CheckinRepository {
     private var profile: StaffProfile
     private var assignmentsByDay: [CalendarDay: [StaffAssignment]]
     private var registrations: [RosterRegistration]
@@ -115,6 +115,8 @@ public actor FakeStaffRepository: StaffRepository, RosterRepository {
     public private(set) var searches: [String] = []
     public private(set) var meRequests = 0
     public private(set) var assignmentRequests: [CalendarDay] = []
+    /// Los lotes de entradas que se subieron, con su llave.
+    public private(set) var batches: [(key: UUID, scans: [DoorScan])] = []
 
     public init(
         profile: StaffProfile = .sample,
@@ -168,6 +170,20 @@ public actor FakeStaffRepository: StaffRepository, RosterRepository {
             ([registration.contactName] + registration.attendees.map(\.name)).contains { name in
                 let normalized = RosterQuery.normalize(name)
                 return words.allSatisfy { normalized.contains($0) }
+            }
+        }
+    }
+
+    public func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> [CheckinOutcome] {
+        batches.append((idempotencyKey, scans))
+        if let error { throw error }
+        return scans.flatMap { scan in
+            scan.attendeeIds.map {
+                CheckinOutcome(
+                    clientId: scan.id, attendeeId: $0, result: .accepted, checkinId: "ci_\(scan.id)_\($0)",
+                    message: "Entrada registrada.", firstScannedAt: nil, firstScannedBy: nil,
+                    replacedLaterScan: false, scannedAtAdjusted: false
+                )
             }
         }
     }
@@ -240,6 +256,53 @@ public actor MemoryRosterStore: RosterStore {
         marked = []
         return true
     }
+}
+
+/// Las entradas marcadas en memoria, para vistas previas y pruebas. Guardar puede fallar (sin espacio), como en un
+/// archivo: lo de antes se queda.
+public actor MemoryScanStore: ScanStore {
+    private var files: [ScanFileKey: StoredScans] = [:]
+    private var failsSave = false
+    public private(set) var saves = 0
+
+    public init(_ files: [StoredScans] = []) {
+        for file in files { self.files[ScanFileKey(owner: file.owner, eventId: file.eventId)] = file }
+    }
+
+    /// Desde ahora guardar falla (o ya no).
+    public func setFailures(save: Bool) {
+        failsSave = save
+    }
+
+    /// Lo que hay escrito de una cuenta en un evento.
+    public func contents(owner: String, eventId: String) -> StoredScans? {
+        files[ScanFileKey(owner: owner, eventId: eventId)]
+    }
+
+    public func load(_ key: ScanFileKey) async -> StoredScans? { files[key] }
+
+    public func save(_ scans: StoredScans) async -> Bool {
+        guard !failsSave else { return false }
+        saves += 1
+        files[ScanFileKey(owner: scans.owner, eventId: scans.eventId)] = scans
+        return true
+    }
+
+    public func remove(_ key: ScanFileKey) async -> Bool {
+        files[key] = nil
+        return true
+    }
+
+    public func keys() async -> [ScanFileKey] {
+        files.keys.sorted { ($0.owner, $0.eventId) < ($1.owner, $1.eventId) }
+    }
+}
+
+/// Una criptografía de mentira para vistas previas: toda firma vale y la huella es el texto mismo.
+public struct PreviewTicketCrypto: TicketCrypto {
+    public init() {}
+    public func sha256(_ data: Data) -> Data { data }
+    public func isValidSignature(_ signature: Data, of message: Data, publicKey: Data) -> Bool { true }
 }
 
 /// Mis permisos guardados en memoria, para vistas previas y pruebas. Como `MemoryRosterStore`: un borrado que falla
@@ -379,5 +442,40 @@ public extension RosterViewModel {
 public extension RosterEntryViewModel {
     static func preview() -> RosterEntryViewModel {
         RosterEntryViewModel(registration: RosterRegistration.samples[1], sessions: StaffAssignment.sample.sessions)
+    }
+}
+
+public extension ScannerViewModel {
+    static func preview() -> ScannerViewModel {
+        let session = FakeStaffSession()
+        let repository = FakeStaffRepository()
+        let now = { @Sendable in ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: 12, hour: 17)) ?? Date() }
+        let rosters = OfflineRosters(store: MemoryRosterStore(), session: session, repository: repository, now: now)
+        let scans = ScanQueue(store: MemoryScanStore(), session: session, repository: repository, rosters: rosters, deviceId: nil, now: now)
+        return ScannerViewModel(
+            eventId: "ev_play",
+            search: RosterViewModel(
+                eventId: "ev_play", title: "Obra de Navidad", repository: repository, rosters: rosters, session: session,
+                profile: { .sample }, now: now
+            ),
+            repository: repository,
+            rosters: rosters,
+            scans: scans,
+            session: session,
+            profile: { .sample },
+            refreshProfile: {},
+            crypto: PreviewTicketCrypto(),
+            isOnline: { true },
+            now: now
+        )
+    }
+}
+
+public extension ScanHistoryViewModel {
+    static func preview() -> ScanHistoryViewModel {
+        let session = FakeStaffSession()
+        let repository = FakeStaffRepository()
+        let scans = ScanQueue(store: MemoryScanStore(), session: session, repository: repository, rosters: nil, deviceId: nil)
+        return ScanHistoryViewModel(eventId: "ev_play", scans: scans, session: session, isOnline: { false })
     }
 }

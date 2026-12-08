@@ -43,6 +43,35 @@ final class OperationDocumentTests: XCTestCase {
         XCTAssertEqual(Hashing.sha256Hex("ñ"), "024bb90888ca89a15a19e9bdd8c712bfb070465fce1ef25e43c170ea44fc5e5f")
     }
 
+    func testSha256BytesAreTheSameHash() {
+        XCTAssertEqual(Hashing.sha256(Data("abc".utf8)).map { String(format: "%02x", $0) }.joined(), Hashing.sha256Hex("abc"))
+        XCTAssertEqual(Hashing.sha256(Data()).count, 32)
+    }
+
+    /// RFC 8032, §7.1, pruebas 1 y 2.
+    func testEd25519Vectors() throws {
+        func bytes(_ hex: String) -> Data {
+            Data(stride(from: 0, to: hex.count, by: 2).map {
+                UInt8(hex[hex.index(hex.startIndex, offsetBy: $0) ..< hex.index(hex.startIndex, offsetBy: $0 + 2)], radix: 16)!
+            })
+        }
+        let key1 = bytes("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        let signature1 = bytes("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+        XCTAssertTrue(Signatures.isValidEd25519(signature: signature1, message: Data(), publicKey: key1))
+        let key2 = bytes("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c")
+        let signature2 = bytes("92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")
+        XCTAssertTrue(Signatures.isValidEd25519(signature: signature2, message: Data([0x72]), publicKey: key2))
+
+        // Otro mensaje, otra llave, una firma cambiada o de otro largo, una llave que no es de 32 bytes: no.
+        XCTAssertFalse(Signatures.isValidEd25519(signature: signature2, message: Data([0x73]), publicKey: key2))
+        XCTAssertFalse(Signatures.isValidEd25519(signature: signature1, message: Data(), publicKey: key2))
+        var changed = signature1
+        changed[10] ^= 0x01
+        XCTAssertFalse(Signatures.isValidEd25519(signature: changed, message: Data(), publicKey: key1))
+        XCTAssertFalse(Signatures.isValidEd25519(signature: signature1.dropLast(), message: Data(), publicKey: key1))
+        XCTAssertFalse(Signatures.isValidEd25519(signature: signature1, message: Data(), publicKey: key1.dropLast()))
+    }
+
     func testMissingDocumentThrows() {
         XCTAssertThrowsError(try GraphQLDocuments.text(named: "NoExiste", in: .module))
         XCTAssertThrowsError(try GraphQLOperation<PingData>("NoExiste", bundle: .module).document())
@@ -78,6 +107,13 @@ final class RequestTests: XCTestCase {
         XCTAssertEqual(body["query"]?.stringValue, try GraphQLDocuments.text(named: "Ping", in: .module))
         XCTAssertEqual(body["query"]?.stringValue, "query Ping {\n  __typename\n}")
         XCTAssertEqual(body["variables"], .object(["first": .int(1)]))
+    }
+
+    func testATimeoutIsOnlySetWhenAsked() async throws {
+        let api = RecordingAPI(responding: Data(#"{"data":{"__typename":"Query"}}"#.utf8))
+        _ = try await api.client.perform(ping)
+        _ = try await api.client.perform(ping, timeout: 120)
+        XCTAssertEqual(api.requests.map(\.timeout), [60, 120], "Sin pedirlo, lo de siempre de URLRequest")
     }
 
     func testWithoutTokenThereIsNoAuthorization() throws {

@@ -1,0 +1,15 @@
+mutation StaffSubmitCheckins($input: StaffSubmitCheckinsInput!) {
+  staffSubmitCheckins(input: $input) {
+    results {
+      clientId
+      attendeeId
+      result
+      checkinId
+      message
+      firstScannedAt
+      firstScannedBy
+      replacedLaterScan
+      scannedAtAdjusted
+    }
+  }
+}

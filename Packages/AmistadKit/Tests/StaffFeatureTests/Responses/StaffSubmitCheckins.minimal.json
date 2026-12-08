@@ -1,0 +1,19 @@
+{
+  "data": {
+    "staffSubmitCheckins": {
+      "results": [
+        {
+          "clientId": "staffcheckinoutcome_1",
+          "attendeeId": null,
+          "result": "accepted",
+          "checkinId": null,
+          "message": "StaffCheckinOutcome.message",
+          "firstScannedAt": null,
+          "firstScannedBy": null,
+          "replacedLaterScan": true,
+          "scannedAtAdjusted": true
+        }
+      ]
+    }
+  }
+}

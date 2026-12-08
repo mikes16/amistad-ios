@@ -139,6 +139,16 @@ struct SessionChangeTests {
         #expect(session.isSignedIn)
     }
 
+    @Test func signingOutSaysWhatTheAppWarnsAbout() {
+        let plain = AccountViewModel(repository: FakeAccountRepository(), session: FakeAccountSession(isSignedIn: true))
+        #expect(plain.signOutMessage == "Este teléfono deja de recibir tus avisos hasta que vuelvas a entrar.")
+        var warning: String? = "Tienes 2 entradas marcadas sin subir."
+        let warned = AccountViewModel(repository: FakeAccountRepository(), session: FakeAccountSession(isSignedIn: true), signOutWarning: { warning })
+        #expect(warned.signOutMessage == "Tienes 2 entradas marcadas sin subir. Este teléfono deja de recibir tus avisos hasta que vuelvas a entrar.")
+        warning = nil
+        #expect(warned.signOutMessage == "Este teléfono deja de recibir tus avisos hasta que vuelvas a entrar.", "Se pregunta cada vez")
+    }
+
     @Test func deletingNeedsMyData() async {
         let repository = FakeAccountRepository()
         let model = AccountViewModel(repository: repository, session: FakeAccountSession(isSignedIn: true))

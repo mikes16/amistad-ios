@@ -5,8 +5,8 @@ import Observation
 /// La pantalla de un evento en Servidores, según mis permisos y mi alcance: qué permisos tengo (todo el evento, un
 /// día o una función: se dice cuál, y si vence), cómo es la entrada y, con Entrada, la lista guardada en el teléfono.
 ///
-/// En el paso 7a solo se ofrece lo que ya funciona: la lista y buscar (permiso Entrada). Escanear (7b) y taquilla,
-/// totales y equipo (7c) entran aquí después; mientras, no hay botones que no hagan nada.
+/// Se ofrece lo que ya funciona: con Entrada, escanear (7b), la lista y buscar. Taquilla, totales y equipo (7c) entran
+/// aquí después; mientras, no hay botones que no hagan nada.
 ///
 /// La lista se sincroniza al abrir, al volver al frente, al jalar para refrescar y cada cierto tiempo con la pantalla
 /// a la vista (`keepSynced`). Sin red se usa lo guardado y se dice de cuándo es; si es vieja, se avisa. Lo que llega

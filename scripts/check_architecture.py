@@ -54,19 +54,22 @@ WRAPPERS = {
     "Stripe": "Apps/Amistad/Sources/Payments/StripeCardSheet.swift",
     # YouTubePlayerKit: el reproductor de los mensajes, solo en Amistad. Mensajes deja el hueco; lo llena este archivo.
     "YouTubePlayerKit": "Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift",
-    # swift-crypto, solo en Linux: la huella de las operaciones registradas.
-    "Crypto": "Packages/AmistadKit/Sources/AmistadAPI/GraphQLOperation.swift",
+    # swift-crypto, solo en Linux: las huellas (operaciones registradas, llave de la cuenta, códigos de boleto) y las
+    # firmas de los boletos.
+    "Crypto": "Packages/AmistadKit/Sources/AmistadAPI/Cryptography.swift",
     # CryptoKit es de Apple, pero no existe en Linux: va en el mismo archivo que su reemplazo.
-    "CryptoKit": "Packages/AmistadKit/Sources/AmistadAPI/GraphQLOperation.swift",
+    "CryptoKit": "Packages/AmistadKit/Sources/AmistadAPI/Cryptography.swift",
 }
 
-# Marcos de Apple que viven en un solo archivo: la hoja de Apple Wallet, la de «Agendar» y saber si hay red en
-# Servidores.
+# Marcos de Apple que viven en un solo archivo: la hoja de Apple Wallet, la de «Agendar», saber si hay red en
+# Servidores, la cámara que lee los boletos y el sonido de la puerta.
 SINGLE_FILE = {
     "PassKit": "Packages/AmistadKit/Sources/RegistrationFeature/Presentation/Views/WalletPass.swift",
     "EventKit": "Packages/AmistadKit/Sources/EventsFeature/Presentation/Views/AddToCalendarSheet.swift",
     "EventKitUI": "Packages/AmistadKit/Sources/EventsFeature/Presentation/Views/AddToCalendarSheet.swift",
     "Network": "Apps/Servidores/Sources/NetworkWatch.swift",
+    "AVFoundation": "Packages/AmistadKit/Sources/StaffFeature/Presentation/Views/QRCamera.swift",
+    "AudioToolbox": "Packages/AmistadKit/Sources/StaffFeature/Presentation/Views/DoorSound.swift",
 }
 
 # Qué funcionalidades entran en cada app. Lo de Servidores no entra en Amistad; lo que es solo de Amistad (toda
@@ -91,6 +94,7 @@ INTERFACE = {
     "EventKitUI",
     "MapKit",
     "AVFoundation",
+    "AudioToolbox",
     "VisionKit",
     "AuthenticationServices",
     "SafariServices",
@@ -540,7 +544,9 @@ def base_tree() -> dict[str, str]:
     tree = {
         CORE: "import Foundation\n\npublic struct Day: Hashable, Sendable {}\n",
         f"{SOURCES}/AmistadAPI/GraphQLClient.swift": "import AmistadCore\nimport Foundation\n\npublic struct GraphQLClient {}\n",
-        f"{SOURCES}/AmistadAPI/GraphQLOperation.swift": "#if canImport(CryptoKit)\nimport CryptoKit\n#else\nimport Crypto\n#endif\n",
+        f"{SOURCES}/AmistadAPI/Cryptography.swift": "#if canImport(CryptoKit)\nimport CryptoKit\n#else\nimport Crypto\n#endif\n",
+        f"{SOURCES}/StaffFeature/Presentation/Views/QRCamera.swift": "import AVFoundation\nimport SwiftUI\n",
+        f"{SOURCES}/StaffFeature/Presentation/Views/DoorSound.swift": "import AudioToolbox\n",
         f"{SOURCES}/AmistadDesign/Theme.swift": "import SwiftUI\n",
         f"{TESTS}/AmistadTestSupport/RecordingAPI.swift": (
             "import AmistadAPI\nimport Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n"
@@ -603,6 +609,10 @@ CASES = [
     ("las pruebas importan interfaz", before(DEMO_TESTS, "@preconcurrency import SwiftUI\n"), "deben correr en Linux"),
     ("la app importa Firebase fuera del envoltorio", before(APP, "@preconcurrency import FirebaseMessaging\n"), "es una librería externa"),
     ("el paquete importa swift-crypto fuera del envoltorio", before(CORE, "internal import Crypto\n"), "es una librería externa"),
+    ("el cliente de la API importa CryptoKit fuera de su archivo", before(
+        f"{SOURCES}/AmistadAPI/GraphQLClient.swift", "import CryptoKit\n"),
+     "solo se importa en Packages/AmistadKit/Sources/AmistadAPI/Cryptography.swift"),
+    ("el dominio de Servidores importa CryptoKit", before(DOMAIN, "import CryptoKit\n"), "es una librería externa"),
     ("la app importa Supabase fuera del envoltorio", before(APP, "import Auth\n"), "solo se importa en Apps/Shared/Sources/SupabaseAuthenticator.swift"),
     ("una funcionalidad importa Supabase", before(VIEW_MODEL, "import Auth\n"), "es una librería externa"),
     ("las pruebas importan Supabase", before(DEMO_TESTS, "import Auth\n"), "las pruebas importan la librería externa Auth"),
@@ -629,6 +639,13 @@ CASES = [
     ("Amistad importa las compartidas", before(APP, "import AccountFeature\n"), None),
     ("Network fuera de su archivo", before(SERVIDORES, "import Network\n"),
      "solo se importa en Apps/Servidores/Sources/NetworkWatch.swift"),
+    ("una pantalla importa la cámara fuera de su archivo", before(SCREEN, "import AVFoundation\n"),
+     "solo se importa en Packages/AmistadKit/Sources/StaffFeature/Presentation/Views/QRCamera.swift"),
+    ("la app importa la cámara", before(SERVIDORES, "import AVFoundation\n"),
+     "solo se importa en Packages/AmistadKit/Sources/StaffFeature/Presentation/Views/QRCamera.swift"),
+    ("una pantalla importa el sonido fuera de su archivo", before(SCREEN, "import AudioToolbox\n"),
+     "solo se importa en Packages/AmistadKit/Sources/StaffFeature/Presentation/Views/DoorSound.swift"),
+    ("un view model importa la cámara", before(VIEW_MODEL, "import AVFoundation\n"), "importa AVFoundation fuera de AmistadDesign"),
     ("la app importa EventKit", before(APP, "import EventKit\n"),
      "solo se importa en Packages/AmistadKit/Sources/EventsFeature/Presentation/Views/AddToCalendarSheet.swift"),
     ("un view model importa EventKitUI", before(VIEW_MODEL, "import EventKitUI\n"), "importa EventKitUI fuera de AmistadDesign"),
