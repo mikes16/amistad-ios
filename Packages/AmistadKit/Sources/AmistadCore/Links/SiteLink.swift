@@ -1,8 +1,9 @@
 import Foundation
 
 /// Una página del sitio que tiene equivalente en la app. Las formas son las que manda la API
-/// (`PublicLinksService`): `/a/<id>` es un aviso, `/eventos/<id>` un evento, `/registros/<id>` un registro y
-/// `/boleto/<token>` un boleto compartido. `/e/<id>` es la forma corta de un evento que la app ya leía.
+/// (`PublicLinksService`): `/a/<id>` es un aviso, `/eventos/<id>` un evento, `/registros/<id>` un registro,
+/// `/boleto/<token>` un boleto compartido, `/familia` mi familia y `/familia/invitacion/<token>` una invitación a
+/// una familia. `/e/<id>` es la forma corta de un evento que la app ya leía.
 ///
 /// Solo lee la dirección; a qué pantalla lleva lo decide `LinkTarget`.
 public enum SiteLink: Hashable, Sendable {
@@ -11,6 +12,10 @@ public enum SiteLink: Hashable, Sendable {
     case registration(id: String)
     /// Un boleto que alguien compartió (`shareTicket`): el token del enlace.
     case sharedTicket(token: String)
+    /// Mi familia (las notificaciones de familia llevan aquí).
+    case family
+    /// Una invitación a unirme a una familia (`createFamilyInvitation`): el token del enlace.
+    case familyInvitation(token: String)
 
     /// `nil` si la dirección no es del sitio o no es una de esas páginas (`/servidores/…` es de Servidores).
     public init?(_ url: URL, site: URL) {
@@ -19,13 +24,21 @@ public enum SiteLink: Hashable, Sendable {
             return nil
         }
         let parts = url.path.split(separator: "/").map(String.init)
-        guard parts.count == 2, !parts[1].isEmpty else { return nil }
-        switch parts[0] {
-        case "a": self = .announcement(id: parts[1])
-        case "eventos", "e": self = .event(id: parts[1])
-        case "registros": self = .registration(id: parts[1])
-        case "boleto": self = .sharedTicket(token: parts[1])
-        default: return nil
+        switch parts.count {
+        case 1 where parts[0] == "familia":
+            self = .family
+        case 2 where !parts[1].isEmpty:
+            switch parts[0] {
+            case "a": self = .announcement(id: parts[1])
+            case "eventos", "e": self = .event(id: parts[1])
+            case "registros": self = .registration(id: parts[1])
+            case "boleto": self = .sharedTicket(token: parts[1])
+            default: return nil
+            }
+        case 3 where parts[0] == "familia" && parts[1] == "invitacion" && !parts[2].isEmpty:
+            self = .familyInvitation(token: parts[2])
+        default:
+            return nil
         }
     }
 }

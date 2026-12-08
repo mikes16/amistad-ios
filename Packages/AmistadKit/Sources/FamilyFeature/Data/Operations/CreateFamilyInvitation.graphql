@@ -1,0 +1,9 @@
+mutation CreateFamilyInvitation($personId: ID!) {
+  createFamilyInvitation(personId: $personId) {
+    invitation {
+      id
+      expiresAt
+    }
+    link
+  }
+}

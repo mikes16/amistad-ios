@@ -3,6 +3,7 @@ import AmistadAPI
 import AmistadCore
 import AnnouncementsFeature
 import EventsFeature
+import FamilyFeature
 import Foundation
 import GroupsFeature
 import HomeFeature
@@ -30,6 +31,7 @@ final class AppContainer {
         var waitlist: any WaitlistRepository
         var messages: any MessagesRepository
         var groups: any GroupsRepository
+        var family: any FamilyRepository
         var account: any AccountRepository
     }
 
@@ -56,6 +58,9 @@ final class AppContainer {
     /// Sube cada vez que me registro o cancelo un registro: Inicio, «Mis eventos», el detalle de un registro
     /// y la barra de registro de un evento vuelven a cargar mis registros.
     private let registrationChanges: RegistrationLog
+    /// Sube cada vez que cambia mi familia desde la app (agregar, editar, quitar, invitar, unirme, salir): «Mi familia»
+    /// y la barra de registro de un evento vuelven a cargarla. Unirme o salir avisan además a `registrationChanges`.
+    private let familyChanges: FamilyLog
     /// El cobro con tarjeta, uno para toda la app: sabe qué pagos terminó la hoja y la API todavía confirma.
     private let cardCheckout: CardCheckout
     private let nonces: any AppleNonceProviding
@@ -78,6 +83,7 @@ final class AppContainer {
         let remoteConfig = RemoteConfigStore(memory: featuresMemory)
         let registrationChanges = RegistrationLog()
         self.session = session
+        familyChanges = FamilyLog()
         self.nonces = nonces
         self.notifications = notifications
         self.repositories = repositories
@@ -132,6 +138,7 @@ final class AppContainer {
                 waitlist: RegistrationFeature.liveWaitlistRepository(api: api),
                 messages: MessagesFeature.liveRepository(api: api),
                 groups: GroupsFeature.liveRepository(api: api),
+                family: FamilyFeature.liveRepository(api: api),
                 account: AccountFeature.liveRepository(api: api)
             ),
             siteURL: AppInfo.siteURL,
@@ -168,6 +175,7 @@ final class AppContainer {
                 waitlist: tickets,
                 messages: FakeMessagesRepository(),
                 groups: FakeGroupsRepository(),
+                family: FakeFamilyRepository(),
                 account: FakeAccountRepository()
             ),
             siteURL: URL(string: "https://somosamistad.org")!,
@@ -200,6 +208,7 @@ final class AppContainer {
             family: repositories.registration,
             session: session,
             changes: registrationChanges,
+            familyChanges: familyChanges,
             waitlist: repositories.waitlist,
             isEnabled: { [remoteConfig] in remoteConfig.isRegistrationEnabled },
             cardAvailable: cardCheckout.isAvailable
@@ -332,6 +341,43 @@ final class AppContainer {
         )
     }
 
+    /// «Mi familia». Invitar a otro adulto solo con `features.familySharing` encendido en la configuración remota
+    /// (sin configuración ni recuerdo, apagado). Mis registros próximos, de Registro, dicen qué eventos impiden quitar
+    /// a alguien.
+    func makeFamily() -> FamilyViewModel {
+        FamilyViewModel(
+            repository: repositories.family,
+            session: session,
+            changes: familyChanges,
+            registrationChanges: registrationChanges,
+            upcoming: UpcomingRegistrations(registrations: repositories.myRegistrations),
+            isSharingEnabled: { [remoteConfig] in remoteConfig.isFamilySharingEnabled }
+        )
+    }
+
+    /// Agregar a alguien a mi familia desde «Agregar a otra persona» del registro.
+    func makeAddFamilyMember(saved: @escaping @MainActor (Family.Member) -> Void) -> MemberFormViewModel {
+        MemberFormViewModel(repository: repositories.family, session: session, changes: familyChanges, saved: saved)
+    }
+
+    /// «¿Eres tú?»: una invitación a una familia, abierta desde su enlace. Si la función está apagada, lo dice la API.
+    func makeFamilyInvitation(token: String) -> InvitationViewModel {
+        InvitationViewModel(
+            token: token,
+            repository: repositories.family,
+            session: session,
+            changes: familyChanges,
+            registrationChanges: registrationChanges
+        )
+    }
+
+    /// Se abrió una notificación de familia («se unió», «salió»): mi familia, y con ella mis registros y boletos,
+    /// cambiaron fuera de la app.
+    func familyChangedElsewhere() {
+        familyChanges.record()
+        registrationChanges.record()
+    }
+
     func makeAnnouncements() -> AnnouncementsViewModel {
         AnnouncementsViewModel(repository: repositories.announcements, session: session)
     }
@@ -371,6 +417,15 @@ final class AppContainer {
     }
 }
 
+/// Mis registros próximos para «Mi familia», de Registro: Familia no lo conoce.
+private struct UpcomingRegistrations: UpcomingRegistrationsRepository {
+    let registrations: any MyRegistrationsRepository
+
+    func upcomingRegistrations() async throws -> [MyRegistration] {
+        try await registrations.registrations(.upcoming)
+    }
+}
+
 /// Mi perfil para «Quiero unirme», de Cuenta: Grupos no la conoce.
 private struct AccountJoinProfile: JoinProfileRepository {
     let account: any AccountRepository
@@ -386,6 +441,18 @@ private struct AccountJoinProfile: JoinProfileRepository {
 @MainActor
 @Observable
 final class RegistrationLog: RegistrationChanges {
+    private(set) var version = 0
+
+    func record() {
+        version += 1
+    }
+}
+
+/// Los cambios a mi familia hechos desde la app: una sola, armada aquí y pasada por inicializador a quien la cambia y a
+/// quien la muestra (ver `FamilyChanges`). Es `@Observable`, como `RegistrationLog`.
+@MainActor
+@Observable
+final class FamilyLog: FamilyChanges {
     private(set) var version = 0
 
     func record() {

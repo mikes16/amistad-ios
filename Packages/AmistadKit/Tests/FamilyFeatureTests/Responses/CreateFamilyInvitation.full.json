@@ -1,0 +1,11 @@
+{
+  "data": {
+    "createFamilyInvitation": {
+      "invitation": {
+        "id": "familyinvitation_1",
+        "expiresAt": "2026-12-13T11:00:00-06:00"
+      },
+      "link": "https://example.org/createdfamilyinvitation/link"
+    }
+  }
+}

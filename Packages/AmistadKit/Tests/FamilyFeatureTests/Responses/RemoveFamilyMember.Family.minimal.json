@@ -1,0 +1,8 @@
+{
+  "data": {
+    "removeFamilyMember": {
+      "__typename": "Family",
+      "id": "family_1"
+    }
+  }
+}

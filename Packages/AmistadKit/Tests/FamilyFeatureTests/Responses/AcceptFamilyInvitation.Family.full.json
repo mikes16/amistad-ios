@@ -1,0 +1,18 @@
+{
+  "data": {
+    "acceptFamilyInvitation": {
+      "__typename": "Family",
+      "id": "family_1",
+      "members": [
+        {
+          "personId": "familymember_1",
+          "name": "FamilyMember.name",
+          "role": "adult",
+          "relationship": "child",
+          "birthDate": "2026-12-13",
+          "hasAccount": true
+        }
+      ]
+    }
+  }
+}

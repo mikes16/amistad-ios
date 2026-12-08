@@ -1,0 +1,12 @@
+mutation LeaveFamily {
+  leaveFamily {
+    __typename
+    ... on Family {
+      id
+    }
+    ... on LastAdultInFamily {
+      code
+      message
+    }
+  }
+}

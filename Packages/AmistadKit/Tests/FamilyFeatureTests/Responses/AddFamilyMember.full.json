@@ -1,0 +1,16 @@
+{
+  "data": {
+    "addFamilyMember": {
+      "personId": "familymember_1",
+      "name": "FamilyMember.name",
+      "role": "adult",
+      "relationship": "child",
+      "birthDate": "2026-12-13",
+      "hasAccount": true,
+      "invitation": {
+        "id": "familymemberinvitation_1",
+        "expiresAt": "2026-12-13T11:00:00-06:00"
+      }
+    }
+  }
+}

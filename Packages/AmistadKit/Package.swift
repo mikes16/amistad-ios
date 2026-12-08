@@ -18,6 +18,7 @@ let features = [
     "RegistrationFeature",
     "MessagesFeature",
     "GroupsFeature",
+    "FamilyFeature",
     "AccountFeature",
 ]
 

@@ -1,10 +1,12 @@
 import AccountFeature
 import AmistadCore
+import FamilyFeature
 import RegistrationFeature
 import SwiftUI
 
 /// La barra de registro al pie del detalle de un evento, con las hojas que abre: «Entrar», el registro (también
-/// para aceptar un lugar ofrecido de la lista de espera) y «Anotarme en la lista de espera».
+/// para aceptar un lugar ofrecido de la lista de espera) y «Anotarme en la lista de espera». Dentro del registro,
+/// «Agregar a otra persona» abre la hoja de Familia (`RegistrationFlowSlot`).
 ///
 /// Ni Eventos ni Registro saben de «Entrar» ni de las rutas: aquí se unen. Sin sesión, «Registrarme» abre
 /// «Entrar»; la barra sigue sola al registro cuando la cuenta queda lista (`isAccountReady`: sesión, perfil
@@ -34,8 +36,8 @@ struct EventRegistrationSlot: View {
                 case .signIn:
                     SignInScreen(model: container.makeSignIn())
                 case .register:
-                    RegistrationFlowScreen(
-                        model: container.makeRegistrationFlow(model.event, waitlisted: model.waitlistedSessions),
+                    RegistrationFlowSlot(
+                        flow: container.makeRegistrationFlow(model.event, waitlisted: model.waitlistedSessions),
                         openRegistration: { id in
                             model.sheet = nil
                             push(.registrationID(id))
@@ -66,5 +68,44 @@ struct EventRegistrationSlot: View {
             .onChange(of: event) { _, event in
                 model.update(event)
             }
+    }
+}
+
+/// El registro en su hoja, con «Agregar a otra persona»: la hoja de Familia encima y, al guardar, la lista del registro
+/// vuelve a cargar y la persona nueva queda elegida si cabe (`memberAdded`). Registro y Familia no se conocen: aquí se
+/// unen.
+private struct RegistrationFlowSlot: View {
+    @Environment(AppContainer.self) private var container
+    @State private var flow: RegistrationFlowViewModel
+    @State private var adding: MemberFormViewModel?
+    private let openRegistration: (MyRegistration.ID) -> Void
+    private let joinWaitlist: ((String?, Int) -> Void)?
+
+    /// - Parameter flow: el registro; se usa el primero, los siguientes se descartan (como en toda pantalla).
+    init(
+        flow: RegistrationFlowViewModel,
+        openRegistration: @escaping (MyRegistration.ID) -> Void,
+        joinWaitlist: ((String?, Int) -> Void)? = nil
+    ) {
+        _flow = State(initialValue: flow)
+        self.openRegistration = openRegistration
+        self.joinWaitlist = joinWaitlist
+    }
+
+    var body: some View {
+        RegistrationFlowScreen(
+            model: flow,
+            openRegistration: openRegistration,
+            addPerson: {
+                let flow = flow
+                adding = container.makeAddFamilyMember(saved: { member in
+                    Task { await flow.memberAdded(member.personId) }
+                })
+            },
+            joinWaitlist: joinWaitlist
+        )
+        .sheet(item: $adding) { form in
+            MemberFormSheet(model: form)
+        }
     }
 }

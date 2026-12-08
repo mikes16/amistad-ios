@@ -3,8 +3,8 @@ import Foundation
 import Testing
 @testable import HomeFeature
 
-private func features(registration: Bool = true, wallet: Bool = true, groups: Bool = true) -> Features {
-    Features(familySharing: false, giving: false, groups: groups, guestRegistration: false, registration: registration, wallet: wallet)
+private func features(registration: Bool = true, wallet: Bool = true, groups: Bool = true, familySharing: Bool = false) -> Features {
+    Features(familySharing: familySharing, giving: false, groups: groups, guestRegistration: false, registration: registration, wallet: wallet)
 }
 
 private func config(_ features: Features) -> RemoteConfig {
@@ -21,6 +21,20 @@ struct RemoteConfigStoreTests {
         #expect(store.isRegistrationEnabled)
         #expect(store.isGroupsEnabled)
         #expect(!store.isWalletEnabled)
+        #expect(!store.isFamilySharingEnabled, "Invitar a la familia solo cuando la API dice que está encendido")
+    }
+
+    @Test func familySharingFollowsWhatArrivesAndWhatWasRemembered() {
+        let memory = MemoryFeaturesMemory(features(familySharing: true))
+        let store = RemoteConfigStore(memory: memory)
+        #expect(store.isFamilySharingEnabled, "Lo recordado cuenta desde el arranque")
+
+        store.received(config(features(familySharing: false)))
+        #expect(!store.isFamilySharingEnabled)
+        #expect(!RemoteConfigStore(memory: memory).isFamilySharingEnabled, "Y se recuerda apagado")
+
+        store.received(config(features(familySharing: true)))
+        #expect(store.isFamilySharingEnabled)
     }
 
     @Test func whatWasRememberedCountsUntilTheNewOneArrives() {

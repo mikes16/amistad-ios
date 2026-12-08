@@ -118,6 +118,8 @@ public final class RegistrationFlowViewModel {
     private var refused: Set<Place> = []
     /// Ya se eligió a quien abre (la primera vez que se ve la lista).
     private var didPreselect = false
+    /// Cuenta las cargas de la familia: solo la última se muestra (una vieja que llega tarde no pisa a la nueva).
+    private var familyLoads = 0
     /// Lo que la API rechazó con «ya registrado» sin decir quién: esas mismas personas no se vuelven a mandar.
     private var rejected: QuoteRequest?
     /// El lugar ofrecido de la lista de espera que se acepta, si es eso.
@@ -284,14 +286,17 @@ public final class RegistrationFlowViewModel {
                 : "Todos en tu familia ya tienen lugar en esta función."
     }
 
-    /// Trae mi familia y mis registros próximos (quién ya tiene lugar).
+    /// Trae mi familia y mis registros próximos (quién ya tiene lugar). Si hay otra carga después, esta ya no se
+    /// muestra.
     public func loadFamily() async {
+        familyLoads += 1
+        let load = familyLoads
         family.startLoading()
         do {
             async let members = repository.family()
             async let mine = registrations.registrations(.upcoming)
             let (loadedMembers, loadedPlaces) = try await (members, mine)
-            guard !sessionChanged else { return }
+            guard !sessionChanged, load == familyLoads else { return }
             let options = loadedMembers.map(PersonOption.init)
             places = loadedPlaces
             family = options.isEmpty ? .empty : .loaded(options)
@@ -299,9 +304,18 @@ public final class RegistrationFlowViewModel {
             selected = selected.filter(ids.contains)
             settleSelection()
         } catch {
-            guard !sessionChanged else { return }
+            guard !sessionChanged, load == familyLoads, !isCancellation(error) else { return }
             family.fail(with: error)
         }
+    }
+
+    /// Se agregó a alguien a la familia desde «Agregar a otra persona»: la lista vuelve a cargar y la persona nueva
+    /// queda elegida si cabe (no tiene lugar ya y no se pasa del máximo).
+    public func memberAdded(_ personId: String) async {
+        await loadFamily()
+        guard !sessionChanged, step == .people, family.value?.contains(where: { $0.id == personId }) == true,
+              !isSelected(personId) else { return }
+        toggle(personId)
     }
 
     public func isSelected(_ personId: String) -> Bool {
@@ -828,18 +842,7 @@ public struct PersonOption: Identifiable, Equatable, Sendable {
         id = member.personId
         name = member.name
         isMe = member.isMe
-        if member.isMe {
-            detail = "Tú"
-        } else {
-            switch member.relationship {
-            case .spouse: detail = "Cónyuge"
-            case .child: detail = "Hijo o hija"
-            case .parent: detail = "Papá o mamá"
-            case .sibling: detail = "Hermano o hermana"
-            case .relative: detail = "Familiar"
-            case .founder, .other, .unknown: detail = nil
-            }
-        }
+        detail = member.isMe ? "Tú" : member.relationship.title
     }
 }
 

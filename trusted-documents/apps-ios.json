@@ -3,6 +3,18 @@
   "version": 1,
   "operations": [
     {
+      "id": "bff50faad5e5a351096b684cc57f9877a705c0532c67af6b1f1d7d7d932782de",
+      "name": "AcceptFamilyInvitation",
+      "type": "mutation",
+      "body": "mutation AcceptFamilyInvitation($token: String!) {\n  acceptFamilyInvitation(token: $token) {\n    __typename\n    ... on Family {\n      id\n      members {\n        personId\n        name\n        role\n        relationship\n        birthDate\n        hasAccount\n      }\n    }\n    ... on AlreadyInFamily {\n      code\n      message\n    }\n    ... on AlreadyRegistered {\n      code\n      message\n    }\n    ... on InvitationExpired {\n      code\n      message\n    }\n  }\n}"
+    },
+    {
+      "id": "d31860228d8b93ea9f0acb8c456f3a46900a4e4aef10307fa97980c0f7fd4b6f",
+      "name": "AddFamilyMember",
+      "type": "mutation",
+      "body": "mutation AddFamilyMember($input: AddFamilyMemberInput!) {\n  addFamilyMember(input: $input) {\n    personId\n    name\n    role\n    relationship\n    birthDate\n    hasAccount\n    invitation {\n      id\n      expiresAt\n    }\n  }\n}"
+    },
+    {
       "id": "1d3d7640ff3f4cbe2251475c9be323a6679b028a7a1f06244c9f15b1b25aefb2",
       "name": "Announcement",
       "type": "query",
@@ -13,6 +25,12 @@
       "name": "Announcements",
       "type": "query",
       "body": "query Announcements($first: Int!, $after: String) {\n  announcements(first: $first, after: $after) {\n    unreadCount\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      body {\n        es\n        en\n      }\n      categoryId\n      categoryName {\n        es\n        en\n      }\n      eventId\n      link\n      read\n      sentAt\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
+    },
+    {
+      "id": "8e5a7f3690dd9656463134e731a3ee30bd1ff23dbd658bcbc8bfd4969f3977ac",
+      "name": "CancelFamilyInvitation",
+      "type": "mutation",
+      "body": "mutation CancelFamilyInvitation($id: ID!) {\n  cancelFamilyInvitation(id: $id) {\n    __typename\n    ... on FamilyInvitation {\n      id\n      cancelledAt\n    }\n    ... on InvitationExpired {\n      code\n      message\n    }\n  }\n}"
     },
     {
       "id": "ad709df2e8d57246644cd3ccf148b3abc93e53c71f31c20027eb63a6e8f7faad",
@@ -31,6 +49,12 @@
       "name": "ClaimSharedTicket",
       "type": "mutation",
       "body": "mutation ClaimSharedTicket($token: String!) {\n  claimSharedTicket(token: $token) {\n    id\n    code\n    kind\n    status\n    registrationId\n    sessionId\n    sessionStartsAt\n    shared\n    holders {\n      attendeeId\n      name\n      personId\n    }\n    checkins {\n      id\n      attendeeId\n      mode\n      scannedAt\n      dayId\n      sessionId\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
+    },
+    {
+      "id": "9d63469b3c53282c30f432a6d6c06a26cd80a9fe90319316bd80cd16ce1c644a",
+      "name": "CreateFamilyInvitation",
+      "type": "mutation",
+      "body": "mutation CreateFamilyInvitation($personId: ID!) {\n  createFamilyInvitation(personId: $personId) {\n    invitation {\n      id\n      expiresAt\n    }\n    link\n  }\n}"
     },
     {
       "id": "79994ac54f14a0ee26f0e8f2c0b9dbbadd451b55113e23dfa400b97414480b58",
@@ -63,6 +87,18 @@
       "body": "query Family {\n  me {\n    personId\n  }\n  family {\n    members {\n      personId\n      name\n      role\n      relationship\n      birthDate\n    }\n  }\n}"
     },
     {
+      "id": "f55b6e9c95c8a8c2bd96bbeea7a1d4c8499911f1773cadf9d036a373014b693c",
+      "name": "FamilyInvitation",
+      "type": "query",
+      "body": "query FamilyInvitation($token: String!) {\n  familyInvitation(token: $token) {\n    inviterName\n    invitedName\n    expiresAt\n  }\n}"
+    },
+    {
+      "id": "ab9e80b7bb64577b1fde98817589e6cbd129d2475ff2d480444608c7b5988c11",
+      "name": "FamilyMembers",
+      "type": "query",
+      "body": "query FamilyMembers {\n  me {\n    personId\n  }\n  family {\n    id\n    members {\n      personId\n      name\n      role\n      relationship\n      birthDate\n      hasAccount\n      invitation {\n        id\n        expiresAt\n      }\n    }\n  }\n}"
+    },
+    {
       "id": "823d98862b3f0cd552005edbf8a9df020f2bf332029ece53fb67ab0e81908580",
       "name": "Group",
       "type": "query",
@@ -91,6 +127,12 @@
       "name": "JoinWaitlist",
       "type": "mutation",
       "body": "mutation JoinWaitlist($input: JoinWaitlistInput!) {\n  joinWaitlist(input: $input) {\n    __typename\n    ... on WaitlistEntry {\n      id\n      eventId\n      sessionId\n      partySize\n      status\n      position\n      offerExpiresAt\n    }\n    ... on AlreadyOnWaitlist {\n      code\n      message\n      waitlistEntryId\n    }\n    ... on EventNotOpen {\n      code\n      message\n    }\n    ... on PartyTooLarge {\n      code\n      message\n      maxPartySize\n    }\n    ... on WaitlistNotAvailable {\n      code\n      message\n      reason\n    }\n  }\n}"
+    },
+    {
+      "id": "9d6a949f9bf0a5593fe766558bbf98f28c25fb617eaf19ec9ac10270cbae5506",
+      "name": "LeaveFamily",
+      "type": "mutation",
+      "body": "mutation LeaveFamily {\n  leaveFamily {\n    __typename\n    ... on Family {\n      id\n    }\n    ... on LastAdultInFamily {\n      code\n      message\n    }\n  }\n}"
     },
     {
       "id": "568e78d016855b4782edad05c77fe0254392422dbebff830e23f0ac6fc297e83",
@@ -165,6 +207,12 @@
       "body": "query RegistrationQuote($input: RegistrationQuoteInput!) {\n  registrationQuote(input: $input) {\n    lines {\n      personId\n      name\n      age\n      amount\n      priceTierLabel\n      countsTowardCapacity\n    }\n    total\n    deposit\n    paymentMethods\n    payLaterAllowed\n    payBy\n    placesLeft\n    open\n  }\n}"
     },
     {
+      "id": "eb5089fac3e8b9b75cb9fdf0e07bdbcfadecc4d51f58ab221f1cc5a9ce39d5b5",
+      "name": "RemoveFamilyMember",
+      "type": "mutation",
+      "body": "mutation RemoveFamilyMember($personId: ID!) {\n  removeFamilyMember(personId: $personId) {\n    __typename\n    ... on Family {\n      id\n    }\n    ... on HasActiveRegistrations {\n      code\n      message\n      registrationIds\n      waitlistEntryIds\n    }\n  }\n}"
+    },
+    {
       "id": "094abb074bea7c7468627bba11c0e07d501b0eb01f2ab9c2051eca22924699e0",
       "name": "RequestToJoinGroup",
       "type": "mutation",
@@ -211,6 +259,12 @@
       "name": "UnregisterDevice",
       "type": "mutation",
       "body": "mutation UnregisterDevice($installationId: String!) {\n  unregisterDevice(installationId: $installationId)\n}"
+    },
+    {
+      "id": "dcbccb62c64e8872b7f80a1e8ad026ee9752c290749162c7551b279507ffe310",
+      "name": "UpdateFamilyMember",
+      "type": "mutation",
+      "body": "mutation UpdateFamilyMember($input: UpdateFamilyMemberInput!) {\n  updateFamilyMember(input: $input) {\n    personId\n    name\n    role\n    relationship\n    birthDate\n    hasAccount\n    invitation {\n      id\n      expiresAt\n    }\n  }\n}"
     },
     {
       "id": "8a1d2f389152f3b46ff6cebecdf1ab53200927355b26928153013ab2299ff96d",

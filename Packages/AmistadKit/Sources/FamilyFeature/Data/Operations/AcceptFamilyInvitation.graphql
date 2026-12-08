@@ -1,0 +1,28 @@
+mutation AcceptFamilyInvitation($token: String!) {
+  acceptFamilyInvitation(token: $token) {
+    __typename
+    ... on Family {
+      id
+      members {
+        personId
+        name
+        role
+        relationship
+        birthDate
+        hasAccount
+      }
+    }
+    ... on AlreadyInFamily {
+      code
+      message
+    }
+    ... on AlreadyRegistered {
+      code
+      message
+    }
+    ... on InvitationExpired {
+      code
+      message
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "data": {
+    "removeFamilyMember": {
+      "__typename": "HasActiveRegistrations",
+      "code": "HasActiveRegistrations.code",
+      "message": "HasActiveRegistrations.message",
+      "registrationIds": [
+        "hasactiveregistrations_1"
+      ],
+      "waitlistEntryIds": [
+        "hasactiveregistrations_1"
+      ]
+    }
+  }
+}

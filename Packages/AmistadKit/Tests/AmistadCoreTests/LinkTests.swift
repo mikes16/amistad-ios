@@ -40,6 +40,22 @@ struct LinkTests {
         #expect(SiteLink(URL(string: "https://somosamistad.org/boleto")!, site: site) == nil)
     }
 
+    @Test func recognizesFamilyPages() {
+        // `PublicLinksService.family()` y `familyInvitation(token)`.
+        #expect(SiteLink(URL(string: "https://somosamistad.org/familia")!, site: site) == .family)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/familia/invitacion/tok_1")!, site: site)
+            == .familyInvitation(token: "tok_1"))
+        #expect(SiteLink(URL(string: "https://www.somosamistad.org/familia/invitacion/tok_1")!, site: site)
+            == .familyInvitation(token: "tok_1"))
+        // Otras formas no son una invitación.
+        #expect(SiteLink(URL(string: "https://somosamistad.org/familia/invitacion")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/familia/otra/tok_1")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/familia/tok_1")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/familia/invitacion/tok_1/extra")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://somosamistad.org/invitacion/familia/tok_1")!, site: site) == nil)
+        #expect(SiteLink(URL(string: "https://otro.org/familia/invitacion/tok_1")!, site: site) == nil)
+    }
+
     @Test func whatALinkOpens() {
         func target(_ path: String, signedIn: Bool = true) -> LinkTarget {
             LinkTarget(url: URL(string: "https://somosamistad.org\(path)")!, site: site, isSignedIn: signedIn)
@@ -53,6 +69,12 @@ struct LinkTests {
         #expect(target("/boleto/tok_1", signedIn: false) == .sharedTicket(token: "tok_1"), "Un boleto compartido se ve sin sesión")
         #expect(target("/servidores/eventos/ev_1") == .web(URL(string: "https://somosamistad.org/servidores/eventos/ev_1")!))
         #expect(target("/dar") == .web(URL(string: "https://somosamistad.org/dar")!))
+        // Una invitación a una familia se ve sin sesión (aceptarla pide entrar); mi familia, solo con sesión.
+        #expect(target("/familia/invitacion/tok_1", signedIn: false) == .familyInvitation(token: "tok_1"))
+        #expect(target("/familia/invitacion/tok_1") == .familyInvitation(token: "tok_1"))
+        #expect(target("/familia") == .family)
+        #expect(target("/familia", signedIn: false) == .web(URL(string: "https://somosamistad.org/familia")!),
+                "Sin sesión, mi familia se ve en el sitio")
     }
 
     @Test func whereItOpens() {
@@ -60,6 +82,9 @@ struct LinkTests {
         #expect(LinkTarget.event(id: "ev_1").placement == .home)
         #expect(LinkTarget.registration(id: "r_1").placement == .home)
         #expect(LinkTarget.sharedTicket(token: "tok_1").placement == .home)
+        // Aceptar una invitación pide entrar y sigue sola: también en Inicio.
+        #expect(LinkTarget.familyInvitation(token: "tok_1").placement == .home)
+        #expect(LinkTarget.family.placement == .home)
         // Un aviso, en su hoja; lo demás, en el navegador.
         #expect(LinkTarget.announcement(id: "an_1").placement == .sheet)
         #expect(LinkTarget.web(URL(string: "https://somosamistad.org/dar")!).placement == .browser)
@@ -78,7 +103,9 @@ struct LinkTests {
             == .registration(id: "r_1"))
         #expect(LinkTarget(push: push(.registrationUpdate, "https://somosamistad.org/registros/r_1"), site: site, isSignedIn: false)
             == .web(URL(string: "https://somosamistad.org/registros/r_1")!))
-        #expect(LinkTarget(push: push(.family, "https://somosamistad.org/familia"), site: site, isSignedIn: true)
+        // Las de familia («se unió», «salió») llevan a «Mi familia» con sesión; sin ella, al sitio.
+        #expect(LinkTarget(push: push(.family, "https://somosamistad.org/familia"), site: site, isSignedIn: true) == .family)
+        #expect(LinkTarget(push: push(.family, "https://somosamistad.org/familia"), site: site, isSignedIn: false)
             == .web(URL(string: "https://somosamistad.org/familia")!))
         #expect(LinkTarget(push: push(.eventReminder, nil), site: site, isSignedIn: true) == nil, "Sin enlace no hay nada que abrir")
     }

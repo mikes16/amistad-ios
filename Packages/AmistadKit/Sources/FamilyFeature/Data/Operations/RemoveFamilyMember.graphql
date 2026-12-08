@@ -1,0 +1,14 @@
+mutation RemoveFamilyMember($personId: ID!) {
+  removeFamilyMember(personId: $personId) {
+    __typename
+    ... on Family {
+      id
+    }
+    ... on HasActiveRegistrations {
+      code
+      message
+      registrationIds
+      waitlistEntryIds
+    }
+  }
+}

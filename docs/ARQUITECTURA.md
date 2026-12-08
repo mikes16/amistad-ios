@@ -52,13 +52,14 @@ Así se cumplen los principios SOLID sin ceremonia:
 
 ## Módulos
 
-Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b, los boletos, la billetera y la lista de espera en el 3c, y `StaffFeature` llega con el paso 7.
+Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arman las dependencias y la navegación. El árbol es a dónde se va: `RegistrationFeature` llegó en el paso 3a, el pago con tarjeta en el 3b, los boletos, la billetera y la lista de espera en el 3c, `FamilyFeature` en el 6, y `StaffFeature` llega con el paso 7.
 
 ```
 Packages/AmistadKit/Sources/
   AmistadDesign/            Design system: tokens, componentes, RemoteImage
   AmistadCore/              Dominio compartido: Event, Message, Group, Announcement, Person,
-                            PagedList (las cargas de una lista por páginas),
+                            FamilyMember, PagedList (las cargas de una lista por páginas),
+                            RegistrationChanges y FamilyChanges (quién cambió qué),
                             LocalizedText, CalendarDay, Page, AppError, ViewState
   AmistadAPI/               Transporte de GraphQL: cliente, encabezados, errores,
                             operaciones registradas. Sin modelos de negocio
@@ -69,8 +70,10 @@ Packages/AmistadKit/Sources/
                             lista de espera
   MessagesFeature/          Mensajes, series y reproductor
   GroupsFeature/            Directorio de grupos y «Quiero unirme»
+  FamilyFeature/            «Mi familia»: agregar, editar, quitar, invitar, salir;
+                            «¿Eres tú?» para aceptar una invitación
   AnnouncementsFeature/     Buzón de avisos y preferencias de notificación
-  AccountFeature/           Sesión, perfil y familia
+  AccountFeature/           Sesión y perfil
   StaffFeature/             Servidores: hoy, escanear, taquilla
 Apps/
   Shared/                   Lo que comparten las dos apps: arranque, inicio de sesión (Supabase),
@@ -213,13 +216,13 @@ No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son b
 - Cada pestaña tiene su `NavigationStack` con una lista de rutas tipadas.
 - Las rutas de toda la app viven en la app (`AppRoute`), no en las funcionalidades.
 - Una funcionalidad no sabe a dónde lleva un toque: avisa con un closure («tocaron este evento») y la app decide.
-- Los enlaces de una notificación y los del sitio (`/a/<id>`, `/eventos/<id>`, `/registros/<id>`) se convierten a `AppRoute` en un solo lugar: qué abre cada uno lo decide `LinkTarget` (`AmistadCore`, con pruebas) y `AppLinks` lo vuelve ruta.
+- Los enlaces de una notificación y los del sitio (`/a/<id>`, `/eventos/<id>`, `/registros/<id>`, `/boleto/<token>`, `/familia`, `/familia/invitacion/<token>`) se convierten a `AppRoute` en un solo lugar: qué abre cada uno lo decide `LinkTarget` (`AmistadCore`, con pruebas) y `AppLinks` lo vuelve ruta.
 - Elegir, confirmar y pagar van en hoja inferior (`.sheet`), como marca el design system.
 
 ## Datos
 
 - **GraphQL.** Cada operación es un archivo `.graphql` dentro de la carpeta `Data/Operations` de su funcionalidad. La app manda ese texto exacto y `scripts/trusted_documents.py` recorre todas esas carpetas para armar el manifiesto que la API necesita.
-- **Errores.** La capa de datos convierte los errores de la API a `AppError`. La app decide por el `code` (`unauthenticated`, `maintenance`, `update_required`), nunca por el mensaje.
+- **Errores.** La capa de datos convierte los errores de la API a `AppError`. La app decide por el `code` (`unauthenticated`, `maintenance`, `update_required`), nunca por el mensaje. Con `validation_failed`, la API dice además qué dato está mal y por qué (`extensions.fields`): `ServerError.fields` lo trae y la capa de datos de cada funcionalidad lo convierte a los datos de su pantalla (Familia: `MemberRejected`), para mostrar el mensaje junto a su campo.
 - **Reintentos.** Las mutaciones que registran, cobran o marcan una entrada llevan `Idempotency-Key`; la llave se crea en el caso de uso y se repite en el reintento.
 - **Caché.** Cada repositorio guarda en memoria lo último que trajo, para pintar de inmediato al volver a la pantalla. Los boletos y la última configuración se guardan en disco, porque deben abrir sin señal.
 - **Sin conexión en Servidores.** La lista de asistentes y la cola de entradas pendientes se guardan en una base local. Se decide entre SwiftData y GRDB al construir esa parte.
@@ -264,7 +267,7 @@ Cómo se arma:
 - Si al pedir el token Supabase ya no tiene la sesión, también se cierra con el aviso, una vez.
 - Los topes los pone `withDeadline` (`AccountFeature/Presentation/Deadline.swift`): pasado el tiempo sigue sin esperar y **cancela** lo que tardaba. La cancelación es cooperativa: lo que siga después de una pausa revisa `Task.isCancelled` (las llamadas de red lo hacen solas).
 
-**Generación.** `SessionStatus.generation` cambia en cada entrada y cada salida. Los view models que guardan datos de la cuenta (lo mío de Inicio, «Más», «Mi cuenta», «Completar perfil», la entrada de Servidores, el buzón de avisos y las preferencias de notificaciones) anotan con qué generación pidieron cada cosa: una respuesta que llega con otra generación se descarta, y lo que ya tenían de otra generación no se muestra. Por lo mismo, toda pantalla con datos de la cuenta recarga cuando cambia la generación (`.task(id: model.sessionGeneration)`), no cuando cambia `isSignedIn`: un cambio de generación sin cambio de `isSignedIn` la dejaría en carga. Lo que muestra mis registros (Inicio, «Mis eventos», el detalle de un registro y la barra de registro de un evento) recarga también cuando me registro o cancelo, con `.task(id: model.reloadKey)`: ver «Mis registros cambian sin reiniciar» en «Cómo quedó el paso 3a».
+**Generación.** `SessionStatus.generation` cambia en cada entrada y cada salida. Los view models que guardan datos de la cuenta (lo mío de Inicio, «Más», «Mi cuenta», «Completar perfil», la entrada de Servidores, el buzón de avisos y las preferencias de notificaciones) anotan con qué generación pidieron cada cosa: una respuesta que llega con otra generación se descarta, y lo que ya tenían de otra generación no se muestra. Por lo mismo, toda pantalla con datos de la cuenta recarga cuando cambia la generación (`.task(id: model.sessionGeneration)`), no cuando cambia `isSignedIn`: un cambio de generación sin cambio de `isSignedIn` la dejaría en carga. Lo que muestra mis registros (Inicio, «Mis eventos», el detalle de un registro y la barra de registro de un evento) recarga también cuando me registro o cancelo, con `.task(id: model.reloadKey)`: ver «Mis registros cambian sin reiniciar» en «Cómo quedó el paso 3a». Lo que muestra mi familia («Mi familia» y la barra) recarga igual cuando cambia (`FamilyChanges`), y unirme a una familia o salir de una cuenta también como cambio de mis registros: ver «Cómo quedó el paso 6».
 
 **Lo que se lanzó para una sesión no actúa sobre la siguiente.**
 
@@ -857,6 +860,120 @@ Lo que le falta a la API:
 - Sin token (la app no lo tuvo a tiempo), la solicitud cae al camino sin sesión y contesta `validation_failed` (faltan datos o Turnstile) en vez de `unauthenticated`.
 - Enlaces públicos a un grupo.
 
+## Cómo quedó el paso 6
+
+Familia: armarla en la app (agregar a los hijos y a otros adultos, corregir sus datos, quitarlos), invitar a otro adulto a unir su cuenta, aceptar una invitación y salir. Registrar a la familia ya no depende de nada fuera de la app. Lo que se decidió aquí y lo que se hizo distinto, y por qué.
+
+**Lo compartido**
+
+- **Módulo nuevo `FamilyFeature`**: «Mi familia», agregar y editar, quitar, invitar, «¿Eres tú?» y salir. Registro sigue pidiendo su familia con su propia operación (`Family`, por `FamilyMembersRepository`) y Familia con la suya (`FamilyMembers`, con cuenta e invitación de cada quien): no se importan entre sí.
+- **`FamilyMember` pasó de Registro a `AmistadCore`**: la usan las dos. Con `Relationship.title` («Cónyuge», «Hijo o hija»…) y `CalendarDay.age(on:)`. Familia la envuelve en `Family.Member`, con `hasAccount` y la invitación vigente.
+- **`FamilyChanges`** (`AmistadCore`), como `RegistrationChanges`: la app arma uno (`FamilyLog`, `@Observable`) y lo pasa a quien cambia la familia y a quien la muestra. Ver «Los cambios avisan».
+- **Errores por campo**: `ServerError.fields` lee `extensions.fields` de `validation_failed` (un renglón roto se ignora) y `APIError.fieldMessages` da el primero de cada dato. El repositorio de Familia lo convierte a `MemberRejected` (`name`, `role`, `relationship`, `birthDate`, y `person` para lo que es de la persona entera); si ningún campo es de la pantalla, el error sigue como llegó.
+- **Enlaces**: `SiteLink` lee `/familia` y `/familia/invitacion/<token>` (las formas de `PublicLinksService`). `LinkTarget`: la invitación se abre en la app con o sin sesión; mi familia, con sesión (sin ella, el sitio). Las dos en la pila de Inicio, como un evento: así «Iniciar sesión» es la única hoja y aceptar sigue solo. Las notificaciones de familia («se unió», «salió», `/familia`) ya abren «Mi familia».
+- **La bandera** `features.familySharing` sale de `RemoteConfigStore` (`isFamilySharingEnabled`), recordada entre arranques. Sin configuración ni recuerdo, apagada, como la billetera: si se ofreciera, crear la invitación fallaría con `feature_disabled`.
+
+**«Mi familia»**
+
+- Se abre desde «Más» (fila «Mi familia», solo con sesión) y desde una notificación o un enlace de familia.
+- Adultos primero, luego hijos, en el orden de la API. De cada quien: nombre, «Tú» o su parentesco, la edad si hay fecha (al día de hoy en la hora de la iglesia; «Menos de 1 año»), y «Con cuenta», «Sin cuenta todavía» o «Invitación enviada · vence el sábado 12 de diciembre». Una invitación que ya venció se ve como sin invitación.
+- A quien tiene cuenta (también a mí) no se le edita ni se le quita: la API solo deja que esa persona cambie sus datos o salga. Mis datos se cambian en «Mi cuenta».
+- Recarga al aparecer, al cambiar la sesión y con cada cambio a la familia (`reloadKey`). Una respuesta pedida antes de un cambio o con otra sesión se descarta; lo de otra sesión no se muestra. Cancelada (se fue de la pantalla) no es un error.
+
+**Agregar y editar**
+
+- En una hoja (`MemberFormSheet`): nombre, adulto o hijo, parentesco (los de la API menos `self`) y fecha de nacimiento con el selector de fecha del sistema, de 1900 a hoy. Para un hijo la fecha es obligatoria; para un adulto, opcional y se puede quitar.
+- Se revisa antes de mandar con las reglas y los textos de la API (nombre sin espacios, de 1 a 200 caracteres contados como JavaScript; la fecha de un hijo; nada futuro ni antes de 1900). Lo que la API rechace igual se muestra bajo su campo; lo de la persona entera («Para cambiar tus datos usa tu perfil»), arriba.
+- Editar manda solo lo que cambió; quitar la fecha manda `null`. Un rol o parentesco que esta versión no conoce y no se tocó no se manda ni se revisa.
+- Lo guardado aparece de inmediato en la lista (un adulto nuevo, después de los adultos) y avisa a `FamilyChanges`.
+
+**Quitar**
+
+- Desde la hoja de editar, con confirmación. Si la API contesta `HasActiveRegistrations`, se muestra su texto y cada lugar que lo impide: los registros con el nombre de su evento (de mis registros próximos, que la app da con Registro por `UpcomingRegistrationsRepository`; sin ellos, «Un registro») y la lista de espera por cantidad. Tocar uno cierra la hoja y abre el detalle del registro, o «Mis eventos» para la lista de espera.
+- Alguien que ya no está en la familia (`not_found`) lo dice y recarga.
+
+**Invitar a otro adulto**
+
+- Solo con `features.familySharing`, solo a un adulto sin cuenta. «Invitar» crea la invitación y abre la hoja de compartir del sistema con el enlace y un texto corto.
+- **El enlace se entrega una sola vez**: vive en el view model mientras la hoja de compartir está abierta y se suelta al cerrarla. No se guarda, no se escribe en registros y la operación ni siquiera pide el token (basta el enlace). Una prueba revisa que, al cerrar la hoja, no quede en ninguna propiedad.
+- Con invitación vigente, la fila tiene «Volver a invitar» (avisa que el enlace anterior deja de servir; la API lo cancela) y «Cancelar invitación». Si ya se usó, se dice («Esa invitación ya se usó») y la lista recarga: ahora tiene cuenta.
+- Debajo de la lista, si hay un adulto sin cuenta, «Ana ya aparece en tus registros. Si le invitas…», como en el lienzo.
+
+**«¿Eres tú?»: aceptar una invitación**
+
+- El enlace abre la pantalla (`InvitationScreen`) con la vista previa pública: quién invita («Daniel te agregó a su familia») y con qué nombre («¿Eres Ana Torres?»), y hasta cuándo sirve.
+- **Qué pasa al aceptar**, como lo hace la API (`family-merge.ts`):
+  - mi cuenta toma el lugar de la persona invitada en esa familia, y ahí me ven con el nombre con que me agregaron;
+  - mis registros, mis lugares en lista de espera y mis boletos pasan a la familia, y veo e inscribo a los suyos;
+  - mi correo, mi idioma, mis avisos y mis solicitudes a grupos siguen siendo míos; mi celular y mi fecha de nacimiento solo se usan si la familia no los tenía;
+  - para aceptar, mi cuenta no puede tener a otros familiares agregados, y la API avisa a los adultos de la familia.
+- **Aceptar pide cuenta**: sin sesión, «Sí, soy yo» abre «Iniciar sesión» y sigue sola a la confirmación cuando la hoja se cerró y la cuenta quedó lista, en cualquier orden. La marca de «seguir» se suelta si se cierra «Iniciar sesión» sin entrar, si la sesión se cierra o cambia antes de quedar lista, y si ya no se puede aceptar (la invitación ya no sirve o la función se apagó). La hoja la pone la app (`FamilyInvitationSlot`, con `gatedSheet`).
+- Cada respuesta con su texto (el de la API) y a dónde lleva: unido («Ya estás en la familia», con quiénes la forman, «Ver mis eventos» y «Ver mi familia»); `AlreadyInFamily` (lleva a «Mi familia»); `AlreadyRegistered` (lleva a «Mis eventos», donde se cancela uno de los dos lugares); `InvitationExpired` («Pide una nueva»). Una invitación que ya no sirve al abrirla (la API da `null`) lo dice sin ofrecer aceptar.
+- Con la función apagada, la API contesta `feature_disabled` y la pantalla dice que no está disponible. Aquí no se usa la bandera recordada: quien abre el enlace puede estar recién instalando la app, sin configuración todavía.
+- El token vive solo en la ruta (`AppRoute.familyInvitation`): no se guarda.
+
+**Salir de la familia**
+
+- Al pie de «Mi familia», si hay alguien más, con confirmación: mi cuenta sigue igual y quedo en una familia propia; los hijos, los demás familiares y los registros (también los que hice) se quedan en la familia donde se dieron de alta. `LastAdultInFamily` con su texto. Sola, no se ofrece: la API no cambiaría nada.
+
+**El registro se conecta**
+
+- «Agregar a otra persona», en «¿Quién va?», abre la hoja de Familia encima del registro (`RegistrationFlowSlot`, en la app). Al guardar, la lista del registro vuelve a cargar y la persona nueva queda elegida si cabe (`memberAdded`: sin lugar ya y sin pasar del máximo). También se ofrece cuando todos ya tienen lugar.
+- La familia del registro lleva su número de carga: una carga vieja que llega tarde ya no pisa a la que trae a la persona nueva.
+
+**Los cambios avisan**
+
+- Agregar, editar, quitar, invitar y cancelar avisan a `FamilyChanges`: «Mi familia» y la barra de registro de un evento (que mira quién de la familia ya tiene lugar) recargan, y descartan una respuesta pedida antes.
+- **Unirme a una familia o salir** cambia además de quién son los registros y los boletos: avisa también a `RegistrationChanges`. Con eso Inicio, «Mis eventos», la barra y mis boletos recargan, y lo guardado sin señal se vuelve a pedir (`ticketsKey`).
+- Abrir una notificación de familia («se unió», «salió»: cambió fuera de la app) avisa a los dos.
+
+**Sesión y doble toque**
+
+- Todo anota la generación; una respuesta que llega con otra sesión no se muestra, en cada espera (también la de los nombres de los eventos al quitar).
+- Cada acción apaga su botón mientras va: guardar, quitar, invitar y cancelar (por persona), salir y aceptar.
+- **Sin `Idempotency-Key`**: la API no la pide en ninguna operación de la familia (ver «Lo que le falta a la API»).
+
+**Operaciones**
+
+- Nuevas: `FamilyMembers`, `AddFamilyMember`, `UpdateFamilyMember`, `RemoveFamilyMember`, `CreateFamilyInvitation`, `CancelFamilyInvitation`, `LeaveFamily`, `FamilyInvitation` y `AcceptFamilyInvitation`. Son 48, con sus respuestas de ejemplo (cada caso de cada unión) y el manifiesto al día.
+
+**Lo que hace la API (leído en el backend)**
+
+- Toda cuenta nueva nace con su familia, sola. `family` es `null` solo si la cuenta no pertenece a ninguna; agregar sin familia es `not_found`.
+- Solo los adultos administran (`permission_denied`). A quien tiene cuenta y a mí no se nos edita, quita ni invita (`validation_failed` en `personId`). Hacer hijo a un adulto cancela su invitación.
+- `removeFamilyMember` se niega mientras la persona tenga lugar en un evento que no ha terminado (`HasActiveRegistrations`, con los ids).
+- `createFamilyInvitation` pide la bandera, cancela la invitación anterior de esa persona y vence según un ajuste del panel (`family.invitation_valid_days`). `cancelFamilyInvitation` de una ya cancelada no hace nada; de una usada, `InvitationExpired`.
+- `familyInvitation` es pública y devuelve `null` para todo lo que no se puede aceptar, sin decir por qué.
+- Aceptar: mi cuenta toma el lugar de la persona invitada; mi familia de antes (sola) se disuelve y sus registros, entradas en lista de espera e invitaciones pasan a la nueva. Mi correo y mi idioma vienen conmigo; el celular y la fecha, solo si faltaban; mis preferencias de avisos ganan. Los dispositivos y los boletos compartidos siguen a la cuenta. Avisa por notificación a los demás adultos.
+- Salir: quedo en una familia nueva, sola; los hijos y los registros se quedan. Avisa a los demás adultos.
+
+**Lo que no está en el lienzo, o está distinto**
+
+- La invitación del lienzo trae un QR y botones de WhatsApp y «Copiar enlace»: aquí es la hoja de compartir del sistema (WhatsApp y copiar están ahí). Un QR en pantalla dejaría el enlace a la vista más allá de compartirlo una vez.
+- «¿Eres tú?» del lienzo muestra a los hijos de la familia y el parentesco («su esposa»): la vista previa de la API no los da (es pública), así que no se muestran.
+- La salida del lienzo dice «Los pases a tu nombre se quedan contigo»: la API deja los registros en la familia, así que se dice eso.
+- Agregar tiene, además de parentesco, «¿Adulto o hijo?» (la API pide los dos) y los seis parentescos de la API, no tres.
+- «Ya estás en la familia» no lista los eventos de la familia: lleva a «Mis eventos».
+- Pantallas que no estaban en el lienzo: editar y quitar a alguien (con los lugares que lo impiden), cancelar y volver a invitar, «Esta invitación ya no sirve», «No disponible», y los avisos de cada respuesta.
+
+**Pendientes conocidos**
+
+Solo se pueden comprobar en un teléfono:
+
+- Que el enlace `/familia/invitacion/<token>` abra la app (necesita el dominio asociado con esas rutas; ver el README) y que, sin sesión, después de «Iniciar sesión» (y de «Completar perfil», si se pidió) la confirmación se abra sola.
+- Que la hoja de compartir aparezca al crear la invitación y que, al cerrarla, el enlace ya no se vea en ningún lado.
+- Que «Agregar a otra persona» abra su hoja encima del registro y que, al guardar, la persona quede elegida.
+- El selector de fecha: que no deje elegir días futuros en la hora de la iglesia.
+
+Lo que le falta a la API:
+
+- **Idempotencia en la familia.** Ninguna mutación pide `Idempotency-Key`. Reintentar `addFamilyMember` después de perder la respuesta agrega a la persona dos veces; reintentar `acceptFamilyInvitation` contesta `InvitationExpired` aunque la primera sí funcionó.
+- `familyInvitation` no distingue vencida, cancelada o usada (`null` para todo): la app solo puede decir «ya no sirve».
+- `HasActiveRegistrations` solo da ids: para nombrar los eventos la app pide mis registros próximos, y las entradas en lista de espera solo se cuentan.
+- `AlreadyRegistered` al aceptar da un registro que puede ser de cualquiera de las dos familias: la app lleva a «Mis eventos» en lugar de abrirlo.
+- Las mutaciones que devuelven `FamilyMember` o `Family` no dicen cuál soy yo (`me` no se puede pedir en una mutación): la app recarga `family` con `me`. Un `isMe` en `FamilyMember` lo evitaría.
+- La vigencia de una invitación solo se sabe al crearla (el lienzo la dice antes).
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
@@ -867,7 +984,7 @@ Lo que le falta a la API:
    - **3c. Boletos y billetera** (hecho; ver «Cómo quedó el paso 3c»): boletos sin señal, compartirlos, el pase de la billetera, la lista de espera y «Agendar».
 4. **Mensajes:** reproductor y «Seguir viendo» (hecho; ver «Cómo quedó el paso 4»).
 5. **Grupos:** detalle y «Quiero unirme» (hecho; ver «Cómo quedó el paso 5»).
-6. **Familia.**
+6. **Familia** (hecho; ver «Cómo quedó el paso 6»).
 7. **Servidores:** hoy, escanear sin señal y taquilla.
 
 ## Decisiones abiertas

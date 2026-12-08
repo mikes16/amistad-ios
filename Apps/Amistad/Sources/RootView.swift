@@ -68,6 +68,7 @@ struct RootView: View {
                 MoreScreen(
                     model: container.makeMore(),
                     accountRoute: AppRoute.account,
+                    familyRoute: AppRoute.family,
                     announcementsRoute: AppRoute.announcements,
                     notificationsRoute: AppRoute.notificationSettings,
                     makeSignIn: { container.makeSignIn() }
@@ -85,6 +86,10 @@ struct RootView: View {
         }
         .onChange(of: container.notifications.opened) { _, push in
             guard let push else { return }
+            // «Se unió» o «salió» de mi familia: cambió fuera de la app, y con ella de quién son mis registros y boletos.
+            if push.kind == .family, container.session.isSignedIn {
+                container.familyChangedElsewhere()
+            }
             if let destination = AppLinks.destination(
                 for: push,
                 site: container.siteURL,
@@ -190,9 +195,9 @@ struct RootView: View {
         }
     }
 
-    /// Un evento, un registro o un boleto compartido se abren en la pila de Inicio (encima de lo que haya ahí),
-    /// sin hoja de la raíz: así «Iniciar sesión» es la única hoja y lo que espera a la cuenta sigue solo. Un aviso,
-    /// en la hoja. Solo se llama sin hojas abiertas (`isBusy`): no cierra la de nadie.
+    /// Un evento, un registro, un boleto compartido, mi familia o una invitación a una familia se abren en la pila de
+    /// Inicio (encima de lo que haya ahí), sin hoja de la raíz: así «Iniciar sesión» es la única hoja y lo que espera a
+    /// la cuenta sigue solo. Un aviso, en la hoja. Solo se llama sin hojas abiertas (`isBusy`): no cierra la de nadie.
     private func show(_ destination: AppLinks.Destination) {
         switch destination {
         case .home(let route):

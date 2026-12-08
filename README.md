@@ -159,11 +159,11 @@ Los boletos con QR viven en `RegistrationFeature` y abren sin señal: los activo
 
 **Apple Wallet.** El botón «Agregar a Apple Wallet» aparece si la configuración remota trae `features.wallet` encendido y el teléfono puede agregar pases. La app solo baja el pase que firma la API (`GET /files/tickets/{id}/pass.pkpass`, con la sesión) y lo entrega a la hoja del sistema: no necesita permiso (entitlement) ni Pass Type ID propio. Lo que sí hace falta, del lado de la API: el certificado del Pass Type ID de Apple Wallet configurado en el servicio (`APPLE_WALLET_*`); sin él, la API contesta `not_configured` y la app dice que Apple Wallet todavía no está disponible.
 
-**Enlaces universales.** Un enlace del sitio (`/boleto/<token>` de un boleto compartido, `/eventos/<id>`, `/registros/<id>`, `/a/<id>`) abre la app solo con el dominio asociado configurado. El código ya está listo (`RootView` los recibe con `onOpenURL` y `AppLinks` los vuelve ruta); falta lo del dueño, que no se agrega al repositorio con valores inventados:
+**Enlaces universales.** Un enlace del sitio (`/boleto/<token>` de un boleto compartido, `/eventos/<id>`, `/registros/<id>`, `/a/<id>`, `/familia` y `/familia/invitacion/<token>` de una invitación a una familia) abre la app solo con el dominio asociado configurado. El código ya está listo (`RootView` los recibe con `onOpenURL` y `AppLinks` los vuelve ruta); falta lo del dueño, que no se agrega al repositorio con valores inventados:
 
 1. **Apple Developer → Identifiers → `org.somosamistad.amistad`:** encender *Associated Domains*.
 2. **`project.yml`, en el target Amistad:** agregar el archivo de permisos con `com.apple.developer.associated-domains: [applinks:somosamistad.org]` (y `applinks:www.somosamistad.org` si el sitio también contesta ahí).
-3. **El sitio:** publicar `https://somosamistad.org/.well-known/apple-app-site-association` con el Team ID y el bundle id, y las rutas `/boleto/*`, `/eventos/*`, `/registros/*` y `/a/*`.
+3. **El sitio:** publicar `https://somosamistad.org/.well-known/apple-app-site-association` con el Team ID y el bundle id, y las rutas `/boleto/*`, `/eventos/*`, `/registros/*`, `/a/*`, `/familia` y `/familia/invitacion/*`.
 
 Sin eso, los enlaces se siguen abriendo en el sitio, como hoy.
 
@@ -188,9 +188,7 @@ swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, c
 
 ## Lo que falta
 
-- Detalle de grupo y «Quiero unirme»; familia.
-- El dominio asociado para que los enlaces del sitio abran la app (ver «Boletos, Apple Wallet y enlaces»).
-- Reproductor de mensajes dentro de la app, con «Seguir viendo».
+- El dominio asociado para que los enlaces del sitio abran la app (ver «Boletos, Apple Wallet y enlaces»); sin él, una invitación a la familia se abre en el sitio, no en la app.
 - Las pantallas de Servidores: Hoy, escanear, taquilla.
 - Fuentes de la marca e icono de cada app.
 - Lo que el Inicio nuevo pide y la API todavía no trae (tipos de grupo con color, «Invita», tarjetas de «Conoce Amistad», serie actual): está descrito en el documento de contratos del backend.

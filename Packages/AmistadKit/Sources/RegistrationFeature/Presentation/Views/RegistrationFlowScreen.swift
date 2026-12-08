@@ -162,8 +162,12 @@ public struct RegistrationFlowScreen: View {
         case .loaded:
             VStack(alignment: .leading, spacing: Space.s10) {
                 if let text = model.everyoneHasPlaceText {
-                    // Nadie más que elegir: se dice en lugar de una lista apagada.
+                    // Nadie más que elegir: se dice en lugar de una lista apagada. Sí se puede agregar a alguien más.
                     Banner(text, tone: .info)
+                    if addPerson != nil {
+                        addPersonRow
+                            .amistadCard(padding: Space.s14)
+                    }
                 } else {
                     if let offer = model.offerNote {
                         Banner(offer, tone: .info)
@@ -198,20 +202,30 @@ public struct RegistrationFlowScreen: View {
                 .disabled(!person.isSelectable)
                 .accessibilityAddTraits(person.isSelected ? .isSelected : [])
             }
-            if let addPerson {
-                Button(action: addPerson) {
-                    ListRow(title: "Agregar a otra persona") {
-                        Image(systemName: "plus.circle")
-                            .foregroundStyle(palette.brandText)
-                    } trailing: {
-                        EmptyView()
-                    }
-                    .padding(.vertical, Space.s6)
-                }
-                .buttonStyle(.plain)
+            if addPerson != nil {
+                addPersonRow
             }
         }
         .amistadCard(padding: Space.s14)
+    }
+
+    /// «Agregar a otra persona» a la familia: la app abre la hoja de Familia y, al volver, la persona nueva queda
+    /// elegida si cabe.
+    @ViewBuilder
+    private var addPersonRow: some View {
+        if let addPerson {
+            Button(action: addPerson) {
+                ListRow(title: "Agregar a otra persona") {
+                    Image(systemName: "plus.circle")
+                        .foregroundStyle(palette.brandText)
+                } trailing: {
+                    EmptyView()
+                }
+                .padding(.vertical, Space.s6)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.sessionChanged)
+        }
     }
 
     @ViewBuilder

@@ -2,6 +2,7 @@ import AccountFeature
 import AmistadCore
 import AnnouncementsFeature
 import EventsFeature
+import FamilyFeature
 import GroupsFeature
 import MessagesFeature
 import RegistrationFeature
@@ -53,6 +54,11 @@ enum AppRoute: Hashable, Identifiable {
     case live(videoId: String, title: String)
     /// Un grupo del directorio, con «Quiero unirme».
     case group(GroupSummary)
+    /// «Mi familia»: desde «Más» o desde una notificación de familia.
+    case family
+    /// «¿Eres tú?»: una invitación a una familia, abierta desde su enlace (`/familia/invitacion/<token>`). El token
+    /// vive solo en la ruta: no se guarda.
+    case familyInvitation(token: String)
 
     /// La ruta de lo que se abre desde Mensajes.
     init(_ destination: MessagesDestination) {
@@ -141,6 +147,20 @@ struct AppRouteView: View {
         case .group(let group):
             // «Entrar» es de Cuenta: las hojas de «Quiero unirme» las pone la app.
             GroupDetailSlot(model: container.makeGroupDetail(group))
+        case .family:
+            // Lo que impide quitar a alguien se abre en la misma pila: su registro, o «Mis eventos».
+            FamilyScreen(
+                model: container.makeFamily(),
+                openRegistration: { push(.registrationID($0)) },
+                openMyEvents: { push(.myEvents) }
+            )
+        case .familyInvitation(let token):
+            // «Entrar» es de Cuenta: la hoja la pone la app.
+            FamilyInvitationSlot(
+                model: container.makeFamilyInvitation(token: token),
+                openFamily: { push(.family) },
+                openMyEvents: { push(.myEvents) }
+            )
         }
     }
 }

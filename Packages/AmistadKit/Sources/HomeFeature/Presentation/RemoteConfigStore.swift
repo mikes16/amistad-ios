@@ -40,4 +40,9 @@ public final class RemoteConfigStore {
 
     /// El directorio de grupos (`features.groups`).
     public var isGroupsEnabled: Bool { features?.groups ?? true }
+
+    /// Familia compartida: invitar a otro adulto y aceptar una invitación (`features.familySharing`). Sin
+    /// configuración ni recuerdo, apagada: como Apple Wallet, se ofrece solo cuando la API dice que está encendida
+    /// (si no, crear la invitación fallaría con `feature_disabled`).
+    public var isFamilySharingEnabled: Bool { features?.familySharing ?? false }
 }

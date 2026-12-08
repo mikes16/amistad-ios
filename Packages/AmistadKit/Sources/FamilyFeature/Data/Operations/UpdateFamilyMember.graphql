@@ -1,0 +1,14 @@
+mutation UpdateFamilyMember($input: UpdateFamilyMemberInput!) {
+  updateFamilyMember(input: $input) {
+    personId
+    name
+    role
+    relationship
+    birthDate
+    hasAccount
+    invitation {
+      id
+      expiresAt
+    }
+  }
+}

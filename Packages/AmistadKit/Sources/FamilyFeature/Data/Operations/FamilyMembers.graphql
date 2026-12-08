@@ -1,0 +1,20 @@
+query FamilyMembers {
+  me {
+    personId
+  }
+  family {
+    id
+    members {
+      personId
+      name
+      role
+      relationship
+      birthDate
+      hasAccount
+      invitation {
+        id
+        expiresAt
+      }
+    }
+  }
+}

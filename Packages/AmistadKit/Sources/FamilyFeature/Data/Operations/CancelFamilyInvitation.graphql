@@ -1,0 +1,13 @@
+mutation CancelFamilyInvitation($id: ID!) {
+  cancelFamilyInvitation(id: $id) {
+    __typename
+    ... on FamilyInvitation {
+      id
+      cancelledAt
+    }
+    ... on InvitationExpired {
+      code
+      message
+    }
+  }
+}
