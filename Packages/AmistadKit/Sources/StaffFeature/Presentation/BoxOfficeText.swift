@@ -124,11 +124,12 @@ enum ChargeError {
     }
 
     private static let answered: Set<String> = ["permission_denied", "not_found", "forbidden", "validation_failed"]
-    /// Lo que la API decide antes de correr la operación, contra su orden (`HttpPipelineModule`, `GraphqlRequestMiddleware`
-    /// y los guardias): el límite por IP, mantenimiento y versión, el token, el límite por cuenta, la operación que no está
-    /// registrada (`unknown_operation`) o que no es válida (`invalid_operation`: no se entiende, pasa de tamaño o de
-    /// profundidad), la cuenta que pide la operación. `feature_disabled` y `not_configured` hoy no los manda la taquilla;
-    /// si llegaran, tampoco cobraron (se revisan antes de mover dinero) y se tratan igual.
+    /// Lo que la API decide antes de correr la operación, en su orden (`HttpPipelineModule`, `GraphqlRequestMiddleware`
+    /// y los guardias): mantenimiento y versión, el token (`auth_unavailable` sale de aquí, pero ese se queda como sin
+    /// respuesta), el límite por IP, el límite por cuenta, la operación que no está registrada (`unknown_operation`) o que
+    /// no es válida (`invalid_operation`: no se entiende, pasa de tamaño o de profundidad), la cuenta que pide la
+    /// operación. `feature_disabled` y `not_configured` cuentan como «antes de correr» porque hoy ninguna mutación de cobro
+    /// puede lanzarlos después de guardar: es una suposición sobre el backend, ya pedida a la API como regla.
     private static let beforeRunning: Set<String> = [
         "unauthenticated", "update_required", "rate_limited", "maintenance",
         "unknown_operation", "invalid_operation", "feature_disabled", "not_configured",

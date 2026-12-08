@@ -17,10 +17,12 @@ public final class OthersPendingViewModel {
     /// Cuánto tiene que pasar sin que una cuenta entre para poder descartar lo suyo.
     public static let waiting: TimeInterval = 30 * 24 * 60 * 60
 
-    /// Lo que ya se puede descartar: de qué cuentas y qué es.
+    /// Lo que ya se puede descartar: de qué cuentas y qué es, visto con qué sesión.
     public struct Discardable: Equatable, Sendable {
         public let owners: Set<String>
         public let items: OthersItems
+        /// La sesión con que se vio: una confirmación no sirve para otra.
+        public let generation: Int
     }
 
     public private(set) var discardable: Discardable?
@@ -73,16 +75,17 @@ public final class OthersPendingViewModel {
         }
         var items = OthersItems()
         for value in old.values { items.add(value) }
-        discardable = old.isEmpty ? nil : Discardable(owners: Set(old.keys), items: items)
+        discardable = old.isEmpty ? nil : Discardable(owners: Set(old.keys), items: items, generation: generation)
     }
 
-    /// Descarta lo que se confirmó (solo con sesión, y solo de las cuentas que siguen pasadas de plazo).
+    /// Descarta lo que se confirmó: con la misma sesión que lo vio, y solo de las cuentas que, revisado de nuevo,
+    /// siguen pasadas de plazo.
     public func discard(_ confirmed: Discardable) async {
-        guard !isDiscarding else { return }
+        guard !isDiscarding, session.isSignedIn, session.generation == confirmed.generation else { return }
         isDiscarding = true
         defer { isDiscarding = false }
         await refresh()
-        guard let current = discardable else { return }
+        guard let current = discardable, current.generation == confirmed.generation else { return }
         let owners = current.owners.intersection(confirmed.owners)
         guard !owners.isEmpty else { return }
         _ = await scans.discardOthers(owners)

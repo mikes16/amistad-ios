@@ -272,6 +272,20 @@ struct PendingChargesTests {
         #expect(entry.unsentNotice == "Tienes cobros en puerta sin confirmar en 2 eventos. No se borra: revísalo en la pantalla del evento cuando vuelvas a entrar con esta cuenta.")
     }
 
+    /// Los eventos a los que lleva «Mi cuenta»: solo los de la cuenta con sesión, aunque ya se hayan leído los de otra.
+    @Test func theEventsToVisitAreOnlyThoseOfMyAccount() async {
+        let store = MemoryPendingChargeStore([
+            pendingSale(eventId: "ev_1"), pendingSale(eventId: "ev_2"), pendingSale(owner: "cuenta-2", eventId: "ev_3"),
+        ])
+        let charges = charges(store)
+        await charges.loadAll()
+        #expect(charges.eventIds == ["ev_1", "ev_2"])
+        session.switchAccount()
+        await charges.loadAll()
+        #expect(charges.eventIds == ["ev_3"], "Los de la primera cuenta siguen leídos, pero no son de esta")
+        #expect(charges.count == 1)
+    }
+
     @Test func itIsNeverSentWithTheSessionOfAnotherAccount() async {
         let store = SlowChargeStore()
         let repository = GatedBoxOffice(FakeStaffRepository())
