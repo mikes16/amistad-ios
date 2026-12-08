@@ -3,7 +3,7 @@ import AmistadDesign
 import SwiftUI
 
 /// Un registro de la lista, solo para ver: el pago, cada persona (activa o no) con su pase, sus entradas y lo que se
-/// le entregó. Marcar entradas llega en el paso 7b.
+/// le entregó. Marcar su entrada a mano se hace desde «Escanear» («Buscar por nombre»), con el turno elegido.
 public struct RosterEntryScreen: View {
     @Environment(\.palette) private var palette
     @State private var model: RosterEntryViewModel

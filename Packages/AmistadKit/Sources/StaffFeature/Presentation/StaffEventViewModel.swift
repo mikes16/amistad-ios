@@ -5,8 +5,8 @@ import Observation
 /// La pantalla de un evento en Servidores, según mis permisos y mi alcance: qué permisos tengo (todo el evento, un
 /// día o una función: se dice cuál, y si vence), cómo es la entrada y, con Entrada, la lista guardada en el teléfono.
 ///
-/// En el paso 7a solo se ofrece lo que ya funciona: la lista y buscar (permiso Entrada). Escanear (7b) y taquilla,
-/// totales y equipo (7c) entran aquí después; mientras, no hay botones que no hagan nada.
+/// Se ofrece lo que ya funciona: con Entrada, escanear (7b), la lista y buscar. Taquilla, totales y equipo (7c) entran
+/// aquí después; mientras, no hay botones que no hagan nada.
 ///
 /// La lista se sincroniza al abrir, al volver al frente, al jalar para refrescar y cada cierto tiempo con la pantalla
 /// a la vista (`keepSynced`). Sin red se usa lo guardado y se dice de cuándo es; si es vieja, se avisa. Lo que llega
@@ -199,14 +199,15 @@ public final class StaffEventViewModel {
 
     // MARK: - Cargar
 
-    /// Cómo es la entrada, y los días y funciones del evento: `staffAssignments` en cada día del evento (hasta 14).
-    /// Si no llega, los permisos se describen sin nombres de días ni funciones.
+    /// Cómo es la entrada, y los días y funciones del evento: `staffAssignments` de ayer a hoy + 12 (la fecha de la
+    /// iglesia), dentro del evento, como el escáner (`DoorRules.window`). Si no llega, los permisos se describen sin
+    /// nombres de días ni funciones (tampoco los de fuera de esos 14 días).
     public func loadDetails() async {
         guard let event, session.isSignedIn else { return }
         let generation = session.generation
         var merged = Details()
         var found = false
-        for day in Self.days(from: event.startsOn, to: event.endsOn).prefix(14) {
+        for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: CalendarDay(now())) {
             guard let assignments = try? await repository.assignments(on: day) else { return }
             guard session.generation == generation else { return }
             guard let assignment = assignments.first(where: { $0.id == eventId }) else { continue }
@@ -301,17 +302,5 @@ public final class StaffEventViewModel {
             return details?.days.first { $0.id == dayId }.map { "El \(StaffText.dayInSentence($0.date))" } ?? "Un día del evento"
         }
         return "Todo el evento"
-    }
-
-    /// Los días del calendario de `start` a `end` (los dos incluidos).
-    static func days(from start: CalendarDay, to end: CalendarDay) -> [CalendarDay] {
-        guard var date = start.date, let last = end.date, start <= end else { return [start] }
-        var days: [CalendarDay] = []
-        while date <= last.addingTimeInterval(1), days.count < 60 {
-            days.append(CalendarDay(date))
-            guard let next = ChurchTime.calendar.date(byAdding: .day, value: 1, to: date) else { break }
-            date = next
-        }
-        return days
     }
 }

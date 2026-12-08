@@ -120,6 +120,8 @@ public struct RecordedRequest: Sendable {
     public let headers: [String: String]
     /// El cuerpo, byte por byte.
     public let body: Data
+    /// Cuánto iba a esperar la respuesta (`URLRequest.timeoutInterval`).
+    public let timeout: TimeInterval
 
     /// Un encabezado, sin importar mayúsculas.
     public func header(_ name: String) -> String? {
@@ -136,6 +138,7 @@ public struct RecordedRequest: Sendable {
         method = request.httpMethod ?? "GET"
         url = request.url
         headers = request.allHTTPHeaderFields ?? [:]
+        timeout = request.timeoutInterval
         body = Self.body(of: request)
         if method == "GET" {
             operationName = ""

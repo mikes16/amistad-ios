@@ -3,7 +3,7 @@
 Las dos apps de Amistad Saltillo para iPhone, en SwiftUI:
 
 - **Amistad**, para toda la iglesia: Inicio, eventos, mensajes, grupos, avisos y boletos.
-- **Servidores**, para quienes reciben a la gente en la entrada: mis permisos (o pedirlos), «Hoy», mis eventos y, con el permiso de Entrada, la lista de asistentes guardada en el teléfono para buscar con o sin señal. Escanear (paso 7b) y taquilla, totales y equipo (7c) se construyen sobre esa base.
+- **Servidores**, para quienes reciben a la gente en la entrada: mis permisos (o pedirlos), «Hoy», mis eventos y, con el permiso de Entrada, la lista de asistentes guardada en el teléfono para buscar y escanear boletos en la puerta, con o sin señal. Taquilla, totales y equipo (7c) se construyen sobre esa base.
 
 Las dos hablan con la misma API de GraphQL (`amistad-api`) y comparten los componentes del design system «Amistad SLW».
 
@@ -176,6 +176,10 @@ Sin eso, los enlaces se siguen abriendo en el sitio, como hoy.
 
 Con el permiso de Entrada, Servidores guarda la lista de asistentes de cada evento en el teléfono (`Application Support/Rosters`, un archivo por evento, protegido hasta el primer desbloqueo y fuera de los respaldos), con la cuenta que la bajó, y la borra al cerrar sesión, cambiar de cuenta o perder el permiso. La primera vez baja completa; después, solo lo que cambió. También guarda mis permisos (`Application Support/Staff`), para abrir sin red: dice «Sin conexión · permisos de hace…» y vuelve a preguntar al volver la red. Detalle, la regla de lo que vence sin red, y por qué archivos y no SwiftData ni GRDB, en «Cómo quedó el paso 7a», en `docs/ARQUITECTURA.md`.
 
+### Escanear en la puerta
+
+Servidores lee el QR del boleto con la cámara (pide permiso con el texto de `NSCameraUsageDescription` del target; si se niega, ofrece Ajustes y buscar a mano) y decide en el teléfono, sin red: revisa la firma Ed25519 del código con las llaves de mis permisos guardados y busca su huella en la lista guardada. Cada entrada marcada se escribe primero en el teléfono (`Application Support/Scans`, un archivo por cuenta y evento, protegido y fuera de los respaldos) y se sube por lotes cuando hay red; lo pendiente (y lo que la API rechazó, que queda retenido) **no** se borra al cerrar sesión: se sube cuando esa misma cuenta vuelva a entrar. Para escanear sin señal hace falta haber abierto el escáner del evento con red en los 12 días anteriores (baja la lista y las reglas de entrada de ayer a hoy + 12). Detalle en «Cómo quedó el paso 7b», en `docs/ARQUITECTURA.md`.
+
 ## Compilación automática
 
 Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
@@ -196,6 +200,6 @@ swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, c
 ## Lo que falta
 
 - El dominio asociado para que los enlaces del sitio abran la app (ver «Boletos, Apple Wallet y enlaces»); sin él, una invitación a la familia se abre en el sitio, no en la app.
-- Servidores: escanear (paso 7b) y taquilla, totales y equipo (7c).
+- Servidores: taquilla, totales y equipo (7c).
 - Fuentes de la marca e icono de cada app.
 - Lo que el Inicio nuevo pide y la API todavía no trae (tipos de grupo con color, «Invita», tarjetas de «Conoce Amistad», serie actual): está descrito en el documento de contratos del backend.

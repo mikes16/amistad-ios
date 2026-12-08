@@ -203,6 +203,42 @@ public struct StoredRoster: Hashable, Sendable {
         )
     }
 
+    /// La lista con entradas y credenciales que la API acaba de contestar (las que subió este teléfono, o las que ya
+    /// existían): una entrada con el mismo id se reemplaza (la API se quedó con la más temprana); una credencial que
+    /// la persona ya tenía no se repite. Lo demás queda igual, también `since`: la siguiente actualización trae la
+    /// verdad del servidor.
+    public func recording(checkins: [RosterCheckin], credentials: [RosterCredential]) -> StoredRoster {
+        let changed = registrations.map { registration -> RosterRegistration in
+            let people = Set(registration.attendees.map(\.id))
+            let mine = checkins.filter { people.contains($0.attendeeId) }
+            let handed = credentials.filter { people.contains($0.attendeeId) }
+            guard !mine.isEmpty || !handed.isEmpty else { return registration }
+            var entries = registration.checkins
+            for checkin in mine {
+                if let index = entries.firstIndex(where: { $0.id == checkin.id }) {
+                    entries[index] = checkin
+                } else {
+                    entries.append(checkin)
+                }
+            }
+            var given = registration.credentials
+            for credential in handed where !given.contains(where: { $0.attendeeId == credential.attendeeId && $0.kind == credential.kind }) {
+                given.append(credential)
+            }
+            return RosterRegistration(
+                id: registration.id, status: registration.status, sessionId: registration.sessionId,
+                contactName: registration.contactName, phoneLast4: registration.phoneLast4,
+                paymentState: registration.paymentState, amountDueCents: registration.amountDueCents,
+                attendees: registration.attendees, tickets: registration.tickets,
+                checkins: entries.sorted { ($0.scannedAt, $0.id) < ($1.scannedAt, $1.id) }, credentials: given
+            )
+        }
+        return StoredRoster(
+            eventId: eventId, owner: owner, scope: scope, registrations: changed, since: since, syncedAt: syncedAt,
+            ticketKeys: ticketKeys
+        )
+    }
+
     /// Cuántas personas con lugar hay.
     public var activePeople: Int {
         registrations.reduce(0) { $0 + $1.attendees.filter(\.isActive).count }

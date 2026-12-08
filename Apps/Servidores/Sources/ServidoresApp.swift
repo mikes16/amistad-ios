@@ -55,11 +55,17 @@ struct RootView: View {
             }
         }
         .task(id: container.session.generation) { await container.entry.load() }
-        // Cada entrada y cada salida: las listas guardadas de una sesión que terminó se borran.
+        // Las entradas marcadas sin subir: cada cierto tiempo mientras la app está abierta (y al cambiar la sesión, con
+        // la cuenta nueva: las de otra no se suben con esta).
+        .task(id: container.session.generation) { await keepUploading() }
+        // Cada entrada y cada salida: las listas guardadas de una sesión que terminó se borran; de las entradas
+        // marcadas solo lo que ya tiene respuesta.
         .onChange(of: container.session.generation) {
             Task {
                 await container.rosters.sessionChanged()
                 await container.savedProfile.sessionChanged()
+                await container.scans.sessionChanged()
+                await container.scans.refreshCounts()
             }
             todayPath = []
             eventsPath = []
@@ -69,15 +75,19 @@ struct RootView: View {
                 // A lo mejor me dieron (o me quitaron) permisos desde el panel.
                 Task { await container.entry.load() }
                 Task { await container.notifications.refreshPermission() }
+                Task { await container.scans.uploadAll() }
             } else if phase == .background {
                 // Si alguien atrasa el reloj mientras tanto, lo guardado no rejuvenece.
                 Task { await container.entry.noteTime() }
             }
         }
+        .onAppear { container.connectivity.isOnline = network.isOnline }
         .onChange(of: network.isOnline) { _, online in
-            // Volvió la red: a lo mejor entré con los permisos guardados.
+            container.connectivity.isOnline = online
+            // Volvió la red: a lo mejor entré con los permisos guardados, y hay entradas que subir.
             if online {
                 Task { await container.entry.load() }
+                Task { await container.scans.uploadAll() }
             }
         }
         .onChange(of: container.notifications.opened) { _, push in
@@ -121,11 +131,30 @@ struct RootView: View {
             .tag(StaffTab.me)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            // Sin respuesta del servidor: se entró con lo guardado.
-            if let notice = container.entry.offlineNotice {
-                Banner(notice, tone: .warning)
-                    .padding(.horizontal, Space.s14)
-                    .padding(.bottom, Space.s6)
+            VStack(spacing: Space.s6) {
+                // Sin respuesta del servidor: se entró con lo guardado.
+                if let notice = container.entry.offlineNotice {
+                    Banner(notice, tone: .warning)
+                }
+                // Entradas de otra cuenta en este teléfono: esperan a su cuenta.
+                if let others = container.othersUnsentNotice {
+                    Banner(others, tone: .info)
+                }
+            }
+            .padding(.horizontal, Space.s14)
+            .padding(.bottom, Space.s6)
+        }
+    }
+
+    /// Sube lo pendiente de la cuenta con sesión cada dos minutos, mientras la app está abierta. Termina al cambiar la
+    /// sesión (su tarea se cancela) y empieza otra con la nueva.
+    private func keepUploading() async {
+        while !Task.isCancelled {
+            if container.connectivity.isOnline { await container.scans.uploadAll() }
+            do {
+                try await Task.sleep(for: .seconds(120))
+            } catch {
+                return
             }
         }
     }

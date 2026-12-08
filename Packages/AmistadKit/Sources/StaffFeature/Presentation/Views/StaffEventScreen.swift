@@ -2,19 +2,21 @@ import AmistadCore
 import AmistadDesign
 import SwiftUI
 
-/// Un evento en Servidores: mis permisos y su alcance, cómo es la entrada y, con Entrada, la lista guardada en el
-/// teléfono (de cuándo es, si es vieja o si no hay red) con «Ver la lista y buscar» (`openRoster`, con las funciones
-/// del evento que se conocen, para nombrar la de cada registro). Sin Entrada,
-/// «Pedir permiso de Entrada». Escanear (7b) y taquilla (7c) se agregan aquí después.
+/// Un evento en Servidores: mis permisos y su alcance, cómo es la entrada y, con Entrada, «Escanear boletos»
+/// (`openScanner`) y la lista guardada en el teléfono (de cuándo es, si es vieja o si no hay red) con «Ver la lista y
+/// buscar» (`openRoster`, con las funciones del evento que se conocen, para nombrar la de cada registro). Sin Entrada,
+/// «Pedir permiso de Entrada». Taquilla (7c) se agrega aquí después.
 public struct StaffEventScreen: View {
     @Environment(\.palette) private var palette
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: StaffEventViewModel
     private let openRoster: ([StaffSession]) -> Void
+    private let openScanner: () -> Void
 
-    public init(model: StaffEventViewModel, openRoster: @escaping ([StaffSession]) -> Void) {
+    public init(model: StaffEventViewModel, openRoster: @escaping ([StaffSession]) -> Void, openScanner: @escaping () -> Void) {
         _model = State(initialValue: model)
         self.openRoster = openRoster
+        self.openScanner = openScanner
     }
 
     public var body: some View {
@@ -41,6 +43,10 @@ public struct StaffEventScreen: View {
                             .foregroundStyle(palette.inkMuted)
                     }
                     if model.canCheckIn {
+                        Button(action: openScanner) {
+                            Label("Escanear boletos", systemImage: "qrcode.viewfinder")
+                        }
+                        .buttonStyle(.amistad(.primary, fullWidth: true))
                         rosterCard
                     } else {
                         askForCheckin
@@ -176,7 +182,7 @@ public struct StaffEventScreen: View {
 
 #Preview {
     NavigationStack {
-        StaffEventScreen(model: .preview(), openRoster: { _ in })
+        StaffEventScreen(model: .preview(), openRoster: { _ in }, openScanner: {})
     }
     .amistadTheme(.servidores, dark: true)
 }

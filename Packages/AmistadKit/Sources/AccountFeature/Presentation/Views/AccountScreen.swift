@@ -33,7 +33,7 @@ public struct AccountScreen: View {
                     Task { await model.signOut() }
                 }
             } message: {
-                Text("Este teléfono deja de recibir tus avisos hasta que vuelvas a entrar.")
+                Text(model.signOutMessage)
             }
             .confirmationDialog("¿Borrar tu cuenta?", isPresented: $isConfirmingDeletion, titleVisibility: .visible) {
                 Button("Borrar mi cuenta", role: .destructive) {

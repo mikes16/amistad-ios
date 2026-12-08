@@ -186,8 +186,12 @@ public struct StaffEntryScreen<SignIn: View, Account: View>: View {
         signOutButton("Entrar con otra cuenta")
     }
 
-    /// Sale de la cuenta, con lo que tarda la baja del teléfono a la vista.
+    /// Sale de la cuenta, con lo que tarda la baja del teléfono a la vista. Si hay entradas sin subir, lo dice antes.
+    @ViewBuilder
     private func signOutButton(_ title: String) -> some View {
+        if let unsent = model.unsentNotice {
+            Banner(unsent, tone: .warning)
+        }
         Button {
             Task { await model.signOut() }
         } label: {

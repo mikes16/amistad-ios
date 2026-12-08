@@ -32,15 +32,27 @@ public final class AccountViewModel {
     private let repository: any AccountRepository
     private let session: any AccountSession
     private let now: @Sendable () -> Date
+    private let signOutWarning: @MainActor () -> String?
 
+    /// - Parameter signOutWarning: lo que hay que saber antes de salir, si algo (p. ej. en Servidores, entradas
+    ///   marcadas sin subir). La app lo da; Cuenta no sabe de qué se trata.
     public init(
         repository: any AccountRepository,
         session: any AccountSession,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        signOutWarning: @escaping @MainActor () -> String? = { nil }
     ) {
         self.repository = repository
         self.session = session
         self.now = now
+        self.signOutWarning = signOutWarning
+    }
+
+    /// Lo que dice «¿Cerrar sesión?» antes de salir.
+    public var signOutMessage: String {
+        let base = "Este teléfono deja de recibir tus avisos hasta que vuelvas a entrar."
+        guard let warning = signOutWarning() else { return base }
+        return "\(warning) \(base)"
     }
 
     public var isSignedIn: Bool { session.isSignedIn }

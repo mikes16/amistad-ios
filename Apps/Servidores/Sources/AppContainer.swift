@@ -25,10 +25,17 @@ final class AppContainer {
     let rosters: OfflineRosters
     /// Mis permisos guardados en el teléfono, para entrar sin red. La raíz avisa cada cambio de sesión.
     let savedProfile: OfflineProfile
+    /// Las entradas marcadas en este teléfono y su subida. No sigue las reglas de borrado de la lista: lo pendiente
+    /// se queda para su cuenta. La raíz avisa cada cambio de sesión y la sube al volver la red, al volver al frente y
+    /// cada cierto tiempo.
+    let scans: ScanQueue
+    /// Si hay red: la raíz lo pone al día (`NetworkWatch`); el escáner lo lee al marcar cada entrada.
+    let connectivity = Connectivity()
 
     private let staffSession: StaffSessionAdapter
     private let account: any AccountRepository
     private let staff: any StaffRepository
+    private let crypto: any TicketCrypto
     private let nonces: any AppleNonceProviding
     private let allowsDevToken: Bool
 
@@ -37,15 +44,19 @@ final class AppContainer {
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         account: any AccountRepository,
-        staff: any StaffRepository & RosterRepository,
+        staff: any StaffRepository & RosterRepository & CheckinRepository,
         rosterStore: any RosterStore,
         profileStore: any StaffProfileStore,
+        scanStore: any ScanStore,
+        crypto: any TicketCrypto,
+        deviceId: String?,
         siteURL: URL,
         allowsDevToken: Bool
     ) {
         let staffSession = StaffSessionAdapter(session: session)
         let rosters = OfflineRosters(store: rosterStore, session: staffSession, repository: staff)
         let savedProfile = OfflineProfile(store: profileStore, session: staffSession)
+        let scans = ScanQueue(store: scanStore, session: staffSession, repository: staff, rosters: rosters, deviceId: deviceId)
         self.session = session
         self.staffSession = staffSession
         self.nonces = nonces
@@ -56,13 +67,24 @@ final class AppContainer {
         self.allowsDevToken = allowsDevToken
         self.rosters = rosters
         self.savedProfile = savedProfile
+        self.scans = scans
+        self.crypto = crypto
         profile = CompleteProfileViewModel(repository: account, session: session)
         entry = StaffEntryViewModel(
             repository: staff,
             account: StaffAccount(account: account),
             session: staffSession,
             rosters: rosters,
-            savedProfile: savedProfile
+            savedProfile: savedProfile,
+            unsentScans: { [scans] in
+                _ = scans.version
+                return scans.pendingTotal
+            },
+            // El servidor contestó mis permisos: lo retenido por permiso donde volví a tener Entrada se sube. Sin
+            // esperar: la entrada no se detiene por la subida.
+            serverAnswered: { [scans] profile, date in
+                Task { await scans.permissionsAnswered(profile, at: date) }
+            }
         )
     }
 
@@ -78,16 +100,23 @@ final class AppContainer {
             staff: StaffFeature.liveRepository(api: services.api),
             rosterStore: StaffFeature.rosterStore(directory: support.appendingPathComponent("Rosters", isDirectory: true)),
             profileStore: StaffFeature.profileStore(directory: support.appendingPathComponent("Staff", isDirectory: true)),
+            scanStore: StaffFeature.scanStore(directory: support.appendingPathComponent("Scans", isDirectory: true)),
+            crypto: StaffFeature.ticketCrypto,
+            deviceId: Installation.id,
             siteURL: AppInfo.siteURL,
             allowsDevToken: AppInfo.allowsDevToken
         )
-        // Lo guardado sin sesión era de una sesión que ya terminó (salvo antes del primer desbloqueo).
+        // Lo guardado sin sesión era de una sesión que ya terminó (salvo antes del primer desbloqueo). De las entradas
+        // marcadas solo se borra lo que ya tiene respuesta: lo pendiente espera a su cuenta.
         let rosters = rosters
         let savedProfile = savedProfile
+        let scans = scans
         let protectedData = services.isProtectedDataAvailable
         Task {
             await rosters.launched(protectedDataAvailable: protectedData)
             await savedProfile.launched(protectedDataAvailable: protectedData)
+            await scans.launched(protectedDataAvailable: protectedData)
+            await scans.refreshCounts()
         }
     }
 
@@ -101,6 +130,9 @@ final class AppContainer {
             staff: FakeStaffRepository(),
             rosterStore: MemoryRosterStore(),
             profileStore: MemoryProfileStore(),
+            scanStore: MemoryScanStore(),
+            crypto: PreviewTicketCrypto(),
+            deviceId: nil,
             siteURL: URL(string: "https://somosamistad.org")!,
             allowsDevToken: true
         )
@@ -144,13 +176,53 @@ final class AppContainer {
         RosterEntryViewModel(registration: registration, sessions: sessions)
     }
 
+    /// Escanear en un evento: con la lista del evento para buscar y marcar a mano.
+    func makeScanner(eventId: String) -> ScannerViewModel {
+        ScannerViewModel(
+            eventId: eventId,
+            search: makeRoster(eventId: eventId),
+            repository: staff,
+            rosters: rosters,
+            scans: scans,
+            session: staffSession,
+            profile: { [entry] in entry.profile },
+            refreshProfile: { [entry] in await entry.askServer() },
+            permissionTime: { [entry] in entry.permissionTime() },
+            crypto: crypto,
+            isOnline: { [connectivity] in connectivity.isOnline }
+        )
+    }
+
+    func makeScanHistory(eventId: String) -> ScanHistoryViewModel {
+        ScanHistoryViewModel(eventId: eventId, scans: scans, session: staffSession, isOnline: { [connectivity] in connectivity.isOnline })
+    }
+
+    /// Hay entradas sin subir de otra cuenta en este teléfono (no se ven ni se suben con esta sesión), o en un archivo
+    /// que esta versión no pudo leer: se avisa.
+    var othersUnsentNotice: String? {
+        _ = scans.version
+        let parts = [ScanText.othersUnsent(scans.othersPending), scans.hasSetAside ? ScanText.setAside : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
     func makeSignIn() -> SignInViewModel {
         SignInViewModel(session: session, nonces: nonces, allowsDevToken: allowsDevToken)
     }
 
     func makeAccount() -> AccountViewModel {
-        AccountViewModel(repository: account, session: session)
+        AccountViewModel(repository: account, session: session, signOutWarning: { [scans] in
+            _ = scans.version
+            return ScanText.unsentBeforeSignOut(scans.pendingTotal, setAside: scans.hasSetAside)
+        })
     }
+}
+
+/// Si el teléfono tiene red, como lo dice `NetworkWatch` (la raíz lo pone al día). Aparte para que el contenedor no
+/// importe `Network`.
+@MainActor
+@Observable
+final class Connectivity {
+    var isOnline = true
 }
 
 /// La sesión de Cuenta, como la usa Servidores: saber cuál es y salir.

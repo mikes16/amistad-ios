@@ -267,3 +267,42 @@ struct StaffRosterResponse: Decodable, Sendable {
 struct StaffSearchResponse: Decodable, Sendable {
     let staffSearch: [RosterRegistrationDTO]
 }
+
+struct StaffSubmitCheckinsResponse: Decodable, Sendable {
+    let staffSubmitCheckins: PayloadDTO
+
+    struct PayloadDTO: Decodable, Sendable {
+        let results: [OutcomeDTO]
+    }
+
+    struct OutcomeDTO: Decodable, Sendable {
+        let clientId: String
+        let attendeeId: String?
+        let result: String
+        let checkinId: String?
+        let message: String
+        let firstScannedAt: Date?
+        let firstScannedBy: String?
+        let replacedLaterScan: Bool
+        let scannedAtAdjusted: Bool
+
+        func toDomain() -> CheckinOutcome {
+            CheckinOutcome(
+                // La API devuelve el `clientId` como lo recibió; el teléfono los guarda en minúsculas.
+                clientId: clientId.lowercased(),
+                attendeeId: attendeeId,
+                result: CheckinOutcome.Result(apiValue: result),
+                checkinId: checkinId,
+                message: message,
+                firstScannedAt: firstScannedAt,
+                firstScannedBy: firstScannedBy,
+                replacedLaterScan: replacedLaterScan,
+                scannedAtAdjusted: scannedAtAdjusted
+            )
+        }
+    }
+
+    func toDomain() -> [CheckinOutcome] {
+        staffSubmitCheckins.results.map { $0.toDomain() }
+    }
+}

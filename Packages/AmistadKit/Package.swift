@@ -30,8 +30,8 @@ let swiftSettings: [SwiftSetting] = [.enableExperimentalFeature("StrictConcurren
 var dependencies: [Package.Dependency] = []
 var apiDependencies: [Target.Dependency] = ["AmistadCore"]
 if !withUI {
-    // CryptoKit es de Apple; en Linux su equivalente es swift-crypto. Solo se usa para la huella
-    // de las operaciones registradas.
+    // CryptoKit es de Apple; en Linux su equivalente es swift-crypto. Solo lo usa `AmistadAPI/Cryptography.swift`:
+    // las huellas (operaciones registradas, llave de la cuenta, códigos de boleto) y las firmas de los boletos.
     dependencies.append(.package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"))
     apiDependencies.append(.product(name: "Crypto", package: "swift-crypto"))
 }
