@@ -94,6 +94,73 @@ private actor Slow: MessagesRepository {
     }
 }
 
+/// La primera página: la primera petición la suelta la prueba (`first`, si `held`), la segunda tarda (si `slow`; y
+/// si la cancelan falla como la real) y las demás contestan de inmediato. La página que sigue de mensajes la suelta
+/// la prueba (`nextMessages`); la de alabanza también (`nextWorship`) si `heldWorship`.
+private actor Staggered: MessagesRepository {
+    let first = Gate<Page<MessageSummary>>()
+    let nextMessages = Gate<Page<MessageSummary>>()
+    let nextWorship = Gate<Page<MessageSummary>>()
+    private(set) var firstPages = 0
+    private(set) var worshipPages = 0
+    let all: [MessageSummary]
+    private let held: Bool
+    private let slow: Bool
+    private let heldWorship: Bool
+
+    init(_ all: [MessageSummary], held: Bool = true, slow: Bool = true, heldWorship: Bool = false) {
+        self.all = all
+        self.held = held
+        self.slow = slow
+        self.heldWorship = heldWorship
+    }
+
+    func messages(after cursor: String?, kind: MessageKind, search: String?) async throws -> Page<MessageSummary> {
+        if let cursor {
+            if kind == .message { return try await nextMessages.wait() }
+            worshipPages += 1
+            if heldWorship { return try await nextWorship.wait() }
+            return Page(slicing: all.filter { $0.kind == kind }, first: 2, after: cursor)
+        }
+        firstPages += 1
+        if firstPages == 1, held { return try await first.wait() }
+        if firstPages == 2, slow {
+            do {
+                try await Task.sleep(for: .seconds(30))
+            } catch {
+                throw APIError.transport(URLError(.cancelled))
+            }
+        }
+        return Page(slicing: all.filter { $0.kind == kind }, first: 2, after: nil)
+    }
+
+    func message(id: MessageSummary.ID) async throws -> MessageDetail { throw AppError(.failed) }
+    func series(id: Series.ID) async throws -> Series { throw AppError(.failed) }
+    func seriesList(after cursor: String?) async throws -> Page<SeriesSummary> { throw AppError(.failed) }
+}
+
+/// Mensajes completos: la primera petición la suelta la prueba; las demás contestan de inmediato.
+private actor FirstHeld: MessagesRepository {
+    let gate = Gate<MessageDetail>()
+    private var calls = 0
+    let all: [MessageSummary]
+
+    init(_ all: [MessageSummary]) {
+        self.all = all
+    }
+
+    func message(id: MessageSummary.ID) async throws -> MessageDetail {
+        calls += 1
+        if calls == 1 { return try await gate.wait() }
+        guard let found = all.first(where: { $0.id == id }) else { throw AppError(.failed, code: "not_found") }
+        return MessageDetail(summary: found, description: nil, views: nil)
+    }
+
+    func messages(after cursor: String?, kind: MessageKind, search: String?) async throws -> Page<MessageSummary> { throw AppError(.failed) }
+    func series(id: Series.ID) async throws -> Series { throw AppError(.failed) }
+    func seriesList(after cursor: String?) async throws -> Page<SeriesSummary> { throw AppError(.failed) }
+}
+
 /// Espera (con tope) a que se cumpla algo que pasa en otra tarea; si no, la prueba falla.
 @MainActor
 private func eventually(_ what: Comment, _ condition: () async -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async {
@@ -279,6 +346,122 @@ struct MessagesQueryTests {
         await repository.setSlow([])
         await model.loadIfNeeded()
         #expect(model.rows.map(\.id) == ["m_1", "m_2"], "Al volver se pide de nuevo")
+    }
+
+    @Test func aFailedListIsAskedAgainOnReturn() async {
+        let repository = FakeMessagesRepository(messages: all, failing: true)
+        let model = MessagesViewModel(repository: repository, now: { Sample.now }, sleep: { _ in })
+        await model.loadIfNeeded()
+        #expect(model.state.error?.reason == .offline)
+        await repository.setFailure(nil)
+        await model.loadIfNeeded()
+        #expect(model.rows.map(\.id) == ["m_1", "m_2"])
+    }
+
+    @Test func anOldLoadArrivingAfterTheNewOneWasCancelledAsksAgain() async {
+        let repository = Staggered(all)
+        let model = MessagesViewModel(repository: repository, now: { Sample.now }, sleep: { _ in })
+        // Va una carga suelta (la ficha de alabanza); se jala para refrescar y se sale de la pestaña.
+        let selecting = Task { await model.select(.worship) }
+        await repository.first.requested()
+        let refreshing = Task { await model.load() }
+        await eventually("se pide el refresco") { await repository.firstPages == 2 }
+        refreshing.cancel()
+        await refreshing.value
+
+        // Al volver hay una en camino: no se pide otra.
+        await model.loadIfNeeded()
+        #expect(await repository.firstPages == 2)
+
+        // La que iba en camino llega tarde y se descarta, pero no se queda cargando: se pide de nuevo.
+        await repository.first.answer(Page(nodes: [all[2]], pageInfo: .last))
+        await selecting.value
+        #expect(model.rows.map(\.id) == ["w_1"])
+        #expect(await repository.firstPages == 3)
+    }
+
+    @Test func anOldLoadArrivingLateOtherwiseAsksNothing() async {
+        // La nueva va en camino: ella contesta.
+        let onItsWay = Staggered(all)
+        let model = MessagesViewModel(repository: onItsWay, now: { Sample.now }, sleep: { _ in })
+        let selecting = Task { await model.select(.worship) }
+        await onItsWay.first.requested()
+        let refreshing = Task { await model.load() }
+        await eventually("se pide el refresco") { await onItsWay.firstPages == 2 }
+        await onItsWay.first.answer(Page(nodes: [all[2]], pageInfo: .last))
+        await selecting.value
+        #expect(await onItsWay.firstPages == 2)
+        refreshing.cancel()
+        await refreshing.value
+
+        // La nueva ya llegó: no hay nada que pedir.
+        let arrived = Staggered(all, slow: false)
+        let other = MessagesViewModel(repository: arrived, now: { Sample.now }, sleep: { _ in })
+        let changing = Task { await other.select(.worship) }
+        await arrived.first.requested()
+        await other.load()
+        await arrived.first.answer(Page(nodes: [all[2]], pageInfo: .last))
+        await changing.value
+        #expect(other.rows.map(\.id) == ["w_1"])
+        #expect(await arrived.firstPages == 2)
+
+        // Las dos se cancelaron (se dejó la pestaña): no se pide nada hasta volver.
+        let left = Staggered(all)
+        let third = MessagesViewModel(repository: left, now: { Sample.now }, sleep: { _ in })
+        let loading = Task { await third.select(.worship) }
+        await left.first.requested()
+        let refresh = Task { await third.load() }
+        await eventually("se pide el refresco") { await left.firstPages == 2 }
+        refresh.cancel()
+        await refresh.value
+        loading.cancel()
+        await left.first.answer(Page(nodes: [all[2]], pageInfo: .last))
+        await loading.value
+        #expect(await left.firstPages == 2)
+        await third.loadIfNeeded()
+        #expect(third.rows.map(\.id) == ["w_1"])
+    }
+
+    @Test func theOldListsNextPageDoesNotHoldTheNewOnes() async {
+        let messages = (1 ... 3).map { message("m_\($0)") } + (1 ... 3).map { message("w_\($0)", kind: .worship) }
+        let repository = Staggered(messages, held: false, slow: false)
+        let model = MessagesViewModel(repository: repository, now: { Sample.now }, sleep: { _ in })
+        await model.loadIfNeeded()
+        let old = Task { await model.loadMore() }
+        await repository.nextMessages.requested()
+
+        await model.select(.worship)
+        await model.loadMore()
+        #expect(model.rows.map(\.id) == ["w_1", "w_2", "w_3"], "La página de la lista nueva se pide aunque la vieja vaya en camino")
+
+        await repository.nextMessages.answer(Page(nodes: [messages[2]], pageInfo: .last))
+        await old.value
+        #expect(model.rows.map(\.id) == ["w_1", "w_2", "w_3"])
+    }
+
+    @Test func theOldListsNextPageDoesNotReleaseTheNewOnes() async {
+        let messages = (1 ... 3).map { message("m_\($0)") } + (1 ... 3).map { message("w_\($0)", kind: .worship) }
+        let repository = Staggered(messages, held: false, slow: false, heldWorship: true)
+        let model = MessagesViewModel(repository: repository, now: { Sample.now }, sleep: { _ in })
+        await model.loadIfNeeded()
+        let old = Task { await model.loadMore() }
+        await repository.nextMessages.requested()
+        await model.select(.worship)
+        let new = Task { await model.loadMore() }
+        await repository.nextWorship.requested()
+
+        // Termina la de la lista anterior: la de la nueva sigue en camino, y no se pide dos veces.
+        await repository.nextMessages.answer(Page(nodes: [messages[2]], pageInfo: .last))
+        await old.value
+        let again = Task { await model.loadMore() }
+        await settle()
+        #expect(await repository.worshipPages == 1)
+
+        await repository.nextWorship.answer(Page(nodes: [messages[5]], pageInfo: .last))
+        await repository.nextWorship.answer(Page(nodes: [messages[5]], pageInfo: .last))
+        await new.value
+        await again.value
+        #expect(model.rows.map(\.id) == ["w_1", "w_2", "w_3"])
     }
 
     @Test func refreshingAFailedListAndLeavingIsAskedAgainOnReturn() async {
@@ -490,6 +673,31 @@ struct MessagePlaybackTests {
         #expect(model.playback?.paused == true)
         await model.visibilityChanged(true)
         #expect(model.playback?.paused == false)
+    }
+
+    @Test func goingToTheBackgroundSavesOnlyTheScreenInSight() async {
+        let store = MemoryWatchProgressStore()
+        let history = WatchHistory(store: store, session: session, now: { Sample.now })
+        let repository = FakeMessagesRepository(messages: [message("m_A"), message("m_B")])
+        let behind = MessageViewModel(messageId: "m_A", summary: message("m_A"), repository: repository, history: history, now: { Sample.now })
+        await behind.load()
+        await behind.handle(.playing)
+        await behind.handle(.time(600))
+        await behind.visibilityChanged(false)
+
+        let inSight = MessageViewModel(messageId: "m_B", summary: message("m_B"), repository: repository, history: history, now: { Sample.now })
+        await inSight.load()
+        await inSight.handle(.playing)
+        await inSight.handle(.time(300))
+        await inSight.handle(.time(305))
+
+        let saves = await store.saves
+        await behind.movedToBackground()
+        #expect(await store.saves == saves, "La que quedó atrás ya guardó al dejar de verse")
+        await inSight.movedToBackground()
+        #expect(await store.saves == saves + 1)
+        #expect(await history.continueWatching().map(\.messageId) == ["m_B", "m_A"])
+        #expect(await history.resumePoint(for: "m_B") == 305)
     }
 
     @Test func goingToTheBackgroundSavesWithoutPausing() async {
@@ -763,6 +971,22 @@ struct ContinueAndSeriesGuardTests {
         #expect(model.rows.map(\.id) == ["m_1"])
         #expect(model.rows.first?.fraction == 100 / 2520.0)
         await repository.setFailure(nil)
+        await model.loadIfChanged()
+        #expect(model.rows.map(\.id) == ["m_2", "m_1"])
+    }
+
+    @Test func whatChangedDuringAShelfLoadIsAskedAgain() async {
+        let repository = FirstHeld([message("m_1"), message("m_2")])
+        let history = WatchHistory(store: MemoryWatchProgressStore(entries: [progress("m_1")]), session: session, now: { Sample.now })
+        let model = ContinueWatchingViewModel(repository: repository, history: history)
+        let first = Task { await model.loadIfChanged() }
+        await repository.gate.requested()
+        await history.record(messageId: "m_2", seconds: 200, duration: 2520, generation: history.generation)
+        await repository.gate.answer(MessageDetail(summary: message("m_1"), description: nil, views: nil))
+        await first.value
+        #expect(model.rows.map(\.id) == ["m_1"])
+
+        // Se anotó la versión de cuando empezó: lo que cambió mientras tanto se pide.
         await model.loadIfChanged()
         #expect(model.rows.map(\.id) == ["m_2", "m_1"])
     }

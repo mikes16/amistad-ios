@@ -233,7 +233,11 @@ public final class MessageViewModel {
     /// La app pasó a segundo plano: se guarda dónde iba, sin pedir la pausa. La app no declara audio en segundo
     /// plano, así que el sistema detiene la reproducción del teléfono por su cuenta; pedir la pausa solo apagaría
     /// la tele de quien manda el mensaje por AirPlay y bloquea el teléfono.
+    ///
+    /// Solo la pantalla que se ve: una que quedó atrás (en otra pestaña) ya guardó al dejar de verse, y guardarla
+    /// otra vez la pasaría al frente de «Seguir viendo» sin que nada cambiara.
     public func movedToBackground() async {
+        guard isVisible else { return }
         await save()
     }
 

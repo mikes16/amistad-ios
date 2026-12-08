@@ -74,6 +74,8 @@ public final class ContinueWatchingViewModel {
             let message = found[entry.messageId] ?? (failed.contains(entry.messageId) ? known[entry.messageId] : nil)
             return message.map { ContinueRow(message: $0, progress: entry) }
         }
+        // Se anota la versión de cuando empezó: lo que cambió mientras tanto se vuelve a pedir. Quitar uno que ya no
+        // existe también cambia el historial: una carga más, y ahí termina (ya no está).
         if failed.isEmpty {
             shownVersion = version
         }

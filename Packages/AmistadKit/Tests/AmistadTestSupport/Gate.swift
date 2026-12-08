@@ -9,20 +9,33 @@ import Testing
 /// `requested()` a que llegue la petición, revisa el estado y contesta con `answer(_:)` o `fail(_:)`.
 ///
 /// Nada espera para siempre: si la petición no llega a tiempo, `requested()` hace fallar la prueba (en lugar de
-/// colgar la corrida), y de ahí en adelante `wait()` falla de inmediato y contestar sin petición no hace nada.
+/// colgar la corrida), y de ahí en adelante `wait()` falla de inmediato y contestar sin petición no hace nada. Y una
+/// petición que nadie contesta (una que la prueba no esperaba) falla con `Expired` pasado `answerLimit`, en lugar
+/// de colgar la corrida.
 public actor Gate<Value: Sendable> {
-    /// La petición no llegó a tiempo.
+    /// La petición no llegó a tiempo, o nadie la contestó.
     public struct Expired: Error {}
 
-    private var pending: [CheckedContinuation<Value, any Error>] = []
+    private var pending: [(id: Int, continuation: CheckedContinuation<Value, any Error>)] = []
     private var expired = false
+    private var requests = 0
+    private let answerLimit: Duration
 
-    public init() {}
+    public init(answerLimit: Duration = .seconds(30)) {
+        self.answerLimit = answerLimit
+    }
 
-    /// Lo llama el repositorio falso: espera a que la prueba conteste.
+    /// Lo llama el repositorio falso: espera a que la prueba conteste (hasta `answerLimit`).
     public func wait() async throws -> Value {
         if expired { throw Expired() }
-        return try await withCheckedThrowingContinuation { pending.append($0) }
+        requests += 1
+        let id = requests
+        let limit = answerLimit
+        Task { [weak self] in
+            try? await Task.sleep(for: limit)
+            await self?.expire(id)
+        }
+        return try await withCheckedThrowingContinuation { pending.append((id, $0)) }
     }
 
     /// Espera a que haya `count` peticiones sin contestar (una, si no se dice), hasta `limit`. Si no llegan, la
@@ -47,19 +60,25 @@ public actor Gate<Value: Sendable> {
     /// Contesta la petición más vieja.
     public func answer(_ value: Value) {
         guard !pending.isEmpty else { return }
-        pending.removeFirst().resume(returning: value)
+        pending.removeFirst().continuation.resume(returning: value)
     }
 
     /// Contesta la petición más nueva: para que una respuesta vieja llegue después de una nueva.
     public func answerNewest(_ value: Value) {
         guard !pending.isEmpty else { return }
-        pending.removeLast().resume(returning: value)
+        pending.removeLast().continuation.resume(returning: value)
     }
 
     /// Hace fallar la petición más vieja.
     public func fail(_ error: any Error) {
         guard !pending.isEmpty else { return }
-        pending.removeFirst().resume(throwing: error)
+        pending.removeFirst().continuation.resume(throwing: error)
+    }
+
+    /// Nadie contestó a tiempo esta petición.
+    private func expire(_ id: Int) {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+        pending.remove(at: index).continuation.resume(throwing: Expired())
     }
 
     private static func fail(_ message: String) {

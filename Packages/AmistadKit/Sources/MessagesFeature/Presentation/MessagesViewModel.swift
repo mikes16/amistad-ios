@@ -26,7 +26,8 @@ public final class MessagesViewModel {
     private let repository: any MessagesRepository
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (Duration) async throws -> Void
-    private var isLoadingMore = false
+    /// La carga (su número) cuya página siguiente va en camino. Una de la lista anterior no detiene la de la nueva.
+    private var loadingMoreFor: Int?
     private var searchTask: Task<Void, Never>?
     /// Cada carga lleva su número: la respuesta de una carga anterior no se muestra.
     private var loads = 0
@@ -107,11 +108,15 @@ public final class MessagesViewModel {
 
     /// Pide la página que sigue. Si falla se queda con lo que tenía; al volver a llegar al final lo intenta de nuevo.
     public func loadMore() async {
-        guard !isLoadingMore, let cursor = state.value?.nextCursor else { return }
+        guard loadingMoreFor != loads, let cursor = state.value?.nextCursor else { return }
         let load = loads
-        isLoadingMore = true
+        loadingMoreFor = load
         loadMoreFailed = false
-        defer { isLoadingMore = false }
+        defer {
+            if loadingMoreFor == load {
+                loadingMoreFor = nil
+            }
+        }
         do {
             let page = try await repository.messages(after: cursor, kind: kind, search: query)
             guard load == loads else { return }
@@ -130,6 +135,17 @@ public final class MessagesViewModel {
 
     /// - Parameter resetting: otra consulta (otro tipo u otro texto): lo de antes deja de verse.
     private func reload(resetting: Bool) async {
+        var late = await fetch(resetting: resetting)
+        // Llegó tarde (había una más nueva) y la más nueva se canceló: nadie más va a pedir y la lista se quedaría
+        // cargando, con la pantalla a la vista. Se pide de nuevo; solo por una respuesta descartada, así que no hay
+        // bucle: cada vuelta necesita otra carga nueva que se cancele.
+        while late, running == 0, state.isLoading, !Task.isCancelled {
+            late = await fetch(resetting: false)
+        }
+    }
+
+    /// Pide la primera página. `true` si la respuesta llegó cuando ya había una carga más nueva (no se usa).
+    private func fetch(resetting: Bool) async -> Bool {
         loads += 1
         let load = loads
         running += 1
@@ -142,13 +158,15 @@ public final class MessagesViewModel {
         }
         do {
             let page = try await repository.messages(after: nil, kind: kind, search: query)
-            guard load == loads else { return }
+            guard load == loads else { return true }
             state.replace(with: page)
         } catch {
+            guard load == loads else { return true }
             // Una carga cancelada (ya viene otra búsqueda, o la pestaña dejó de verse) no es un error.
-            guard load == loads, !isCancellation(error) else { return }
+            guard !isCancellation(error) else { return false }
             state.fail(with: error)
         }
+        return false
     }
 }
 
