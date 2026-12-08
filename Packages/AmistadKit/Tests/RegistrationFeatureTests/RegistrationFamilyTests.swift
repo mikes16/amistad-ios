@@ -106,6 +106,24 @@ struct RegistrationFamilyTests {
         #expect(!model.selected.contains("p_9"))
     }
 
+    @Test func withAnotherSessionNobodyIsChosenEvenIfTheListAlreadyHadThem() async {
+        // La carga de al abrir ya trajo a Leo; la de «Agregar» llega con otra sesión.
+        let family = HeldFamily()
+        let model = flow(family: family)
+        let load = Task { await model.loadFamily() }
+        await family.members.requested()
+        await family.members.answer(FamilyMember.samples + [leo])
+        await load.value
+        #expect(model.selected == ["p_1"])
+
+        session.switchAccount()
+        let added = Task { await model.memberAdded("p_9") }
+        await family.members.requested()
+        await family.members.answer(FamilyMember.samples + [leo])
+        await added.value
+        #expect(model.selected == ["p_1"], "No se elige con la sesión de otra cuenta")
+    }
+
     @Test func anOlderLoadThatArrivesLateDoesNotHideTheNewPerson() async {
         let family = HeldFamily()
         let model = flow(family: family)

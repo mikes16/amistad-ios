@@ -878,7 +878,7 @@ Familia: armarla en la app (agregar a los hijos y a otros adultos, corregir sus 
 - Se abre desde «Más» (fila «Mi familia», solo con sesión) y desde una notificación o un enlace de familia.
 - Adultos primero, luego hijos, en el orden de la API. De cada quien: nombre, «Tú» o su parentesco, la edad si hay fecha (al día de hoy en la hora de la iglesia; «Menos de 1 año»), y «Con cuenta», «Sin cuenta todavía» o «Invitación enviada · vence el sábado 12 de diciembre». Una invitación que ya venció se ve como sin invitación.
 - A quien tiene cuenta (también a mí) no se le edita ni se le quita: la API solo deja que esa persona cambie sus datos o salga. Mis datos se cambian en «Mi cuenta».
-- Recarga al aparecer, al cambiar la sesión y con cada cambio a la familia (`reloadKey`). Una respuesta pedida antes de un cambio o con otra sesión se descarta; lo de otra sesión no se muestra. Cancelada (se fue de la pantalla) no es un error.
+- Recarga al aparecer, al cambiar la sesión y con cada cambio a la familia (`reloadKey`). Una respuesta pedida antes de un cambio o con otra sesión se descarta; lo de otra sesión no se muestra. Cancelada (se fue de la pantalla) no es un error. Si la sesión termina, la pantalla se cierra, como «Mi cuenta».
 
 **Agregar y editar**
 

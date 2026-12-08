@@ -27,10 +27,10 @@ public struct Family: Hashable, Sendable {
         public var name: String { person.name }
         public var isMe: Bool { person.isMe }
 
-        /// Se edita o se quita desde aquí: no tiene cuenta y no soy yo (mis datos se cambian en «Mi cuenta»).
-        public var isEditable: Bool { !hasAccount && !isMe }
+        /// Se edita o se quita desde aquí: no tiene cuenta. Yo siempre tengo (mis datos se cambian en «Mi cuenta»).
+        public var isEditable: Bool { !hasAccount }
 
-        /// Se le puede invitar a unir su cuenta: un adulto sin cuenta que no soy yo.
+        /// Se le puede invitar a unir su cuenta: un adulto sin cuenta.
         public var isInvitable: Bool { isEditable && person.role == .adult }
 
         /// La misma persona con otra invitación (o sin ninguna).

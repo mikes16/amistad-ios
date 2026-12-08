@@ -120,6 +120,9 @@ public final class FamilyViewModel {
     /// Cambia al entrar o salir y con cada cambio a la familia: la pantalla vuelve a cargar.
     public var reloadKey: [Int] { [session.generation, changes.version] }
 
+    /// Hay sesión: sin ella no hay familia que mostrar y la pantalla se cierra.
+    public var isSignedIn: Bool { session.isSignedIn }
+
     /// Invitar a otro adulto está encendido.
     public var isSharingEnabled: Bool { isSharingEnabledNow() }
 
@@ -219,11 +222,10 @@ public final class FamilyViewModel {
     // MARK: - Agregar y editar
 
     /// La hoja para agregar a alguien (`nil`) o editar a quien no tiene cuenta. Al guardar o quitar, la lista se
-    /// actualiza sin esperar a recargar.
+    /// actualiza sin esperar a recargar. La hoja solo avisa con la sesión con que se abrió.
     public func makeForm(for personId: String? = nil) -> MemberFormViewModel? {
         let member = personId.flatMap { id in state.value?.members.first { $0.personId == id } }
         if personId != nil, member?.isEditable != true { return nil }
-        let generation = session.generation
         return MemberFormViewModel(
             member: member,
             repository: repository,
@@ -231,28 +233,23 @@ public final class FamilyViewModel {
             changes: changes,
             upcoming: upcoming,
             now: now,
-            saved: { [weak self] saved in self?.saved(saved, generation: generation) },
-            removed: { [weak self] personId in self?.removed(personId, generation: generation) }
+            saved: { [weak self] saved in self?.saved(saved) },
+            removed: { [weak self] personId in self?.removed(personId) }
         )
     }
 
-    private func saved(_ member: Family.Member, generation: Int) {
-        guard session.generation == generation, let family = loadedState.value else { return }
+    private func saved(_ member: Family.Member) {
+        guard let family = loadedState.value else { return }
         if family.members.contains(where: { $0.personId == member.personId }) {
             loadedState = .loaded(family.with(members: family.members.map { $0.personId == member.personId ? member : $0 }))
         } else {
-            // Los adultos van primero: uno nuevo va después del último adulto.
-            var members = family.members
-            let index = member.person.role == .child
-                ? members.endIndex
-                : (members.lastIndex { $0.person.role != .child }.map { $0 + 1 } ?? members.startIndex)
-            members.insert(member, at: index)
-            loadedState = .loaded(family.with(members: members))
+            // Al final: la lista separa adultos e hijos, cada grupo en orden de alta.
+            loadedState = .loaded(family.with(members: family.members + [member]))
         }
     }
 
-    private func removed(_ personId: String, generation: Int) {
-        guard session.generation == generation, let family = loadedState.value else { return }
+    private func removed(_ personId: String) {
+        guard let family = loadedState.value else { return }
         loadedState = .loaded(family.with(members: family.members.filter { $0.personId != personId }))
     }
 

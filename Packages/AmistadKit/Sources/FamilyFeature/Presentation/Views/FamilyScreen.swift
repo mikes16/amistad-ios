@@ -11,6 +11,7 @@ import SwiftUI
 ///   - openMyEvents: la lista de espera que impide quitar a alguien: la app abre «Mis eventos».
 public struct FamilyScreen: View {
     @Environment(\.palette) private var palette
+    @Environment(\.dismiss) private var dismiss
     @State private var model: FamilyViewModel
     @State private var form: MemberFormViewModel?
     @State private var reinviting: FamilyViewModel.Row?
@@ -31,6 +32,10 @@ public struct FamilyScreen: View {
             .navigationTitle("Mi familia")
             .navigationBarTitleDisplayMode(.large)
             .task(id: model.reloadKey) { await model.load() }
+            .onChange(of: model.isSignedIn) { _, signedIn in
+                // La sesión terminó (aquí o porque venció): no queda familia que mostrar.
+                if !signedIn { dismiss() }
+            }
             .sheet(item: $form) { form in
                 MemberFormSheet(model: form) { target in
                     // Lo que impide quitar a alguien: se cierra la hoja y se abre ahí.

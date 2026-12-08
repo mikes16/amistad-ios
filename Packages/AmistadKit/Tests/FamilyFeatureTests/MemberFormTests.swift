@@ -308,6 +308,17 @@ struct MemberFormTests {
         #expect(removed == 0)
         #expect(changes.version == 0)
 
+        // Cambia mientras espera a la API y la API dice que tiene lugares: ni se piden los nombres.
+        let counted = FixedUpcomingRegistrations([upcoming("r_1", event: "Obra")])
+        let early = form(mateo, repository: gated, upcoming: counted)
+        let refused = Task { await early.remove() }
+        await gated.remove.requested()
+        session.switchAccount()
+        await gated.remove.answer(.blocked(ActivePlaces(message: "x", registrationIds: ["r_1"], waitlistEntryIds: [])))
+        await refused.value
+        #expect(early.blocked == nil)
+        #expect(await counted.requests == 0, "Mis registros no se piden con otra sesión")
+
         // Cambia mientras se buscan los nombres de los eventos.
         let names = GatedUpcoming()
         let other = form(mateo, repository: gated, upcoming: names)

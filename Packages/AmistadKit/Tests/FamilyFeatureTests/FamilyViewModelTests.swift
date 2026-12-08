@@ -130,6 +130,11 @@ struct FamilyViewModelTests {
         let again = model.reloadKey
         session.switchAccount()
         #expect(model.reloadKey != again)
+
+        // Al salir de la cuenta, la pantalla se cierra.
+        #expect(model.isSignedIn)
+        session.isSignedIn = false
+        #expect(!model.isSignedIn)
     }
 
     @Test func aResponseFromBeforeAChangeIsDropped() async {
