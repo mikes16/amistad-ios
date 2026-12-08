@@ -518,6 +518,28 @@ struct OfflineRostersTests {
         #expect(await store.eventIds() == ["ev_1"], "No se borra: la siguiente sincronización la reemplaza")
     }
 
+    @Test func aListOfOtherPermissionsReadFromTheFileIsNotDelivered() async {
+        await _ = store.save(StoredRoster(
+            eventId: "ev_1", owner: "cuenta-1", scope: "event", registrations: [registration("r_1")],
+            since: first, syncedAt: first, ticketKeys: []
+        ))
+        // Otra instancia, sin la copia en memoria: lee el archivo.
+        let model = rosters()
+        #expect(await model.saved(eventId: "ev_1", scope: "session:se_1") == nil)
+        #expect(await model.saved(eventId: "ev_1", scope: "event") != nil)
+    }
+
+    @Test func aFailedForgetIsRetriedInTheNextOperation() async {
+        let model = rosters(FakeStaffRepository(registrations: [registration("r_1")]))
+        _ = await model.sync(eventId: "ev_1", scope: "event", keys: [])
+        await store.setFailures(remove: true)
+        await model.forget(["ev_1"])
+        #expect(await store.markedForRemoval == ["ev_1"])
+        await store.setFailures(remove: false)
+        _ = await model.saved(eventId: "ev_2", scope: "event")
+        #expect(await store.eventIds() == [], "Con sesión, sin esperar a otro arranque")
+    }
+
     @Test func everyChangeToWhatIsSavedIsSignaled() async {
         let model = rosters(FakeStaffRepository(registrations: [registration("r_1")]))
         #expect(model.version(of: "ev_1") == 0)

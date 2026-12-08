@@ -70,8 +70,8 @@ public final class OfflineProfile {
 
     /// Lo guardado de la cuenta con sesión. El de otra cuenta no se entrega y se borra.
     public func saved() async -> StoredStaffProfile? {
+        // Uno cuyo borrado falló no se entrega: el almacén lo deja marcado (`StaffProfileStore.remove`).
         await checkSession()
-        guard !needsClear else { return nil }
         let generation = session.generation
         guard session.isSignedIn, let owner = session.accountKey else { return nil }
         let stored = await queue.value { [store] in await store.load() }

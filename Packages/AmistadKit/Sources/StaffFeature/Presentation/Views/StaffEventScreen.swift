@@ -56,11 +56,8 @@ public struct StaffEventScreen: View {
         .refreshable { await model.sync() }
         // Al aparecer y cada vez que cambian mis permisos en el evento (la notificación «te dieron Entrada» puede
         // abrirla antes de que lleguen).
-        .task(id: model.permissionKey) {
-            async let details: Void = model.loadDetails()
-            await model.open()
-            await details
-        }
+        .task(id: model.permissionKey) { await model.loadDetails() }
+        .task(id: model.permissionKey) { await model.open() }
         // Otra pantalla guardó o borró la lista.
         .task(id: model.rosterKey) { await model.reload() }
         // Con la pantalla a la vista, la lista se actualiza sola cada cierto tiempo.

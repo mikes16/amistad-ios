@@ -9,19 +9,22 @@ import Foundation
 /// marcado (`RemovalMarks`): no se vuelve a entregar y se reintenta. Solo guarda, lee y borra: qué se guarda, a quién
 /// se entrega y cuándo se borra lo decide `OfflineRosters`. La app le da la carpeta (`Application Support/Rosters`);
 /// las pruebas, una temporal.
-actor FileRosterStore: RosterStore {
+///
+/// Lee y escribe en su propia cola (`FileQueue`), no en el grupo cooperativo: con un disco lento, la E/S síncrona no
+/// detiene lo demás. Su estado (`marks`) solo se toca dentro de esa cola.
+final class FileRosterStore: RosterStore, @unchecked Sendable {
     private let files: ProtectedFiles
-    private var marks: RemovalMarks
+    private let queue = FileQueue(label: "org.somosamistad.staff.rosters")
+    private lazy var marks = RemovalMarks(files: files)
 
     init(files: ProtectedFiles) {
         self.files = files
-        marks = RemovalMarks(files: files)
     }
 
     /// - Parameters:
     ///   - removeItem: cómo se quita un archivo. Las pruebas lo hacen fallar, como cuando el sistema no deja.
     ///   - writeData: cómo se escribe un archivo. Las pruebas lo hacen fallar (sin espacio).
-    init(
+    convenience init(
         directory: URL,
         removeItem: @escaping ProtectedFiles.Remove = { try FileManager.default.removeItem(at: $0) },
         writeData: @escaping ProtectedFiles.Write = { data, url, options in try data.write(to: url, options: options) }
@@ -30,6 +33,33 @@ actor FileRosterStore: RosterStore {
     }
 
     func load(eventId: String) async -> StoredRoster? {
+        await queue.run { self.loadNow(eventId: eventId) }
+    }
+
+    func save(_ roster: StoredRoster) async -> Bool {
+        await queue.run { self.saveNow(roster) }
+    }
+
+    func remove(eventId: String) async -> Bool {
+        await queue.run { self.file(for: eventId).map(self.remove) ?? true }
+    }
+
+    func eventIds() async -> [String] {
+        await queue.run { self.eventIdsNow() }
+    }
+
+    func retryRemovals() async -> Bool {
+        await queue.run {
+            for name in self.marks.names.sorted() {
+                _ = self.remove(self.files.url(name))
+            }
+            return self.marks.names.isEmpty
+        }
+    }
+
+    // MARK: - En la cola
+
+    private func loadNow(eventId: String) -> StoredRoster? {
         guard let file = file(for: eventId), !marks.contains(file.lastPathComponent), let data = files.read(file) else {
             return nil
         }
@@ -44,7 +74,7 @@ actor FileRosterStore: RosterStore {
         return nil
     }
 
-    func save(_ roster: StoredRoster) async -> Bool {
+    private func saveNow(_ roster: StoredRoster) -> Bool {
         guard let file = file(for: roster.eventId) else { return false }
         do {
             try files.write(JSONEncoder().encode(StoredRosterDTO(roster)), to: file)
@@ -58,24 +88,12 @@ actor FileRosterStore: RosterStore {
         }
     }
 
-    func remove(eventId: String) async -> Bool {
-        guard let file = file(for: eventId) else { return true }
-        return remove(file)
-    }
-
-    func eventIds() async -> [String] {
+    private func eventIdsNow() -> [String] {
         let names = Set((try? FileManager.default.contentsOfDirectory(atPath: files.directory.path)) ?? []).union(marks.names)
         return names.compactMap { name in
             guard name.hasPrefix(Self.prefix), name.hasSuffix(Self.suffix) else { return nil }
             return String(name.dropFirst(Self.prefix.count).dropLast(Self.suffix.count))
         }.sorted()
-    }
-
-    func retryRemovals() async -> Bool {
-        for name in marks.names.sorted() {
-            _ = remove(files.url(name))
-        }
-        return marks.names.isEmpty
     }
 
     // MARK: - Privado

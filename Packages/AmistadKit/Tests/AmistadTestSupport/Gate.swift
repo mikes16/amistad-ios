@@ -16,6 +16,10 @@ import Testing
 /// `requested()` se suspende hasta que `wait()` la despierta; no pregunta en un ciclo. Un ciclo con `Task.yield()`
 /// ocupaba el actor sin parar: donde las tareas tienen prioridad (en Apple), la prueba, si corría con más prioridad
 /// que la tarea que tenía que llegar a `wait()`, podía no dejarla entrar al actor hasta que se le acababa el tiempo.
+///
+/// Una espera que vence dice qué sí llegó (cuántas peticiones, cuántas sin contestar, cuántas contestadas y desde
+/// cuándo existe la compuerta). Y si después llega la petición, se anota cuánto tardó: así una falla dice si algo se
+/// perdió (un defecto) o solo tardó más que el tope (una máquina ocupada).
 public actor Gate<Value: Sendable> {
     /// La petición no llegó a tiempo, o nadie la contestó.
     public struct Expired: Error {}
@@ -25,8 +29,11 @@ public actor Gate<Value: Sendable> {
     /// le acabó el tiempo.
     private var watchers: [(id: Int, count: Int, continuation: CheckedContinuation<Bool, Never>)] = []
     private var watches = 0
-    private var expired = false
+    /// La espera que venció: desde cuándo y dónde. De ahí en adelante `wait()` falla de inmediato.
+    private var missed: (since: ContinuousClock.Instant, file: StaticString, line: UInt)?
     private var requests = 0
+    private var answered = 0
+    private let created = ContinuousClock.now
     private let answerLimit: Duration
 
     public init(answerLimit: Duration = .seconds(30)) {
@@ -35,7 +42,13 @@ public actor Gate<Value: Sendable> {
 
     /// Lo llama el repositorio falso: espera a que la prueba conteste (hasta `answerLimit`).
     public func wait() async throws -> Value {
-        if expired { throw Expired() }
+        if let missed {
+            Self.fail(
+                "La petición llegó tarde: \(ContinuousClock.now - missed.since) después de empezar a esperarla "
+                    + "(\(missed.file):\(missed.line)). No se perdió: tardó más que el tope."
+            )
+            throw Expired()
+        }
         requests += 1
         let id = requests
         let limit = answerLimit
@@ -58,6 +71,7 @@ public actor Gate<Value: Sendable> {
         line: UInt = #line
     ) async {
         guard pending.count < count else { return }
+        let started = ContinuousClock.now
         watches += 1
         let id = watches
         Task { [weak self] in
@@ -66,26 +80,33 @@ public actor Gate<Value: Sendable> {
         }
         let arrived = await withCheckedContinuation { watchers.append((id, count, $0)) }
         if !arrived {
-            expired = true
-            Self.fail("La petición no llegó en \(limit) (\(file):\(line))")
+            missed = (started, file, line)
+            Self.fail(
+                "La petición no llegó en \(limit) (\(file):\(line)): se esperaban \(count) sin contestar y había "
+                    + "\(pending.count); llegaron \(requests) desde que se creó la compuerta, hace "
+                    + "\(ContinuousClock.now - created), y se contestaron \(answered)."
+            )
         }
     }
 
     /// Contesta la petición más vieja.
     public func answer(_ value: Value) {
         guard !pending.isEmpty else { return }
+        answered += 1
         pending.removeFirst().continuation.resume(returning: value)
     }
 
     /// Contesta la petición más nueva: para que una respuesta vieja llegue después de una nueva.
     public func answerNewest(_ value: Value) {
         guard !pending.isEmpty else { return }
+        answered += 1
         pending.removeLast().continuation.resume(returning: value)
     }
 
     /// Hace fallar la petición más vieja.
     public func fail(_ error: any Error) {
         guard !pending.isEmpty else { return }
+        answered += 1
         pending.removeFirst().continuation.resume(throwing: error)
     }
 

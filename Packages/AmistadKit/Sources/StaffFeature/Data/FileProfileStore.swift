@@ -7,18 +7,34 @@ import Foundation
 /// desbloqueo y fuera de los respaldos), lleva la llave de la cuenta dueña y las fechas en milisegundos enteros; uno
 /// de otra versión, sin dueño o que no se entiende no se entrega y se quita; un borrado que no se puede queda marcado
 /// (`RemovalMarks`) y no se vuelve a entregar. Qué se guarda y a quién se entrega lo decide `OfflineProfile`.
-actor FileProfileStore: StaffProfileStore {
+///
+/// Como `FileRosterStore`, lee y escribe en su propia cola (`FileQueue`), no en el grupo cooperativo.
+final class FileProfileStore: StaffProfileStore, @unchecked Sendable {
     private let files: ProtectedFiles
     private let file: URL
-    private var marks: RemovalMarks
+    private let queue = FileQueue(label: "org.somosamistad.staff.profile")
+    private lazy var marks = RemovalMarks(files: files)
 
     init(files: ProtectedFiles) {
         self.files = files
         file = files.url("profile.json")
-        marks = RemovalMarks(files: files)
     }
 
     func load() async -> StoredStaffProfile? {
+        await queue.run { self.loadNow() }
+    }
+
+    func save(_ profile: StoredStaffProfile) async -> Bool {
+        await queue.run { self.saveNow(profile) }
+    }
+
+    func remove() async -> Bool {
+        await queue.run { self.remove(self.file) }
+    }
+
+    // MARK: - En la cola
+
+    private func loadNow() -> StoredStaffProfile? {
         if marks.contains(file.lastPathComponent) {
             _ = remove(file)
             return nil
@@ -33,7 +49,7 @@ actor FileProfileStore: StaffProfileStore {
         return nil
     }
 
-    func save(_ profile: StoredStaffProfile) async -> Bool {
+    private func saveNow(_ profile: StoredStaffProfile) -> Bool {
         do {
             try files.write(JSONEncoder().encode(StoredProfileDTO(profile)), to: file)
             marks.unmark(file.lastPathComponent)
@@ -41,10 +57,6 @@ actor FileProfileStore: StaffProfileStore {
         } catch {
             return false
         }
-    }
-
-    func remove() async -> Bool {
-        remove(file)
     }
 
     private func remove(_ file: URL) -> Bool {

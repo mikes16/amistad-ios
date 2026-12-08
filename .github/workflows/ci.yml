@@ -106,6 +106,12 @@ jobs:
       - name: Resumen de las pruebas
         if: always()
         run: xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/AmistadKit.xcresult"
+      # Si algo falló: cada prueba que falló con sus mensajes, y las más lentas con lo que tardaron.
+      - name: Detalle de lo que falló
+        if: failure()
+        run: |
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/AmistadKit.xcresult" \
+            | python3 scripts/ci/test_durations.py || true
 
   # Las dos apps en un solo trabajo: cada cambio pedía tres runners `xcode-27` a la vez (el paquete y una
   # por app) y alguno no llegaba. El proyecto se genera una vez y Servidores aprovecha los paquetes ya

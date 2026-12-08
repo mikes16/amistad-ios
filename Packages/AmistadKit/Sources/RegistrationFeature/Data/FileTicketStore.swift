@@ -7,9 +7,13 @@ import Foundation
 /// desbloqueo y fuera de los respaldos de iCloud), y lleva la llave de la cuenta dueña. Solo guarda, lee y borra: qué se
 /// guarda, a quién se entrega y cuándo se borra lo decide `OfflineTickets`. La app le da la carpeta
 /// (`Application Support`); las pruebas, una temporal.
-actor FileTicketStore: TicketStore {
+///
+/// Lee y escribe en su propia cola (`FileQueue`), no en el grupo cooperativo: con un disco lento, la E/S síncrona no
+/// detiene lo demás.
+final class FileTicketStore: TicketStore, Sendable {
     private let files: ProtectedFiles
     private let file: URL
+    private let queue = FileQueue(label: "org.somosamistad.tickets")
 
     /// - Parameter files: cómo se escribe, se quita y se saca del respaldo (`ProtectedFiles`). Las pruebas lo hacen
     ///   fallar, como cuando el sistema no deja quitar el archivo, o anotan con qué opciones se escribió.
@@ -18,11 +22,25 @@ actor FileTicketStore: TicketStore {
         file = files.url("tickets.json")
     }
 
-    init(directory: URL, removeItem: @escaping ProtectedFiles.Remove = { try FileManager.default.removeItem(at: $0) }) {
+    convenience init(directory: URL, removeItem: @escaping ProtectedFiles.Remove = { try FileManager.default.removeItem(at: $0) }) {
         self.init(files: ProtectedFiles(directory: directory, remove: removeItem))
     }
 
     func load() async -> SavedTickets? {
+        await queue.run { self.loadNow() }
+    }
+
+    func save(_ saved: SavedTickets) async {
+        await queue.run { self.saveNow(saved) }
+    }
+
+    func clear() async -> Bool {
+        await queue.run { self.remove() }
+    }
+
+    // MARK: - En la cola
+
+    private func loadNow() -> SavedTickets? {
         guard let data = files.read(file) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .millisecondsSince1970
@@ -34,7 +52,7 @@ actor FileTicketStore: TicketStore {
         return nil
     }
 
-    func save(_ saved: SavedTickets) async {
+    private func saveNow(_ saved: SavedTickets) {
         do {
             try files.write(encode(StoredTicketsDTO(saved)), to: file)
         } catch {
@@ -42,10 +60,6 @@ actor FileTicketStore: TicketStore {
             // API manda.
             _ = remove()
         }
-    }
-
-    func clear() async -> Bool {
-        remove()
     }
 
     // MARK: - Privado

@@ -370,6 +370,24 @@ struct RosterFollowsTests {
         #expect(list.indexRevision == 2)
     }
 
+    @Test func aCheckinThatExpiresWithTheListOpenHidesIt() async {
+        await _ = store.save(stored([registration("r_1")]))
+        let clock = Clock(december12)
+        let expiring = profile([staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(60))])])
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: FakeStaffRepository(),
+            rosters: OfflineRosters(store: store, session: session, repository: FakeStaffRepository(), now: { december12 }),
+            session: session, profile: { expiring }, now: { clock.now }
+        )
+        await list.load()
+        #expect(list.rows.count == 1)
+        clock.now = december12.addingTimeInterval(61)
+        #expect(list.rows.isEmpty, "En ese momento, sin volver a cargar")
+        #expect(list.roster == nil)
+        list.query = "zz"
+        #expect(!list.canSearchServer)
+    }
+
     @Test func withoutCheckinNothingIsShownNorSearched() async {
         await _ = store.save(stored([registration("r_1")]))
         let list = RosterViewModel(

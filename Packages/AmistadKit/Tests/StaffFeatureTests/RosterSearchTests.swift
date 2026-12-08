@@ -62,22 +62,27 @@ struct RosterSearchTests {
     /// cada cosa. No se afirman tiempos (dependen de la máquina); se imprimen para el informe. Lo que sí se afirma es
     /// que nada es cuadrático: aplicar un cambio y buscar no recorren la lista por cada registro.
     @Test func fiveThousandRegistrations() async throws {
-        let registrations = (0 ..< 5_000).map { number in
-            RosterRegistration(
-                id: String(format: "r_%05d", number),
-                status: number % 7 == 0 ? .pendingPayment : .confirmed,
-                sessionId: number % 2 == 0 ? "se_1" : nil,
-                contactName: "Persona \(number) Pérez",
-                phoneLast4: String(format: "%04d", number % 10_000),
-                paymentState: number % 7 == 0 ? .pending : .paid,
-                amountDueCents: number % 7 == 0 ? 25_000 : 0,
-                attendees: (0 ..< 3).map { RosterAttendee(id: "a_\(number)_\($0)", name: "Asistente \($0) de \(number)", isActive: true) },
-                tickets: (0 ..< 3).map {
-                    RosterTicket(id: "t_\(number)_\($0)", kind: .pass, status: .active, codeHash: "hash-\(number)-\($0)-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", attendeeId: "a_\(number)_\($0)")
-                },
-                checkins: [],
-                credentials: []
-            )
+        // El trabajo pesado va en su propia cola, no en el grupo cooperativo: corre junto a cientos de pruebas que
+        // esperan con tope (`Gate`) y no debe quitarles hilos. Guardar y abrir ya van en la cola del almacén.
+        let heavy = FileQueue(label: "org.somosamistad.pruebas.5000")
+        let registrations = await heavy.run {
+            (0 ..< 5_000).map { number in
+                RosterRegistration(
+                    id: String(format: "r_%05d", number),
+                    status: number % 7 == 0 ? .pendingPayment : .confirmed,
+                    sessionId: number % 2 == 0 ? "se_1" : nil,
+                    contactName: "Persona \(number) Pérez",
+                    phoneLast4: String(format: "%04d", number % 10_000),
+                    paymentState: number % 7 == 0 ? .pending : .paid,
+                    amountDueCents: number % 7 == 0 ? 25_000 : 0,
+                    attendees: (0 ..< 3).map { RosterAttendee(id: "a_\(number)_\($0)", name: "Asistente \($0) de \(number)", isActive: true) },
+                    tickets: (0 ..< 3).map {
+                        RosterTicket(id: "t_\(number)_\($0)", kind: .pass, status: .active, codeHash: "hash-\(number)-\($0)-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", attendeeId: "a_\(number)_\($0)")
+                    },
+                    checkins: [],
+                    credentials: []
+                )
+            }
         }
         let roster = StoredRoster(
             eventId: "ev_big", owner: "cuenta-1", scope: "event", registrations: registrations,
@@ -94,21 +99,27 @@ struct RosterSearchTests {
         #expect(loaded == roster)
         let size = try FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent("roster-ev_big.json").path)[.size] as? Int ?? 0
 
-        var updated: StoredRoster?
-        let applying = clock.measure {
-            updated = roster.applying([registration("r_02500", "Cambio de nombre"), registration("r_04999", status: .cancelled)],
-                                      since: Date(timeIntervalSince1970: 2_000), syncedAt: Date(timeIntervalSince1970: 2_000), ticketKeys: [])
+        let (applying, updated) = await heavy.run {
+            var updated: StoredRoster?
+            let duration = ContinuousClock().measure {
+                updated = roster.applying([registration("r_02500", "Cambio de nombre"), registration("r_04999", status: .cancelled)],
+                                          since: Date(timeIntervalSince1970: 2_000), syncedAt: Date(timeIntervalSince1970: 2_000), ticketKeys: [])
+            }
+            return (duration, updated)
         }
         #expect(updated?.registrations.count == 4_999)
         #expect(updated?.registrations.first { $0.id == "r_02500" }?.contactName == "Cambio de nombre")
 
-        var index: RosterIndex?
-        let indexing = clock.measure { index = RosterIndex(updated?.registrations ?? []) }
-        var found: [RosterRegistration] = []
-        let searching = clock.measure {
-            for text in ["persona 4321", "perez", "0042", "asistente 2 de 3999"] {
-                if case .success(let query)? = RosterQuery.parse(text) { found = index?.search(query) ?? [] }
+        let (indexing, searching, found) = await heavy.run {
+            var index: RosterIndex?
+            let indexing = ContinuousClock().measure { index = RosterIndex(updated?.registrations ?? []) }
+            var found: [RosterRegistration] = []
+            let searching = ContinuousClock().measure {
+                for text in ["persona 4321", "perez", "0042", "asistente 2 de 3999"] {
+                    if case .success(let query)? = RosterQuery.parse(text) { found = index?.search(query) ?? [] }
+                }
             }
+            return (indexing, searching, found)
         }
         #expect(found.map(\.id) == ["r_03999"])
 
