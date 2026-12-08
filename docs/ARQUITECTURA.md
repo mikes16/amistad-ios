@@ -399,7 +399,7 @@ El código ya sigue este documento. Esto es lo que se hizo distinto a lo escrito
 **Apps y navegación**
 
 - `AppContainer` es `@Observable` aunque todo lo que guarda es constante: es lo que pide `.environment(_:)`. Arma los repositorios en su inicializador (`init(live:)` en la app, `preview` con los falsos) en vez de `lazy var`.
-- El view model de Inicio vive en el contenedor lo que vive la app: «Mis eventos» lee de ahí mis registros, como antes (desde el paso 3a los pide a la API). La configuración remota que trae Inicio la guarda `RemoteConfigStore`; «Más» lee de ahí los textos legales.
+- El view model de Inicio vive en el contenedor lo que vive la app: «Mis eventos» lee de ahí mis registros, como antes (desde el paso 3a los pide a la API). La configuración remota que trae Inicio la guarda `RemoteConfigStore`; «Más» lee de ahí los textos legales. (Desde el paso 5 vive en `HomeFeature` y recuerda las funciones encendidas entre arranques: ver «Cómo quedó el paso 5».)
 - «Más» usa filas `NavigationLink(value:)` con el valor de ruta que le da la app, en lugar de un closure: así conserva la fila nativa con su flecha. La pantalla sigue sin saber a dónde lleva.
 - Una notificación abre su pantalla en una hoja con «Cerrar» (una `AppRoute` presentada), como antes. `AppLinks` es el único lugar que hace esa conversión. `/e/<id>` sigue abriendo el sitio: la app no tiene registrada la operación que pide un evento por id; llega con el paso 3 (desde el 3a, `/eventos/<id>` y `/registros/<id>`, las formas que manda la API, abren la app; ver «Rutas y enlaces» del paso 3a). Lo único nuevo: un enlace `/a/<id>` en una notificación que no es de aviso abre el aviso en la app y no en el sitio.
 - Servidores tiene una sola pantalla y todavía no tiene `AppRoute`; llega con sus pantallas en el paso 7.
@@ -793,6 +793,8 @@ Grupos: encontrar uno por tipo y zona, ver de qué se trata y pedir unirse desde
 - `isCancellation(_:)` también pasó a `AmistadCore`: `CancellationError`, `URLError.cancelled` o cualquier error de una tarea ya cancelada (el cliente envuelve el de `URLSession` como `APIError.transport`).
 - Pendiente del paso 4: la página que sigue de la lista de series ya va atada a su carga (es la de `PagedList`), con su prueba.
 - `FieldBox` (el campo de formulario de Cuenta) y «No se pudo cargar más · Reintentar» (`LoadMoreFailedRow`, de Mensajes) pasaron a `AmistadDesign`: ahora los usan dos funcionalidades.
+- `ContactPhone` (`AmistadCore`): la regla de la API para un celular con el que se puede contactar a la persona. La usan Grupos y Cuenta (ver «Quiero unirme»).
+- `RemoteConfigStore` pasó de la app a `HomeFeature`, con `FeaturesMemory`: las funciones encendidas se recuerdan entre arranques (ver «La bandera…»).
 
 **El directorio**
 
@@ -802,31 +804,35 @@ Grupos: encontrar uno por tipo y zona, ver de qué se trata y pedir unirse desde
 
 **El detalle**
 
-- Se pinta de inmediato lo del directorio y se pide el grupo completo (`group(id)`) por la descripción: nombre, tipo, zona, día y hora («Cada semana»), quién lo dirige, el lugar y de qué se trata. **Sin teléfono ni contacto** de quien lo dirige: la API no los da. El lugar es texto libre: no se ofrece mapa. Sin lugar, la zona, con «La dirección exacta se comparte al unirte».
+- Se pinta de inmediato lo del directorio y se pide el grupo completo (`group(id)`) por la descripción: nombre, tipo, zona, día y hora, quién lo dirige, el lugar y de qué se trata. **Sin teléfono ni contacto** de quien lo dirige: la API no los da. El lugar es texto libre: no se ofrece mapa. Sin lugar, la zona, con «Al pedir unirte, quien dirige el grupo se pone en contacto contigo», que es lo que la API promete al recibir la solicitud. No se dice cada cuánto se reúne ni que la dirección se comparte: la API no da ninguna de las dos.
 - Cuenta como cargado solo cuando llegó: cancelado no es error y se pide al volver; si falla, se queda lo del directorio con un aviso y «Reintentar». Un grupo que ya no está (`not_found`) lo dice y no ofrece unirse.
 
 **«Quiero unirme»**
 
-- **Pide cuenta**, como registrarse a un evento: sin sesión la API pide Turnstile, que es del sitio. Sin sesión abre «Iniciar sesión» y sigue sola a la confirmación cuando la cuenta queda lista (`isAccountReady`). La marca de «seguir» se suelta si se cierra «Iniciar sesión» sin entrar, si la sesión se cierra o cambia antes de quedar lista, y si algo falla (el grupo ya no está, o los grupos se apagaron). Las hojas van con `gatedSheet`; como «Iniciar sesión» es de Cuenta, las pone la app (`GroupDetailSlot`).
+- **Pide cuenta**, como registrarse a un evento: sin sesión la API pide Turnstile, que es del sitio. Sin sesión abre «Iniciar sesión» y sigue sola a la confirmación cuando la hoja se cerró y la cuenta quedó lista (`isAccountReady`), en el orden en que la app avise las dos cosas. La marca de «seguir» se suelta si se cierra «Iniciar sesión» sin entrar, si la sesión se cierra o cambia antes de quedar lista, y si algo falla (el grupo ya no está, o los grupos se apagaron). Las hojas van con `gatedSheet`; como «Iniciar sesión» es de Cuenta, las pone la app (`GroupDetailSlot`). La barra de registro de un evento tenía el mismo orden frágil (solo seguía si «lista» llegaba después del cierre) y quedó igual de firme; el boleto compartido no depende de ese aviso (sigue al cerrarse la hoja).
 - **La confirmación** (`GroupJoinSheet`) dice qué se comparte con quien dirige el grupo, mi nombre y mi celular, y los muestra de mi perfil (`me`, por `JoinProfileRepository`: la app lo da con el repositorio de Cuenta).
-  - Si el perfil no tiene celular, se pide ahí y se manda en `phone`. Basta así: con sesión la API toma el perfil y el dato que se manda solo llena lo que falta. No se guarda en el perfil (no hace falta `updateMe`), y la hoja lo dice.
-  - **Desviación:** la API acepta la solicitud sin celular, pero entonces la solicitud no lleva cómo contactar a la persona. La app lo pide antes de mandar, con la misma regla que la API (de 10 a 15 dígitos).
+  - Si el perfil no tiene celular, se pide ahí y se manda en `phone`. Basta así: con sesión la API toma el perfil y el dato que se manda solo llena lo que falta. No se guarda en el perfil (no hace falta `updateMe`), y la hoja lo dice. Lo escrito se revisa con la regla exacta de la API y el aviso va bajo el campo.
+  - **Desviación:** la API acepta la solicitud sin celular, pero entonces la solicitud no lleva cómo contactar a la persona. La app lo pide antes de mandar.
+  - **El celular del perfil que no sirve** (revisión del PR #8). «Mi cuenta» acepta de 7 a 25 caracteres (`updateMe`), pero unirse pide de 10 a 15 dígitos y, con sesión, la API usa el del perfil aunque se escriba otro. Si el del perfil no le sirve, la hoja no ofrece mandar: dice «Tu celular en Mi cuenta no está completo…» y lleva a «Mi cuenta» (la pone la app); al volver, pide el perfil de nuevo.
+  - **Una sola regla** (`ContactPhone`, en `AmistadCore`), la exacta de la API (`PHONE_PATTERN` y `isValidPhone`, con los espacios de JavaScript): la usan la confirmación (lo escrito y el número del perfil) y el perfil. «Mi cuenta» y «Completar perfil» piden con ella un celular **nuevo**; uno ya guardado que no la cumple no impide guardar lo demás, solo se pide corregirlo al editarlo.
 - **Sin doble envío:** el botón se apaga mientras se manda; un fallo de red deja reintentar. La API contesta lo mismo si ya había una solicitud pendiente, así que el teléfono no las recuerda y no lleva `Idempotency-Key` (la API no la pide aquí).
 - Después de mandar se muestra el `message` de la API, y el grupo dice «Solicitud enviada» mientras dure la pantalla y sea la misma sesión.
 - Lo que se muestra del perfil y la respuesta anotan la generación: si la sesión cambió, no se muestran y la hoja lo dice.
-- Textos propios para un grupo que ya no está, datos que la API rechaza (`validation_failed`) y demasiadas solicitudes seguidas (`rate_limited`).
+- Textos propios para un grupo que ya no está, demasiadas solicitudes seguidas (`rate_limited`) y `validation_failed`. Como el nombre y el celular ya se revisaron con las reglas de la API, un `validation_failed` es que la solicitud salió sin token (ver abajo): se dice «No pudimos verificar tu sesión…».
+- Si al mandar la API dice que el grupo ya no está, el detalle también deja de ofrecer «Quiero unirme».
 
 **La bandera, los enlaces y las operaciones**
 
-- Con `features.groups` apagado la pestaña Grupos no aparece (si estaba a la vista, se vuelve a Inicio) y el detalle no ofrece unirse; mientras no llega la configuración, sí aparece, como el registro. Inicio ya escondía su estante de grupos. «Más» no tiene entrada a grupos.
+- Con `features.groups` apagado la pestaña Grupos no aparece (si estaba a la vista, se vuelve a Inicio) y el detalle no ofrece unirse. Inicio ya escondía su estante de grupos. «Más» no tiene entrada a grupos.
+- **Las funciones encendidas se recuerdan entre arranques** (revisión del PR #8). Antes, con una función apagada, la pestaña aparecía en cada arranque hasta que llegaba la configuración, y si Inicio no cargaba se quedaba. `RemoteConfigStore` pasó de la app a `HomeFeature` (Inicio es quien la trae) y guarda las funciones de la última configuración que llegó detrás de `FeaturesMemory` (en `UserDefaults`, con versión; la app le da el suyo). Mientras no llega la de esta corrida, valen las recordadas; sin nada recordado, como antes: el registro y los grupos se ven y la billetera no. Vale para todas: registro, billetera y grupos.
 - `PublicLinksService` no manda enlaces a grupos: `SiteLink` y `LinkTarget` no cambian.
 - Operaciones nuevas: `Group` y `RequestToJoinGroup`; `Groups` acepta `type` y `zone`. Son 39, con sus respuestas de ejemplo y el manifiesto al día.
 
 **Lo que hace la API (leído en el backend)**
 
-- `requestToJoinGroup` con sesión toma nombre y celular del perfil; lo que se manda solo llena lo que falta. Sin nombre en ningún lado es `validation_failed`. Sin celular, la solicitud se guarda sin él. Un celular se valida de 10 a 15 dígitos.
-- Una solicitud pendiente de la misma persona no crea otra y contesta lo mismo. No pide `Idempotency-Key`. Tiene el límite de formularios públicos (`rate_limited`).
-- `group(id)` contesta `not_found` si el grupo no existe o no está activo. `groups` filtra por tipo exacto y por zona sin mayúsculas.
+- `requestToJoinGroup` con sesión toma nombre y celular del perfil; lo que se manda solo llena lo que falta. Sin nombre en ningún lado es `validation_failed`. Sin celular, la solicitud se guarda sin él. Lo escrito tiene que cumplir `PHONE_PATTERN` (`^[+\d\s().-]{7,25}$`), y el celular que se usa, de 10 a 15 dígitos.
+- Una solicitud pendiente de la misma persona no crea otra y contesta lo mismo. No pide `Idempotency-Key`. Tiene el límite de formularios públicos: 5 por minuto por cuenta (o por dirección sin sesión), `rate_limited`.
+- `group(id)` contesta `not_found` si el grupo no existe o no está activo. `groups` filtra por tipo exacto y por zona sin mayúsculas. El directorio y `group(id)` van en caché 60 segundos: un cambio en el panel tarda hasta un minuto en verse.
 
 **Lo que no está en el lienzo, o está distinto**
 
@@ -847,6 +853,8 @@ Lo que le falta a la API:
 - Una lista de zonas: hoy salen de los grupos que ya llegaron.
 - «Mis grupos» y el estado de mis solicitudes: la app no puede decir «Solicitud enviada» después de cerrar la pantalla.
 - `requestToJoinGroup` acepta la solicitud sin celular.
+- `updateMe` acepta un celular (de 7 a 25 caracteres) que `requestToJoinGroup` rechaza (de 10 a 15 dígitos), y con sesión el del perfil manda aunque no sirva: la app lo detecta y lleva a «Mi cuenta».
+- Sin token (la app no lo tuvo a tiempo), la solicitud cae al camino sin sesión y contesta `validation_failed` (faltan datos o Turnstile) en vez de `unauthenticated`.
 - Enlaces públicos a un grupo.
 
 ## Plan

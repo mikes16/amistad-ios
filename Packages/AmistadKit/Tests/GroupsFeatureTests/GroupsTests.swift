@@ -49,6 +49,12 @@ struct GroupsMappingTests {
         #expect(bare.leaderName == nil)
     }
 
+    @Test func anUnknownTypeIsRecognized() {
+        let dto = GroupDTO(id: "g", name: "Retiro", type: "retreat", zone: nil, weekday: nil, time: nil, place: nil, leaderName: nil)
+        #expect(dto.toDomain().type == .unknown)
+        #expect(dto.toDomain().type.title == "Otros")
+    }
+
     @Test func groupResponsesMap() throws {
         let full = try response("Group.full", as: GroupResponse.self).group.toDomain()
         #expect(full.group.id == "group_1")

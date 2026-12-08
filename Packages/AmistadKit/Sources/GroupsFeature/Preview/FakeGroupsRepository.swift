@@ -77,6 +77,11 @@ public actor FixedJoinProfile: JoinProfileRepository {
         self.error = error
     }
 
+    /// Mi perfil cambió (lo corregí en «Mi cuenta»).
+    public func set(_ me: Me) {
+        self.me = me
+    }
+
     public func me() async throws -> Me {
         requests += 1
         if let error { throw error }

@@ -37,9 +37,10 @@ public final class GroupDetailViewModel {
                 joinModel = nil
             }
             guard sheet == nil, continuation == .waitingForSignIn else { return }
-            // Se cerró «Entrar»: sigue cuando la cuenta quede lista con la sesión de ahora. Si no entró, entrar
-            // después (por otro lado) es otra sesión, y ya no se sigue.
+            // Se cerró «Entrar»: sigue cuando la cuenta quede lista con la sesión de ahora (ya, si la app avisó antes
+            // de cerrarse la hoja). Si no entró, entrar después (por otro lado) es otra sesión, y ya no se sigue.
             continuation = .signInClosed(generation: session.generation)
+            continueIfReady()
         }
     }
 
@@ -59,6 +60,8 @@ public final class GroupDetailViewModel {
     private var isAccountReady = false
     /// La sesión con que se mandó la solicitud: mientras sea la de ahora, se ve «Solicitud enviada».
     private var requestedWith: Int?
+    /// Al mandar, la API dijo que el grupo ya no está.
+    private var goneWhenJoining = false
 
     private enum Continuation: Equatable {
         /// Tocó «Quiero unirme» sin sesión y «Entrar» sigue abierta.
@@ -111,8 +114,9 @@ public final class GroupDetailViewModel {
 
     public var description: String? { state.value?.description.map(\.localized).flatMap { $0.isEmpty ? nil : $0 } }
 
-    /// El grupo ya no está en el directorio (se borró o se desactivó): no se ofrece unirse.
-    public var isGone: Bool { detailError?.code == "not_found" }
+    /// El grupo ya no está en el directorio (se borró o se desactivó; lo dijo su carga o la API al mandar): no se
+    /// ofrece unirse.
+    public var isGone: Bool { detailError?.code == "not_found" || goneWhenJoining }
 
     /// Se ofrece «Quiero unirme».
     public var canJoin: Bool { isEnabled() && !isGone && !isRequested }
@@ -166,11 +170,11 @@ public final class GroupDetailViewModel {
         continueIfReady()
     }
 
-    /// Sigue a la confirmación si todo está listo: la cuenta está lista con la sesión con que se cerró «Entrar» y
-    /// no hay hoja abierta. Si la sesión cambió (salió, entró otra cuenta, o no había entrado) o ya no se puede
-    /// unirse (el grupo ya no está, los grupos se apagaron), suelta la marca sin abrir nada.
+    /// Sigue a la confirmación si todo está listo: se cerró «Entrar» y la cuenta está lista con la sesión de
+    /// entonces, sin importar en qué orden avisó la app. Si la sesión cambió (salió, entró otra cuenta, o no había
+    /// entrado) o ya no se puede unirse (el grupo ya no está, los grupos se apagaron), suelta la marca sin abrir nada.
     private func continueIfReady() {
-        guard case .signInClosed(let generation) = continuation, isAccountReady, sheet == nil else { return }
+        guard case .signInClosed(let generation) = continuation, isAccountReady else { return }
         continuation = nil
         guard session.generation == generation, canJoin else { return }
         openJoin()
@@ -184,7 +188,8 @@ public final class GroupDetailViewModel {
             repository: repository,
             profiles: profiles,
             session: session,
-            sent: { [weak self] in self?.requestedWith = generation }
+            sent: { [weak self] in self?.requestedWith = generation },
+            gone: { [weak self] in self?.goneWhenJoining = true }
         )
         sheet = .join
     }

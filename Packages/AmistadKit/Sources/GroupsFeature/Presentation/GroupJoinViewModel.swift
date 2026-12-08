@@ -7,6 +7,8 @@ import Observation
 ///
 /// - Si mi perfil no tiene celular, se pide aquí: la API acepta la solicitud sin él, pero entonces no lleva cómo
 ///   contactarme. Se manda con la solicitud (la API lo usa solo si al perfil le falta) y no se guarda en el perfil.
+/// - Si el celular de mi perfil no le sirve a la API (`ContactPhone`), la API lo rechaza aunque se escriba otro
+///   aquí: con sesión manda el del perfil. Entonces no se ofrece mandar y se lleva a «Mi cuenta» a corregirlo.
 /// - El botón se apaga mientras se manda; si falla la red, se puede reintentar. La API contesta lo mismo si ya
 ///   había una solicitud, así que el teléfono no las recuerda.
 /// - Lo que se muestra del perfil y la respuesta son de la sesión con que se abrió: si cambia, no se muestran.
@@ -37,14 +39,18 @@ public final class GroupJoinViewModel {
     private let session: any SessionStatus
     private let generation: Int
     private let sent: @MainActor () -> Void
+    private let gone: @MainActor () -> Void
 
-    /// - Parameter sent: se mandó la solicitud (el detalle dice «Solicitud enviada»).
+    /// - Parameters:
+    ///   - sent: se mandó la solicitud (el detalle dice «Solicitud enviada»).
+    ///   - gone: la API dijo que el grupo ya no está (el detalle deja de ofrecer unirse).
     public init(
         group: GroupSummary,
         repository: any GroupsRepository,
         profiles: any JoinProfileRepository,
         session: any SessionStatus,
-        sent: @escaping @MainActor () -> Void
+        sent: @escaping @MainActor () -> Void,
+        gone: @escaping @MainActor () -> Void = {}
     ) {
         groupId = group.id
         groupName = group.name
@@ -52,12 +58,14 @@ public final class GroupJoinViewModel {
         self.profiles = profiles
         self.session = session
         self.sent = sent
+        self.gone = gone
         generation = session.generation
     }
 
-    /// La sesión cambió (salió, o es otra cuenta) desde que se abrió: ya no se puede seguir aquí.
+    /// La sesión cambió (salió, o es otra cuenta: cada una cambia la generación) desde que se abrió: ya no se puede
+    /// seguir aquí.
     public var sessionChanged: Bool {
-        !session.isSignedIn || session.generation != generation
+        session.generation != generation
     }
 
     /// Mi nombre, como lo verá quien dirige el grupo.
@@ -73,9 +81,16 @@ public final class GroupJoinViewModel {
     /// Mi perfil no tiene celular: se escribe aquí.
     public var needsPhone: Bool { current != nil && profilePhone == nil }
 
-    /// Se puede mandar: con el perfil de esta sesión, sin otra petición en camino y sin haber mandado ya.
+    /// El celular de mi perfil no le sirve a la API (`ContactPhone.hasValidDigits`): hay que corregirlo en «Mi
+    /// cuenta», porque con sesión la API usa el del perfil.
+    public var profilePhoneIsIncomplete: Bool {
+        profilePhone.map { !ContactPhone.hasValidDigits($0) } ?? false
+    }
+
+    /// Se puede mandar: con el perfil de esta sesión (y un celular que sirva), sin otra petición en camino y sin
+    /// haber mandado ya.
     public var canSend: Bool {
-        current != nil && !isSending && !isBlocked && sentMessage == nil && !sessionChanged
+        current != nil && !profilePhoneIsIncomplete && !isSending && !isBlocked && sentMessage == nil
     }
 
     /// Pide mi perfil. Lo que llega se muestra solo mientras la sesión sea la de cuando se abrió (`current`).
@@ -95,8 +110,8 @@ public final class GroupJoinViewModel {
         guard canSend, let me = current else { return }
         var typed: String?
         if needsPhone {
-            let trimmed = phone.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard Self.isValidPhone(trimmed) else {
+            let trimmed = ContactPhone.trimmed(phone)
+            guard ContactPhone.isValid(trimmed) else {
                 phoneProblem = "Escribe un celular válido: 10 dígitos, o con la lada del país."
                 return
             }
@@ -116,6 +131,7 @@ public final class GroupJoinViewModel {
             if appError.code == "not_found" {
                 isBlocked = true
                 problem = "Este grupo ya no está en el directorio."
+                gone()
             } else {
                 problem = Self.text(for: appError)
             }
@@ -127,16 +143,12 @@ public final class GroupJoinViewModel {
         sessionChanged ? nil : state.value
     }
 
-    /// Como la API: de 10 a 15 dígitos (un número de México, con o sin la lada del país).
-    static func isValidPhone(_ value: String) -> Bool {
-        let digits = value.filter(\.isWholeNumber).count
-        return (10...15).contains(digits)
-    }
-
     static func text(for error: AppError) -> String {
         switch error.code {
         case "validation_failed":
-            return "Revisa tus datos: falta tu nombre o el celular no es válido."
+            // El celular y el nombre ya se revisaron aquí con las reglas de la API: lo que queda es que la solicitud
+            // salió sin token (la API la toma como sin sesión y le faltan datos).
+            return "No pudimos verificar tu sesión. Inténtalo de nuevo en un momento."
         case "rate_limited":
             return "Mandaste varias solicitudes seguidas. Inténtalo en unos minutos."
         default:

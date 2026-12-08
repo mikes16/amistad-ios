@@ -1107,6 +1107,20 @@ struct ContinueAndSeriesGuardTests {
         #expect(await repository.firstPages == 3)
     }
 
+    @Test func refreshingTheSeriesListKeepsWhatWasThere() async {
+        let all = (1 ... 3).map { Series(id: "se_\($0)", title: "Serie", coverUrl: nil, episodes: []) }
+        let repository = Slow([], series: all)
+        let model = SeriesListViewModel(repository: repository)
+        await model.loadIfNeeded()
+        await repository.setSlow([.seriesList])
+        let refresh = Task { await model.load() }
+        await eventually("se refresca") { await repository.count(.seriesList) == 2 }
+        #expect(model.state.value?.items.map(\.id) == ["se_1", "se_2"], "Mientras llega lo nuevo, se queda lo que había")
+        refresh.cancel()
+        await refresh.value
+        #expect(model.state.value?.items.map(\.id) == ["se_1", "se_2"])
+    }
+
     @Test func theSeriesListsNextPageIsTiedToItsLoad() async {
         let all = (1 ... 3).map { Series(id: "se_\($0)", title: "Serie", coverUrl: nil, episodes: []) }
         let repository = Slow([], series: all, slow: [.seriesNextPage])

@@ -51,6 +51,7 @@ final class AppContainer {
     let continueWatching: ContinueWatchingViewModel
 
     private let repositories: Repositories
+    /// La configuración remota; sus funciones encendidas se recuerdan entre arranques.
     private let remoteConfig: RemoteConfigStore
     /// Sube cada vez que me registro o cancelo un registro: Inicio, «Mis eventos», el detalle de un registro
     /// y la barra de registro de un evento vuelven a cargar mis registros.
@@ -66,6 +67,7 @@ final class AppContainer {
         cardSheet: any CardPaymentSheet,
         ticketStore: any TicketStore,
         watchStore: any WatchProgressStore,
+        featuresMemory: any FeaturesMemory,
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         repositories: Repositories,
@@ -73,7 +75,7 @@ final class AppContainer {
         version: String,
         allowsDevToken: Bool
     ) {
-        let remoteConfig = RemoteConfigStore()
+        let remoteConfig = RemoteConfigStore(memory: featuresMemory)
         let registrationChanges = RegistrationLog()
         self.session = session
         self.nonces = nonces
@@ -101,7 +103,7 @@ final class AppContainer {
             session: session,
             registrationChanges: registrationChanges,
             inviteURL: siteURL,
-            onConfig: { remoteConfig.value = $0 }
+            onConfig: { remoteConfig.received($0) }
         )
     }
 
@@ -115,6 +117,7 @@ final class AppContainer {
             cardSheet: StripeCardSheet(),
             ticketStore: RegistrationFeature.ticketStore(directory: support.appendingPathComponent("Tickets", isDirectory: true)),
             watchStore: MessagesFeature.watchProgressStore(defaults: .standard),
+            featuresMemory: HomeFeature.featuresMemory(defaults: .standard),
             nonces: services.nonces,
             notifications: services.push,
             repositories: Repositories(
@@ -150,6 +153,7 @@ final class AppContainer {
             cardSheet: PreviewCardSheet(),
             ticketStore: MemoryTicketStore(),
             watchStore: MemoryWatchProgressStore(),
+            featuresMemory: MemoryFeaturesMemory(),
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(),
             repositories: Repositories(
@@ -188,7 +192,7 @@ final class AppContainer {
     }
 
     /// La barra de registro al pie del detalle de un evento. Con `features.registration` apagado en la
-    /// configuración remota no se ofrece registrarse; mientras no llega la configuración, sí.
+    /// configuración remota no se ofrece registrarse; mientras no llega, vale la última recordada (sin ninguna, sí).
     func makeRegistrationBar(_ event: Event) -> RegistrationBarViewModel {
         RegistrationBarViewModel(
             event: event,
@@ -197,7 +201,7 @@ final class AppContainer {
             session: session,
             changes: registrationChanges,
             waitlist: repositories.waitlist,
-            isEnabled: { [remoteConfig] in remoteConfig.value?.features.registration ?? true },
+            isEnabled: { [remoteConfig] in remoteConfig.isRegistrationEnabled },
             cardAvailable: cardCheckout.isAvailable
         )
     }
@@ -224,7 +228,7 @@ final class AppContainer {
             waitlist: repositories.waitlist,
             session: session,
             changes: registrationChanges,
-            isWaitlistEnabled: { [remoteConfig] in remoteConfig.value?.features.registration ?? true }
+            isWaitlistEnabled: { [remoteConfig] in remoteConfig.isRegistrationEnabled }
         )
     }
 
@@ -258,7 +262,7 @@ final class AppContainer {
             passes: repositories.walletPasses,
             offline: offlineTickets,
             session: session,
-            isWalletEnabled: { [remoteConfig] in remoteConfig.value?.features.wallet ?? false }
+            isWalletEnabled: { [remoteConfig] in remoteConfig.isWalletEnabled }
         )
     }
 
@@ -307,9 +311,9 @@ final class AppContainer {
     }
 
     /// Grupos encendidos en la configuración remota (`features.groups`): apagados, la pestaña no aparece. Mientras no
-    /// llega la configuración, sí (como el registro).
+    /// llega, vale la última recordada (sin ninguna, sí, como el registro).
     var isGroupsEnabled: Bool {
-        remoteConfig.value?.features.groups ?? true
+        remoteConfig.isGroupsEnabled
     }
 
     func makeGroups() -> GroupsViewModel {
@@ -324,7 +328,7 @@ final class AppContainer {
             repository: repositories.groups,
             profiles: AccountJoinProfile(account: repositories.account),
             session: session,
-            isEnabled: { [remoteConfig] in remoteConfig.value?.features.groups ?? true }
+            isEnabled: { [remoteConfig] in remoteConfig.isGroupsEnabled }
         )
     }
 
@@ -374,13 +378,6 @@ private struct AccountJoinProfile: JoinProfileRepository {
     func me() async throws -> Me {
         try await account.me()
     }
-}
-
-/// La última configuración remota que llegó con Inicio: funciones encendidas, textos legales y ajustes.
-@MainActor
-@Observable
-final class RemoteConfigStore {
-    var value: RemoteConfig?
 }
 
 /// Los cambios a mis registros hechos desde la app: una sola, armada aquí y pasada por inicializador a quien

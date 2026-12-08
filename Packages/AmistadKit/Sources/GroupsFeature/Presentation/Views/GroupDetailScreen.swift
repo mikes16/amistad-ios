@@ -40,7 +40,7 @@ public struct GroupDetailScreen: View {
 
                 VStack(alignment: .leading, spacing: Space.s12) {
                     if let schedule = model.schedule {
-                        fact(symbol: "calendar", title: schedule, subtitle: "Cada semana")
+                        fact(symbol: "calendar", title: schedule, subtitle: nil)
                     }
                     if let leader = model.leader {
                         fact(symbol: "person.2", title: leader, subtitle: "Lo dirige")
@@ -48,7 +48,7 @@ public struct GroupDetailScreen: View {
                     if let place = model.place {
                         fact(symbol: "mappin.and.ellipse", title: place, subtitle: model.zone)
                     } else if let zone = model.zone {
-                        fact(symbol: "mappin.and.ellipse", title: zone, subtitle: "La dirección exacta se comparte al unirte")
+                        fact(symbol: "mappin.and.ellipse", title: zone, subtitle: "Al pedir unirte, quien dirige el grupo se pone en contacto contigo")
                     }
                 }
 

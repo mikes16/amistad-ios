@@ -151,6 +151,30 @@ struct GroupDetailTests {
         #expect(model.sheet == nil)
     }
 
+    @Test func itContinuesWhicheverComesFirstClosingOrReady() {
+        let model = open()
+        model.join()
+        session.isSignedIn = true
+        // La app avisa que la cuenta quedó lista antes de que termine de cerrarse «Entrar».
+        model.accountReadinessChanged(true)
+        #expect(model.sheet == .signIn)
+        model.sheet = nil
+        #expect(model.sheet == .join, "Sigue al cerrarse la hoja, sin esperar otro aviso")
+    }
+
+    @Test func whenTheAPISaysTheGroupIsGoneTheDetailKnows() async throws {
+        session.isSignedIn = true
+        let model = open(group("g_gone"))
+        model.join()
+        let join = try #require(model.joinModel)
+        await join.load()
+        join.phone = "8441234567"
+        await join.send()
+        #expect(join.isBlocked)
+        #expect(model.isGone)
+        #expect(!model.canJoin, "Ya no se ofrece «Quiero unirme»")
+    }
+
     @Test func tappingAgainHerselfReleasesTheMark() {
         let model = open()
         model.join()

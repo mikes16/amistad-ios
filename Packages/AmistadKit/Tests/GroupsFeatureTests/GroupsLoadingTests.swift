@@ -160,7 +160,15 @@ struct GroupsLoadingTests {
         let model = GroupsViewModel(repository: repository)
         await model.loadIfNeeded()
 
-        // Cambia el tipo: mientras llega, se ve cargando, no los grupos de antes.
+        // Cambia la zona: mientras llega, se ve cargando, no los grupos de antes.
+        await repository.plan(first: [.held, .held])
+        let zone = Task { await model.select(zone: "Norte") }
+        await repository.held.requested()
+        #expect(model.state == .loading)
+        await repository.held.answer(())
+        await zone.value
+
+        // Cambia el tipo: igual.
         let selecting = Task { await model.select(type: .ministry) }
         await repository.held.requested()
         #expect(model.state == .loading)

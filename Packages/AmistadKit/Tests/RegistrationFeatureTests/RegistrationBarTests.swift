@@ -397,6 +397,19 @@ struct RegistrationBarTests {
         #expect(model.sheet == nil)
     }
 
+    @Test func itContinuesWhicheverComesFirstClosingOrReady() async {
+        session.isSignedIn = false
+        let model = bar()
+        model.register()
+        session.isSignedIn = true
+        await model.load()
+        // La app avisa que la cuenta quedó lista antes de que termine de cerrarse «Entrar».
+        model.accountReadinessChanged(true)
+        #expect(model.sheet == .signIn)
+        model.sheet = nil
+        #expect(model.sheet == .register, "Sigue al cerrarse la hoja, sin esperar otro aviso")
+    }
+
     @Test func itWaitsForTheAccountToBeReady() async {
         session.isSignedIn = false
         let model = bar()

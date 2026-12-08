@@ -57,9 +57,10 @@ public final class RegistrationBarViewModel {
     public var sheet: Sheet? {
         didSet {
             guard sheet == nil, case .waitingForSignIn(let next) = continuation else { return }
-            // Se cerró «Entrar»: si entró, sigue cuando la cuenta quede lista con esta misma sesión; si no,
-            // ya no se sigue aunque después entre por otro lado.
+            // Se cerró «Entrar»: si entró, sigue cuando la cuenta quede lista con esta misma sesión (ya, si la app
+            // avisó antes de cerrarse la hoja); si no, ya no se sigue aunque después entre por otro lado.
             continuation = session.isSignedIn ? .signedIn(generation: session.generation, next: next) : nil
+            continueIfReady()
         }
     }
 

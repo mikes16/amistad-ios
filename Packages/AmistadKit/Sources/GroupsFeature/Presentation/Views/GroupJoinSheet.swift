@@ -4,13 +4,19 @@ import SwiftUI
 
 /// «Quiero unirme»: qué se le comparte a quien dirige el grupo (mi nombre y mi celular), el celular si mi perfil no
 /// tiene, y mandar. Después, el mensaje de la API y «Listo».
-public struct GroupJoinSheet: View {
+///
+/// Si el celular de mi perfil no le sirve a la API, lleva a «Mi cuenta» (la pone la app: `account`) y, al volver,
+/// vuelve a pedir el perfil.
+public struct GroupJoinSheet<Account: View>: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     @State private var model: GroupJoinViewModel
+    @State private var showsAccount = false
+    private let account: () -> Account
 
-    public init(model: GroupJoinViewModel) {
+    public init(model: GroupJoinViewModel, @ViewBuilder account: @escaping () -> Account) {
         _model = State(initialValue: model)
+        self.account = account
     }
 
     public var body: some View {
@@ -40,6 +46,15 @@ public struct GroupJoinSheet: View {
             }
             .safeAreaInset(edge: .bottom) {
                 footer
+            }
+            .navigationDestination(isPresented: $showsAccount) {
+                account()
+            }
+            // Volvió de «Mi cuenta»: el celular pudo cambiar.
+            .onChange(of: showsAccount) { _, shows in
+                if !shows {
+                    Task { await model.load() }
+                }
             }
         }
         .interactiveDismissDisabled(model.isSending)
@@ -72,6 +87,11 @@ public struct GroupJoinSheet: View {
                 }
             }
             .amistadCard(padding: Space.s14)
+            if model.profilePhoneIsIncomplete {
+                Banner("Tu celular en Mi cuenta no está completo. Corrígelo para que quien dirige el grupo pueda contactarte.", tone: .warning)
+                Button("Ir a Mi cuenta") { showsAccount = true }
+                    .buttonStyle(.amistad(.tint, height: .medium))
+            }
             if model.needsPhone {
                 FieldBox(
                     title: "Celular",
