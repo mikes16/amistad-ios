@@ -2,7 +2,7 @@
 
 Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
 
-Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1», «Cómo quedó el paso 2», «Cómo quedó el paso 3a», «Cómo quedó el paso 3b», «Cómo quedó el paso 3c», «Cómo quedó el paso 4» y «Cómo quedó el paso 5».
+Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso N» de cada paso (del 1 al 8b). Lo que guarda el teléfono, la privacidad, lo que le falta a la API y lo que queda antes de publicar tienen cada uno su sección, al final.
 
 ## En una página
 
@@ -16,7 +16,7 @@ Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. 
 | Navegación | `NavigationStack` con rutas tipadas. La app decide a dónde se va; las funcionalidades solo avisan |
 | Concurrencia | `async/await`. Los view models viven en el hilo principal (`@MainActor`) |
 | Red | `URLSession` con el cliente de GraphQL propio que ya existe |
-| Librerías externas | Solo donde Apple no trae la pieza: Nuke, YouTubePlayerKit, Supabase, Stripe y Firebase |
+| Librerías externas | Solo donde Apple no trae la pieza: YouTubePlayerKit, Supabase, Stripe y Firebase, con versión exacta |
 | iOS mínimo | iOS 17. Se compila con Xcode 27 |
 
 ## Las tres capas
@@ -56,12 +56,15 @@ Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arma
 
 ```
 Packages/AmistadKit/Sources/
-  AmistadDesign/            Design system: tokens, componentes, RemoteImage, el QR de un boleto
+  AmistadDesign/            Design system: tokens, componentes (imágenes con AsyncImage), el QR
+                            de un boleto
   AmistadCore/              Dominio compartido: Event, Message, Group, Announcement, Person,
                             FamilyMember, PagedList (las cargas de una lista por páginas),
                             RegistrationChanges y FamilyChanges (quién cambió qué),
                             LocalizedText, CalendarDay, Page, AppError, ViewState,
-                            RetryKey (una llave por acción) y Money (pesos a centavos)
+                            RetryKey (una llave por acción), Money (pesos a centavos),
+                            LinkTarget y SiteLink (a dónde lleva un enlace), NotificationInbox,
+                            Hex y ProtectedFiles (los archivos de los almacenes)
   AmistadAPI/               Transporte de GraphQL: cliente, encabezados, errores,
                             operaciones registradas. Sin modelos de negocio
   HomeFeature/
@@ -74,7 +77,8 @@ Packages/AmistadKit/Sources/
   FamilyFeature/            «Mi familia»: agregar, editar, quitar, invitar, salir;
                             «¿Eres tú?» para aceptar una invitación
   AnnouncementsFeature/     Buzón de avisos y preferencias de notificación
-  AccountFeature/           Sesión y perfil
+  AccountFeature/           Sesión, perfil, «Más», «Mi cuenta», mantenimiento y versión
+                            (ServiceGate) y el aviso de privacidad (LegalLinks)
   StaffFeature/             Servidores: la entrada (tres estados), «Hoy», mis eventos, un
                             evento según mis permisos, la lista guardada sin red y buscar
                             (7a); escanear (7b); taquilla, totales y equipo (7c), con los
@@ -83,9 +87,12 @@ Apps/
   Shared/                   Lo que comparten las dos apps: arranque, inicio de sesión (Supabase),
                             notificaciones, llavero
   Amistad/                  AppContainer, rutas y barra inferior de Amistad; la hoja de pago
-                            con tarjeta (Stripe), solo aquí
+                            con tarjeta (Stripe), solo aquí; Resources/ con su manifiesto de
+                            privacidad; Sources/Preview/ con el contenedor de vista previa
   Servidores/               AppContainer, rutas (StaffRoute), enlaces (StaffLinks) y
-                            pestañas de Servidores
+                            pestañas de Servidores; igual, Resources/ y Sources/Preview/
+  Package.resolved          Las versiones fijas de los paquetes de las apps
+Config/                     Las llaves de compilación (*.xcconfig; Local.xcconfig no se commitea)
 ```
 
 Reglas entre módulos:
@@ -212,7 +219,7 @@ final class AppContainer {
 }
 ```
 
-Para vistas previas y pruebas existe `AppContainer.preview`, armado con los repositorios falsos de cada funcionalidad. Una pantalla se puede ver y probar sin red.
+Para vistas previas existe `AppContainer.preview`, armado con los repositorios falsos de cada funcionalidad, en la carpeta `Preview/` de cada app (el código de producción no usa nada de `Preview/`: lo revisa el script de reglas). Una pantalla se puede ver y probar sin red.
 
 **Todo view model que fabrica el contenedor cae en un `@State`.** El de su pantalla (que lo recibe en su `init` con `State(initialValue:)`, como `TodayScreen` o `AccountScreen`) o el de un slot de la app (`GroupDetailSlot` en Amistad, `StaffSignInSlot` en Servidores). Nunca vive solo en un closure de `body`, pasado a una vista que lo recibe con `@Bindable` o `let`: cada redibujo de la raíz haría otro y se perdería lo que llevaba (revisión del PR #10: al volver de la hoja de Apple cambia `scenePhase`, la raíz se redibuja y la respuesta llegaba a un `SignInViewModel` nuevo, sin el `nonce` que se pidió: «No pudimos iniciar sesión»). Lo que vive lo que vive la app (la entrada de Servidores, «Completar perfil») lo guarda el contenedor.
 
@@ -231,7 +238,7 @@ No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son b
 - **GraphQL.** Cada operación es un archivo `.graphql` dentro de la carpeta `Data/Operations` de su funcionalidad. La app manda ese texto exacto y `scripts/trusted_documents.py` recorre todas esas carpetas para armar el manifiesto que la API necesita.
 - **Errores.** La capa de datos convierte los errores de la API a `AppError`. La app decide por el `code` (`unauthenticated`, `maintenance`, `update_required`), nunca por el mensaje. Con `validation_failed`, la API dice además qué dato está mal y por qué (`extensions.fields`): `ServerError.fields` lo trae y la capa de datos de cada funcionalidad lo convierte a los datos de su pantalla (Familia: `MemberRejected`), para mostrar el mensaje junto a su campo.
 - **Reintentos.** Las mutaciones que registran, cobran o marcan una entrada llevan `Idempotency-Key`; la llave se crea en el caso de uso y se repite en el reintento.
-- **Caché.** Cada repositorio guarda en memoria lo último que trajo, para pintar de inmediato al volver a la pantalla. Los boletos y la última configuración se guardan en disco, porque deben abrir sin señal.
+- **Caché.** Cada view model se queda con lo último que cargó mientras vive su pantalla (o la app, como Inicio); los repositorios no guardan nada. En el teléfono solo se guarda lo que debe abrir sin señal o recordarse entre arranques, en sus almacenes: ver «Lo que se guarda en el teléfono». Las imágenes van por la caché del sistema (`URLCache`).
 - **Sin conexión en Servidores.** La lista de asistentes de cada evento se guarda en un archivo por evento, detrás de un protocolo de dominio (`RosterStore`), con dueño, protegido y fuera de los respaldos; no en SwiftData ni GRDB. Mis permisos también se guardan, para entrar sin red (`OfflineProfile`). Por qué, con qué tiempos con 5 000 registros, y la regla de lo que vence sin red, en «Cómo quedó el paso 7a». Las entradas marcadas sin señal van en un archivo por cuenta y evento (`ScanStore`), con sus propias reglas: lo pendiente no se borra con la lista ni al cerrar sesión (ver «Cómo quedó el paso 7b»).
 
 ### Por qué no Apollo
@@ -309,26 +316,28 @@ Primero lo de Apple. Una librería externa entra solo si Apple no trae la pieza 
 | Interfaz | SwiftUI | Apple | |
 | Estado de pantalla | Observation (`@Observable`) | Apple | Reemplaza a `ObservableObject` desde iOS 17 |
 | Red | `URLSession` | Apple | |
-| Imágenes | Nuke (`LazyImage`) | Externa | `AsyncImage` de Apple no guarda en disco con control, no precarga ni reduce la imagen al tamaño en que se pinta; en estantes con muchas fotos se nota |
+| Imágenes | `AsyncImage` | Apple | Con la caché del sistema (`URLCache`). No precarga ni reduce la imagen al tamaño en que se pinta: si en estantes con muchas fotos se nota, Nuke es la candidata |
 | Video | YouTubePlayerKit 2.0.5 (fija) | Externa | Los mensajes son videos de YouTube y sus condiciones obligan a usar su reproductor oficial. `AVPlayer` de Apple no puede reproducirlos. Vive en un solo archivo de la app (`Apps/Amistad/Sources/Player/YouTubePlayerSlot.swift`; el script de reglas lo revisa) |
-| Inicio de sesión | Supabase (`Auth`) y `AuthenticationServices` | Externa y Apple | La API valida tokens de Supabase. «Iniciar sesión con Apple» es nativo |
+| Inicio de sesión | Supabase (`Auth`, 2.55.8 exacta) y `AuthenticationServices` | Externa y Apple | La API valida tokens de Supabase. «Iniciar sesión con Apple» es nativo |
 | Pago | Stripe (`stripe-ios` 27.0.0 exacta, solo `StripePaymentSheet`) con Apple Pay | Externa | La API crea el cobro en Stripe y entrega su `clientSecret`; la hoja de Stripe cobra con tarjeta (y 3-D Secure) sin que los datos pasen por la app. Solo ese producto: los demás (`Stripe`, `StripePaymentsUI`, `StripeIdentity`…) traen pantallas que la app no usa. La versión va fija (`exactVersion`), no «desde»: la app depende del orden interno de su hoja (ver «Cómo quedó el paso 3b») |
-| Notificaciones | Firebase Messaging | Externa | La API envía por Firebase |
+| Notificaciones | Firebase Messaging (12.19.3 exacta) | Externa | La API envía por Firebase |
 | Billetera | PassKit | Apple | Solo bajar el pase que firma la API y entregarlo a la hoja del sistema, en un archivo (`WalletPass.swift`) |
 | Agregar al calendario | EventKitUI | Apple | La hoja del sistema (`EKEventEditViewController`): desde iOS 17 no pide acceso al calendario. En un archivo (`AddToCalendarSheet.swift`) |
-| Mapas | MapKit | Apple | |
+| Mapas | La app de Mapas, por el enlace `mapsUrl` del evento | Apple | No hay mapa dentro de la app |
 | Leer el QR | AVFoundation | Apple | `AVCaptureMetadataOutput` con `.qr`, con linterna; en un solo archivo (`QRCamera.swift`). Por qué no VisionKit: «Cómo quedó el paso 7b» |
 | Verificar boletos sin señal | CryptoKit (swift-crypto en Linux) | Apple | Los boletos van firmados con Ed25519; la firma y las huellas viven en un solo archivo (`AmistadAPI/Cryptography.swift`) |
 | Llavero | Security | Apple | |
 | Pruebas | Swift Testing y XCTest | Apple | |
 | Formato del código | `swift format` | Apple | Viene con Xcode |
 
+Todas las versiones son exactas (`exactVersion` en `project.yml`) y las transitivas quedan en `Apps/Package.resolved`: un cambio de versión es siempre un commit (ver «Cómo quedó el paso 8b»).
+
 Lo que **no** se usa y por qué:
 
 - **Alamofire o Moya.** `URLSession` con `async/await` ya cubre lo que hacían.
 - **The Composable Architecture (TCA).** Es una arquitectura completa, con curva de aprendizaje alta; MVVM con casos de uso da lo mismo para una app de este tamaño.
 - **Combine o RxSwift.** `async/await` y `@Observable` los reemplazan.
-- **Kingfisher o SDWebImage.** Hacen lo mismo que Nuke; se elige una.
+- **Nuke, Kingfisher o SDWebImage.** `AsyncImage` con la caché del sistema alcanza hoy; si hiciera falta precargar o reducir imágenes, se elige una (Nuke).
 
 Límite a saber: YouTube no permite seguir reproduciendo el audio con la app en segundo plano. No es una limitación de la librería, es de sus condiciones.
 
@@ -341,7 +350,8 @@ Límite a saber: YouTube no permite seguir reproduciendo el audio con la app en 
 | Repositorios reales | Capturando la petición sin red (`AmistadTestSupport`): operación, documento, cada variable, `Idempotency-Key`, y la respuesta de ejemplo convertida en entidad | Linux y simulador de iOS |
 | Cliente de GraphQL | Encabezados, errores e idempotencia | Linux y simulador de iOS |
 | Operaciones GraphQL | Validadas contra el schema de la API (`node scripts/operations/check_operations.mjs --schema <ruta>`) | Donde esté el schema |
-| Pantallas y las dos apps | Compilan para el simulador | macOS (compilación automática) |
+| Pantallas y las dos apps | Compilan para el simulador, y en Release para iPhone | macOS (compilación automática) |
+| Privacidad y Release | `check_privacy.py` (el manifiesto contra el código) y `check_release.py` (lo que Release necesita), con su autoprueba | Linux |
 
 Cada funcionalidad nueva llega con las pruebas de su view model, de su mapeo y de su repositorio real.
 
@@ -366,7 +376,7 @@ Cómo se logra:
 - **iOS mínimo: 17.** Es lo que pide `@Observable`.
 - **Xcode 27.** Desde abril de 2027 Apple solo acepta en el App Store apps compiladas con el SDK de iOS 27. La compilación automática corre con Xcode 27 (imagen `xcode-27` de GitHub).
 - **Swift.** Modo de lenguaje 5 con las advertencias de concurrencia encendidas; cada módulo pasa a modo 6 cuando compile limpio.
-- **Proyecto.** Se sigue generando con XcodeGen a partir de `project.yml`.
+- **Proyecto.** Se sigue generando con XcodeGen a partir de `project.yml`. Las llaves de compilación viven en `Config/*.xcconfig`: `Shared` (direcciones) se commitea y `Local` (lo del dueño) no. Debug funciona sin llaves; Release no compila sin lo que la tienda necesita.
 - **Idioma.** Código, tipos y nombres de archivo en inglés. Textos de la app, comentarios y documentación en español.
 
 ## Reglas que revisa la compilación automática
@@ -390,9 +400,63 @@ Y cuatro revisiones por nombre (heurísticas; comentarios y texto entre comillas
 - ningún archivo de `Presentation/Views/` nombra un tipo `…Repository`: la vista solo habla con su view model, y un `#Preview` usa la fábrica `.preview` del view model (con `PreviewScenario`: ejemplos, vacío o sin conexión);
 - la carpeta de pruebas de cada funcionalidad tiene al menos una prueba (`@Test` o `func test…`).
 
-Y una más de nombres de archivo (del 8a): dentro de un mismo módulo (cada carpeta de `Sources/` y de `Tests/`, y cada app junto con `Apps/Shared/Sources`) no hay dos archivos `.swift` con el mismo nombre, estén en la carpeta que estén, sin importar mayúsculas. Xcode no compila ese módulo («Filename used twice») y en Linux no se ve, porque ahí las vistas no se compilan.
+Y tres más:
+
+- `UserDefaults` y `FileManager` solo en los almacenes (`STORES`: la tabla de «Lo que se guarda en el teléfono») (8b);
+- ningún archivo de producción (el paquete y las apps, fuera de una carpeta `Preview/`) nombra un tipo declarado al principio de un archivo de `Preview/`: los falsos y los ejemplos son solo para vistas previas y pruebas (8b);
+- los nombres de archivo (del 8a): dentro de un mismo módulo (cada carpeta de `Sources/` y de `Tests/`, y cada app junto con `Apps/Shared/Sources`) no hay dos archivos `.swift` con el mismo nombre, estén en la carpeta que estén, sin importar mayúsculas. Xcode no compila ese módulo («Filename used twice») y en Linux no se ve, porque ahí las vistas no se compilan.
+
+Aparte, `scripts/check_privacy.py` revisa el manifiesto de privacidad de cada app contra su código (ver «Privacidad») y `scripts/check_release.py` decide si una app se puede compilar en Release; los dos con su autoprueba.
 
 El script trae su propia autoprueba (`python3 scripts/check_architecture.py --self-test`), que la compilación automática corre antes: arma un árbol de ejemplo en una carpeta temporal y revisa que cada forma de romper una regla se detecte y que lo permitido pase.
+
+## Lo que se guarda en el teléfono
+
+Todo lo que la app guarda en el teléfono vive en un **almacén**: los únicos archivos de producción que usan `UserDefaults` o `FileManager` (`STORES` en `scripts/check_architecture.py`; un archivo nuevo que guarde algo se agrega ahí a propósito y a esta tabla). Lo que guarda una cuenta lleva su llave adentro y solo se entrega a ella.
+
+| Qué | Dónde | App | De quién | Protección | Se borra |
+|---|---|---|---|---|---|
+| Sesión de Supabase y verificador PKCE | Llavero (servicio = identificador de la app; `SupabaseAuthenticator`) | las dos | la cuenta | la del SDK | al salir, al borrar la cuenta y en la primera apertura de otra instalación |
+| Token de desarrollo (`dev-token`) | Llavero (`Keychain`) | las dos, solo Debug | la cuenta | después del primer desbloqueo | al salir o entrar con Apple/Google |
+| Id de esta instalación (`installation-id`) | `UserDefaults` (`AppInfo.swift`) | las dos | el teléfono | — (va al respaldo) | nunca: con él la API reconoce el teléfono |
+| Marca de instalación (`session-storage-ready`) | `UserDefaults` (`SupabaseAuthenticator`) | las dos | la instalación | — | nunca |
+| Aviso de versión pospuesto (`update.dismissed`) | `UserDefaults` (`DefaultsUpdateReminders`) | las dos | el teléfono | — | lo reemplaza el siguiente |
+| Funciones encendidas (`config.features`) | `UserDefaults` (`DefaultsFeaturesMemory`) | Amistad | nadie (es pública) | — | la reemplaza la siguiente configuración |
+| «Seguir viendo» (`messages.watchProgress`) | `UserDefaults` (`DefaultsWatchProgressStore`) | Amistad | la cuenta, o nadie sin sesión | — (va al respaldo) | al terminar la sesión, con otra cuenta y con «Borrar lo que vi» |
+| Boletos con su QR | `Application Support/Tickets` (`FileTicketStore`) | Amistad | la cuenta | protegido hasta el primer desbloqueo, fuera del respaldo | al terminar la sesión, con otra cuenta y al arrancar sin sesión |
+| Imágenes | `URLCache` del sistema (`AsyncImage`) | las dos | nadie (son públicas) | la del sistema | la purga iOS |
+| Pase de Apple Wallet | Wallet | Amistad | el teléfono | — | solo a mano (sobrevive a salir y a borrar la cuenta) |
+| Lista de asistentes | `Application Support/Rosters` (`FileRosterStore`) | Servidores | la cuenta | protegido, fuera del respaldo | al terminar la sesión, al perder el permiso, 24 h vencida, 7 días sin servidor |
+| Mis permisos y las llaves de los boletos | `Application Support/Staff/profile.json` | Servidores | la cuenta | igual | al terminar la sesión, 7 días |
+| Entradas marcadas (con el código del boleto mientras no suben) | `Application Support/Scans` (`FileScanStore`) | Servidores | la cuenta | igual | lo contestado: al terminar la sesión o a las 24 h; lo pendiente y lo retenido, solo a mano: «Descartar» de su cuenta, o «Descartar lo de otra cuenta» pasados 30 días sin que entre (8a) |
+| Cobros sin confirmar (nombres, celulares, fechas de nacimiento, folio) | `Application Support/Charges` (`FilePendingChargeStore`) | Servidores | la cuenta | igual | al resolverse o con «Descartar»; los de otra cuenta, como las entradas |
+| Cuándo entró cada cuenta (`staff.accounts.seen`) | `UserDefaults` (`DefaultsAccountPresence`) | Servidores | el teléfono (llave de la cuenta, un hash) | — | al descartar lo de esa cuenta |
+| Lo de Firebase (token, id de instalación), Stripe y la hoja de Google | de cada SDK | las dos | el teléfono | la de cada SDK | no lo controla la app |
+
+## Privacidad
+
+Cada app lleva su manifiesto (`Apps/<App>/Resources/PrivacyInfo.xcprivacy`, paso 8b). `scripts/check_privacy.py` (con su autoprueba, en la compilación automática) falla si falta o no es un plist, si declara rastreo, si un dato no va ligado a la cuenta o no es para que la app funcione, y si el código que entra a esa app (`Apps/Shared`, `Apps/<App>` y los módulos que usa según `project.yml`) usa una API de «razón obligatoria» que el manifiesto no declara, o al revés.
+
+- **Rastreo:** no (`NSPrivacyTracking` falso, sin dominios).
+- **API de razón obligatoria:** solo `UserDefaults`, con la razón **CA92.1** (lo lee y escribe la misma app), en las dos. Fechas de archivos, tiempo de arranque, espacio en disco y teclados: el código no los usa. Lo de Firebase, Supabase y Stripe lo declaran sus propios manifiestos.
+- **Datos que la app manda al servidor:** los mismos tipos en las dos apps, todos ligados a la cuenta, ninguno para rastrear y todos para que la app funcione.
+
+**Para el cuestionario de privacidad de App Store Connect** (App Privacy), igual en las dos apps:
+
+| Categoría en App Store Connect | Dato | Qué es en la app | Ligado a la persona | Rastreo | Para qué |
+|---|---|---|---|---|---|
+| Contact Info | Name | Mi nombre, el de mi familia y el de las personas que registro (Amistad); el de quien se vende en puerta (Servidores) | Sí | No | App Functionality |
+| Contact Info | Email Address | El correo de la cuenta (inicio de sesión) | Sí | No | App Functionality |
+| Contact Info | Phone Number | Mi celular, el de mi familia, el de una solicitud a un grupo; el de quien se vende en puerta | Sí | No | App Functionality |
+| Identifiers | User ID | La cuenta (Supabase) y la persona en la API | Sí | No | App Functionality |
+| Identifiers | Device ID | El id de la instalación y el token de notificaciones | Sí | No | App Functionality |
+| Purchases | Purchase History | Registros, pagos y boletos (Amistad); ventas, cobros y entradas en puerta (Servidores) | Sí | No | App Functionality |
+| Other Data | Other Data Types | Fecha de nacimiento y los datos de la familia, que incluyen menores de edad | Sí | No | App Functionality |
+| Financial Info | Payment Info | La tarjeta, solo en la hoja de Stripe (Amistad): no pasa por la app ni por la API. Declarar según el manifiesto y la guía de Stripe | — | No | App Functionality |
+
+- **Decisión del dueño:** si se declara **«Sensitive Info» (creencias religiosas)**. La app es de una iglesia y saber que alguien se registra a sus eventos puede leerse como afiliación religiosa; no se decidió aquí.
+- Lo que solo vive en el teléfono (tabla de arriba: «Seguir viendo», lo guardado sin señal) no se declara: no sale del teléfono.
+- Diagnósticos y analítica: la app no manda ninguno propio.
 
 ## Cómo quedó el paso 1
 
@@ -562,14 +626,7 @@ La revisión independiente encontró huecos de flujo, textos y pruebas; quedaron
 - Sin familia en la cuenta (`family` es `null`), no se puede registrar a nadie desde la app: la hoja lo explica.
 - La barra decide «se paga en la iglesia» con el precio de adulto (`currentTier`). Si el total fuera 0 (solo niños sin costo), la API lo aceptaría como gratis, pero la barra no ofrece «Registrarme».
 - En la hoja, si fallan mis registros, el paso de personas muestra el error aunque la familia haya cargado; «Reintentar» lo resuelve.
-- Lo que le falta a la API (no se tocó):
-  - el evento no dice si ya estoy registrado: la barra lo busca en mis registros próximos;
-  - `registrationQuote` no marca a quien ya tiene lugar: la app lo calcula con mis registros;
-  - `AlreadyRegistered.registrationId` puede venir `null`;
-  - `EventNotOpen` junta evento cancelado, función cancelada o empezada, sin precio vigente y fuera de fechas: solo el texto los distingue;
-  - `EventFull` no dice cuántos lugares quedan: la app vuelve a cotizar para saberlo;
-  - `Registration` no trae la hora de la función si todavía no tiene boletos;
-  - la razón `not_active` de `CancellationNotAllowed` no está en el schema.
+- Lo que le falta a la API: en la lista única («Lo que le falta a la API», «Eventos y registro»).
 
 ## Cómo quedó el paso 3b
 
@@ -627,14 +684,7 @@ Solo se pueden comprobar en un teléfono (Linux revisa los tipos de `StripeCardS
 - Apple Pay, una vez configurado.
 - Que los relojes (y el botón «Pagar» del detalle) avancen solos en «Mis eventos», el detalle e Inicio.
 
-Lo que le falta a la API:
-
-- La llave publicable de Stripe no viaja en `config`: va en la app, como ajuste de compilación.
-- `PriceChanged.newTotal` es el total, no el saldo: la app hace la resta.
-- `expectedBalanceDue` solo se revisa si el precio cambió: no protege contra pagar un saldo distinto del que se vio por otra razón.
-- Una llave repetida contesta el registro como está ahora, no como estaba: la app no puede saber qué contestó la primera vez y decide por el estado.
-- `Payment.status` no distingue un cobro en proceso en Stripe de uno sin intentar: los dos son `pending`. La app recuerda los que su hoja terminó, pero solo mientras está abierta; al reabrirla, el detalle puede ofrecer pagar un cobro que Stripe todavía procesa. Stripe no cobra dos veces el mismo `PaymentIntent`: la hoja falla y la app le pregunta a la API antes de decir que no se pagó.
-- No hay aviso a la app cuando el webhook confirma: la app pregunta.
+Lo que le falta a la API: en la lista única («Lo que le falta a la API», «Pago con tarjeta»).
 
 En la compilación automática, «Compilar Amistad» pasó de unos 7 a unos 14 minutos con Stripe; el trabajo «Apps» tiene un tope de 40. Cabe, pero si crece (otra biblioteca grande, Xcode más lento) conviene guardar en caché los paquetes resueltos antes de subir el tope.
 
@@ -702,19 +752,7 @@ Solo se pueden comprobar en un teléfono:
 - Los enlaces universales, una vez configurado el dominio asociado, y que la app los reciba con la hoja de Stripe también escuchando enlaces (`onOpenURL` en la raíz).
 - Que lo guardado abra sin señal después de reiniciar el teléfono (archivo protegido hasta el primer desbloqueo).
 
-Lo que le falta a la API:
-
-- `WaitlistEntry` no trae su evento (solo `eventId`): «Mis eventos» lo pide aparte, una vez por evento.
-- `waitlistEntries` solo trae las entradas vigentes: una oferta que venció deja de aparecer y la app ya no puede decir «Venció el lugar que te ofrecimos» (solo lo dice si la ve vencida por la hora antes de que la API la marque).
-- `waitlistOfferHours` existe en las reglas pero la app no lo pide: el tiempo de la oferta sale de `offerExpiresAt`.
-- `Ticket` no dice si quien lo ve puede compartirlo (adulto de la familia que lo registró): la app solo lo sabe cuando `shareTicket` contesta `not_found`.
-- `createRegistration` con `waitlistEntryId` no compara a los asistentes con los lugares ofrecidos (la app lo limita).
-- Aceptar un lugar con tarjeta marca la entrada `accepted` al crear el registro: si el apartado de la tarjeta vence, la familia pierde su turno. `HoldExpired` no distingue una oferta vencida de una ya aceptada.
-- `claimSharedTicket` hecho por quien compartió consume el enlace, y `SharedTicket` no dice si ya es mío (la app compara el `code` con mis boletos).
-- `shareTicket` crea un enlace vivo en cada llamada, sin forma de listarlos ni cancelarlos.
-- `EventSession.available` ignora el cupo total del evento.
-- `joinWaitlist` sin familia contesta un `not_found` genérico.
-- `WaitlistEntry` no trae evento ni función; las ofertas vencidas no aparecen en `waitlistEntries`.
+Lo que le falta a la API: en la lista única («Lo que le falta a la API», «Boletos y lista de espera»).
 
 ## Cómo quedó el paso 4
 
@@ -781,14 +819,7 @@ Solo se pueden comprobar en un teléfono:
 - Que al cambiar de pestaña, tocar otro episodio o abrir «En vivo» desde Inicio, el audio de la pantalla anterior se detenga (no dos reproductores a la vez), y que la pantalla completa del sistema no lo pause.
 - Al pasar a segundo plano o bloquear el teléfono: que el audio del teléfono se detenga (lo hace el sistema; la app no pide pausa), que AirPlay siga reproduciendo, y en qué estado está el reproductor al volver.
 
-Lo que le falta a la API:
-
-- El avance de reproducción no se guarda en la cuenta: «Seguir viendo» es solo de este teléfono.
-- `Message` no dice a qué serie pertenece: los episodios que siguen solo se ofrecen si se abrió desde la serie.
-- No hay enlaces públicos a mensajes ni a series (`PublicLinksService`).
-- `views` llega como `Float`.
-- `live.youtubeVideoId` es un ajuste manual del panel e `isLive` se enciende por horario: con un id viejo, la app abriría la transmisión anterior. La API no dice si el id es de la transmisión actual.
-- No hay `messages(ids:)`: «Seguir viendo» pide los videos de uno en uno (a lo más 10, solo cuando cambia lo guardado).
+Lo que le falta a la API: en la lista única («Lo que le falta a la API», «Mensajes»).
 
 ## Cómo quedó el paso 5
 
@@ -861,14 +892,7 @@ Solo se pueden comprobar en un teléfono:
 - Que después de «Iniciar sesión» (y de «Completar perfil», si se pidió) la confirmación se abra sola una vez cerrada la hoja.
 - Que la pestaña Grupos desaparezca al apagarse `features.groups` con la app abierta.
 
-Lo que le falta a la API:
-
-- Una lista de zonas: hoy salen de los grupos que ya llegaron.
-- «Mis grupos» y el estado de mis solicitudes: la app no puede decir «Solicitud enviada» después de cerrar la pantalla.
-- `requestToJoinGroup` acepta la solicitud sin celular.
-- `updateMe` acepta un celular (de 7 a 25 caracteres) que `requestToJoinGroup` rechaza (de 10 a 15 dígitos), y con sesión el del perfil manda aunque no sirva: la app lo detecta y lleva a «Mi cuenta».
-- Sin token (la app no lo tuvo a tiempo), la solicitud cae al camino sin sesión y contesta `validation_failed` (faltan datos o Turnstile) en vez de `unauthenticated`.
-- Enlaces públicos a un grupo.
+Lo que le falta a la API: en la lista única («Lo que le falta a la API», «Grupos»).
 
 ## Cómo quedó el paso 6
 
@@ -984,17 +1008,7 @@ Solo se pueden comprobar en un teléfono:
 - Que «Agregar a otra persona» abra su hoja encima del registro y que, al guardar, la persona quede elegida.
 - El selector de fecha: que no deje elegir días futuros en la hora de la iglesia.
 
-Lo que le falta a la API:
-
-- **Idempotencia en la familia.** Ninguna mutación pide `Idempotency-Key`. Reintentar `addFamilyMember` después de perder la respuesta agrega a la persona dos veces; reintentar `acceptFamilyInvitation` contesta `InvitationExpired` aunque la primera sí funcionó.
-- `familyInvitation` no distingue vencida, cancelada o usada (`null` para todo): la app solo puede decir «ya no sirve».
-- `HasActiveRegistrations` solo da ids: para nombrar los eventos la app pide mis registros próximos, y las entradas en lista de espera solo se cuentan.
-- `AlreadyRegistered` al aceptar da un registro que puede ser de cualquiera de las dos familias: la app lleva a «Mis eventos» en lugar de abrirlo.
-- Las mutaciones que devuelven `FamilyMember` o `Family` no dicen cuál soy yo (`me` no se puede pedir en una mutación): la app recarga `family` con `me`. Un `isMe` en `FamilyMember` lo evitaría.
-- La vigencia de una invitación solo se sabe al crearla (el lienzo la dice antes).
-- Cuando quien llama ya usó esa invitación (su respuesta se perdió), `acceptFamilyInvitation` contesta `InvitationExpired`; podría contestar `AlreadyInFamily` («Ya eres parte de esta familia»). La app lo deduce preguntando por mi familia.
-- Al aceptar, el nombre de mi perfil cambia por el que me puso la familia sin avisarme: ni la vista previa ni la respuesta lo dicen (la app lo explica antes de aceptar).
-- Al salir, quien se va conserva sus boletos pero pierde el registro: no lo puede pagar, cancelar ni ver en «Mis eventos». La API no ofrece mover el registro ni dividirlo.
+Lo que le falta a la API: en la lista única («Lo que le falta a la API», «Familia»; la `Idempotency-Key` opcional, aceptar otra vez y el nombre del perfil ya los resolvió la API).
 
 ## Cómo quedó el paso 7a
 
@@ -1139,14 +1153,7 @@ Solo se pueden comprobar en un teléfono:
 - Que «Iniciar sesión con Apple» termine bien en Servidores (el arreglo B1).
 - El permiso de cámara es del 7b (ver «Cómo quedó el paso 7b»).
 
-Lo que le falta a la API:
-
-- **Lo que sale de mi alcance no llega como cambio.** Si un registro se cambia a una función que no me toca, `staffRoster` con `since` ya no lo trae (filtra por alcance) y se queda en mi lista hasta la siguiente bajada completa. Hace falta una señal de «ya no te toca» (o que los cambios fuera de alcance lleguen como quitados).
-- `staffAssignments` solo es por fecha: para nombrar los días y funciones de un evento la app lo pide una vez por día del evento. Un `staffEvent(eventId)` con días, funciones y reglas de entrada lo haría en una.
-- `staffMe.events` no dice si el evento se canceló: «Eventos» no lo puede marcar (el evento sí, por `staffAssignments`).
-- `staffMe` no da la hora del servidor: con un reloj adelantado, la app no sabe cuánto le queda a un permiso que el servidor da por vigente (cuenta hasta la siguiente respuesta), y sin red un reloj adelantado más de 24 h borra la lista de un permiso vigente. Con la hora del servidor, la app compararía contra ella.
-- `staffRoster` no da cuántos registros son en total: la bajada dice cuántos lleva, no cuántos faltan.
-- Rechazar una solicitud no avisa: la persona lo ve al volver a la app o con «Revisar de nuevo».
+Lo que le falta a la API: en la lista única («Lo que le falta a la API», «Servidores: permisos y lista»).
 
 ## Cómo quedó el paso 7b
 
@@ -1253,16 +1260,7 @@ Solo se pueden comprobar en un teléfono:
 - Que la pantalla no se apague con el escáner abierto, que la cámara se pause con un resultado a la vista y que al volver de Ajustes con el permiso dado aparezca la cámara.
 - Que lo marcado sobreviva a cerrar la app a la fuerza justo después de «Pasa», y que se suba al volver a abrirla con red.
 
-Lo que le falta a la API (reportado o por reportar):
-
-- **La API cree la hora del teléfono** dentro de su rango: un reloj atrasado «gana» contra un escaneo real (reportado). La app manda siempre la hora real y `offline` solo cuando no había red.
-- **Si el permiso vence o se quita antes de subir, el lote entero se rechaza** con `permission_denied` y esas entradas no se registran (reportado). La app las retiene y las vuelve a mandar cuando el permiso vuelve.
-- **Un escaneo con datos que no acepta (`validation_failed`) rechaza el lote entero**: las otras 99 entradas también. La app reenvía ese lote de una en una para registrar las buenas y retener solo la mala, pero son hasta 100 llamadas: contestar por escaneo lo evitaría.
-- **La lista no dice con qué modo se guardó cada entrada** (`mode`): la app lo deduce. Con el modo, «ya entró» sería exacto aunque el evento cambie de modo.
-- **Las reglas del evento solo vienen por fecha y dentro de mi alcance** (`staffAssignments`): la app pide de ayer a hoy + 12 y una función que no conoce no pasa («El boleto es de otro día o función.»). Para decir sin red lo mismo que la API con cualquier función, necesitaría todas las funciones y días del evento (un `staffEvent(eventId)`, ya pedido en el 7a).
-- **Un resultado propio para «fuera de tu alcance»**: `wrong_session` sirve igual para «Tu permiso es para otra función o día.» (mi permiso se redujo) y para «El boleto es de otra función.». La app no puede distinguirlos: una entrada que el teléfono dio por buena y vuelve con `wrong_session` queda retenida como desacuerdo y se vuelve a mandar cuando vuelve la Entrada. Con un resultado propio (por ejemplo `out_of_scope`), la app sabría si espera a que vuelva el permiso o si el boleto no pasa.
-- **Sin la hora del servidor** (ni en `staffMe` ni en la respuesta del lote), la app no puede avisar de un reloj mal puesto antes de subir.
-- **Al corregir la hora (`scannedAtAdjusted`), la API se cree el `dayId` del teléfono**: con el reloj un día adelantado y entrada por día, la entrada de hoy queda como la de mañana. La app ya no lo manda, pero la API debería sacar el día de la hora que usa.
+Lo que le falta a la API: en la lista única («Lo que le falta a la API», «Servidores: escanear»).
 
 **Revisión del PR #11**
 
@@ -1366,20 +1364,7 @@ En el 7c Servidores vende y cobra en puerta, dice cómo va el evento y deja a qu
 
 **Pantallas que no estaban en el lienzo**: la cotización, el cobro con folio, «Hay un cobro sin confirmar · Revisar» y «No se pudo confirmar · Descartar» (también en la pantalla del evento y en el cobro de un registro, donde una venta resuelta muestra lo vendido), la hoja de la fecha de nacimiento, «Pagado · Actualizando la lista…» en la puerta, los boletos vendidos con su QR, cobrar lo que falta (desde el registro y desde el escáner), el equipo y los permisos de una persona, las secciones del evento con su alcance y los avisos de permiso perdido.
 
-**Lo que le falta a la API** (por reportar)
-
-- **Buscar registros con Taquilla**: `staffSearch` y `staffRoster` son de Entrada; una Taquilla sin Entrada no puede encontrar a quién cobrarle.
-- **El `personId` de cada persona en la lista**, para vender a alguien que ya existe sin depender de nombre y celular.
-- **Total, pagado y fecha límite de pago en la lista** (o una consulta del registro), para mostrar el total antes de cobrar y saber si se acepta un pago parcial.
-- **`staffRecordPayment` no regresa los boletos** (ni el registro): un apartado no tiene boletos y nacen al confirmarse, así que para marcar la entrada de quien acaba de pagar el escáner tiene que pedir la lista al día. Con los boletos en la respuesta, entraría sin esperar a la red.
-- **`staffBoxOfficeSale` acepta terminal sin folio** (caso 30 de la revisión): la app lo pide antes de mandar, pero la API no lo exige, y sin folio un pago con terminal no se puede conciliar.
-- **`AlreadyRegistered` no dice quién**: trae el registro, no cuál de las personas ya tiene lugar ni su nombre; la pantalla solo puede decir «alguien de este grupo».
-- **Una Coordinación con vencimiento no puede conservar el permiso sin vencimiento de otra persona** (caso 83): el conjunto se manda entero y un permiso sin vencimiento (dado en el panel) choca con el tope («No puede vencer después que tu permiso de Coordinación»); para guardar cualquier cambio de esa persona hay que ponerle vencimiento. Faltaría que la API deje pasar sin cambios lo que ya estaba así.
-- **`DateTime` se responde sin milisegundos y `staffSetPermissions` compara el vencimiento exacto** (caso c3): un permiso que el panel dio con milisegundos (`…:51.700`) llega como `…:51`, y guardar sin tocarlo lo quita y lo vuelve a dar a nombre de quien coordina. Desde la app no tiene arreglo (nunca ve los milisegundos): falta que la API responda con milisegundos o compare al segundo.
-- **Preguntar por una llave sin ejecutar nada** («¿esta llave ya tiene respuesta?, ¿cuál?»): es lo que haría seguro «Revisar» a cualquier hora. Hoy «Revisar» vuelve a mandar el cobro, y si la llave ya venció en el servidor (24 h) lo ejecuta otra vez; por eso la app deja de reenviar a las 6 h y lo de después se revisa en el panel.
-- **Si el evento tiene precio de niño y qué formas de pago acepta en puerta**, antes de cotizar (`staffAssignments`).
-- **Buscar personas y ver las solicitudes de acceso desde Servidores**, para que Coordinación sume a alguien nuevo sin pasar por el panel.
-- (Del 7b, sigue) un resultado propio para «fuera de tu alcance» en vez de `wrong_session`.
+**Lo que le falta a la API**: en la lista única («Lo que le falta a la API», «Servidores: taquilla y equipo»).
 
 ## Cómo quedó el paso 8a
 
@@ -1422,6 +1407,27 @@ El 8a cierra las dos apps en lo que ve la gente: lo que una auditoría de todo e
 - **Que la pantalla de mantenimiento y la versión se vean, y que la notificación con la app cerrada abra lo suyo**, solo se comprueba en un teléfono: lo que decide está probado en Linux (`ServiceGateViewModel`, `NotificationInbox`); la vista, no.
 - Amistad pide `ServiceStatus` además de Inicio (que ya trae la configuración): es lo que mantiene al día la compuerta al volver al frente sin recargar Inicio.
 
+## Cómo quedó el paso 8b
+
+El 8b cierra el proyecto: la configuración, las dependencias, el CI y lo que pide la App Store. No toca pantallas, salvo el aviso de privacidad.
+
+**Por punto**
+
+1. **Manifiesto de privacidad** en cada app (`Apps/<App>/Resources/PrivacyInfo.xcprivacy`): sin rastreo, `UserDefaults` con CA92.1 (la única API de razón obligatoria que usa el código: se buscó; fechas de archivos, arranque, disco y teclados no) y los datos que van al servidor. `scripts/check_privacy.py` lo revisa contra el código de cada app, con su autoprueba; el CI de Release comprueba además que cada `.app` lo lleve. La tabla para App Store Connect está en «Privacidad».
+2. **El aviso de privacidad se ve en las dos apps**: al entrar (la hoja de Amistad y la entrada de Servidores), en «Más» (Amistad) y en «Mi cuenta» (Servidores). `LegalLinks.resolve`: el del servidor (`config.texts`) si lo manda; lo que no mande, el de la app (`AMISTAD_PRIVACY_URL`, por omisión `<sitio>/privacidad`; `AMISTAD_TERMS_URL`, vacía = sin términos). Servidores no tenía configuración propia: `ServiceStatus` pide ahora también `texts` (respuestas de ejemplo y manifiesto al día). El dueño confirma la dirección («Antes de publicar»).
+3. **Llaves por configuración** (`Config/`): `Shared.xcconfig` (direcciones, commiteado), `Debug` y `Release` que lo incluyen, y `Local.xcconfig` (Supabase, Stripe, `DEVELOPMENT_TEAM`), que no se commitea, con su `Local.example.xcconfig`. `project.yml` ya no trae llaves (ganarían sobre los archivos). Debug funciona con las llaves vacías. **Release no compila** si falta Supabase (las dos), Stripe (Amistad, y nunca una llave secreta), si la API no es `https` o si falta el `GoogleService-Info.plist` de la app (o es el de la otra): lo decide `scripts/check_release.py` (Linux, con autoprueba) y la fase «Revisar lo de la tienda» de cada app solo lo llama.
+4. **El CI compila lo que se publica**: un trabajo nuevo, «Release para iPhone», compila las dos apps en Release para `generic/platform=iOS`, sin firmar y con llaves de relleno propias del CI (un proyecto de Supabase y una llave de Stripe que no existen, y `GoogleService-Info.plist` que no son de ningún proyecto), y revisa que cada app lleve su manifiesto y su texto de la cámara. Corre después de «Apps», para no pedir tres runners de macOS a la vez.
+5. **Versiones fijas**: Firebase 12.19.3 y Supabase 2.55.8 exactas (las que resolvía `from:` al fijarlas: la bitácora del CI de `main` no las imprime, con `-quiet`; se leyeron de las etiquetas de cada repositorio), además de Stripe 27.0.0 y YouTubePlayerKit 2.0.5. Las transitivas, en `Apps/Package.resolved`, que XcodeGen copia al proyecto al generarlo (`postGenCommand`, `scripts/copy_package_resolved.sh`); el CI compila con `-disableAutomaticPackageResolution` y falla si Xcode resolviera otra cosa. El archivo lo produce el CI de macOS (lo imprime y lo sube como artefacto). En Linux, `Packages/AmistadKit/Package.resolved` (swift-crypto) también se commitea y el CI compila con `--force-resolved-versions`.
+6. **La cámara en Amistad**: la hoja de pago de Stripe 27.0.0 ofrece escanear la tarjeta solo si existe `NSCameraUsageDescription` (`STPCardScanner.cardScanningAvailable`; sin la llave oculta el botón, no truena). Se agregó con un texto honesto («Amistad usa la cámara solo si eliges escanear tu tarjeta al pagar.»): el código de cámara de Stripe va dentro de la app aunque no se use, la tienda pide el texto de lo que la app enlaza, y la hoja no trae cómo apagar el escaneo.
+7. **Reglas nuevas** en `check_architecture.py`, con sus casos en la autoprueba: `UserDefaults` y `FileManager` solo en los almacenes («Lo que se guarda en el teléfono»), y nada de `Preview/` en producción. Para cumplirlas: las entradas de las funcionalidades ya no reciben un `UserDefaults` (el almacén usa el del teléfono), la carpeta de un almacén la da `ProtectedFiles.supportDirectory`, la lista de operaciones de un módulo (`GraphQLDocuments.names`) pasó a `AmistadTestSupport` (solo la usan las pruebas), `HomeViewModel` ya no toma un falso por omisión y el contenedor de vista previa de cada app vive en su `Preview/`.
+8. **Sin repetir**: un solo `Hex` (`AmistadCore`) para la huella de un sha256 y la llave de una cuenta en un nombre de archivo (estaba en tres lugares); un solo `ChoiceRow` (`AmistadDesign`) para elegir una opción (el turno del escáner y la función de la taquilla tenían cada uno su `choice()`); fuera `FakeDeviceRegistry`, que nadie usaba.
+9. **El documento al día**: lo de arriba de este documento revisado contra el código (estado, librerías, módulos, caché, imágenes, reglas), «Lo que se guarda en el teléfono», «Privacidad», una sola «Lo que le falta a la API» y «Antes de publicar» completo. Las secciones de cada paso cuentan lo que se hizo entonces; su lista de lo que le falta a la API ahora es una referencia a la lista única.
+
+**Lo que no se hizo, y por qué**
+
+- **El icono de cada app y las fuentes de la marca**: son del dueño (no hay arte en el repositorio). Sin el icono, la tienda no acepta la app («Antes de publicar», punto 8).
+- **Revocar el token de Apple y borrar una cuenta con registros activos**: es del backend y una decisión del dueño («Lo que le falta a la API», 40 y 41).
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
@@ -1438,21 +1444,143 @@ El 8a cierra las dos apps en lo que ve la gente: lo que una auditoría de todo e
    - **7b. Escanear**, con y sin señal (hecho; ver «Cómo quedó el paso 7b»): el escáner, las firmas de los boletos, marcar entradas (también a mano) y las credenciales de la primera llegada, la cola de lo marcado sin señal y su subida.
    - **7c. Taquilla, totales y equipo** (hecho; ver «Cómo quedó el paso 7c»): vender y cobrar en puerta (solo con red, sin doble cobro), los totales del evento y los permisos del equipo.
 
-Los siete pasos están cerrados. El 8a cerró lo que ve la gente (ver «Cómo quedó el paso 8a»); el 8b, el proyecto y lo que pide la App Store. Lo que queda antes de publicar está en «Antes de publicar».
+8. **Cierre**, en dos partes:
+   - **8a. Lo que ve la gente** (hecho; ver «Cómo quedó el paso 8a»): «Actualiza la app» y mantenimiento, el idioma, los errores, los avisos, la accesibilidad y lo pendiente de otra cuenta.
+   - **8b. El proyecto y la App Store** (hecho; ver «Cómo quedó el paso 8b»): privacidad, llaves por configuración, Release en el CI, versiones fijas y el documento al día.
+
+Los ocho pasos están cerrados. Lo que le falta a la API está en «Lo que le falta a la API»; lo que queda para publicar, en «Antes de publicar».
+
+## Lo que le falta a la API
+
+Una sola lista, sin repetidos (paso 8b): lo que cada paso fue encontrando y la auditoría del cierre. Se revisó contra el schema de `main` de `amistad-api` al escribirla; lo ya resuelto salió (la `Idempotency-Key` opcional en la familia, aceptar otra vez una invitación propia, el nombre del perfil al aceptar, el manifiesto con las 60 operaciones) y lo que cambió está dicho como queda. Cada sección «Cómo quedó el paso N» apunta aquí.
+
+**Eventos y registro**
+
+1. El evento no dice si ya estoy registrado: la barra lo busca en mis registros próximos.
+2. `registrationQuote` no marca a quien ya tiene lugar: la app lo calcula con mis registros.
+3. `AlreadyRegistered.registrationId` puede venir `null`, y no dice quién de las personas ya tiene lugar (también en la taquilla).
+4. `EventNotOpen` junta evento cancelado, función cancelada o empezada, sin precio vigente y fuera de fechas: solo el texto los distingue.
+5. `EventFull` no dice cuántos lugares quedan: la app vuelve a cotizar para saberlo.
+6. `Registration` no trae la hora de la función mientras no tiene boletos.
+7. La razón `not_active` de `CancellationNotAllowed` no está en el schema.
+
+**Pago con tarjeta**
+
+8. La llave publicable de Stripe no viaja en `config`: va en la app, como llave de compilación.
+9. `PriceChanged.newTotal` es el total, no el saldo: la app hace la resta.
+10. `expectedBalanceDue` solo se revisa si el precio cambió.
+11. Una llave repetida contesta el registro como está ahora, no como quedó entonces.
+12. `Payment.status` no distingue un cobro en proceso en Stripe de uno sin intentar (los dos `pending`).
+13. No hay aviso a la app cuando el webhook confirma un pago: la app pregunta.
+
+**Boletos y lista de espera**
+
+14. `WaitlistEntry` no trae su evento ni su función, solo `eventId`.
+15. `waitlistEntries` solo trae las vigentes: una oferta vencida desaparece.
+16. `Ticket` no dice si quien lo ve puede compartirlo.
+17. `createRegistration` con `waitlistEntryId` no compara a los asistentes con los lugares ofrecidos.
+18. Aceptar un lugar con tarjeta marca la entrada `accepted` al crear el registro: si el apartado vence se pierde el turno, y `HoldExpired` no distingue oferta vencida de ya aceptada.
+19. `claimSharedTicket` hecho por quien compartió consume el enlace, y `SharedTicket` no dice si ya es mío.
+20. `shareTicket` crea un enlace vivo por llamada, sin forma de listarlos ni cancelarlos.
+21. `EventSession.available` ignora el cupo total del evento.
+22. `joinWaitlist` sin familia contesta un `not_found` genérico.
+
+**Mensajes**
+
+23. El avance de reproducción no se guarda en la cuenta: «Seguir viendo» es solo de este teléfono.
+24. `Message` no dice a qué serie pertenece.
+25. No hay enlaces públicos (`PublicLinksService`) a mensajes, series ni grupos.
+26. `views` llega como `Float`.
+27. `live.youtubeVideoId` es manual e `isLive` va por horario: no dice si el id es el de la transmisión actual.
+28. No hay `messages(ids:)`: «Seguir viendo» pide los videos de uno en uno.
+
+**Grupos**
+
+29. Una lista de zonas: hoy salen de los grupos que ya llegaron.
+30. «Mis grupos» y el estado de mis solicitudes.
+31. `requestToJoinGroup` acepta la solicitud sin celular.
+32. `updateMe` acepta un celular (de 7 a 25 caracteres) que `requestToJoinGroup` rechaza (de 10 a 15 dígitos).
+33. Sin token, `requestToJoinGroup` contesta `validation_failed` en vez de `unauthenticated`.
+34. El teléfono o contacto de quien dirige un grupo, y cada cuánto se reúne.
+
+**Familia**
+
+35. `familyInvitation` no distingue vencida, cancelada o usada (`null` para todo).
+36. `HasActiveRegistrations` solo da ids: para nombrar los eventos la app pide mis registros próximos.
+37. `AlreadyRegistered` al aceptar da un registro que puede ser de cualquiera de las dos familias.
+38. Las mutaciones que devuelven `FamilyMember` o `Family` no dicen cuál soy yo (`isMe`).
+39. Al salir, se van conmigo solo los registros donde la única persona con lugar soy yo: uno con más personas se queda en la familia aunque yo tenga lugar, y no se puede mover ni dividir.
+
+**Cuenta**
+
+40. `deleteMe` no revoca el token de «Iniciar sesión con Apple» (la app tampoco manda el `authorizationCode`): la App Store pide revocarlo al borrar la cuenta.
+41. `deleteMe` se niega con registros activos: si las reglas del evento no dejan cancelar, la persona no puede borrar su cuenta desde la app (decisión del dueño, en «Antes de publicar»).
+
+**Servidores: permisos y lista**
+
+42. Lo que sale de mi alcance no llega como cambio en `staffRoster(since:)`.
+43. `staffEvent(eventId:)` con todos los días, funciones y reglas de entrada (hoy salen de `staffAssignments`, por fecha y dentro de mi alcance).
+44. `staffMe.events` no dice si el evento se canceló.
+45. La hora del servidor, en `staffMe` y en la respuesta del lote de entradas.
+46. `staffRoster` no dice cuántos registros son en total.
+47. Rechazar una solicitud de acceso no avisa.
+
+**Servidores: escanear**
+
+48. La API cree la hora del teléfono dentro de su rango.
+49. Un permiso vencido o quitado antes de subir rechaza el lote entero.
+50. Un escaneo con datos inválidos (`validation_failed`) rechaza el lote entero.
+51. La lista no dice con qué modo se guardó cada entrada.
+52. Un resultado propio para «fuera de tu alcance» en vez de `wrong_session` (también en la taquilla).
+53. Al corregir la hora (`scannedAtAdjusted`) la API se cree el `dayId` del teléfono.
+
+**Servidores: taquilla y equipo**
+
+54. Buscar registros con Taquilla, sin Entrada (`staffSearch` y `staffRoster` son de Entrada).
+55. El `personId` de cada persona en la lista.
+56. Total, pagado y fecha límite de pago en la lista, o una consulta del registro.
+57. `staffRecordPayment` no regresa los boletos ni el registro.
+58. `staffBoxOfficeSale` acepta terminal sin folio.
+59. Una Coordinación con vencimiento no puede conservar el permiso sin vencimiento de otra persona.
+60. `DateTime` se responde sin milisegundos y `staffSetPermissions` compara el vencimiento exacto.
+61. Preguntar por una llave de idempotencia sin ejecutar nada.
+62. Precio de niño y formas de pago en puerta antes de cotizar, en `staffAssignments`.
+63. Buscar personas y ver las solicitudes de acceso desde Servidores.
+
+**Inicio**
+
+64. Tipos de grupo con color, «Invita», las tarjetas de «Conoce Amistad» y la serie actual (lo que pide el Inicio nuevo).
+
+**Configuración**
+
+65. `texts.privacyUrl` y `texts.termsUrl` nacen en `null`: desde el 8b la app muestra su propio aviso (`AMISTAD_PRIVACY_URL`) mientras el panel no los llene, así que ya no bloquea; queda llenarlos o confirmar la dirección de la app («Antes de publicar»).
+
+Lo que era de la app y no de la API salió de la lista: `waitlistOfferHours` (la app usa `offerExpiresAt`) y que `update_required` traiga la tienda y el mensaje del panel (la app ya los lee, 8a).
 
 ## Antes de publicar
 
-**Lo que el dueño debe configurar** (nada de esto va al repositorio con valores inventados; los pasos están en el README):
+Una lista que se puede seguir sin leer el resto. Nada de esto va al repositorio con valores reales; los pasos con detalle están en el README.
 
-- **Supabase Auth**: el proveedor de Apple con los dos identificadores (`org.somosamistad.amistad,org.somosamistad.servidores`), el cliente OAuth de Google (tipo *Aplicación web*, redirección `https://<proyecto>.supabase.co/auth/v1/callback`) en el proveedor de Google, las URLs de regreso `org.somosamistad.amistad://auth-callback` y `org.somosamistad.servidores://auth-callback`, y `SUPABASE_URL` y `SUPABASE_ANON_KEY` en `project.yml`.
-- **Firebase y APNs**: una app de iOS por identificador, la llave de APNs de la cuenta de Apple y el `GoogleService-Info.plist` de cada app en su carpeta `Resources/` (no se commitea).
-- **Stripe** (solo Amistad): la llave publicable `STRIPE_PUBLISHABLE_KEY` en `project.yml` (de la misma cuenta que usa la API) y la tarjeta como método de pago.
-- **Apple Pay** (opcional): el Merchant ID, su certificado en Stripe, la capacidad en el identificador de Amistad, `APPLE_PAY_MERCHANT_ID` y el permiso `com.apple.developer.in-app-payments`.
-- **Apple Wallet**: el certificado del Pass Type ID en la API (`APPLE_WALLET_*`); la app no necesita nada.
-- **Enlaces universales** (las dos apps): *Associated Domains* en los dos identificadores, el archivo de permisos de cada target con `applinks:somosamistad.org`, y el `apple-app-site-association` del sitio con las rutas de cada app (las de Amistad, y `/servidores` y `/servidores/eventos/*` con el bundle de Servidores).
-- **El panel, para la taquilla**: cada evento que venda en puerta necesita un precio de taquilla vigente (canal `box_office`) y efectivo o terminal entre sus formas de pago; los permisos de Servidores se dan desde el panel (Coordinación, solo desde ahí).
-- **Fuentes de la marca e icono de cada app** (README, «Lo que falta»).
-- La API acepta tokens `dev:<uuid>` solo con `AUTH_DEV_TOKENS=true`, para desarrollo local; en producción, nunca.
+**Lo que el dueño hace, en orden**
+
+1. **Equipo de firma.** Copiar `Config/Local.example.xcconfig` como `Config/Local.xcconfig` (no se commitea) y poner `DEVELOPMENT_TEAM` (el «Team ID» de la cuenta de Apple Developer). Sin él, el simulador funciona igual.
+2. **Llaves**, en ese mismo `Config/Local.xcconfig` (las direcciones escritas `https:/$()/…`: en un `.xcconfig`, `//` empieza un comentario):
+   - `SUPABASE_URL` y `SUPABASE_ANON_KEY` (las dos apps; la llave pública `anon`, nunca la de servicio);
+   - `STRIPE_PUBLISHABLE_KEY` (Amistad; la publicable `pk_live_…` de la misma cuenta de Stripe que usa la API, nunca la secreta).
+   Las direcciones de la API y del sitio están en `Config/Shared.xcconfig` (commiteado). **Release no compila si falta una llave que la app necesita** o si la API no es `https`: el error dice cuál y dónde va (`scripts/check_release.py`).
+3. **Firebase y APNs.** Una app de iOS por identificador (`org.somosamistad.amistad`, `org.somosamistad.servidores`) en Firebase; la llave de APNs (`.p8`) de la cuenta de Apple subida a Firebase; el `GoogleService-Info.plist` de cada app en `Apps/Amistad/Resources/` y `Apps/Servidores/Resources/` (no se commitea). **Release no compila sin él**, ni con el de la otra app.
+4. **Supabase Auth.** El proveedor de Apple con los dos identificadores (`org.somosamistad.amistad,org.somosamistad.servidores`); el cliente OAuth de Google (tipo *Aplicación web*, redirección `https://<proyecto>.supabase.co/auth/v1/callback`); las direcciones de regreso `org.somosamistad.amistad://auth-callback` y `org.somosamistad.servidores://auth-callback`. En la cuenta de Apple, *Sign in with Apple* en los dos identificadores.
+5. **Stripe** (solo Amistad). La tarjeta como método de pago en la cuenta. El regreso de 3-D Secure (`org.somosamistad.amistad://stripe-redirect`) ya lo declara la app.
+6. **Apple Pay** (opcional). Merchant ID y su certificado en Stripe, la capacidad en el identificador de Amistad, `APPLE_PAY_MERCHANT_ID` en `Config/Local.xcconfig` y el permiso `com.apple.developer.in-app-payments` en `project.yml`.
+7. **Dominios asociados** (las dos apps). *Associated Domains* en los dos identificadores, `applinks:somosamistad.org` en los permisos de cada target (`project.yml`) y el `apple-app-site-association` del sitio con las rutas de cada app (las de Amistad, y `/servidores` y `/servidores/eventos/*` con el identificador de Servidores). Sin esto, un enlace del sitio (una invitación a la familia, un boleto compartido) se abre en el navegador.
+8. **El icono de cada app.** `AppIcon.appiconset` está vacío en las dos: **sin un icono de 1024×1024 la tienda no acepta la app**. También las fuentes de la marca (README, «Lo que falta»).
+9. **El aviso de privacidad, publicado.** Las dos apps lo muestran al entrar y en «Más» (Amistad) o «Mi cuenta» (Servidores): el del panel (`texts.privacyUrl`) si lo llena, si no `https://somosamistad.org/privacidad` (`AMISTAD_PRIVACY_URL` en `Config/Shared.xcconfig`). **Confirmar esa dirección** (o cambiarla) y que la página exista y diga lo de la tabla de «Privacidad». Términos: si hay, `AMISTAD_TERMS_URL` o el panel; vacío, no se pintan.
+10. **El cuestionario de privacidad** de App Store Connect, en las dos apps: la tabla de «Privacidad», más **la decisión de si se declara «creencias religiosas»** (información sensible).
+11. **Servidores en la tienda.** Es para el equipo de la iglesia: distribución **no listada** (*Unlisted App Distribution*, se pide a Apple) o solo **TestFlight**. Para la revisión de Apple: una **cuenta de demostración** con permisos (Entrada, Taquilla) en un evento de prueba con registros y boletos, y notas para la revisión (cómo entrar, dónde está la lista, que la cámara lee los QR de los boletos y que sin permisos la app pide acceso).
+12. **Borrar la cuenta.** La tienda pide que se pueda borrar desde la app y que se revoque el token de «Iniciar sesión con Apple». Hoy la API se niega mientras haya registros activos y no revoca el token («Lo que le falta a la API», puntos 40 y 41): **pendiente del backend; qué hacer con los registros activos lo decide el dueño.**
+13. **`aps-environment`.** Los permisos dicen `development`; al exportar para la tienda (*Archive → Distribute*), el perfil de distribución lo pasa a `production`. Revisar que ese perfil tenga *Push Notifications*.
+14. **Versión.** `MARKETING_VERSION` y `CURRENT_PROJECT_VERSION` en `project.yml`; la mínima y la recomendada de cada app, en el panel (las usa «Actualiza la app»).
+15. **El panel y la API.** Para la taquilla, cada evento que venda en puerta necesita un precio de taquilla vigente (canal `box_office`) y efectivo o terminal entre sus formas de pago; los permisos de Servidores se dan desde el panel (Coordinación, solo desde ahí). Apple Wallet: el certificado del Pass Type ID en la API (`APPLE_WALLET_*`). La API acepta tokens `dev:<uuid>` solo con `AUTH_DEV_TOKENS=true`, para desarrollo; en producción, nunca. Antes de publicar una versión con operaciones nuevas, el manifiesto (`trusted-documents/apps-ios.json`) va desplegado en la API.
 
 **Lo que solo se comprueba en un teléfono** (las pruebas corren en Linux y en el simulador, sin cámara, sin proveedores reales y sin pantallas a la vista). Lo de cada paso está en su sección («Pendientes conocidos»); juntos:
 
@@ -1465,8 +1593,8 @@ Los siete pasos están cerrados. El 8a cerró lo que ve la gente (ver «Cómo qu
 - **Servidores, la lista (7a)**: los enlaces `/servidores/eventos/<id>`, la notificación de permisos con la app cerrada, que lo guardado no se lea antes del primer desbloqueo ni quede en un respaldo, «Lista de hace…» que avanza, y la app en modo avión hasta la lista.
 - **Servidores, escanear (7b)**: leer QR reales con y sin linterna, la velocidad de la fila y el antirrebote, la vibración y los sonidos, dos teléfonos sin señal, que la pantalla no se apague y la cámara se pause con un resultado, y lo marcado al cerrar la app a la fuerza.
 - **Servidores, taquilla, totales y equipo (7c)**: una venta real en efectivo y con terminal contra la API (con el folio repetido y el precio que cambió); cortar la red a mitad de un cobro y que «Revisar» no cobre dos veces; **cerrar la app a la fuerza con un cobro en camino y que al volver la taquilla (y el cobro de cualquier registro del evento, y la pantalla del evento) abra en «Hay un cobro sin confirmar»**; atrasar el reloj del teléfono con un cobro sin confirmar y que no se reenvíe; reiniciar el teléfono y abrir la app antes de desbloquearlo con un cobro guardado; «Mi cuenta» con uno pendiente; la taquilla y un cobro abiertos en dos pestañas a la vez; que otro teléfono lea el QR de lo vendido; el teclado del monto y del celular, la hoja de la fecha de nacimiento y quitar a una persona con su campo en uso; «Marcar entrada ahora» hasta el escáner y volver del historial sin que se repita; cobrar desde «Falta pagar» con la hoja encima del resultado (la cámara en pausa) y regresar a marcar tras actualizar la lista; los totales que se refrescan cada minuto y al jalar; la hoja de permisos con el tope de vencimiento; y que la sesión siga cuando la API conteste `auth_unavailable`.
-
 - **El cierre (8a)**: la pantalla de mantenimiento y la de «Actualiza la app» (con una regla del panel), que en Servidores no tapen el escáner ni la cola y que al terminar se suba lo marcado; el aviso de versión recomendada y «Ahora no»; tocar una notificación con la app cerrada; los botones, el mosaico de fecha y los iconos con la letra más grande; los colores de Servidores en el tema oscuro; «Descartar lo de otra cuenta» pasados 30 días.
+- **El proyecto (8b)**: una compilación de Release con las llaves reales en un teléfono (entrar con Apple y Google, recibir una notificación, cobrar con tarjeta); que el aviso de privacidad y los términos abran desde la entrada, «Más» y «Mi cuenta»; el permiso de la cámara al tocar «Escanear tarjeta» en la hoja de pago; el icono de cada app; y que App Store Connect acepte el manifiesto de privacidad al subir.
 
 ## Decisiones abiertas
 

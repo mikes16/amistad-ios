@@ -3,7 +3,7 @@
 Las dos apps de Amistad Saltillo para iPhone, en SwiftUI:
 
 - **Amistad**, para toda la iglesia: Inicio, eventos, mensajes, grupos, avisos y boletos.
-- **Servidores**, para quienes reciben a la gente en la entrada: mis permisos (o pedirlos), «Hoy», mis eventos y, con el permiso de Entrada, la lista de asistentes guardada en el teléfono para buscar y escanear boletos en la puerta, con o sin señal. Taquilla, totales y equipo (7c) se construyen sobre esa base.
+- **Servidores**, para quienes reciben a la gente en la entrada: mis permisos (o pedirlos), «Hoy», mis eventos y, con el permiso de Entrada, la lista de asistentes guardada en el teléfono para buscar y escanear boletos en la puerta, con o sin señal; con Taquilla, vender y cobrar en puerta; los totales del evento y los permisos del equipo.
 
 Las dos hablan con la misma API de GraphQL (`amistad-api`) y comparten los componentes del design system «Amistad SLW».
 
@@ -13,11 +13,14 @@ Necesitas Xcode 27: desde abril de 2027 el App Store solo acepta apps compiladas
 
 ```sh
 brew install xcodegen
+cp Config/Local.example.xcconfig Config/Local.xcconfig   # y llénalo con lo tuyo (no se commitea)
 xcodegen generate
 open Amistad.xcodeproj
 ```
 
-Elige el esquema **Amistad** o **Servidores** y un simulador con iOS 17 o más nuevo. Para instalar en un teléfono, elige tu equipo en *Signing & Capabilities*.
+Las llaves de compilación viven en `Config/`: `Shared.xcconfig` (las direcciones de la API, del sitio y del aviso de privacidad; se commitea) y `Local.xcconfig` (Supabase, Stripe y tu `DEVELOPMENT_TEAM`; no se commitea, su ejemplo es `Local.example.xcconfig`). En un `.xcconfig`, `//` empieza un comentario: las direcciones se escriben `https:/$()/…`. En Debug todo puede ir vacío (se entra con un token de desarrollo); **Release no compila** sin lo que la tienda necesita, y el error dice qué falta y dónde va. Al generar, XcodeGen copia al proyecto las versiones fijas de los paquetes (`Apps/Package.resolved`).
+
+Elige el esquema **Amistad** o **Servidores** y un simulador con iOS 17 o más nuevo. Para instalar en un teléfono, pon tu `DEVELOPMENT_TEAM` en `Config/Local.xcconfig` (o elige tu equipo en *Signing & Capabilities*).
 
 Cada vez que agregues o muevas archivos, vuelve a correr `xcodegen generate`.
 
@@ -26,16 +29,25 @@ Cada vez que agregues o muevas archivos, vuelve a correr `xcodegen generate`.
 La arquitectura (capas, módulos por funcionalidad, inyección de dependencias, navegación y librerías) está en [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md) y el código la sigue. En corto: las apps solo arman las piezas y la navegación; todo lo demás vive en el paquete `AmistadKit`, un módulo por funcionalidad, y ninguna funcionalidad importa a otra.
 
 ```
-project.yml                        Las dos apps, sus Info.plist y sus dependencias
+project.yml                        Las dos apps, sus Info.plist y sus dependencias (versiones exactas)
+Config/                            Llaves de compilación: Shared, Debug y Release (commiteados) y
+                                   Local.xcconfig (lo del dueño, no se commitea; ver su ejemplo)
 Apps/
   Shared/Sources/                  Lo que comparten las dos: arranque (AppDelegate), inicio de sesión
                                    (SupabaseAuthenticator, el único archivo que importa Supabase),
                                    llavero y notificaciones (PushManager, el único que importa Firebase)
-  Amistad/Sources/                 AppContainer, rutas (AppRoute), enlaces (AppLinks) y barra inferior
-  Servidores/Sources/              AppContainer, rutas (StaffRoute), enlaces (StaffLinks) y pestañas
+  Amistad/Sources/                 AppContainer, rutas (AppRoute), enlaces (AppLinks) y barra inferior;
+                                   Preview/ con el contenedor de las vistas previas
+  Amistad/Resources/               Imágenes, el manifiesto de privacidad (PrivacyInfo.xcprivacy) y el
+                                   GoogleService-Info.plist (no se commitea)
+  Servidores/Sources/              AppContainer, rutas (StaffRoute), enlaces (StaffLinks) y pestañas;
+                                   Preview/
+  Servidores/Resources/            Igual que en Amistad
+  Package.resolved                 Las versiones fijas de los paquetes, también las transitivas
 Packages/AmistadKit/
   Sources/AmistadCore/             Dominio compartido: entidades, CalendarDay, LocalizedText, Page,
-                                   ViewState, AppError, formato de fechas. Solo Foundation
+                                   ViewState, AppError, enlaces, formato de fechas y los archivos de
+                                   los almacenes (ProtectedFiles). Solo Foundation
   Sources/AmistadAPI/              Transporte de GraphQL: cliente, encabezados, errores y operaciones
                                    registradas. Sin modelos de negocio
   Sources/AmistadDesign/           Tokens y componentes del design system
@@ -54,6 +66,10 @@ Design/tokens.json                 Copia de los tokens del design system
 scripts/generate_tokens.py         tokens.json → Tokens.generated.swift
 scripts/trusted_documents.py       Data/Operations/*.graphql → trusted-documents/apps-ios.json
 scripts/check_architecture.py      Revisa las reglas del documento de arquitectura
+scripts/check_privacy.py           Revisa el manifiesto de privacidad de cada app contra su código
+scripts/check_release.py           Lo que una app necesita para compilar en Release (llaves, API https,
+                                   GoogleService-Info.plist); lo llama la compilación
+scripts/copy_package_resolved.sh   Apps/Package.resolved → el proyecto generado (lo corre XcodeGen)
 scripts/operations/                Valida las operaciones contra el schema de la API y genera
                                    las respuestas de ejemplo (Node y graphql-js)
 trusted-documents/apps-ios.json    Lo que la API necesita para aceptar a estas apps
@@ -92,7 +108,7 @@ Por ahora los textos usan la fuente del sistema. Para empaquetar Inter, Inter Ti
 
 La compilación automática falla si el manifiesto no está al día.
 
-**Direcciones.** `AMISTAD_API_URL` y `AMISTAD_SITE_URL` están en `project.yml`. Para probar contra una API local cámbialas ahí y vuelve a generar el proyecto.
+**Direcciones.** `AMISTAD_API_URL` y `AMISTAD_SITE_URL` están en `Config/Shared.xcconfig`. Para probar contra una API local, ponlas en `Config/Local.xcconfig` (por ejemplo `AMISTAD_API_URL = http:/$()/localhost:4000/graphql`; Debug acepta `http`, Release no).
 
 ### Sesión
 
@@ -103,7 +119,7 @@ Se entra con Apple o con Google, por Supabase Auth: el mismo proyecto que valida
 
 Una instalación nueva empieza sin sesión: en la primera apertura (con el teléfono ya desbloqueado) la app borra lo que haya quedado en el llavero de una instalación anterior.
 
-Sin `SUPABASE_URL` y `SUPABASE_ANON_KEY` la app no ofrece Apple ni Google y funciona sin sesión, como antes. En compilaciones de desarrollo se sigue pudiendo entrar con un token `dev:<uuid>` contra una API local que tenga `AUTH_DEV_TOKENS=true`: desde «Más → Iniciar sesión» (o la entrada de Servidores), o con la variable de entorno `AMISTAD_DEV_TOKEN` en el esquema.
+Sin `SUPABASE_URL` y `SUPABASE_ANON_KEY` la app (en Debug) no ofrece Apple ni Google y funciona sin sesión, como antes; en Release no compila. En compilaciones de desarrollo se sigue pudiendo entrar con un token `dev:<uuid>` contra una API local que tenga `AUTH_DEV_TOKENS=true`: desde «Más → Iniciar sesión» (o la entrada de Servidores), o con la variable de entorno `AMISTAD_DEV_TOKEN` en el esquema.
 
 Para encenderla hace falta, una sola vez:
 
@@ -111,7 +127,7 @@ Para encenderla hace falta, una sola vez:
 2. **Google Cloud → APIs y servicios → Credenciales:** crear un cliente OAuth de tipo *Aplicación web* con la URI de redirección autorizada `https://<proyecto>.supabase.co/auth/v1/callback`. Su *Client ID* y su *Client Secret* van en **Supabase → Authentication → Providers → Google**.
 3. **Supabase → Authentication → URL Configuration → Redirect URLs:** agregar `org.somosamistad.amistad://auth-callback` y `org.somosamistad.servidores://auth-callback`.
 4. **Cuenta de Apple → Certificates, Identifiers & Profiles → Identifiers:** activar *Sign in with Apple* en `org.somosamistad.amistad` y en `org.somosamistad.servidores` (cada uno como App ID principal) y volver a generar sus perfiles. Los permisos ya los declara `project.yml`.
-5. **`project.yml` → `settings.base`:** poner `SUPABASE_URL` (`https://<proyecto>.supabase.co`) y `SUPABASE_ANON_KEY` (la llave pública `anon` del proyecto; nunca la de servicio) y correr `xcodegen generate`. La llave `anon` es pública: viaja dentro de la app. Si prefieres no commitearlas, pásalas al compilar (`xcodebuild … SUPABASE_URL=… SUPABASE_ANON_KEY=…`).
+5. **`Config/Local.xcconfig`:** poner `SUPABASE_URL` (`https:/$()/<proyecto>.supabase.co`) y `SUPABASE_ANON_KEY` (la llave pública `anon` del proyecto; nunca la de servicio) y correr `xcodegen generate`. La llave `anon` es pública (viaja dentro de la app), pero vive fuera del repositorio con lo demás del dueño.
 
 ### Notificaciones
 
@@ -129,18 +145,18 @@ Para encenderlas hace falta, una sola vez:
 - Bajar el `GoogleService-Info.plist` de cada una a `Apps/Amistad/Resources/` y `Apps/Servidores/Resources/`. No se commitean.
 - Activar *Push Notifications* en el identificador de cada app en la cuenta de Apple.
 
-Sin el `GoogleService-Info.plist` la app funciona igual; solo no recibe notificaciones.
+Sin el `GoogleService-Info.plist` la app (en Debug) funciona igual; solo no recibe notificaciones. Release no compila sin él, ni con el de la otra app.
 
 ### Pago con tarjeta
 
 Solo Amistad cobra con tarjeta (Servidores cobra en taquilla, en efectivo o con terminal: ver «Taquilla, totales y equipo»). La hoja de pago es la de Stripe (`stripe-ios`, solo el producto `StripePaymentSheet`), y `Apps/Amistad/Sources/Payments/StripeCardSheet.swift` es el único archivo que la importa. Lo demás vive en `RegistrationFeature`: crear el registro (que queda apartado unos minutos), abrir la hoja con el `clientSecret` que da la API y, al cerrarse, preguntarle a la API hasta que el registro cambie. La hoja nunca decide si se pagó: lo decide el registro, que la API cambia cuando Stripe le avisa. Detalle en «Cómo quedó el paso 3b», en `docs/ARQUITECTURA.md`.
 
-Sin `STRIPE_PUBLISHABLE_KEY` la app funciona como antes: la tarjeta se ve sin poder elegirse («El pago con tarjeta todavía no está disponible») y se puede apartar para pagar en la iglesia. La API no entrega la llave publicable: va en la app.
+Sin `STRIPE_PUBLISHABLE_KEY` la app (en Debug; Release no compila sin ella) funciona como antes: la tarjeta se ve sin poder elegirse («El pago con tarjeta todavía no está disponible») y se puede apartar para pagar en la iglesia. La API no entrega la llave publicable: va en la app.
 
 Para encenderlo hace falta:
 
 1. **Stripe → Desarrolladores → Claves de API:** copiar la llave **publicable** (`pk_live_…`, o `pk_test_…` para probar) de la misma cuenta que usa la API. Nunca la secreta (`sk_…`): esa solo la tiene la API.
-2. **`project.yml` → `settings.base`:** poner `STRIPE_PUBLISHABLE_KEY` y correr `xcodegen generate`. La llave publicable viaja dentro de la app; si prefieres no commitearla, pásala al compilar (`xcodebuild … STRIPE_PUBLISHABLE_KEY=pk_…`).
+2. **`Config/Local.xcconfig`:** poner `STRIPE_PUBLISHABLE_KEY` y correr `xcodegen generate`. La llave publicable viaja dentro de la app, pero vive fuera del repositorio con lo demás del dueño. Una llave secreta (`sk_…`) no compila.
 3. **Stripe → Configuración → Métodos de pago:** dejar tarjeta (y Apple Pay, si se usa). La app no ofrece métodos que se pagan después (OXXO y similares): el apartado dura minutos.
 
 El regreso del banco después de autenticar un pago (3-D Secure) es `org.somosamistad.amistad://stripe-redirect`: Amistad registra su esquema (`CFBundleURLTypes`) y Stripe lo atiende. No hay que configurarlo en Stripe.
@@ -150,7 +166,7 @@ El regreso del banco después de autenticar un pago (3-D Secure) es `org.somosam
 1. **Cuenta de Apple → Certificates, Identifiers & Profiles → Identifiers → Merchant IDs:** crear uno (por ejemplo `merchant.org.somosamistad`).
 2. **Stripe → Configuración → Métodos de pago → Apple Pay → certificados de iOS:** crear el certificado con ese Merchant ID (Stripe da el CSR) y subirlo a la cuenta de Apple.
 3. **Cuenta de Apple → Identifiers → `org.somosamistad.amistad`:** activar la capacidad *Apple Pay Payment Processing* con ese Merchant ID y volver a generar el perfil.
-4. **`project.yml`:** poner `APPLE_PAY_MERCHANT_ID` y agregar a los permisos de Amistad `com.apple.developer.in-app-payments: [<el Merchant ID>]` (todavía no está: con el ajuste vacío rompería la firma). Correr `xcodegen generate`.
+4. **`Config/Local.xcconfig`:** poner `APPLE_PAY_MERCHANT_ID`; en `project.yml`, agregar a los permisos de Amistad `com.apple.developer.in-app-payments: [<el Merchant ID>]` (todavía no está: con el ajuste vacío rompería la firma). Correr `xcodegen generate`.
 
 Con el ajuste vacío la hoja de Stripe no ofrece Apple Pay.
 
@@ -188,21 +204,24 @@ Con su permiso en el evento, Servidores vende en puerta y cobra lo que le falta 
 
 Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 
-- **Reglas y archivos generados** (Linux): `check_architecture.py` (antes, su autoprueba), que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
-- **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI.
+- **Reglas y archivos generados** (Linux): `check_architecture.py` y `check_privacy.py` (antes, sus autopruebas), la autoprueba de `check_release.py`, que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
+- **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI, con las versiones de su `Package.resolved`.
 - **Paquete en el simulador** (macOS, Xcode 27): las mismas pruebas, más las pantallas, en un iPhone del simulador.
-- **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner. Servidores se compila aunque Amistad falle, para ver los dos resultados.
+- **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner, con las versiones de `Apps/Package.resolved` (sin resolver otras; imprime y sube el archivo). Servidores se compila aunque Amistad falle, para ver los dos resultados.
+- **Release para iPhone** (macOS, después de «Apps»): las dos apps en Release para `generic/platform=iOS`, sin firmar y con llaves de relleno propias del CI (nunca reales), y revisa que cada una lleve su manifiesto de privacidad.
 
 Lo mismo a mano:
 
 ```sh
 python3 scripts/check_architecture.py --self-test && python3 scripts/check_architecture.py
+python3 scripts/check_privacy.py --self-test && python3 scripts/check_privacy.py
+python3 scripts/check_release.py --self-test
 python3 scripts/trusted_documents.py --check
 swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, con xcodebuild (ver CLAUDE.md)
 ```
 
 ## Lo que falta
 
-- Lo que el dueño debe configurar y lo que solo se comprueba en un teléfono: la lista completa está en «Antes de publicar», en `docs/ARQUITECTURA.md`. Entre lo primero, el dominio asociado para que los enlaces del sitio abran la app (ver «Boletos, Apple Wallet y enlaces»); sin él, una invitación a la familia se abre en el sitio, no en la app.
-- Fuentes de la marca e icono de cada app.
-- Lo que el Inicio nuevo pide y la API todavía no trae (tipos de grupo con color, «Invita», tarjetas de «Conoce Amistad», serie actual): está descrito en el documento de contratos del backend.
+- Lo que el dueño debe configurar y lo que solo se comprueba en un teléfono: la lista completa, para seguirla en orden, está en «Antes de publicar», en `docs/ARQUITECTURA.md`. Entre lo primero: las llaves y el equipo de firma (`Config/Local.xcconfig`), el `GoogleService-Info.plist` de cada app, el dominio asociado (sin él, una invitación a la familia se abre en el sitio, no en la app), el aviso de privacidad publicado y el cuestionario de privacidad.
+- **El icono de cada app** (`AppIcon.appiconset` está vacío: sin un icono de 1024×1024 la tienda no acepta la app) y las fuentes de la marca.
+- Lo que le falta a la API (también lo que pide el Inicio nuevo): una sola lista, en «Lo que le falta a la API», en `docs/ARQUITECTURA.md`.
