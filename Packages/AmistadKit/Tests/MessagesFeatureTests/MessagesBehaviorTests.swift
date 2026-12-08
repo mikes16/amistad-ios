@@ -139,6 +139,35 @@ private actor Staggered: MessagesRepository {
     func seriesList(after cursor: String?) async throws -> Page<SeriesSummary> { throw AppError(.failed) }
 }
 
+/// Las series: la primera petición la suelta la prueba, la segunda tarda (y si la cancelan falla como la real) y
+/// las demás contestan de inmediato.
+private actor HeldSeriesList: MessagesRepository {
+    let first = Gate<Page<SeriesSummary>>()
+    private(set) var firstPages = 0
+    let summaries: [SeriesSummary]
+
+    init(_ all: [Series]) {
+        summaries = all.map { SeriesSummary(id: $0.id, title: $0.title, coverUrl: nil, itemCount: $0.episodes.count) }
+    }
+
+    func seriesList(after cursor: String?) async throws -> Page<SeriesSummary> {
+        firstPages += 1
+        if firstPages == 1 { return try await first.wait() }
+        if firstPages == 2 {
+            do {
+                try await Task.sleep(for: .seconds(30))
+            } catch {
+                throw APIError.transport(URLError(.cancelled))
+            }
+        }
+        return Page(slicing: summaries, first: 2, after: cursor)
+    }
+
+    func messages(after cursor: String?, kind: MessageKind, search: String?) async throws -> Page<MessageSummary> { throw AppError(.failed) }
+    func message(id: MessageSummary.ID) async throws -> MessageDetail { throw AppError(.failed) }
+    func series(id: Series.ID) async throws -> Series { throw AppError(.failed) }
+}
+
 /// Mensajes completos: la primera petición la suelta la prueba; las demás contestan de inmediato.
 private actor FirstHeld: MessagesRepository {
     let gate = Gate<MessageDetail>()
@@ -1058,6 +1087,45 @@ struct ContinueAndSeriesGuardTests {
         await eventually("se pide la página que sigue") { await repository.count(.seriesNextPage) == 1 }
         more.cancel()
         await more.value
+        #expect(!model.loadMoreFailed)
+    }
+
+    @Test func anOldSeriesListArrivingAfterTheNewOneWasCancelledAsksAgain() async {
+        let all = (1 ... 3).map { Series(id: "se_\($0)", title: "Serie", coverUrl: nil, episodes: []) }
+        let repository = HeldSeriesList(all)
+        let model = SeriesListViewModel(repository: repository)
+        let first = Task { await model.loadIfNeeded() }
+        await repository.first.requested()
+        let refreshing = Task { await model.load() }
+        await eventually("se pide el refresco") { await repository.firstPages == 2 }
+        refreshing.cancel()
+        await refreshing.value
+
+        await repository.first.answer(Page(slicing: repository.summaries, first: 2, after: nil))
+        await first.value
+        #expect(model.state.value?.items.map(\.id) == ["se_1", "se_2"], "No se queda cargando")
+        #expect(await repository.firstPages == 3)
+    }
+
+    @Test func theSeriesListsNextPageIsTiedToItsLoad() async {
+        let all = (1 ... 3).map { Series(id: "se_\($0)", title: "Serie", coverUrl: nil, episodes: []) }
+        let repository = Slow([], series: all, slow: [.seriesNextPage])
+        let model = SeriesListViewModel(repository: repository)
+        await model.loadIfNeeded()
+        let old = Task { await model.loadMore() }
+        await eventually("se pide la página que sigue") { await repository.count(.seriesNextPage) == 1 }
+
+        // Se refresca a media página: la página de la lista nueva se pide aunque la vieja siga en camino.
+        await repository.setSlow([])
+        await model.load()
+        await model.loadMore()
+        #expect(await repository.count(.seriesNextPage) == 2)
+        #expect(model.state.value?.items.map(\.id) == ["se_1", "se_2", "se_3"])
+
+        // La vieja termina (se canceló): no se agrega ni dice que falló.
+        old.cancel()
+        await old.value
+        #expect(model.state.value?.items.map(\.id) == ["se_1", "se_2", "se_3"])
         #expect(!model.loadMoreFailed)
     }
 

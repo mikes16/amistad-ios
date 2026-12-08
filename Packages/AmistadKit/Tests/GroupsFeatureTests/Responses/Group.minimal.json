@@ -1,0 +1,15 @@
+{
+  "data": {
+    "group": {
+      "id": "group_1",
+      "name": "Group.name",
+      "type": "class",
+      "description": null,
+      "leaderName": null,
+      "place": null,
+      "zone": null,
+      "weekday": null,
+      "time": null
+    }
+  }
+}

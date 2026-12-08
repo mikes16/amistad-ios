@@ -1,0 +1,7 @@
+{
+  "data": {
+    "requestToJoinGroup": {
+      "message": "GroupJoinRequestReceived.message"
+    }
+  }
+}

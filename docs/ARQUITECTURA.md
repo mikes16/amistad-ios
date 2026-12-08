@@ -2,7 +2,7 @@
 
 Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
 
-Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1», «Cómo quedó el paso 2», «Cómo quedó el paso 3a», «Cómo quedó el paso 3b», «Cómo quedó el paso 3c» y «Cómo quedó el paso 4».
+Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso 1», «Cómo quedó el paso 2», «Cómo quedó el paso 3a», «Cómo quedó el paso 3b», «Cómo quedó el paso 3c», «Cómo quedó el paso 4» y «Cómo quedó el paso 5».
 
 ## En una página
 
@@ -58,6 +58,7 @@ Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arma
 Packages/AmistadKit/Sources/
   AmistadDesign/            Design system: tokens, componentes, RemoteImage
   AmistadCore/              Dominio compartido: Event, Message, Group, Announcement, Person,
+                            PagedList (las cargas de una lista por páginas),
                             LocalizedText, CalendarDay, Page, AppError, ViewState
   AmistadAPI/               Transporte de GraphQL: cliente, encabezados, errores,
                             operaciones registradas. Sin modelos de negocio
@@ -725,7 +726,7 @@ Mensajes con reproductor: ver un mensaje o una alabanza dentro de la app, seguir
 - **Un mensaje** (`MessageViewModel`, `MessageScreen`) muestra el reproductor arriba, el título, la fecha y las vistas, la descripción con enlaces tocables (`TextPart`) y «Compartir» (la dirección de YouTube, con la hoja del sistema). Si se abrió desde una serie, muestra los episodios que siguen, y cada uno se abre con la misma serie (la cadena sigue episodio tras episodio). Al terminar ofrece el siguiente episodio, sin reproducirlo solo. El reproductor arranca con lo que traía la lista, sin esperar al mensaje completo. Mientras llega el mensaje completo se pinta lo que traía la lista; si falla (o ya no existe), se queda con eso. Lo que ya llegó (el mensaje completo y la serie) no se vuelve a pedir al volver a la pantalla; lo que no llegó (sin red, o la carga se canceló al cambiar de pestaña), sí.
 - **Series**: la lista (`SeriesListViewModel`, paginada) y una serie (`SeriesViewModel`) con sus episodios en orden, cuáles ya se vieron en este teléfono y cuál sigue: el que va a medias o, si no hay, el primero sin ver después del último visto. Las dos se piden hasta que llegan; después, al volver, la lista se queda donde iba y la serie solo vuelve a marcar lo visto.
 - **Una carga cuenta como hecha solo cuando llegó** (revisión del PR #7). Una carga cancelada (la pantalla dejó de verse, otra búsqueda la reemplazó) no es un error: no cambia lo que se ve, y al volver se pide de nuevo. Cancelar la página que sigue tampoco es que falló. Vale para la pestaña Mensajes, un mensaje, las series y «Seguir viendo».
-  - En la pestaña Mensajes y en un mensaje, mientras una carga va en camino no se pide otra. Las series y «Seguir viendo» no llevan esa guarda: a lo más se pide dos veces.
+  - En la pestaña Mensajes, en la lista de series (desde el paso 5) y en un mensaje, mientras una carga va en camino no se pide otra. Una serie y «Seguir viendo» no llevan esa guarda: a lo más se pide dos veces.
   - En la pestaña Mensajes, si una carga vieja llega tarde porque la más nueva se canceló (se jaló para refrescar y se salió), la lista se pide de nuevo en lugar de quedarse cargando. Solo pasa por una respuesta descartada, así que no hay bucle.
   - La página que sigue va atada a su lista: la de una lista anterior que siga en camino no detiene la de la nueva.
 - **Inicio**:
@@ -776,6 +777,78 @@ Lo que le falta a la API:
 - `live.youtubeVideoId` es un ajuste manual del panel e `isLive` se enciende por horario: con un id viejo, la app abriría la transmisión anterior. La API no dice si el id es de la transmisión actual.
 - No hay `messages(ids:)`: «Seguir viendo» pide los videos de uno en uno (a lo más 10, solo cuando cambia lo guardado).
 
+## Cómo quedó el paso 5
+
+Grupos: encontrar uno por tipo y zona, ver de qué se trata y pedir unirse desde la app. Lo que se decidió aquí y lo que se hizo distinto, y por qué.
+
+**Lo compartido**
+
+- **Las cargas de una lista por páginas viven en `AmistadCore` (`PagedList`)**, con lo aprendido en el paso 4. Lo usan la pestaña Mensajes, la lista de series y el directorio de grupos; antes cada uno llevaba su cuenta.
+  - Una carga cuenta como hecha solo cuando llegó.
+  - Una cancelada (la pestaña dejó de verse, otra consulta la reemplazó) no es un error: no cambia lo que se ve, y como no llegó, al volver se pide de nuevo (`needsLoad`). Mientras una va en camino no se pide otra.
+  - Cada carga lleva su número: la respuesta de una anterior no se muestra. Si llega cuando la más nueva ya se canceló, la lista se pide de nuevo (sin bucle: solo por una respuesta descartada, y no desde una tarea cancelada).
+  - Otra consulta deja de mostrar lo de antes; refrescar lo deja mientras llega lo nuevo.
+  - La página que sigue va atada a su lista. Si no llega, «No se pudo cargar más · Reintentar»; cancelarla no es que falló.
+  - Es un valor: el view model lo guarda en una propiedad observada y lo cambia antes y después de cada petición (`await Result(awaiting:)`, que corre donde lo llaman). Se prueba solo, en `AmistadCoreTests`, y con cada lista. `AmistadCore` no puede importar Observation; por eso no es una clase observable.
+- `isCancellation(_:)` también pasó a `AmistadCore`: `CancellationError`, `URLError.cancelled` o cualquier error de una tarea ya cancelada (el cliente envuelve el de `URLSession` como `APIError.transport`).
+- Pendiente del paso 4: la página que sigue de la lista de series ya va atada a su carga (es la de `PagedList`), con su prueba.
+- `FieldBox` (el campo de formulario de Cuenta) y «No se pudo cargar más · Reintentar» (`LoadMoreFailedRow`, de Mensajes) pasaron a `AmistadDesign`: ahora los usan dos funcionalidades.
+
+**El directorio**
+
+- Filtros por tipo y por zona, que se mandan a la API (`groups(type:zone:)`). Los tipos son los de la API (`GroupType`: grupos pequeños, ministerios, clases, otros). **La API no da la lista de zonas**: salen de los grupos que ya llegaron, crecen mientras llegan más y se comparan sin distinguir mayúsculas, como la API. Una zona que solo tienen grupos que todavía no se han cargado no aparece hasta que llegan.
+- Cada fila dice día y hora («Miércoles · 8:00 p.m.», día ISO y `Fmt.time`), el tipo y la zona, y abre el detalle. Los textos de vacío dicen qué filtros no encontraron nada («No hay clases en la zona Norte»).
+- Las cargas siguen `PagedList`. Volver de un grupo no recarga ni pierde el lugar; recargar es jalar para refrescar.
+
+**El detalle**
+
+- Se pinta de inmediato lo del directorio y se pide el grupo completo (`group(id)`) por la descripción: nombre, tipo, zona, día y hora («Cada semana»), quién lo dirige, el lugar y de qué se trata. **Sin teléfono ni contacto** de quien lo dirige: la API no los da. El lugar es texto libre: no se ofrece mapa. Sin lugar, la zona, con «La dirección exacta se comparte al unirte».
+- Cuenta como cargado solo cuando llegó: cancelado no es error y se pide al volver; si falla, se queda lo del directorio con un aviso y «Reintentar». Un grupo que ya no está (`not_found`) lo dice y no ofrece unirse.
+
+**«Quiero unirme»**
+
+- **Pide cuenta**, como registrarse a un evento: sin sesión la API pide Turnstile, que es del sitio. Sin sesión abre «Iniciar sesión» y sigue sola a la confirmación cuando la cuenta queda lista (`isAccountReady`). La marca de «seguir» se suelta si se cierra «Iniciar sesión» sin entrar, si la sesión se cierra o cambia antes de quedar lista, y si algo falla (el grupo ya no está, o los grupos se apagaron). Las hojas van con `gatedSheet`; como «Iniciar sesión» es de Cuenta, las pone la app (`GroupDetailSlot`).
+- **La confirmación** (`GroupJoinSheet`) dice qué se comparte con quien dirige el grupo, mi nombre y mi celular, y los muestra de mi perfil (`me`, por `JoinProfileRepository`: la app lo da con el repositorio de Cuenta).
+  - Si el perfil no tiene celular, se pide ahí y se manda en `phone`. Basta así: con sesión la API toma el perfil y el dato que se manda solo llena lo que falta. No se guarda en el perfil (no hace falta `updateMe`), y la hoja lo dice.
+  - **Desviación:** la API acepta la solicitud sin celular, pero entonces la solicitud no lleva cómo contactar a la persona. La app lo pide antes de mandar, con la misma regla que la API (de 10 a 15 dígitos).
+- **Sin doble envío:** el botón se apaga mientras se manda; un fallo de red deja reintentar. La API contesta lo mismo si ya había una solicitud pendiente, así que el teléfono no las recuerda y no lleva `Idempotency-Key` (la API no la pide aquí).
+- Después de mandar se muestra el `message` de la API, y el grupo dice «Solicitud enviada» mientras dure la pantalla y sea la misma sesión.
+- Lo que se muestra del perfil y la respuesta anotan la generación: si la sesión cambió, no se muestran y la hoja lo dice.
+- Textos propios para un grupo que ya no está, datos que la API rechaza (`validation_failed`) y demasiadas solicitudes seguidas (`rate_limited`).
+
+**La bandera, los enlaces y las operaciones**
+
+- Con `features.groups` apagado la pestaña Grupos no aparece (si estaba a la vista, se vuelve a Inicio) y el detalle no ofrece unirse; mientras no llega la configuración, sí aparece, como el registro. Inicio ya escondía su estante de grupos. «Más» no tiene entrada a grupos.
+- `PublicLinksService` no manda enlaces a grupos: `SiteLink` y `LinkTarget` no cambian.
+- Operaciones nuevas: `Group` y `RequestToJoinGroup`; `Groups` acepta `type` y `zone`. Son 39, con sus respuestas de ejemplo y el manifiesto al día.
+
+**Lo que hace la API (leído en el backend)**
+
+- `requestToJoinGroup` con sesión toma nombre y celular del perfil; lo que se manda solo llena lo que falta. Sin nombre en ningún lado es `validation_failed`. Sin celular, la solicitud se guarda sin él. Un celular se valida de 10 a 15 dígitos.
+- Una solicitud pendiente de la misma persona no crea otra y contesta lo mismo. No pide `Idempotency-Key`. Tiene el límite de formularios públicos (`rate_limited`).
+- `group(id)` contesta `not_found` si el grupo no existe o no está activo. `groups` filtra por tipo exacto y por zona sin mayúsculas.
+
+**Lo que no está en el lienzo, o está distinto**
+
+- El lienzo muestra un mapa de zonas, filtros por edad y un formulario con familia, domicilio y tipo de matrimonio. La API no da nada de eso, así que no se hizo.
+- Los tipos del lienzo (Matrimonios, Mujeres, LIFE…) no son los de la API: se usan los de la API.
+- En el lienzo cada fila tiene «Unirme»; aquí la fila abre el detalle, y «Quiero unirme» está al pie del detalle, con la confirmación.
+- Pantallas que no estaban en el lienzo: la confirmación tal como quedó, «Solicitud enviada» y los avisos de error.
+
+**Pendientes conocidos**
+
+Solo se pueden comprobar en un teléfono:
+
+- Que después de «Iniciar sesión» (y de «Completar perfil», si se pidió) la confirmación se abra sola una vez cerrada la hoja.
+- Que la pestaña Grupos desaparezca al apagarse `features.groups` con la app abierta.
+
+Lo que le falta a la API:
+
+- Una lista de zonas: hoy salen de los grupos que ya llegaron.
+- «Mis grupos» y el estado de mis solicitudes: la app no puede decir «Solicitud enviada» después de cerrar la pantalla.
+- `requestToJoinGroup` acepta la solicitud sin celular.
+- Enlaces públicos a un grupo.
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
@@ -785,7 +858,7 @@ Lo que le falta a la API:
    - **3b. Pago con tarjeta** (hecho; ver «Cómo quedó el paso 3b»): Stripe con Apple Pay preparado, pagar el total o el anticipo de un apartado, el saldo de un apartado y reintentar el cobro (`payRegistration`).
    - **3c. Boletos y billetera** (hecho; ver «Cómo quedó el paso 3c»): boletos sin señal, compartirlos, el pase de la billetera, la lista de espera y «Agendar».
 4. **Mensajes:** reproductor y «Seguir viendo» (hecho; ver «Cómo quedó el paso 4»).
-5. **Grupos:** detalle y «Quiero unirme».
+5. **Grupos:** detalle y «Quiero unirme» (hecho; ver «Cómo quedó el paso 5»).
 6. **Familia.**
 7. **Servidores:** hoy, escanear sin señal y taquilla.
 

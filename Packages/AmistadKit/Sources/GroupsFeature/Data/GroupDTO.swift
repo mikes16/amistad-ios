@@ -30,3 +30,45 @@ struct GroupDTO: Decodable, Sendable {
         )
     }
 }
+
+/// Respuesta de `Group`.
+struct GroupResponse: Decodable, Sendable {
+    let group: GroupDetailDTO
+}
+
+struct GroupDetailDTO: Decodable, Sendable {
+    let id: String
+    let name: String
+    let type: String
+    let description: LocalizedTextDTO?
+    let leaderName: String?
+    let place: String?
+    let zone: String?
+    let weekday: Int?
+    let time: String?
+
+    func toDomain() -> GroupDetail {
+        GroupDetail(
+            group: GroupDTO(
+                id: id,
+                name: name,
+                type: type,
+                zone: zone,
+                weekday: weekday,
+                time: time,
+                place: place,
+                leaderName: leaderName
+            ).toDomain(),
+            description: description?.toDomain()
+        )
+    }
+}
+
+/// Respuesta de `RequestToJoinGroup`.
+struct RequestToJoinGroupResponse: Decodable, Sendable {
+    let requestToJoinGroup: Received
+
+    struct Received: Decodable, Sendable {
+        let message: String
+    }
+}

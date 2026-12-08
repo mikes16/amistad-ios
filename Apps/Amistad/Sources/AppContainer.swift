@@ -306,8 +306,26 @@ final class AppContainer {
         SeriesListViewModel(repository: repositories.messages)
     }
 
+    /// Grupos encendidos en la configuración remota (`features.groups`): apagados, la pestaña no aparece. Mientras no
+    /// llega la configuración, sí (como el registro).
+    var isGroupsEnabled: Bool {
+        remoteConfig.value?.features.groups ?? true
+    }
+
     func makeGroups() -> GroupsViewModel {
         GroupsViewModel(repository: repositories.groups)
+    }
+
+    /// Un grupo, con «Quiero unirme»: pide cuenta; mi perfil para la confirmación sale de Cuenta (`me`). Con
+    /// `features.groups` apagado no se ofrece unirse.
+    func makeGroupDetail(_ group: GroupSummary) -> GroupDetailViewModel {
+        GroupDetailViewModel(
+            group: group,
+            repository: repositories.groups,
+            profiles: AccountJoinProfile(account: repositories.account),
+            session: session,
+            isEnabled: { [remoteConfig] in remoteConfig.value?.features.groups ?? true }
+        )
     }
 
     func makeAnnouncements() -> AnnouncementsViewModel {
@@ -346,6 +364,15 @@ final class AppContainer {
 
     func makeAccount() -> AccountViewModel {
         AccountViewModel(repository: repositories.account, session: session)
+    }
+}
+
+/// Mi perfil para «Quiero unirme», de Cuenta: Grupos no la conoce.
+private struct AccountJoinProfile: JoinProfileRepository {
+    let account: any AccountRepository
+
+    func me() async throws -> Me {
+        try await account.me()
     }
 }
 

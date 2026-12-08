@@ -1,0 +1,18 @@
+{
+  "data": {
+    "group": {
+      "id": "group_1",
+      "name": "Group.name",
+      "type": "class",
+      "description": {
+        "es": "LocalizedText.es",
+        "en": "LocalizedText.en"
+      },
+      "leaderName": "Group.leaderName",
+      "place": "Group.place",
+      "zone": "Group.zone",
+      "weekday": 1,
+      "time": "Group.time"
+    }
+  }
+}

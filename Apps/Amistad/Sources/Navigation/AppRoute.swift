@@ -2,6 +2,7 @@ import AccountFeature
 import AmistadCore
 import AnnouncementsFeature
 import EventsFeature
+import GroupsFeature
 import MessagesFeature
 import RegistrationFeature
 import SwiftUI
@@ -50,6 +51,8 @@ enum AppRoute: Hashable, Identifiable {
     case seriesList
     /// La reunión en vivo, en el reproductor de la app.
     case live(videoId: String, title: String)
+    /// Un grupo del directorio, con «Quiero unirme».
+    case group(GroupSummary)
 
     /// La ruta de lo que se abre desde Mensajes.
     init(_ destination: MessagesDestination) {
@@ -135,6 +138,9 @@ struct AppRouteView: View {
             SeriesScreen(model: container.makeSeries(id: id), open: { push(AppRoute($0)) })
         case .seriesList:
             SeriesListScreen(model: container.makeSeriesList(), open: { push(AppRoute($0)) })
+        case .group(let group):
+            // «Entrar» es de Cuenta: las hojas de «Quiero unirme» las pone la app.
+            GroupDetailSlot(model: container.makeGroupDetail(group))
         }
     }
 }

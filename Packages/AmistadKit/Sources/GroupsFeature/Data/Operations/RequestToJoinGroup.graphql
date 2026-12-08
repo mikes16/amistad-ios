@@ -1,0 +1,5 @@
+mutation RequestToJoinGroup($input: RequestToJoinGroupInput!) {
+  requestToJoinGroup(input: $input) {
+    message
+  }
+}

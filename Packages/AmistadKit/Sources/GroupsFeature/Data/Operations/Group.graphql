@@ -1,0 +1,16 @@
+query Group($id: ID!) {
+  group(id: $id) {
+    id
+    name
+    type
+    description {
+      es
+      en
+    }
+    leaderName
+    place
+    zone
+    weekday
+    time
+  }
+}
