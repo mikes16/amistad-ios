@@ -11,6 +11,16 @@ public enum AccountFeature {
         GraphQLAccountRepository(api: api)
     }
 
+    /// Mantenimiento y la regla de versión (`ServiceStatus`), para la compuerta de toda la app.
+    public static func liveServiceStatus(api: GraphQLClient) -> any ServiceStatusRepository {
+        GraphQLServiceStatusRepository(api: api)
+    }
+
+    /// Cuándo se pospuso el aviso de una versión recomendada, en el `UserDefaults` que da la app.
+    public static func updateReminders(defaults: UserDefaults) -> any UpdateReminders {
+        DefaultsUpdateReminders(defaults: defaults)
+    }
+
     /// El nonce de «Iniciar sesión con Apple».
     public static func liveNonces() -> any AppleNonceProviding {
         AppleNonceGenerator()

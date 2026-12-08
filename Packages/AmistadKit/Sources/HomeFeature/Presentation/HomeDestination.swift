@@ -7,6 +7,8 @@ public enum HomeDestination: Hashable, Sendable {
     case announcements
     /// «Mis eventos».
     case myEvents
+    /// «Mis boletos»: los guardados en el teléfono, cuando Inicio no pudo cargar.
+    case myTickets
     /// Los boletos de mi próximo evento.
     case tickets(MyRegistration)
     /// Mi próximo evento, si está apartado: mi registro, con lo que falta pagar.
@@ -27,4 +29,6 @@ public enum HomeDestination: Hashable, Sendable {
     case allGroups
     /// El botón de mi cuenta, arriba a la derecha.
     case account
+    /// Un atajo de «Conoce Amistad»: una pantalla de la app o una página, en el navegador.
+    case link(LinkTarget)
 }

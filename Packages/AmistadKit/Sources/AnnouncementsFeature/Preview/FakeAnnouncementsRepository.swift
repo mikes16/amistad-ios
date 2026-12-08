@@ -6,7 +6,7 @@ public actor FakeAnnouncementsRepository: AnnouncementsRepository {
     private let all: [Announcement]
     private let unreadCount: Int?
     private let pageSize: Int
-    private let error: AppError?
+    private var error: (any Error)?
 
     /// Lo que se pidió, en orden.
     public private(set) var requestedCursors: [String?] = []
@@ -24,6 +24,11 @@ public actor FakeAnnouncementsRepository: AnnouncementsRepository {
         self.unreadCount = unreadCount
         self.pageSize = pageSize
         error = failing ? AppError(.offline) : nil
+    }
+
+    /// Desde ahora todo falla con esto (`nil`: ya no falla).
+    public func setFailure(_ error: (any Error)?) {
+        self.error = error
     }
 
     public func inbox(after cursor: String?) async throws -> AnnouncementInbox {
@@ -57,6 +62,7 @@ public actor FakeNotificationPreferencesRepository: NotificationPreferencesRepos
     private var current: NotificationPreferences
     private let failsToLoad: Bool
     private let failsToSave: Bool
+    private var loadFailure: (any Error)?
 
     public private(set) var updates: [(eventReminders: Bool?, categories: [String: Bool])] = []
 
@@ -70,7 +76,13 @@ public actor FakeNotificationPreferencesRepository: NotificationPreferencesRepos
         self.failsToSave = failsToSave
     }
 
+    /// Desde ahora pedirlas falla con esto (`nil`: como se armó).
+    public func setLoadFailure(_ error: (any Error)?) {
+        loadFailure = error
+    }
+
     public func preferences() async throws -> NotificationPreferences {
+        if let loadFailure { throw loadFailure }
         if failsToLoad { throw AppError(.offline) }
         return current
     }

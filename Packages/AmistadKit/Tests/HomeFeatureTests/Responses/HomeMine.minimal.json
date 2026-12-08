@@ -4,10 +4,7 @@
       "personId": "me_1",
       "name": "Me.name",
       "email": null,
-      "phone": null,
-      "language": "en",
-      "hasStaffAccess": true,
-      "hasPanelAccess": true
+      "phone": null
     },
     "registrations": [
       {

@@ -56,8 +56,7 @@
           "id": "series_1",
           "title": "Series.title",
           "coverUrl": null,
-          "itemCount": 1,
-          "youtubePlaylistId": "Series.youtubePlaylistId"
+          "itemCount": 1
         }
       ],
       "pageInfo": {
@@ -138,12 +137,8 @@
         "wallet": true
       },
       "home": {
-        "sections": [
-          "HomeConfig.sections"
-        ],
         "shortcuts": [
           {
-            "icon": "HomeShortcut.icon",
             "link": "https://example.org/homeshortcut/link",
             "label": {
               "es": "LocalizedText.es",
@@ -154,17 +149,8 @@
       },
       "texts": {
         "privacyUrl": null,
-        "termsUrl": null,
-        "supportPhone": null
-      },
-      "settings": [
-        {
-          "key": "AppSetting.key",
-          "value": {
-            "key": "value"
-          }
-        }
-      ]
+        "termsUrl": null
+      }
     }
   }
 }

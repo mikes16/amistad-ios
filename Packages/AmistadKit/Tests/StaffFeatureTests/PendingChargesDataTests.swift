@@ -296,6 +296,7 @@ actor SlowChargeStore: PendingChargeStore {
 
     func load(owner: String, eventId: String) async -> SavedCharge { files["\(owner)|\(eventId)"].map(SavedCharge.charge) ?? .none }
     func eventIds(owner: String) async -> [String] { [] }
+    func owners() async -> [String] { [] }
     func save(_ charge: PendingCharge) async -> Bool {
         let saved = (try? await saves.wait()) ?? false
         if saved { files["\(charge.owner)|\(charge.eventId)"] = charge }

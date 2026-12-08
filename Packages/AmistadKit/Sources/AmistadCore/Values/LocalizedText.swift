@@ -10,9 +10,10 @@ public struct LocalizedText: Hashable, Sendable {
         self.en = en
     }
 
-    /// El texto en el idioma del teléfono; en español si no hay traducción.
+    /// El texto que se muestra: en español, como toda la interfaz (no según el idioma del teléfono: un iPhone en
+    /// inglés veía títulos en inglés dentro de pantallas en español). El inglés solo si falta el español.
     public var localized: String {
-        if let en, !en.isEmpty, Locale.preferredLanguages.first?.hasPrefix("en") == true {
+        if es.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let en, !en.isEmpty {
             return en
         }
         return es

@@ -1,0 +1,26 @@
+{
+  "data": {
+    "config": {
+      "maintenance": {
+        "active": true,
+        "message": {
+          "es": "LocalizedText.es",
+          "en": "LocalizedText.en"
+        }
+      },
+      "update": {
+        "required": true,
+        "recommended": true,
+        "minVersion": "AppUpdate.minVersion",
+        "recommendedVersion": "AppUpdate.recommendedVersion",
+        "latestVersion": "AppUpdate.latestVersion",
+        "remindAfterDays": 1,
+        "storeUrl": "https://example.org/appupdate/storeUrl",
+        "message": {
+          "es": "LocalizedText.es",
+          "en": "LocalizedText.en"
+        }
+      }
+    }
+  }
+}

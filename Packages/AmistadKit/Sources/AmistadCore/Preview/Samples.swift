@@ -188,10 +188,7 @@ public extension Me {
         name: "Ana Lucía Torres",
         email: "ana@example.org",
         phone: nil,
-        birthDate: CalendarDay(year: 1990, month: 5, day: 14),
-        language: .es,
-        hasStaffAccess: true,
-        hasPanelAccess: false
+        birthDate: CalendarDay(year: 1990, month: 5, day: 14)
     )
 }
 
@@ -251,18 +248,11 @@ public extension RemoteConfig {
             registration: true,
             wallet: false
         ),
-        home: HomeConfig(
-            sections: [],
-            shortcuts: [
-                HomeShortcut(icon: "gift", link: "https://somosamistad.org/dar", label: LocalizedText(es: "Dar", en: "Give")),
-                HomeShortcut(icon: "info", link: "https://somosamistad.org/conoce", label: LocalizedText(es: "Quiénes somos")),
-            ]
-        ),
-        texts: LegalTexts(
-            privacyUrl: "https://somosamistad.org/privacidad",
-            termsUrl: "https://somosamistad.org/terminos",
-            supportPhone: nil
-        )
+        home: HomeConfig(shortcuts: [
+            HomeShortcut(link: "https://somosamistad.org/dar", label: LocalizedText(es: "Dar", en: "Give")),
+            HomeShortcut(link: "https://somosamistad.org/conoce", label: LocalizedText(es: "Quiénes somos")),
+        ]),
+        texts: LegalTexts(privacyUrl: "https://somosamistad.org/privacidad", termsUrl: "https://somosamistad.org/terminos")
     )
 }
 

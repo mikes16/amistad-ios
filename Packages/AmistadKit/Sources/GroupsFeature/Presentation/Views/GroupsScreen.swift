@@ -47,7 +47,9 @@ public struct GroupsScreen: View {
                 } else {
                     ListStatus(
                         isLoading: model.state.isLoading,
+                        errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
+                        errorSymbol: model.state.error?.symbol,
                         emptyTitle: model.emptyText,
                         emptySymbol: "person.2",
                         retry: { Task { await model.load() } }

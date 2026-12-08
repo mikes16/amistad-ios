@@ -16,7 +16,10 @@ public struct HomeContent: Equatable, Sendable {
     /// «Conoce Amistad».
     public let shortcuts: [ShortcutTile]
 
-    public init(feed: HomeFeed, mine: HomeMine?, now: Date) {
+    /// - Parameters:
+    ///   - site: el sitio público, para leer los atajos (una ruta de la app se abre en la app).
+    ///   - isSignedIn: un atajo a una página que pide sesión (un registro, mi familia) sin sesión va al sitio.
+    public init(feed: HomeFeed, mine: HomeMine?, now: Date, site: URL, isSignedIn: Bool) {
         announcement = feed.featuredAnnouncement(now: now).map {
             AnnouncementHighlight(announcement: $0, unreadCount: feed.announcements.unreadCount ?? 0)
         }
@@ -29,8 +32,13 @@ public struct HomeContent: Equatable, Sendable {
         groups = feed.config.features.groups && !feed.groups.nodes.isEmpty
             ? GroupsShelf(groups: feed.groups.nodes, isComplete: !feed.groups.pageInfo.hasNextPage)
             : nil
-        shortcuts = feed.config.home.shortcuts.enumerated().map { index, shortcut in
-            ShortcutTile(index: index, label: shortcut.label.localized, url: webURL(shortcut.link))
+        // Un atajo sin a dónde ir no se pinta; el de «Dar» tampoco con `giving` apagada. El color sigue el lugar del
+        // atajo en el panel.
+        let giving = feed.config.features.giving
+        shortcuts = feed.config.home.shortcuts.enumerated().compactMap { index, shortcut in
+            guard let url = LinkTarget.url(fromLink: shortcut.link, site: site),
+                  giving || !SiteLink.isGiving(url, site: site) else { return nil }
+            return ShortcutTile(index: index, label: shortcut.label.localized, target: LinkTarget(url: url, site: site, isSignedIn: isSignedIn))
         }
     }
 }
@@ -282,7 +290,8 @@ public struct ShortcutTile: Identifiable, Equatable, Sendable {
     /// Su lugar en el estante: decide el color.
     public let index: Int
     public let label: String
-    public let url: URL?
+    /// A dónde lleva: una pantalla de la app o el navegador.
+    public let target: LinkTarget
 
     public var id: Int { index }
 }

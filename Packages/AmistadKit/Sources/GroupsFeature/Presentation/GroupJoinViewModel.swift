@@ -150,7 +150,8 @@ public final class GroupJoinViewModel {
             // salió sin token (la API la toma como sin sesión y le faltan datos).
             return "No pudimos verificar tu sesión. Inténtalo de nuevo en un momento."
         case "rate_limited":
-            return "Mandaste varias solicitudes seguidas. Inténtalo en unos minutos."
+            // El texto de toda la app (con cuánto esperar, si el servidor lo dijo).
+            return error.message
         default:
             return "No pudimos mandar tu solicitud. \(error.message)"
         }

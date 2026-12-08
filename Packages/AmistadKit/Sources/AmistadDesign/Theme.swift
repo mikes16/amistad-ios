@@ -18,7 +18,7 @@ public extension View {
     /// Fija el tema para toda la jerarquía: colores, tinte de los controles del sistema y esquema claro u oscuro.
     func amistadTheme(_ palette: Palette, dark: Bool = false) -> some View {
         environment(\.palette, palette)
-            .tint(palette.brand)
+            .tint(palette.tint)
             .preferredColorScheme(dark ? .dark : .light)
     }
 }

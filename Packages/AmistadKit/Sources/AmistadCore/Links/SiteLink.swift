@@ -51,3 +51,14 @@ public enum SiteLink: Hashable, Sendable {
         }
     }
 }
+
+public extension SiteLink {
+    /// La página de «Dar» del sitio (`/dar`, `PublicLinksService`): con `features.giving` apagada no se ofrece.
+    static func isGiving(_ url: URL, site: URL) -> Bool {
+        guard let host = url.host?.lowercased(), let siteHost = site.host?.lowercased(),
+              host == siteHost || host == "www." + siteHost || "www." + host == siteHost else {
+            return false
+        }
+        return url.path.split(separator: "/").first == "dar"
+    }
+}

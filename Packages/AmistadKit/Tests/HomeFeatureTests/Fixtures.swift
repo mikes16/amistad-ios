@@ -43,7 +43,7 @@ enum Fixtures {
           "pageInfo": { "endCursor": null, "hasNextPage": false }
         },
         "seriesList": {
-          "nodes": [ { "id": "s_1", "title": "Santiago", "coverUrl": null, "itemCount": 6, "youtubePlaylistId": "PL123" } ],
+          "nodes": [ { "id": "s_1", "title": "Santiago", "coverUrl": null, "itemCount": 6 } ],
           "pageInfo": { "endCursor": null, "hasNextPage": false }
         },
         "events": {
@@ -92,11 +92,9 @@ enum Fixtures {
           },
           "features": { "familySharing": true, "giving": true, "groups": true, "guestRegistration": true, "registration": true, "wallet": false },
           "home": {
-            "sections": ["announcement", "nextGathering"],
-            "shortcuts": [ { "icon": "gift", "link": "https://somosamistad.org/dar", "label": { "es": "Dar", "en": "Give" } } ]
+            "shortcuts": [ { "link": "https://somosamistad.org/dar", "label": { "es": "Dar", "en": "Give" } } ]
           },
-          "texts": { "privacyUrl": null, "termsUrl": null, "supportPhone": null },
-          "settings": [ { "key": "giving", "value": { "clabe": "012345678901234567", "bank": "Banco" } } ]
+          "texts": { "privacyUrl": null, "termsUrl": null }
         }
       }
     }

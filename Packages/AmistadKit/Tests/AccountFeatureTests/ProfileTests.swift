@@ -40,7 +40,7 @@ struct ProfileFormTests {
     }
 
     @Test func aSavedShortPhoneOnlyAsksToBeFixedWhenEdited() {
-        let me = Me(personId: "p", name: "Ana", email: nil, phone: "8441234", birthDate: nil, language: .es, hasStaffAccess: false, hasPanelAccess: false)
+        let me = Me(personId: "p", name: "Ana", email: nil, phone: "8441234", birthDate: nil)
         var edited = ProfileForm(me)
         edited.name = "Ana Torres"
         #expect(edited.problems(today: today).isEmpty, "No impide guardar lo demás")
@@ -57,8 +57,7 @@ struct ProfileFormTests {
         var edited = ProfileForm(me)
         edited.name = "  Ana Torres  "
         edited.phone = " 8441234567 "
-        edited.language = .en
-        #expect(edited.changes(from: me) == ProfileChanges(name: "Ana Torres", phone: .set("8441234567"), language: .en))
+        #expect(edited.changes(from: me) == ProfileChanges(name: "Ana Torres", phone: .set("8441234567")))
 
         var cleared = ProfileForm(Me.notStaff)
         cleared.phone = "  "
@@ -73,8 +72,6 @@ struct ProfileFormTests {
 
     @Test func withoutAccountEverythingWrittenIsAChange() {
         var form = form(name: "Ana", phone: "8441234567", birthDate: CalendarDay(year: 1990, month: 5, day: 14))
-        form.language = .en
-        // Sin cuenta cargada el idioma no se manda: lo decide la API.
         #expect(form.changes(from: nil) == ProfileChanges(
             name: "Ana",
             phone: .set("8441234567"),
@@ -251,8 +248,7 @@ struct AccountViewModelTests {
     @Test func clearsPhoneAndBirthDate() async {
         let (model, repository, _) = makeModel(me: Me(
             personId: "p", name: "Ana", email: nil, phone: "8441234567",
-            birthDate: CalendarDay(year: 1990, month: 5, day: 14), language: .es,
-            hasStaffAccess: false, hasPanelAccess: false
+            birthDate: CalendarDay(year: 1990, month: 5, day: 14)
         ))
         await model.load()
 
@@ -263,15 +259,6 @@ struct AccountViewModelTests {
         #expect(await repository.savedChanges == [ProfileChanges(phone: .clear, birthDate: .clear)])
         #expect(model.state.value?.phone == nil)
         #expect(model.state.value?.birthDate == nil)
-    }
-
-    @Test func changesTheLanguage() async {
-        let (model, repository, _) = makeModel()
-        await model.load()
-        model.form.language = .en
-        await model.save()
-        #expect(await repository.savedChanges == [ProfileChanges(language: .en)])
-        #expect(model.state.value?.language == .en)
     }
 
     @Test func nothingToSaveSendsNothing() async {

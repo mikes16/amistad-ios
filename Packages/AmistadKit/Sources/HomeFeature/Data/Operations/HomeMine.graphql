@@ -4,9 +4,6 @@ query HomeMine {
     name
     email
     phone
-    language
-    hasStaffAccess
-    hasPanelAccess
   }
   registrations(scope: upcoming) {
     id

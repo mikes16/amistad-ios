@@ -20,13 +20,19 @@ public final class HomeViewModel {
     private let session: any SessionStatus
     private let registrationChanges: any RegistrationChanges
     private let onConfig: @MainActor (RemoteConfig) -> Void
+    private let hasSavedTickets: @MainActor () async -> Bool
     private let now: @Sendable () -> Date
+
+    /// Inicio no cargó y hay boletos guardados en el teléfono: el error ofrece «Mis boletos» (sin señal en la puerta,
+    /// el QR guardado sigue a un toque).
+    public private(set) var offersSavedTickets = false
 
     /// - Parameters:
     ///   - registrationChanges: avisa cuando me registro a un evento o cancelo un registro: «Tu próximo
     ///     evento» vuelve a cargar sin esperar a que cambie la sesión.
     ///   - inviteURL: lo que se comparte desde «Invita a alguien».
     ///   - onConfig: recibe la configuración remota cada vez que llega; la app la guarda.
+    ///   - hasSavedTickets: si hay boletos de mi cuenta guardados en el teléfono (para ofrecerlos si Inicio no carga).
     ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
         repository: any HomeRepository,
@@ -34,6 +40,7 @@ public final class HomeViewModel {
         registrationChanges: any RegistrationChanges = RegistrationChangeCounter(),
         inviteURL: URL,
         onConfig: @escaping @MainActor (RemoteConfig) -> Void = { _ in },
+        hasSavedTickets: @escaping @MainActor () async -> Bool = { false },
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.repository = repository
@@ -41,6 +48,7 @@ public final class HomeViewModel {
         self.registrationChanges = registrationChanges
         self.inviteURL = inviteURL
         self.onConfig = onConfig
+        self.hasSavedTickets = hasSavedTickets
         self.now = now
     }
 
@@ -70,7 +78,7 @@ public final class HomeViewModel {
 
     /// Las secciones de Inicio, ya decididas. `nil` mientras no ha llegado lo público.
     public var content: HomeContent? {
-        state.value.map { HomeContent(feed: $0, mine: mine, now: now()) }
+        state.value.map { HomeContent(feed: $0, mine: mine, now: now(), site: inviteURL, isSignedIn: session.isSignedIn) }
     }
 
     public func load() async {
@@ -81,9 +89,15 @@ public final class HomeViewModel {
         do {
             let feed = try await repository.feed(from: CalendarDay(now()))
             state = .loaded(feed)
+            offersSavedTickets = false
             onConfig(feed.config)
         } catch {
-            state.fail(with: error)
+            // Cancelada (la pantalla dejó de verse): no es un error ni cuenta como hecha; al volver se pide de nuevo.
+            if !isCancellation(error) {
+                state.fail(with: error)
+                let saved = signedIn ? await hasSavedTickets() : false
+                offersSavedTickets = saved && session.isSignedIn && session.generation == generation
+            }
         }
         let result = await personal
         // Lo mío pedido con otra sesión (otra cuenta, o ninguna) se descarta. También si mientras llegaba me

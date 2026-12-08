@@ -26,12 +26,16 @@ public struct HomeScreen<ContinueWatching: View>: View {
                     sections(content)
                 } else if let error = model.state.error {
                     ContentUnavailableView {
-                        Label("No se pudo cargar", systemImage: "wifi.exclamationmark")
+                        Label(error.title, systemImage: error.symbol)
                     } description: {
                         Text(error.message)
                     } actions: {
                         Button("Reintentar") {
                             Task { await model.load() }
+                        }
+                        // Sin señal en la puerta: el QR guardado, a un toque.
+                        if model.offersSavedTickets {
+                            Button("Ver mis boletos guardados") { navigate(.myTickets) }
                         }
                     }
                 } else {
@@ -113,7 +117,7 @@ public struct HomeScreen<ContinueWatching: View>: View {
             .padding(.horizontal, Space.s20)
 
         if !content.shortcuts.isEmpty {
-            DiscoverSection(shortcuts: content.shortcuts)
+            DiscoverSection(shortcuts: content.shortcuts, navigate: navigate)
         }
     }
 }
@@ -480,8 +484,8 @@ private struct InviteCard: View {
 
 private struct DiscoverSection: View {
     @Environment(\.palette) private var palette
-    @Environment(\.openURL) private var openURL
     let shortcuts: [ShortcutTile]
+    let navigate: (HomeDestination) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s12) {
@@ -491,9 +495,7 @@ private struct DiscoverSection: View {
             Shelf {
                 ForEach(shortcuts) { shortcut in
                     Button {
-                        if let url = shortcut.url {
-                            openURL(url)
-                        }
+                        navigate(.link(shortcut.target))
                     } label: {
                         Tile(shortcut.label, color: colors[shortcut.index % colors.count], shape: .portrait)
                     }

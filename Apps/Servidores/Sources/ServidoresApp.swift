@@ -34,6 +34,8 @@ struct RootView: View {
     @State private var tab: StaffTab = .today
     @State private var todayPath: [StaffRoute] = []
     @State private var eventsPath: [StaffRoute] = []
+    /// Se confirma descartar lo de otra cuenta (lo que se confirmó, para no descartar otra cosa).
+    @State private var confirmingDiscard: OthersPendingViewModel.Discardable?
     /// Lo que abrió una notificación o un enlace antes de tener la app a la vista (sin sesión, cargando o con
     /// «Completar perfil» encima): espera.
     @State private var waiting: StaffLinks.Destination?
@@ -67,6 +69,7 @@ struct RootView: View {
                 await container.scans.sessionChanged()
                 await container.scans.refreshCounts()
                 await container.charges.loadAll()
+                await container.others.refresh()
             }
             todayPath = []
             eventsPath = []
@@ -77,10 +80,12 @@ struct RootView: View {
                 Task { await container.entry.load() }
                 Task { await container.notifications.refreshPermission() }
                 Task { await container.scans.uploadAll() }
+                Task { await container.others.refresh() }
             } else if phase == .background {
                 // Si alguien atrasa el reloj mientras tanto, lo guardado no rejuvenece.
                 Task { await container.entry.noteTime() }
                 Task { await container.charges.noteTime() }
+                Task { await container.others.refresh() }
             }
         }
         .onAppear { container.connectivity.isOnline = network.isOnline }
@@ -92,13 +97,15 @@ struct RootView: View {
                 Task { await container.scans.uploadAll() }
             }
         }
-        .onChange(of: container.notifications.opened) { _, push in
-            guard let push else { return }
-            if let destination = StaffLinks.destination(for: push, site: container.siteURL) {
-                open(destination)
+        // La notificación que se toca, también la que abrió la app antes de que esta vista se dibujara.
+        .onAppear {
+            container.notifications.inbox.listen { push in
+                if let destination = StaffLinks.destination(for: push, site: container.siteURL) {
+                    open(destination)
+                }
             }
-            container.notifications.opened = nil
         }
+        .onDisappear { container.notifications.inbox.stopListening() }
         .onOpenURL { url in
             if let destination = StaffLinks.appLink(for: url, site: container.siteURL) {
                 open(destination)
@@ -110,6 +117,8 @@ struct RootView: View {
             show(destination)
         }
         .accountGate(container.profile)
+        // Mantenimiento y versión: no tapan el escáner (con su turno) ni la cola de entradas; entonces se avisa arriba.
+        .serviceGate(container.gate, keepsWorking: isScanning || container.hasUnsentScans)
     }
 
     private var tabs: some View {
@@ -127,10 +136,26 @@ struct RootView: View {
             .tag(StaffTab.events)
 
             NavigationStack {
-                AccountScreen(model: container.makeAccount())
+                // Un cobro sin confirmar lleva a su evento, en «Hoy».
+                AccountScreen(model: container.makeAccount()) { eventId in
+                    tab = .today
+                    todayPath.append(.event(id: eventId))
+                }
             }
             .tabItem { Label("Yo", systemImage: "person.crop.circle") }
             .tag(StaffTab.me)
+        }
+        .confirmationDialog(
+            OthersPendingViewModel.confirmationTitle,
+            isPresented: discardDialog,
+            titleVisibility: .visible,
+            presenting: confirmingDiscard
+        ) { discardable in
+            Button("Descartar", role: .destructive) {
+                Task { await container.others.discard(discardable) }
+            }
+        } message: { discardable in
+            Text(OthersPendingViewModel.confirmation(discardable))
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: Space.s6) {
@@ -142,10 +167,21 @@ struct RootView: View {
                 if let others = container.othersUnsentNotice {
                     Banner(others, tone: .info)
                 }
+                // Pasados 30 días sin que esa cuenta entre: se puede descartar, a mano y confirmado.
+                if let discardable = container.others.discardable {
+                    Button(OthersPendingViewModel.button) { confirmingDiscard = discardable }
+                        .buttonStyle(AmistadButtonStyle(.outline, height: .small, fullWidth: true))
+                        .disabled(container.others.isDiscarding)
+                }
             }
             .padding(.horizontal, Space.s14)
             .padding(.bottom, Space.s6)
         }
+    }
+
+    /// La confirmación de descartar lo de otra cuenta.
+    private var discardDialog: Binding<Bool> {
+        Binding(get: { confirmingDiscard != nil }, set: { if !$0 { confirmingDiscard = nil } })
     }
 
     /// Sube lo pendiente de la cuenta con sesión cada dos minutos, mientras la app está abierta. Termina al cambiar la
@@ -157,6 +193,16 @@ struct RootView: View {
                 try await Task.sleep(for: .seconds(120))
             } catch {
                 return
+            }
+        }
+    }
+
+    /// El escáner (o su historial) está abierto en alguna pestaña.
+    private var isScanning: Bool {
+        (todayPath + eventsPath).contains { route in
+            switch route {
+            case .scan, .scanHistory: true
+            default: false
             }
         }
     }

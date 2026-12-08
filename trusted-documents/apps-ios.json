@@ -111,16 +111,16 @@
       "body": "query Groups($first: Int!, $after: String, $type: GroupType, $zone: String) {\n  groups(first: $first, after: $after, type: $type, zone: $zone) {\n    nodes {\n      id\n      name\n      type\n      zone\n      weekday\n      time\n      place\n      leaderName\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
     },
     {
-      "id": "272108aec4c34bd1720f086c1a89e271077f360979b064e919a1cc3190913d17",
+      "id": "dda0c31eb1064446917cc1e6f23e00e5695121f9a3ec944474b7264ff36dc956",
       "name": "Home",
       "type": "query",
-      "body": "query Home($from: Date!) {\n  live {\n    isLive\n    watchUrl\n    youtubeVideoId\n    nextGathering {\n      eventId\n      startsAt\n      title {\n        es\n        en\n      }\n    }\n  }\n  announcements(first: 1) {\n    unreadCount\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      body {\n        es\n        en\n      }\n      categoryId\n      categoryName {\n        es\n        en\n      }\n      eventId\n      link\n      read\n      sentAt\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  messages(first: 6, kind: message) {\n    nodes {\n      id\n      title\n      kind\n      thumbnailUrl\n      durationSeconds\n      publishedAt\n      url\n      youtubeVideoId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  seriesList(first: 1) {\n    nodes {\n      id\n      title\n      coverUrl\n      itemCount\n      youtubePlaylistId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  events(first: 8, from: $from) {\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      summary {\n        es\n        en\n      }\n      imageUrl\n      startsOn\n      endsOn\n      status\n      type\n      category {\n        id\n        name {\n          es\n          en\n        }\n      }\n      location {\n        name {\n          es\n          en\n        }\n        room {\n          es\n          en\n        }\n        address\n        mapsUrl\n      }\n      days {\n        id\n        date\n        startTime\n        secondStartTime\n        endTime\n        isGeneralMeeting\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  groups(first: 100) {\n    nodes {\n      id\n      name\n      type\n      zone\n      weekday\n      time\n      place\n      leaderName\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  config {\n    version\n    maintenance {\n      active\n      message {\n        es\n        en\n      }\n    }\n    update {\n      required\n      recommended\n      minVersion\n      recommendedVersion\n      latestVersion\n      remindAfterDays\n      storeUrl\n      message {\n        es\n        en\n      }\n    }\n    features {\n      familySharing\n      giving\n      groups\n      guestRegistration\n      registration\n      wallet\n    }\n    home {\n      sections\n      shortcuts {\n        icon\n        link\n        label {\n          es\n          en\n        }\n      }\n    }\n    texts {\n      privacyUrl\n      termsUrl\n      supportPhone\n    }\n    settings {\n      key\n      value\n    }\n  }\n}"
+      "body": "query Home($from: Date!) {\n  live {\n    isLive\n    watchUrl\n    youtubeVideoId\n    nextGathering {\n      eventId\n      startsAt\n      title {\n        es\n        en\n      }\n    }\n  }\n  announcements(first: 1) {\n    unreadCount\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      body {\n        es\n        en\n      }\n      categoryId\n      categoryName {\n        es\n        en\n      }\n      eventId\n      link\n      read\n      sentAt\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  messages(first: 6, kind: message) {\n    nodes {\n      id\n      title\n      kind\n      thumbnailUrl\n      durationSeconds\n      publishedAt\n      url\n      youtubeVideoId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  seriesList(first: 1) {\n    nodes {\n      id\n      title\n      coverUrl\n      itemCount\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  events(first: 8, from: $from) {\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      summary {\n        es\n        en\n      }\n      imageUrl\n      startsOn\n      endsOn\n      status\n      type\n      category {\n        id\n        name {\n          es\n          en\n        }\n      }\n      location {\n        name {\n          es\n          en\n        }\n        room {\n          es\n          en\n        }\n        address\n        mapsUrl\n      }\n      days {\n        id\n        date\n        startTime\n        secondStartTime\n        endTime\n        isGeneralMeeting\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  groups(first: 100) {\n    nodes {\n      id\n      name\n      type\n      zone\n      weekday\n      time\n      place\n      leaderName\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  config {\n    version\n    maintenance {\n      active\n      message {\n        es\n        en\n      }\n    }\n    update {\n      required\n      recommended\n      minVersion\n      recommendedVersion\n      latestVersion\n      remindAfterDays\n      storeUrl\n      message {\n        es\n        en\n      }\n    }\n    features {\n      familySharing\n      giving\n      groups\n      guestRegistration\n      registration\n      wallet\n    }\n    home {\n      shortcuts {\n        link\n        label {\n          es\n          en\n        }\n      }\n    }\n    texts {\n      privacyUrl\n      termsUrl\n    }\n  }\n}"
     },
     {
-      "id": "c20ba59404e0bc8b31f927a7395382831192cd85ac395a041f7f2c162b376225",
+      "id": "6903c74f8bf7bf6c3a118c11b4cda635c5b1bbfc4a1af02517ebbba48f6798f3",
       "name": "HomeMine",
       "type": "query",
-      "body": "query HomeMine {\n  me {\n    personId\n    name\n    email\n    phone\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n  registrations(scope: upcoming) {\n    id\n    status\n    balanceDue\n    payBy\n    holdExpiresAt\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n  }\n}"
+      "body": "query HomeMine {\n  me {\n    personId\n    name\n    email\n    phone\n  }\n  registrations(scope: upcoming) {\n    id\n    status\n    balanceDue\n    payBy\n    holdExpiresAt\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n  }\n}"
     },
     {
       "id": "054792e74eaeda4b4e0458b3b708800d4f74eed0b3993fda310cad20903aa228",
@@ -153,10 +153,10 @@
       "body": "mutation MarkAnnouncementsRead($upToId: ID) {\n  markAnnouncementsRead(upToId: $upToId) {\n    lastReadAt\n    unreadCount\n  }\n}"
     },
     {
-      "id": "79e2d3da6b1debeb3ef97589aecc79e0aa4de7f1856a06ad927a7d3b2d025a90",
+      "id": "7cdc5d7957e394e1bab17bce8e6702385ed27ecc3592fd616d2812edb62f5a28",
       "name": "Me",
       "type": "query",
-      "body": "query Me {\n  me {\n    personId\n    name\n    email\n    phone\n    birthDate\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n}"
+      "body": "query Me {\n  me {\n    personId\n    name\n    email\n    phone\n    birthDate\n  }\n}"
     },
     {
       "id": "907a511fff5b58989b2be8eb12972738cfe01321014c35f2406ed9d3ac82338f",
@@ -229,6 +229,12 @@
       "name": "SeriesList",
       "type": "query",
       "body": "query SeriesList($first: Int!, $after: String) {\n  seriesList(first: $first, after: $after) {\n    nodes {\n      id\n      title\n      coverUrl\n      itemCount\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
+    },
+    {
+      "id": "cc40d222763b30054f007b5f67a98304b69dd15dee4d9d2e8eb9cee4586a919f",
+      "name": "ServiceStatus",
+      "type": "query",
+      "body": "query ServiceStatus {\n  config {\n    maintenance {\n      active\n      message {\n        es\n        en\n      }\n    }\n    update {\n      required\n      recommended\n      minVersion\n      recommendedVersion\n      latestVersion\n      remindAfterDays\n      storeUrl\n      message {\n        es\n        en\n      }\n    }\n  }\n}"
     },
     {
       "id": "257b7e883d1fb27270934fe3c704d56ad3b9060927dbc3419c12b49054a2dcb9",
@@ -339,10 +345,10 @@
       "body": "mutation UpdateFamilyMember($input: UpdateFamilyMemberInput!) {\n  updateFamilyMember(input: $input) {\n    personId\n    name\n    role\n    relationship\n    birthDate\n    hasAccount\n    invitation {\n      id\n      expiresAt\n    }\n  }\n}"
     },
     {
-      "id": "8a1d2f389152f3b46ff6cebecdf1ab53200927355b26928153013ab2299ff96d",
+      "id": "97717b87c30df4b0bf43fd8eef7fce5bf6d353c0c948cf953f9be5f37c7387ad",
       "name": "UpdateMe",
       "type": "mutation",
-      "body": "mutation UpdateMe($input: UpdateMeInput!) {\n  updateMe(input: $input) {\n    personId\n    name\n    email\n    phone\n    birthDate\n    language\n    hasStaffAccess\n    hasPanelAccess\n  }\n}"
+      "body": "mutation UpdateMe($input: UpdateMeInput!) {\n  updateMe(input: $input) {\n    personId\n    name\n    email\n    phone\n    birthDate\n  }\n}"
     },
     {
       "id": "920be54eabc5943c98c76ef9436ffd14cae2129f6fc8a41efd25557ab661ddde",

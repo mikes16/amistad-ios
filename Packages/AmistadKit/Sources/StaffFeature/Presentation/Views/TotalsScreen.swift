@@ -84,7 +84,7 @@ public struct TotalsScreen: View {
                 figure("Faltan", row.missing)
             }
             ProgressView(value: row.arrivedShare)
-                .tint(palette.brand)
+                .tint(palette.tint)
                 .accessibilityLabel("Llegaron \(row.arrived) de \(row.registered)")
             if !row.credentials.isEmpty {
                 VStack(alignment: .leading, spacing: Space.s4) {

@@ -44,6 +44,19 @@ final class FilePendingChargeStore: PendingChargeStore, @unchecked Sendable {
         }
     }
 
+    func owners() async -> [String] {
+        await queue.run {
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: self.files.directory.path)) ?? []
+            let owners = names.compactMap { name -> String? in
+                guard name.hasPrefix("charge-"), name.hasSuffix(".json") else { return nil }
+                // La cuenta va al final, en hexadecimal (sin guiones): lo de después del último guion.
+                guard let hex = name.dropLast(".json".count).split(separator: "-").last else { return nil }
+                return Self.unhex(String(hex))
+            }
+            return Array(Set(owners)).sorted()
+        }
+    }
+
     func save(_ charge: PendingCharge) async -> Bool {
         await queue.run {
             guard let file = self.file(owner: charge.owner, eventId: charge.eventId),
@@ -74,6 +87,20 @@ final class FilePendingChargeStore: PendingChargeStore, @unchecked Sendable {
     private func file(owner: String, eventId: String) -> URL? {
         guard !owner.isEmpty, !eventId.isEmpty, eventId.unicodeScalars.allSatisfy({ Self.allowed.contains($0) }) else { return nil }
         return files.url("charge-\(eventId)-\(Self.hex(owner)).json")
+    }
+
+    /// La llave de la cuenta a partir de su nombre en hexadecimal; `nil` si no es uno.
+    private static func unhex(_ text: String) -> String? {
+        guard !text.isEmpty, text.count.isMultiple(of: 2) else { return nil }
+        var bytes: [UInt8] = []
+        var index = text.startIndex
+        while index < text.endIndex {
+            let next = text.index(index, offsetBy: 2)
+            guard let byte = UInt8(text[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        return String(bytes: bytes, encoding: .utf8)
     }
 
     /// La llave de la cuenta en hexadecimal: un nombre de archivo seguro, sea cual sea.

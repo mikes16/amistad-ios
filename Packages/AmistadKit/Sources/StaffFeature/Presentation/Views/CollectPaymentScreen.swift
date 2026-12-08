@@ -89,7 +89,7 @@ public struct CollectPaymentScreen: View {
         }
         if model.offersPartial {
             Toggle("Cobrar solo una parte", isOn: $model.partial)
-                .tint(palette.brand)
+                .tint(palette.tint)
             if model.partial {
                 FieldBox(
                     title: "Monto en pesos",

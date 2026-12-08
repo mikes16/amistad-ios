@@ -9,7 +9,7 @@ import Testing
 private actor FixedAccount: StaffAccountRepository {
     private let me: Me?
     init(email: String?) {
-        me = email.map { Me(personId: "p_1", name: "Daniel", email: $0, phone: nil, language: .es, hasStaffAccess: true, hasPanelAccess: false) }
+        me = email.map { Me(personId: "p_1", name: "Daniel", email: $0, phone: nil) }
     }
 
     func me() async throws -> Me {

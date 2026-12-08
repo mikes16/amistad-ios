@@ -277,7 +277,7 @@ public final class CollectPaymentViewModel: Identifiable {
                 problem = rejected.fields.isEmpty ? rejected.message : hidden.isEmpty ? nil : hidden.sorted().joined(separator: " ")
             } else {
                 let appError = AppError(error)
-                problem = appError.reason == .offline ? BoxOfficeText.offline : StaffText.failure(appError, doing: "cobrar")
+                problem = appError.reason == .offline ? BoxOfficeText.offline : BoxOfficeText.notCharged(appError)
             }
         case .sold, .saleRefused:
             return

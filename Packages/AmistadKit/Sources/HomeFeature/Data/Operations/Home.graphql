@@ -61,7 +61,6 @@ query Home($from: Date!) {
       title
       coverUrl
       itemCount
-      youtubePlaylistId
     }
     pageInfo {
       endCursor
@@ -164,9 +163,7 @@ query Home($from: Date!) {
       wallet
     }
     home {
-      sections
       shortcuts {
-        icon
         link
         label {
           es
@@ -177,11 +174,6 @@ query Home($from: Date!) {
     texts {
       privacyUrl
       termsUrl
-      supportPhone
-    }
-    settings {
-      key
-      value
     }
   }
 }

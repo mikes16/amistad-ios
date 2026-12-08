@@ -98,7 +98,8 @@ public final class AnnouncementsViewModel {
             loadedState.replace(with: inbox.page)
             loaded = true
         } catch {
-            guard session.generation == generation else { return }
+            // De otra sesión, o cancelada (no es un error ni cuenta como hecha): no cambia lo que se ve.
+            guard session.generation == generation, !isCancellation(error) else { return }
             loadedState.fail(with: error)
             loaded = false
         }

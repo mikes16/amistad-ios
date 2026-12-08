@@ -38,7 +38,7 @@ private actor SlowProfile: JoinProfileRepository {
 }
 
 private func me(phone: String?) -> Me {
-    Me(personId: "p_1", name: "Ana Lucía Torres", email: nil, phone: phone, birthDate: nil, language: .es, hasStaffAccess: false, hasPanelAccess: false)
+    Me(personId: "p_1", name: "Ana Lucía Torres", email: nil, phone: phone, birthDate: nil)
 }
 
 @MainActor
@@ -169,7 +169,8 @@ struct GroupJoinTests {
         #expect(gone.problem == "Este grupo ya no está en el directorio.")
         #expect(!gone.canSend)
 
-        #expect(GroupJoinViewModel.text(for: AppError(.failed, code: "rate_limited")) == "Mandaste varias solicitudes seguidas. Inténtalo en unos minutos.")
+        #expect(GroupJoinViewModel.text(for: AppError(.failed, code: "rate_limited")) == "Demasiados intentos. Espera un momento.")
+        #expect(GroupJoinViewModel.text(for: AppError(.failed, code: "rate_limited", retryAfter: 120)) == "Demasiados intentos. Espera 2 minutos e inténtalo de nuevo.")
         #expect(GroupJoinViewModel.text(for: AppError(.failed, code: "validation_failed")) == "No pudimos verificar tu sesión. Inténtalo de nuevo en un momento.")
     }
 

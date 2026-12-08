@@ -25,6 +25,8 @@ public struct Palette: Sendable {
     public let onBrand: Color
     /// Azul de marca como texto: enlaces (Ver todos, Editar), etiqueta del chip elegido, icono del aviso informativo, punto de sin leer y anillo de foco, sobre `bg`, `surface` y `brand-tint`.
     public let brandText: Color
+    /// Tinte de los controles del sistema: pestaña elegida, botones de la barra, botones sin estilo e indicadores de carga, sobre `bg` y `surface`. En Servidores es `brand-text`: el azul de relleno no se lee sobre el fondo oscuro.
+    public let tint: Color
     /// Fondo del chip de opción elegido, del aviso informativo, de la zona aproximada en el mapa y de la píldora de acción dentro de una fila (Invitar).
     public let brandTint: Color
     /// Rojo de marca, escaso: botón Ver en vivo, etiquetas Nuevo, Aviso y Cambio, y el punto de avisos sin leer. Nunca significa error.
@@ -39,7 +41,7 @@ public struct Palette: Sendable {
     public let successText: Color
     /// Fondo de etiquetas de atención: pago pendiente, boleto ya usado, evento lleno.
     public let warningTint: Color
-    /// Texto e icono sobre `warning-tint`. Acompáñalo siempre de palabras; el color solo no avisa.
+    /// Texto e icono sobre `warning-tint`, y los errores de un campo y las acciones destructivas sobre `bg` y `surface`. Un valor por tema: el café de Amistad no se lee sobre el fondo oscuro de Servidores. Acompáñalo siempre de palabras; el color solo no avisa.
     public let warningText: Color
     /// Relleno de lo elegido en navegación y filtros: píldora del destino activo en la barra inferior de Android, chip de filtro elegido y día elegido en Servidores.
     public let inverse: Color
@@ -85,6 +87,7 @@ public extension Palette {
         brand: Color(.sRGB, red: 35 / 255, green: 63 / 255, blue: 143 / 255, opacity: 1),
         onBrand: Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 1),
         brandText: Color(.sRGB, red: 35 / 255, green: 63 / 255, blue: 143 / 255, opacity: 1),
+        tint: Color(.sRGB, red: 35 / 255, green: 63 / 255, blue: 143 / 255, opacity: 1),
         brandTint: Color(.sRGB, red: 238 / 255, green: 241 / 255, blue: 250 / 255, opacity: 1),
         accent: Color(.sRGB, red: 200 / 255, green: 16 / 255, blue: 46 / 255, opacity: 1),
         onAccent: Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 1),
@@ -121,14 +124,15 @@ public extension Palette {
         brand: Color(.sRGB, red: 35 / 255, green: 63 / 255, blue: 143 / 255, opacity: 1),
         onBrand: Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 1),
         brandText: Color(.sRGB, red: 211 / 255, green: 220 / 255, blue: 245 / 255, opacity: 1),
+        tint: Color(.sRGB, red: 211 / 255, green: 220 / 255, blue: 245 / 255, opacity: 1),
         brandTint: Color(.sRGB, red: 238 / 255, green: 241 / 255, blue: 250 / 255, opacity: 0.16),
         accent: Color(.sRGB, red: 200 / 255, green: 16 / 255, blue: 46 / 255, opacity: 1),
         onAccent: Color(.sRGB, red: 255 / 255, green: 255 / 255, blue: 255 / 255, opacity: 1),
         success: Color(.sRGB, red: 30 / 255, green: 107 / 255, blue: 69 / 255, opacity: 1),
         successTint: Color(.sRGB, red: 223 / 255, green: 238 / 255, blue: 229 / 255, opacity: 1),
         successText: Color(.sRGB, red: 20 / 255, green: 82 / 255, blue: 47 / 255, opacity: 1),
-        warningTint: Color(.sRGB, red: 246 / 255, green: 231 / 255, blue: 200 / 255, opacity: 1),
-        warningText: Color(.sRGB, red: 107 / 255, green: 67 / 255, blue: 0 / 255, opacity: 1),
+        warningTint: Color(.sRGB, red: 242 / 255, green: 196 / 255, blue: 109 / 255, opacity: 0.16),
+        warningText: Color(.sRGB, red: 242 / 255, green: 196 / 255, blue: 109 / 255, opacity: 1),
         inverse: Color(.sRGB, red: 245 / 255, green: 241 / 255, blue: 234 / 255, opacity: 1),
         onInverse: Color(.sRGB, red: 28 / 255, green: 26 / 255, blue: 23 / 255, opacity: 1),
         media: Color(.sRGB, red: 31 / 255, green: 29 / 255, blue: 27 / 255, opacity: 1),

@@ -13,10 +13,15 @@ private func response<DTO: Decodable>(_ name: String, as type: DTO.Type) throws 
 @Suite("Cuenta: operaciones y mapeo")
 struct AccountMappingTests {
     @Test func operationsShipWithTheModule() throws {
-        #expect(GraphQLDocuments.names(in: Operations.me.bundle) == ["DeleteMe", "Me", "UpdateMe"])
+        #expect(GraphQLDocuments.names(in: Operations.me.bundle) == ["DeleteMe", "Me", "ServiceStatus", "UpdateMe"])
         #expect(try Operations.me.document().hasPrefix("query Me {"))
         #expect(try Operations.updateMe.document().hasPrefix("mutation UpdateMe($input: UpdateMeInput!) {"))
         #expect(try Operations.deleteMe.document().hasPrefix("mutation DeleteMe {"))
+        // El idioma del perfil se queda en la API (la app es en español) y los accesos no se usan: no se piden.
+        for field in ["language", "hasStaffAccess", "hasPanelAccess"] {
+            #expect(try !Operations.me.document().contains(field))
+            #expect(try !Operations.updateMe.document().contains(field))
+        }
     }
 
     @Test(arguments: ["Me", "UpdateMe"])
@@ -33,9 +38,6 @@ struct AccountMappingTests {
         #expect(full.email == "Me.email")
         #expect(full.phone == "Me.phone")
         #expect(full.birthDate == CalendarDay(year: 2026, month: 12, day: 13))
-        #expect(full.language == .en)
-        #expect(full.hasStaffAccess)
-        #expect(full.hasPanelAccess)
 
         let minimal = try me("minimal")
         #expect(minimal.email == nil)
@@ -43,10 +45,9 @@ struct AccountMappingTests {
         #expect(minimal.birthDate == nil)
     }
 
-    @Test func anUnknownLanguageIsSpanish() throws {
-        let json = #"{"data":{"me":{"personId":"p","name":"","email":null,"phone":null,"birthDate":null,"language":"fr","hasStaffAccess":false,"hasPanelAccess":false}}}"#
+    @Test func aNamelessAccountNeedsItsProfile() throws {
+        let json = #"{"data":{"me":{"personId":"p","name":"","email":null,"phone":null,"birthDate":null}}}"#
         let me = try GraphQLClient.decode(MeResponse.self, from: Data(json.utf8), status: 200).me.toDomain()
-        #expect(me.language == .es)
         #expect(me.needsProfile)
     }
 
@@ -107,6 +108,17 @@ struct MoreViewModelTests {
         #expect(await repository.requests == 0)
     }
 
+    /// «Mis eventos» y «Mis boletos» son filas fijas con sesión: también sin red, y aunque Inicio no haya cargado.
+    @Test func myEventsAndTicketsAreAlwaysThereWithASession() async {
+        let session = FakeAccountSession(isSignedIn: true)
+        let model = makeModel(FakeAccountRepository(failing: true), session: session)
+        #expect(model.showsMyRegistrations)
+        await model.load()
+        #expect(model.showsMyRegistrations, "Aunque no haya cargado mi cuenta")
+        await session.signOut()
+        #expect(!model.showsMyRegistrations)
+    }
+
     @Test func aFailedLoadStillLeadsToMyAccount() async {
         let model = makeModel(FakeAccountRepository(failing: true))
         await model.load()
@@ -115,12 +127,26 @@ struct MoreViewModelTests {
     }
 
     @Test func nameless() async {
-        let me = Me(personId: "p", name: "", email: nil, phone: "8440000000", language: .es, hasStaffAccess: false, hasPanelAccess: false)
+        let me = Me(personId: "p", name: "", email: nil, phone: "8440000000")
         let model = makeModel(FakeAccountRepository(me: me))
         await model.load()
         #expect(model.account == AccountSummary(me))
         #expect(model.account?.title == "Mi cuenta")
         #expect(model.account?.subtitle == "8440000000")
         #expect(model.account?.avatarName == "A")
+    }
+}
+
+@MainActor
+@Suite("Cuenta: lo pendiente en otra pantalla")
+struct PendingReviewTests {
+    @Test func myAccountLeadsToWhatIsPendingOnlyWithASession() async {
+        let session = FakeAccountSession(isSignedIn: true)
+        let model = AccountViewModel(repository: FakeAccountRepository(), session: session, pendingReviews: {
+            [PendingReview(id: "ev_1", label: "Revisar el cobro sin confirmar · Retiro")]
+        })
+        #expect(model.pendingReviews.map(\.id) == ["ev_1"])
+        await session.signOut()
+        #expect(model.pendingReviews.isEmpty)
     }
 }

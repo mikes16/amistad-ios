@@ -106,6 +106,8 @@ public protocol PendingChargeStore: Sendable {
     func load(owner: String, eventId: String) async -> SavedCharge
     /// Los eventos con algo guardado de esa cuenta.
     func eventIds(owner: String) async -> [String]
+    /// Las cuentas con algo guardado en este teléfono.
+    func owners() async -> [String]
     /// `false` si no se pudo escribir (sin espacio): se queda lo anterior.
     func save(_ charge: PendingCharge) async -> Bool
     func remove(owner: String, eventId: String) async -> Bool
@@ -248,6 +250,46 @@ public final class PendingCharges {
         _ = changes.version
         guard session.isSignedIn, let owner = session.accountKey else { return 0 }
         return saved.filter { $0.key.owner == owner && $0.value != .none }.count
+    }
+
+    /// Los eventos con algo sin confirmar de la cuenta con sesión (de lo leído con `loadAll`), en orden: para llevar a
+    /// cada uno desde «Mi cuenta».
+    public var eventIds: [String] {
+        _ = changes.version
+        guard session.isSignedIn, let owner = session.accountKey else { return [] }
+        return saved.filter { $0.key.owner == owner && $0.value != .none }.map(\.key.eventId).sorted()
+    }
+
+    /// Los cobros sin confirmar de cada otra cuenta en este teléfono (no se ven ni se mandan con esta sesión), con la
+    /// hora en que salieron (uno que no se pudo leer cuenta sin hora).
+    public func othersUnconfirmed() async -> [String: OthersItems] {
+        let mine = session.isSignedIn ? session.accountKey : nil
+        var result: [String: OthersItems] = [:]
+        for owner in await store.owners() where owner != mine {
+            for eventId in await store.eventIds(owner: owner) {
+                switch await store.load(owner: owner, eventId: eventId) {
+                case .none: continue
+                case .charge(let charge): result[owner, default: OthersItems()].add(charges: 1, dates: [charge.sentAt])
+                case .unreadable, .unavailable: result[owner, default: OthersItems()].add(charges: 1, dates: [])
+                }
+            }
+        }
+        return result
+    }
+
+    /// Borra los cobros sin confirmar de esas otras cuentas (nunca los de la sesión), ya confirmado a mano. Regresa
+    /// cuántos eran.
+    public func discardOthers(_ owners: Set<String>) async -> Int {
+        let mine = session.isSignedIn ? session.accountKey : nil
+        var count = 0
+        for owner in owners.sorted() where owner != mine {
+            for eventId in await store.eventIds(owner: owner) {
+                if await store.load(owner: owner, eventId: eventId) != .none { count += 1 }
+                _ = await store.remove(owner: owner, eventId: eventId)
+                saved[FileKey(owner: owner, eventId: eventId)] = nil
+            }
+        }
+        return count
     }
 
     /// Va en camino un envío de ese evento (de cualquier pantalla).

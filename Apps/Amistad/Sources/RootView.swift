@@ -71,6 +71,8 @@ struct RootView: View {
                     familyRoute: AppRoute.family,
                     announcementsRoute: AppRoute.announcements,
                     notificationsRoute: AppRoute.notificationSettings,
+                    myEventsRoute: AppRoute.myEvents,
+                    myTicketsRoute: AppRoute.myTickets,
                     makeSignIn: { container.makeSignIn() }
                 )
             }
@@ -84,21 +86,9 @@ struct RootView: View {
                 groupsPath = []
             }
         }
-        .onChange(of: container.notifications.opened) { _, push in
-            guard let push else { return }
-            // «Se unió» o «salió» de mi familia: cambió fuera de la app, y con ella de quién son mis registros y boletos.
-            if push.kind == .family, container.session.isSignedIn {
-                container.familyChangedElsewhere()
-            }
-            if let destination = AppLinks.destination(
-                for: push,
-                site: container.siteURL,
-                isSignedIn: container.session.isSignedIn
-            ) {
-                open(destination)
-            }
-            container.notifications.opened = nil
-        }
+        // La notificación que se toca, también la que abrió la app antes de que esta vista se dibujara.
+        .onAppear { container.notifications.inbox.listen { opened($0) } }
+        .onDisappear { container.notifications.inbox.stopListening() }
         .onChange(of: isBusy) { _, busy in
             guard !busy, let destination = waiting else { return }
             waiting = nil
@@ -143,8 +133,21 @@ struct RootView: View {
             RouteSheet(route: route, close: { presented = nil })
         }
         .accountGate(container.profile)
+        // Mantenimiento y versión: encima de todo.
+        .serviceGate(container.gate)
         // La hoja de pago con tarjeta, encima de lo que esté arriba; se cierra si la sesión cambia.
         .stripeCardSheet(container.cardSheet as? StripeCardSheet, sessionGeneration: container.session.generation)
+    }
+
+    /// Una notificación que se tocó.
+    private func opened(_ push: PushDestination) {
+        // «Se unió» o «salió» de mi familia: cambió fuera de la app, y con ella de quién son mis registros y boletos.
+        if push.kind == .family, container.session.isSignedIn {
+            container.familyChangedElsewhere()
+        }
+        if let destination = AppLinks.destination(for: push, site: container.siteURL, isSignedIn: container.session.isSignedIn) {
+            open(destination)
+        }
     }
 
     /// Lo que se tocó en Inicio: unas cosas se abren en su pila y otras llevan a otra pestaña.
@@ -154,6 +157,8 @@ struct RootView: View {
             homePath.append(.announcements)
         case .myEvents:
             homePath.append(.myEvents)
+        case .myTickets:
+            homePath.append(.myTickets)
         case .tickets(let registration):
             homePath.append(.tickets(registration))
         case .registration(let registration):
@@ -174,6 +179,9 @@ struct RootView: View {
             tab = .groups
         case .account:
             tab = .more
+        case .link(let target):
+            // Una pantalla de la app, donde dice `LinkTarget.placement`; una página, en el navegador.
+            open(AppLinks.destination(target))
         }
     }
 

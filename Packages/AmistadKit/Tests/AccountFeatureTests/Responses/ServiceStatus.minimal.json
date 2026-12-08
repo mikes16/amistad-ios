@@ -1,0 +1,11 @@
+{
+  "data": {
+    "config": {
+      "maintenance": {
+        "active": true,
+        "message": null
+      },
+      "update": null
+    }
+  }
+}

@@ -448,6 +448,7 @@ public final class BoxOfficeViewModel {
         case .rejected(let error):
             restore(request, payment)
             apply(error, during: "cobrar")
+            if !(error is StaffRejected) { problem = BoxOfficeText.notCharged(AppError(error)) }
         case .recorded, .paymentRefused:
             return
         }

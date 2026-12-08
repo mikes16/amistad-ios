@@ -22,6 +22,10 @@ enum BoxOfficeText {
     static let unreadable = "Hay un cobro sin confirmar que esta versión de la app no puede leer. Revisa en el panel los cobros de hoy de este evento; cuando lo hayas revisado, descártalo para volver a cobrar aquí."
     /// Hay un cobro guardado que no se pudo leer ahora.
     static let unavailable = "Hay un cobro guardado de este evento que no se pudo leer (¿el teléfono se acaba de reiniciar y sigue bloqueado?). No se sabe si está sin confirmar: mientras no se lea, aquí no se cobra. Toca «Volver a intentar»."
+    /// El servidor no cobró (contestó con un error o lo rechazó antes de correr la operación).
+    static func notCharged(_ error: AppError) -> String {
+        "\(StaffText.failure(error, doing: "cobrar")) No se cobró nada."
+    }
     /// No se pudo escribir el cobro en el teléfono antes de mandarlo.
     static let notSaved = "No se pudo guardar el cobro en el teléfono antes de mandarlo (¿sin espacio?). No se cobró nada: libera espacio y vuelve a intentarlo."
     static let noPermission = "Ya no tienes el permiso de Taquilla en este evento."
@@ -120,7 +124,15 @@ enum ChargeError {
     }
 
     private static let answered: Set<String> = ["permission_denied", "not_found", "forbidden", "validation_failed"]
-    private static let beforeRunning: Set<String> = ["unauthenticated", "update_required", "rate_limited", "maintenance"]
+    /// Lo que la API decide antes de correr la operación, contra su orden (`HttpPipelineModule`, `GraphqlRequestMiddleware`
+    /// y los guardias): el límite por IP, mantenimiento y versión, el token, el límite por cuenta, la operación que no está
+    /// registrada (`unknown_operation`) o que no es válida (`invalid_operation`: no se entiende, pasa de tamaño o de
+    /// profundidad), la cuenta que pide la operación. `feature_disabled` y `not_configured` hoy no los manda la taquilla;
+    /// si llegaran, tampoco cobraron (se revisan antes de mover dinero) y se tratan igual.
+    private static let beforeRunning: Set<String> = [
+        "unauthenticated", "update_required", "rate_limited", "maintenance",
+        "unknown_operation", "invalid_operation", "feature_disabled", "not_configured",
+    ]
 
     static func classify(_ error: any Error) -> Answer {
         if error is StaffRejected { return .answered }
@@ -144,5 +156,11 @@ public enum ChargeText {
         guard count > 0 else { return nil }
         let what = count == 1 ? "Tienes un cobro en puerta sin confirmar" : "Tienes cobros en puerta sin confirmar en \(count) eventos"
         return "\(what). No se borra: revísalo en la pantalla del evento cuando vuelvas a entrar con esta cuenta."
+    }
+
+    /// En «Mi cuenta»: el botón que lleva al evento con un cobro sin confirmar.
+    public static func review(eventTitle: String?) -> String {
+        guard let eventTitle, !eventTitle.isEmpty else { return "Revisar el cobro sin confirmar" }
+        return "Revisar el cobro sin confirmar · \(eventTitle)"
     }
 }

@@ -455,6 +455,14 @@ struct TeamTests {
         #expect(editor.problem == nil)
     }
 
+    @Test func aCancelledTeamLoadIsNotAnError() async {
+        let model = await model()
+        await fake.setFailure(URLError(.cancelled))
+        await model.load()
+        #expect(model.problem == nil, "No dice «Sin conexión»")
+        #expect(!model.rows.isEmpty)
+    }
+
     @Test func losingCoordinationClosesItAndAnotherSessionDoesNotSeeIt() async {
         let model = await model()
         session.switchAccount()

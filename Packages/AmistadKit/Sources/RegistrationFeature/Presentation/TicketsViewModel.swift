@@ -89,6 +89,11 @@ public final class TicketsViewModel {
             // Para abrirlos sin señal (`OfflineTickets` vuelve a revisar la sesión).
             await offline.save(tickets, at: date, generation: generation)
         } catch {
+            // Cancelada: no es «Sin conexión» ni cuenta como hecha; queda lo que se veía y al volver se pide de nuevo.
+            if isCancellation(error) {
+                if session.generation == generation { loaded = (previous?.state ?? .loading, previous?.savedNote, generation) }
+                return
+            }
             let failure = AppError(error)
             let saved = await offline.saved()
             // Lo mismo con un error: si ya viene una carga más nueva, no dice «Sin conexión».

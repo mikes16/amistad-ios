@@ -95,7 +95,7 @@ public struct InvitationScreen: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, Space.s28)
             case .failed(let error):
-                ListStatus(isLoading: false, errorMessage: error.message, emptyTitle: "", emptySymbol: "person.2") {
+                ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "person.2") {
                     Task { await model.load() }
                 }
             case .empty:

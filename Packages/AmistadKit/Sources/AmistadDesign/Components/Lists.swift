@@ -59,14 +59,29 @@ public struct EventRow: View {
 /// Lo que se ve mientras una lista carga, cuando falla o cuando viene vacía.
 public struct ListStatus: View {
     private let isLoading: Bool
+    private let errorTitle: String?
     private let errorMessage: String?
+    private let errorSymbol: String?
     private let emptyTitle: String
     private let emptySymbol: String
     private let retry: () -> Void
 
-    public init(isLoading: Bool, errorMessage: String?, emptyTitle: String, emptySymbol: String, retry: @escaping () -> Void) {
+    /// - Parameters:
+    ///   - errorTitle, errorSymbol: el título y el icono del error (`AppError.title` y `.symbol`): salen del tipo de
+    ///     error. El de la red, solo sin conexión.
+    public init(
+        isLoading: Bool,
+        errorTitle: String? = nil,
+        errorMessage: String?,
+        errorSymbol: String? = nil,
+        emptyTitle: String,
+        emptySymbol: String,
+        retry: @escaping () -> Void
+    ) {
         self.isLoading = isLoading
+        self.errorTitle = errorTitle
         self.errorMessage = errorMessage
+        self.errorSymbol = errorSymbol
         self.emptyTitle = emptyTitle
         self.emptySymbol = emptySymbol
         self.retry = retry
@@ -75,7 +90,7 @@ public struct ListStatus: View {
     public var body: some View {
         if let errorMessage {
             ContentUnavailableView {
-                Label("No se pudo cargar", systemImage: "wifi.exclamationmark")
+                Label(errorTitle ?? "No se pudo cargar", systemImage: errorSymbol ?? "exclamationmark.triangle")
             } description: {
                 Text(errorMessage)
             } actions: {

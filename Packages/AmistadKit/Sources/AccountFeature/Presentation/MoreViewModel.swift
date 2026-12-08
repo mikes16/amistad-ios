@@ -35,6 +35,10 @@ public final class MoreViewModel {
 
     public var isSignedIn: Bool { session.isSignedIn }
 
+    /// «Mis eventos» y «Mis boletos» tienen fila fija, con sesión: la única otra entrada es «Tu próximo evento» en
+    /// Inicio, que no existe sin un registro próximo ni con Inicio sin cargar (sin señal en la puerta).
+    public var showsMyRegistrations: Bool { session.isSignedIn }
+
     /// Cambia con cada entrada y cada salida: la pantalla vuelve a cargar.
     public var sessionGeneration: Int { session.generation }
 

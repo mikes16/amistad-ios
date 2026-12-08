@@ -61,7 +61,7 @@ public struct NotificationSettingsScreen: View {
                 }
             }
         }
-        .tint(palette.brand)
+        .tint(palette.tint)
         .scrollContentBackground(.hidden)
         .background(palette.bg)
         .navigationTitle("Notificaciones")

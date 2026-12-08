@@ -313,10 +313,7 @@ extension Me {
         personId: "p_2",
         name: "",
         email: "nuevo@example.org",
-        phone: nil,
-        language: .es,
-        hasStaffAccess: false,
-        hasPanelAccess: false
+        phone: nil
     )
 
     /// Alguien sin acceso de servidor.
@@ -324,9 +321,6 @@ extension Me {
         personId: "p_3",
         name: "Luis Pérez",
         email: "luis@example.org",
-        phone: "8441234567",
-        language: .es,
-        hasStaffAccess: false,
-        hasPanelAccess: false
+        phone: "8441234567"
     )
 }
