@@ -293,9 +293,9 @@ final class AppContainer {
         MessageViewModel(messageId: message.id, summary: message, seriesId: seriesId, repository: repositories.messages, history: watchHistory)
     }
 
-    /// La reunión en vivo: el reproductor, sin avance.
+    /// La reunión en vivo: el reproductor, sin avance (con el mismo historial, que en vivo nunca se escribe).
     func makeLive(videoId: String, title: String) -> MessageViewModel {
-        MessageViewModel(liveVideoId: videoId, title: title)
+        MessageViewModel(liveVideoId: videoId, title: title, history: watchHistory)
     }
 
     func makeSeries(id: Series.ID) -> SeriesViewModel {

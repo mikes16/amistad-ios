@@ -186,7 +186,7 @@ struct MessageViewModelTests {
         #expect(model.playback != nil)
     }
 
-    @Test func liveDoesNotSaveProgress() async {
+    @Test func liveOpensTheStream() async {
         let model = MessageViewModel(liveVideoId: "live_1", title: "Reunión del domingo")
         #expect(model.isLive)
         #expect(model.playback == PlaybackRequest(videoId: "live_1", startSeconds: 0, key: 0))
