@@ -23,6 +23,8 @@ final class AppContainer {
     let entry: StaffEntryViewModel
     /// Las listas de asistentes guardadas en el teléfono. La raíz avisa cada cambio de sesión.
     let rosters: OfflineRosters
+    /// Mis permisos guardados en el teléfono, para entrar sin red. La raíz avisa cada cambio de sesión.
+    let savedProfile: OfflineProfile
 
     private let staffSession: StaffSessionAdapter
     private let account: any AccountRepository
@@ -37,11 +39,13 @@ final class AppContainer {
         account: any AccountRepository,
         staff: any StaffRepository & RosterRepository,
         rosterStore: any RosterStore,
+        profileStore: any StaffProfileStore,
         siteURL: URL,
         allowsDevToken: Bool
     ) {
         let staffSession = StaffSessionAdapter(session: session)
         let rosters = OfflineRosters(store: rosterStore, session: staffSession, repository: staff)
+        let savedProfile = OfflineProfile(store: profileStore, session: staffSession)
         self.session = session
         self.staffSession = staffSession
         self.nonces = nonces
@@ -51,12 +55,14 @@ final class AppContainer {
         self.siteURL = siteURL
         self.allowsDevToken = allowsDevToken
         self.rosters = rosters
+        self.savedProfile = savedProfile
         profile = CompleteProfileViewModel(repository: account, session: session)
         entry = StaffEntryViewModel(
             repository: staff,
             account: StaffAccount(account: account),
             session: staffSession,
-            rosters: rosters
+            rosters: rosters,
+            savedProfile: savedProfile
         )
     }
 
@@ -71,13 +77,18 @@ final class AppContainer {
             account: AccountFeature.liveRepository(api: services.api),
             staff: StaffFeature.liveRepository(api: services.api),
             rosterStore: StaffFeature.rosterStore(directory: support.appendingPathComponent("Rosters", isDirectory: true)),
+            profileStore: StaffFeature.profileStore(directory: support.appendingPathComponent("Staff", isDirectory: true)),
             siteURL: AppInfo.siteURL,
             allowsDevToken: AppInfo.allowsDevToken
         )
         // Lo guardado sin sesión era de una sesión que ya terminó (salvo antes del primer desbloqueo).
         let rosters = rosters
+        let savedProfile = savedProfile
         let protectedData = services.isProtectedDataAvailable
-        Task { await rosters.launched(protectedDataAvailable: protectedData) }
+        Task {
+            await rosters.launched(protectedDataAvailable: protectedData)
+            await savedProfile.launched(protectedDataAvailable: protectedData)
+        }
     }
 
     /// Sin red: los repositorios falsos, con sesión. Para vistas previas.
@@ -89,6 +100,7 @@ final class AppContainer {
             account: FakeAccountRepository(),
             staff: FakeStaffRepository(),
             rosterStore: MemoryRosterStore(),
+            profileStore: MemoryProfileStore(),
             siteURL: URL(string: "https://somosamistad.org")!,
             allowsDevToken: true
         )
@@ -97,7 +109,13 @@ final class AppContainer {
     // MARK: - View models
 
     func makeToday() -> TodayViewModel {
-        TodayViewModel(repository: staff, session: staffSession, profile: { [entry] in entry.profile }, permissions: notifications)
+        TodayViewModel(
+            repository: staff,
+            session: staffSession,
+            profile: { [entry] in entry.profile },
+            refresh: { [entry] in await entry.recheck() },
+            permissions: notifications
+        )
     }
 
     /// «Eventos»: de lo que la entrada ya pidió; jalar para refrescar vuelve a pedir mis permisos.
@@ -109,17 +127,15 @@ final class AppContainer {
         StaffEventViewModel(eventId: id, repository: staff, rosters: rosters, session: staffSession, profile: { [entry] in entry.profile })
     }
 
-    /// La lista de un evento, con mis permisos de Entrada de ahora.
+    /// La lista de un evento. La huella de mi Entrada y las llaves las lee de mis permisos en cada uso.
     func makeRoster(eventId: String) -> RosterViewModel {
-        let event = entry.profile?.event(eventId)
-        return RosterViewModel(
+        RosterViewModel(
             eventId: eventId,
-            title: event?.title.localized ?? "Lista",
-            scope: event?.checkinScope(at: Date()) ?? "",
-            keys: entry.profile?.ticketKeys ?? [],
+            title: entry.profile?.event(eventId)?.title.localized ?? "Lista",
             repository: staff,
             rosters: rosters,
-            session: staffSession
+            session: staffSession,
+            profile: { [entry] in entry.profile }
         )
     }
 

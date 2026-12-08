@@ -3,35 +3,37 @@ import Foundation
 
 /// Las listas de asistentes guardadas en archivos del teléfono, una por evento (`roster-<evento>.json`).
 ///
-/// Cada archivo se escribe de una vez (`.atomic`: aparte y luego reemplaza, así una escritura que se corta deja la
-/// anterior), protegido hasta el primer desbloqueo y fuera de los respaldos de iCloud, y lleva la llave de la cuenta
-/// dueña. Solo guarda, lee y borra: qué se guarda, a quién se entrega y cuándo se borra lo decide `OfflineRosters`.
-/// La app le da la carpeta (`Application Support/Rosters`); las pruebas, una temporal.
+/// Cada archivo se escribe como todo lo que abre sin señal (`ProtectedFiles`: de una vez, protegido hasta el primer
+/// desbloqueo y fuera de los respaldos de iCloud) y lleva la llave de la cuenta dueña. Las fechas van en milisegundos
+/// enteros: lo que se lee es idéntico a lo guardado. Un borrado que no se puede (ni dejando un archivo vacío) queda
+/// marcado (`RemovalMarks`): no se vuelve a entregar y se reintenta. Solo guarda, lee y borra: qué se guarda, a quién
+/// se entrega y cuándo se borra lo decide `OfflineRosters`. La app le da la carpeta (`Application Support/Rosters`);
+/// las pruebas, una temporal.
 actor FileRosterStore: RosterStore {
-    private let directory: URL
-    private let removeItem: @Sendable (URL) throws -> Void
-    private let writeData: @Sendable (Data, URL) throws -> Void
+    private let files: ProtectedFiles
+    private var marks: RemovalMarks
+
+    init(files: ProtectedFiles) {
+        self.files = files
+        marks = RemovalMarks(files: files)
+    }
 
     /// - Parameters:
     ///   - removeItem: cómo se quita un archivo. Las pruebas lo hacen fallar, como cuando el sistema no deja.
     ///   - writeData: cómo se escribe un archivo. Las pruebas lo hacen fallar (sin espacio).
     init(
         directory: URL,
-        removeItem: @escaping @Sendable (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
-        writeData: @escaping @Sendable (Data, URL) throws -> Void = { data, url in
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        }
+        removeItem: @escaping ProtectedFiles.Remove = { try FileManager.default.removeItem(at: $0) },
+        writeData: @escaping ProtectedFiles.Write = { data, url, options in try data.write(to: url, options: options) }
     ) {
-        self.directory = directory
-        self.removeItem = removeItem
-        self.writeData = writeData
+        self.init(files: ProtectedFiles(directory: directory, write: writeData, remove: removeItem))
     }
 
     func load(eventId: String) async -> StoredRoster? {
-        guard let file = file(for: eventId), let data = try? Data(contentsOf: file) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .millisecondsSince1970
-        if let stored = try? decoder.decode(StoredRosterDTO.self, from: data),
+        guard let file = file(for: eventId), !marks.contains(file.lastPathComponent), let data = files.read(file) else {
+            return nil
+        }
+        if let stored = try? JSONDecoder().decode(StoredRosterDTO.self, from: data),
            stored.version == StoredRosterDTO.currentVersion,
            let roster = stored.toDomain(),
            roster.eventId == eventId {
@@ -45,13 +47,9 @@ actor FileRosterStore: RosterStore {
     func save(_ roster: StoredRoster) async -> Bool {
         guard let file = file(for: roster.eventId) else { return false }
         do {
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .millisecondsSince1970
-            let data = try encoder.encode(StoredRosterDTO(roster))
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            excludeFromBackup(directory)
-            try writeData(data, file)
-            excludeFromBackup(file)
+            try files.write(JSONEncoder().encode(StoredRosterDTO(roster)), to: file)
+            // Lo de antes ya no está: si estaba marcado para borrar, ya no hace falta.
+            marks.unmark(file.lastPathComponent)
             return true
         } catch {
             // Sin espacio o sin permiso: la anterior se queda (la escritura es atómica); la siguiente sincronización
@@ -66,11 +64,18 @@ actor FileRosterStore: RosterStore {
     }
 
     func eventIds() async -> [String] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let names = Set((try? FileManager.default.contentsOfDirectory(atPath: files.directory.path)) ?? []).union(marks.names)
         return names.compactMap { name in
             guard name.hasPrefix(Self.prefix), name.hasSuffix(Self.suffix) else { return nil }
             return String(name.dropFirst(Self.prefix.count).dropLast(Self.suffix.count))
         }.sorted()
+    }
+
+    func retryRemovals() async -> Bool {
+        for name in marks.names.sorted() {
+            _ = remove(files.url(name))
+        }
+        return marks.names.isEmpty
     }
 
     // MARK: - Privado
@@ -82,39 +87,31 @@ actor FileRosterStore: RosterStore {
     /// El archivo de un evento. `nil` si el id no es un nombre de archivo seguro (los de la API son UUID).
     private func file(for eventId: String) -> URL? {
         guard !eventId.isEmpty, eventId.unicodeScalars.allSatisfy({ Self.allowed.contains($0) }) else { return nil }
-        return directory.appendingPathComponent(Self.prefix + eventId + Self.suffix)
+        return files.url(Self.prefix + eventId + Self.suffix)
     }
 
-    /// Quita el archivo. Si no se puede, escribe encima uno sin dueño, que nadie lee. `false` si no se pudo ninguna
-    /// de las dos (`OfflineRosters` lo vuelve a intentar).
+    /// Quita el archivo; si no se puede, deja uno sin dueño que nadie lee; si tampoco, lo marca.
     private func remove(_ file: URL) -> Bool {
-        guard FileManager.default.fileExists(atPath: file.path) else { return true }
-        do {
-            try removeItem(file)
+        if files.remove(file, leaving: Data("{}".utf8)) {
+            marks.unmark(file.lastPathComponent)
             return true
-        } catch {
-            return (try? Data("{}".utf8).write(to: file)) != nil
         }
-    }
-
-    private func excludeFromBackup(_ url: URL) {
-        var url = url
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? url.setResourceValues(values)
+        marks.mark(file.lastPathComponent)
+        return false
     }
 }
 
 /// Lo que se escribe en el archivo de un evento.
 struct StoredRosterDTO: Codable, Sendable {
-    static let currentVersion = 1
+    /// La 2 guarda las fechas en milisegundos enteros.
+    static let currentVersion = 2
 
     let version: Int
     let eventId: String
     let owner: String
     let scope: String
-    let since: Date
-    let syncedAt: Date
+    let since: Int64
+    let syncedAt: Int64
     let ticketKeys: [Key]
     let registrations: [Registration]
 
@@ -160,14 +157,14 @@ struct StoredRosterDTO: Codable, Sendable {
         let sessionId: String?
         let dayId: String?
         let point: String?
-        let scannedAt: Date
+        let scannedAt: Int64
         let scannedBy: String
     }
 
     struct Credential: Codable, Sendable {
         let attendeeId: String
         let kind: String
-        let deliveredAt: Date
+        let deliveredAt: Int64
     }
 
     init(_ roster: StoredRoster) {
@@ -175,8 +172,8 @@ struct StoredRosterDTO: Codable, Sendable {
         eventId = roster.eventId
         owner = roster.owner
         scope = roster.scope
-        since = roster.since
-        syncedAt = roster.syncedAt
+        since = roster.since.millisecondsSince1970
+        syncedAt = roster.syncedAt.millisecondsSince1970
         ticketKeys = roster.ticketKeys.map {
             Key(keyId: $0.keyId, algorithm: $0.algorithm, publicKey: $0.publicKey, pem: $0.pem, current: $0.isCurrent)
         }
@@ -194,10 +191,10 @@ struct StoredRosterDTO: Codable, Sendable {
                     Ticket(id: $0.id, kind: $0.kind.rawValue, status: $0.status.rawValue, codeHash: $0.codeHash, attendeeId: $0.attendeeId)
                 },
                 checkins: registration.checkins.map {
-                    Checkin(id: $0.id, attendeeId: $0.attendeeId, sessionId: $0.sessionId, dayId: $0.dayId, point: $0.point, scannedAt: $0.scannedAt, scannedBy: $0.scannedBy)
+                    Checkin(id: $0.id, attendeeId: $0.attendeeId, sessionId: $0.sessionId, dayId: $0.dayId, point: $0.point, scannedAt: $0.scannedAt.millisecondsSince1970, scannedBy: $0.scannedBy)
                 },
                 credentials: registration.credentials.map {
-                    Credential(attendeeId: $0.attendeeId, kind: $0.kind.rawValue, deliveredAt: $0.deliveredAt)
+                    Credential(attendeeId: $0.attendeeId, kind: $0.kind.rawValue, deliveredAt: $0.deliveredAt.millisecondsSince1970)
                 }
             )
         }
@@ -236,20 +233,27 @@ struct StoredRosterDTO: Codable, Sendable {
                             sessionId: $0.sessionId,
                             dayId: $0.dayId,
                             point: $0.point,
-                            scannedAt: $0.scannedAt,
+                            scannedAt: Date(milliseconds: $0.scannedAt),
                             scannedBy: $0.scannedBy
                         )
                     },
                     credentials: registration.credentials.map {
-                        RosterCredential(attendeeId: $0.attendeeId, kind: CredentialKind(apiValue: $0.kind), deliveredAt: $0.deliveredAt)
+                        RosterCredential(attendeeId: $0.attendeeId, kind: CredentialKind(apiValue: $0.kind), deliveredAt: Date(milliseconds: $0.deliveredAt))
                     }
                 )
             },
-            since: since,
-            syncedAt: syncedAt,
+            since: Date(milliseconds: since),
+            syncedAt: Date(milliseconds: syncedAt),
             ticketKeys: ticketKeys.map {
                 TicketKey(keyId: $0.keyId, algorithm: $0.algorithm, publicKey: $0.publicKey, pem: $0.pem, isCurrent: $0.current)
             }
         )
+    }
+}
+
+extension Date {
+    /// La hora guardada en milisegundos enteros, igual a `wholeMilliseconds` de la original.
+    init(milliseconds: Int64) {
+        self.init(timeIntervalSince1970: Double(milliseconds) / 1000)
     }
 }

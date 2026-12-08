@@ -50,10 +50,20 @@ struct OfflineRostersTests {
         // La API no los manda sin `since`; si llegaran, no ocupan lugar en la lista.
         let model = rosters(FakeStaffRepository(registrations: [
             registration("r_1"), registration("r_2", status: .cancelled), registration("r_3", status: .expired),
-            registration("r_4", status: .pendingPayment),
+            registration("r_4", status: .pendingPayment), registration("r_5", status: .waitlisted),
         ]), pageSize: 10)
         let result = await model.sync(eventId: "ev_1", scope: "event", keys: [])
         #expect(result.roster?.registrations.map(\.id) == ["r_1", "r_4"])
+    }
+
+    @Test func oneThatEndsUpOnTheWaitlistHoldsNoPlace() {
+        // `staffRoster` deja fuera la lista de espera, con y sin `since`: si llegara uno, no ocupa lugar.
+        let base = StoredRoster(
+            eventId: "ev_1", owner: "o", scope: "event", registrations: [registration("r_1"), registration("r_2")],
+            since: first, syncedAt: first, ticketKeys: []
+        )
+        let applied = base.applying([registration("r_1", status: .waitlisted)], since: later, syncedAt: later, ticketKeys: [])
+        #expect(applied.registrations.map(\.id) == ["r_2"])
     }
 
     @Test func aCutDownloadIsNeverShownAndResumesWhereItStopped() async {
@@ -264,7 +274,7 @@ struct OfflineRostersTests {
             since: first, syncedAt: first, ticketKeys: []
         ))
         let model = rosters()
-        #expect(await model.saved(eventId: "ev_1") == nil)
+        #expect(await model.saved(eventId: "ev_1", scope: "event") == nil)
         #expect(await store.load(eventId: "ev_1") == nil)
     }
 
@@ -329,10 +339,11 @@ struct OfflineRostersTests {
         session.isSignedIn = false
         await model.sessionChanged()
         #expect(await store.eventIds() == ["ev_1"], "No se pudo borrar")
+        #expect(await store.markedForRemoval == ["ev_1"], "Queda marcada: no se entrega")
 
         // Sin sesión, la siguiente operación lo vuelve a intentar.
         await store.setFailures(remove: false)
-        #expect(await model.saved(eventId: "ev_1") == nil)
+        #expect(await model.saved(eventId: "ev_1", scope: "event") == nil)
         #expect(await store.eventIds() == [])
     }
 
@@ -343,10 +354,10 @@ struct OfflineRostersTests {
         session.isSignedIn = true
         // Ya se borró al salir (la sesión que la bajó terminó); al entrar no se borra nada más.
         await model.sessionChanged()
-        #expect(await model.saved(eventId: "ev_1") == nil)
+        #expect(await model.saved(eventId: "ev_1", scope: "event") == nil)
         _ = await model.sync(eventId: "ev_1", scope: "event", keys: [])
         await model.sessionChanged()
-        #expect(await model.saved(eventId: "ev_1") != nil)
+        #expect(await model.saved(eventId: "ev_1", scope: "event") != nil)
     }
 
     @Test func launchingWithoutSessionClears() async {
@@ -366,16 +377,163 @@ struct OfflineRostersTests {
         let model = rosters(FakeStaffRepository(registrations: [registration("r_1")]))
         let result = await model.sync(eventId: "ev_1", scope: "event", keys: [key])
         #expect(result.roster?.ticketKeys == [key])
-        #expect(await model.saved(eventId: "ev_1")?.ticketKeys == [key])
+        #expect(await model.saved(eventId: "ev_1", scope: "event")?.ticketKeys == [key])
     }
 
-    @Test func aPageWithoutCursorEndsTheDownload() async {
+    @Test func aPageSayingThereIsMoreWithoutACursorIsAFailedDownload() async {
         let model = rosters()
         let sync = Task { await model.sync(eventId: "ev_1", scope: "event", keys: []) }
         await gated.pages.requested()
         await gated.pages.answer(RosterPage(registrations: [registration("r_1")], endCursor: nil, hasNextPage: true, serverTime: first))
         let result = await sync.value
-        #expect(result.roster?.registrations.count == 1)
+        #expect(result.status == .failed(AppError(.failed)))
+        #expect(result.roster == nil, "Una lista a medias no se presenta como completa")
+        #expect(await store.load(eventId: "ev_1") == nil)
+        #expect(model.downloading(eventId: "ev_1") == nil, "Ni se sigue desde ahí")
         #expect(await gated.log.requests.count == 1)
+
+        // En una actualización, igual: no se aplica nada.
+        let downloaded = await downloadTwoPages(model)
+        let update = Task { await model.sync(eventId: "ev_1", scope: "event", keys: []) }
+        await gated.pages.requested()
+        await gated.pages.answer(RosterPage(registrations: [registration("r_1", status: .cancelled)], endCursor: nil, hasNextPage: true, serverTime: later))
+        let failed = await update.value
+        #expect(failed.status == .failed(AppError(.failed)))
+        #expect(failed.roster == downloaded.roster)
+        #expect(await store.load(eventId: "ev_1") == downloaded.roster)
+    }
+
+    // MARK: - Revisión del PR #10
+
+    @Test func losingThePermissionWithTheLastPageInTransitSavesNothing() async {
+        let model = rosters(pageSize: 10)
+        let sync = Task { await model.sync(eventId: "ev_1", scope: "event", keys: []) }
+        await gated.pages.requested()
+        // `staffMe` contesta: ya no tengo Entrada en ev_1. Luego llega la página que venía en camino.
+        await model.keep(only: [])
+        await gated.pages.answer(page([registration("r_1")]))
+        let result = await sync.value
+        #expect(result.status == .noPermission)
+        #expect(result.roster == nil)
+        #expect(await store.eventIds() == [], "No queda guardada después de perder el permiso")
+    }
+
+    @Test func aSaveThatFailsIsReportedAndNothingIsShownAsSaved() async {
+        await store.setFailures(save: true)
+        let model = rosters(FakeStaffRepository(registrations: [registration("r_1")]))
+        let result = await model.sync(eventId: "ev_1", scope: "event", keys: [])
+        #expect(result.status == .notSaved)
+        #expect(result.roster == nil, "No se dice que hay lista sobre un archivo que no existe")
+        #expect(await model.saved(eventId: "ev_1", scope: "event") == nil)
+
+        // Con una lista de antes, se queda esa.
+        await store.setFailures(save: false)
+        let saved = await model.sync(eventId: "ev_1", scope: "event", keys: [])
+        await store.setFailures(save: true)
+        let failed = await model.sync(eventId: "ev_1", scope: "event", keys: [])
+        #expect(failed.status == .notSaved)
+        #expect(failed.roster == saved.roster)
+    }
+
+    @Test func aListWhoseRemovalFailedIsNotDeliveredToTheSameAccount() async {
+        let model = rosters(FakeStaffRepository(registrations: [registration("r_1")]))
+        _ = await model.sync(eventId: "ev_1", scope: "event", keys: [])
+        await store.setFailures(remove: true)
+        session.isSignedIn = false
+        await model.sessionChanged()
+        // Entra la misma cuenta (otra sesión) y el almacén todavía no deja borrar.
+        session.isSignedIn = true
+        await model.sessionChanged()
+        #expect(await model.saved(eventId: "ev_1", scope: "event") == nil, "La lista no sobrevive a la sesión que la bajó")
+        #expect(await store.markedForRemoval == ["ev_1"])
+        // Cuando el almacén deja, se borra en la siguiente operación.
+        await store.setFailures(remove: false)
+        _ = await model.saved(eventId: "ev_1", scope: "event")
+        #expect(await store.eventIds() == [])
+    }
+
+    @Test func aFailedRemovalIsRetriedAtTheNextLaunch() async {
+        let model = rosters(FakeStaffRepository(registrations: [registration("r_1")]))
+        _ = await model.sync(eventId: "ev_1", scope: "event", keys: [])
+        await store.setFailures(remove: true)
+        await model.forget(["ev_1"])
+        #expect(await store.markedForRemoval == ["ev_1"])
+        await store.setFailures(remove: false)
+        // Otro arranque, con sesión.
+        let restarted = rosters()
+        await restarted.launched(protectedDataAvailable: true)
+        #expect(await store.eventIds() == [])
+    }
+
+    @Test func keepOnlyAlsoDropsAHalfDownload() async {
+        let model = rosters()
+        let sync = Task { await model.sync(eventId: "ev_1", scope: "event", keys: []) }
+        await gated.pages.requested()
+        await gated.pages.answer(page([registration("r_1"), registration("r_2")], next: "c1", serverTime: first))
+        await gated.pages.requested()
+        await gated.pages.fail(AppError(.offline))
+        _ = await sync.value
+        #expect(model.downloading(eventId: "ev_1") == 2)
+
+        await model.keep(only: [])
+        #expect(model.downloading(eventId: "ev_1") == nil)
+        let again = Task { await model.sync(eventId: "ev_1", scope: "event", keys: []) }
+        await gated.pages.requested()
+        #expect(await gated.log.requests.last?.after == nil, "Empieza desde el principio")
+        await gated.pages.answer(page([registration("r_3")]))
+        #expect(await again.value.roster?.registrations.map(\.id) == ["r_3"])
+    }
+
+    @Test func anErrorThatArrivesWithAnotherSessionIsNotThisOnes() async {
+        let model = rosters()
+        _ = await downloadTwoPages(model)
+        let sync = Task { await model.sync(eventId: "ev_1", scope: "event", keys: []) }
+        await gated.pages.requested()
+        session.switchAccount()
+        await gated.pages.fail(AppError(.offline))
+        let result = await sync.value
+        #expect(result.status == .sessionChanged)
+        #expect(result.roster == nil, "La lista de la otra cuenta no se entrega")
+    }
+
+    @Test func aReadThatEndsWithAnotherSessionDeliversNothing() async {
+        let slow = GatedRosterStore()
+        let model = OfflineRosters(store: slow, session: session, repository: gated, now: { Date(timeIntervalSince1970: 5_000) })
+        let reading = Task { await model.saved(eventId: "ev_1", scope: "event") }
+        await slow.loads.requested()
+        session.switchAccount()
+        // La lista era de la cuenta de antes (la misma llave que se pidió): no se entrega a la nueva.
+        await slow.loads.answer(StoredRoster(
+            eventId: "ev_1", owner: "cuenta-1", scope: "event", registrations: [registration("r_1")],
+            since: first, syncedAt: first, ticketKeys: []
+        ))
+        #expect(await reading.value == nil)
+    }
+
+    @Test func aListOfOtherPermissionsIsNotDelivered() async {
+        let model = rosters()
+        _ = await downloadTwoPages(model, scope: "event")
+        #expect(await model.saved(eventId: "ev_1", scope: "event") != nil)
+        #expect(await model.saved(eventId: "ev_1", scope: "session:se_1") == nil, "Bajada con Entrada en todo el evento")
+        #expect(await store.eventIds() == ["ev_1"], "No se borra: la siguiente sincronización la reemplaza")
+    }
+
+    @Test func everyChangeToWhatIsSavedIsSignaled() async {
+        let model = rosters(FakeStaffRepository(registrations: [registration("r_1")]))
+        #expect(model.version(of: "ev_1") == 0)
+        _ = await model.sync(eventId: "ev_1", scope: "event", keys: [])
+        #expect(model.version(of: "ev_1") == 1, "Guardada")
+        _ = await model.sync(eventId: "ev_2", scope: "event", keys: [])
+        #expect(model.version(of: "ev_1") == 1, "Otro evento no cuenta")
+        await model.keep(only: ["ev_2"])
+        #expect(model.version(of: "ev_1") == 2, "Borrada")
+    }
+
+    @Test func forgetRemovesOnlyThoseEvents() async {
+        let model = rosters(FakeStaffRepository(registrations: [registration("r_1")]))
+        _ = await model.sync(eventId: "ev_1", scope: "event", keys: [])
+        _ = await model.sync(eventId: "ev_2", scope: "event", keys: [])
+        await model.forget(["ev_1"])
+        #expect(await store.eventIds() == ["ev_2"])
     }
 }

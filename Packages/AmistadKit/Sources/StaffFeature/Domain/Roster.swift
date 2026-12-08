@@ -65,7 +65,7 @@ public struct RosterCheckin: Identifiable, Hashable, Sendable {
         self.sessionId = sessionId
         self.dayId = dayId
         self.point = point
-        self.scannedAt = scannedAt
+        self.scannedAt = scannedAt.wholeMilliseconds
         self.scannedBy = scannedBy
     }
 }
@@ -79,7 +79,7 @@ public struct RosterCredential: Hashable, Sendable {
     public init(attendeeId: String, kind: CredentialKind, deliveredAt: Date) {
         self.attendeeId = attendeeId
         self.kind = kind
-        self.deliveredAt = deliveredAt
+        self.deliveredAt = deliveredAt.wholeMilliseconds
     }
 }
 
@@ -127,7 +127,9 @@ public struct RosterRegistration: Identifiable, Hashable, Sendable {
         self.credentials = credentials
     }
 
-    /// Ya no tiene lugar: en una actualización, `cancelled` y `expired` quieren decir quitarlo de la lista.
+    /// Ya no tiene lugar: en una actualización, `cancelled` y `expired` quieren decir quitarlo de la lista. La API no
+    /// manda los de lista de espera (`staffRoster` los deja fuera, con y sin `since`); si llegara uno, tampoco ocupa
+    /// lugar.
     public var isGone: Bool {
         status == .cancelled || status == .expired || status == .waitlisted
     }
@@ -178,8 +180,8 @@ public struct StoredRoster: Hashable, Sendable {
         self.owner = owner
         self.scope = scope
         self.registrations = registrations
-        self.since = since
-        self.syncedAt = syncedAt
+        self.since = since.wholeMilliseconds
+        self.syncedAt = syncedAt.wholeMilliseconds
         self.ticketKeys = ticketKeys
     }
 
@@ -210,12 +212,37 @@ public struct StoredRoster: Hashable, Sendable {
 /// Donde se guarda la lista de cada evento. No sabe de sesiones ni de permisos: qué se guarda, a quién se entrega y
 /// cuándo se borra lo decide `OfflineRosters`.
 public protocol RosterStore: Sendable {
-    /// La lista de un evento; `nil` si no hay o no se entiende (y entonces la quita).
+    /// La lista de un evento; `nil` si no hay, no se entiende (y entonces la quita) o está marcada para borrar.
     func load(eventId: String) async -> StoredRoster?
     /// La guarda de una vez (escritura atómica): una escritura que se corta deja la anterior. `false` si no se pudo.
+    /// Guardarla quita la marca de borrar: lo de antes ya no está.
     func save(_ roster: StoredRoster) async -> Bool
-    /// `true` si ya no queda nada que leer de ese evento; `false` si no se pudo (se vuelve a intentar).
+    /// `true` si ya no queda nada que leer de ese evento. Si no se pudo, queda **marcada para borrar**: no se vuelve
+    /// a entregar (tampoco después de reiniciar la app) y `retryRemovals()` lo vuelve a intentar.
     func remove(eventId: String) async -> Bool
-    /// Los eventos con lista guardada.
+    /// Los eventos con lista guardada (también los marcados para borrar).
     func eventIds() async -> [String]
+    /// Vuelve a intentar los borrados que fallaron. `true` si ya no queda ninguno.
+    func retryRemovals() async -> Bool
+}
+
+/// Dónde se anota que cambió lo guardado de un evento (se guardó o se borró la lista), como `RegistrationChanges`.
+/// La implementación que la presentación observa es `RosterLog`.
+@MainActor
+public protocol RosterChanges: AnyObject {
+    /// Cambia cada vez que cambia lo guardado del evento.
+    func version(of eventId: String) -> Int
+    func record(_ eventId: String)
+}
+
+extension Date {
+    /// La misma hora en milisegundos enteros, como se guarda en el archivo: lo que se lee es idéntico a lo guardado.
+    var wholeMilliseconds: Date {
+        Date(timeIntervalSince1970: Double(millisecondsSince1970) / 1000)
+    }
+
+    /// Milisegundos desde 1970, redondeados.
+    var millisecondsSince1970: Int64 {
+        Int64((timeIntervalSince1970 * 1000).rounded())
+    }
 }

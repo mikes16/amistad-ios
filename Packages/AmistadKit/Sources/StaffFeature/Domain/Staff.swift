@@ -48,22 +48,35 @@ public struct StaffGrant: Identifiable, Hashable, Sendable {
     public let expiresAt: Date?
     /// Quién lo dio (su nombre; vacío si no lo tiene).
     public let grantedBy: String
+    /// El servidor lo acaba de dar por vigente aunque el reloj del teléfono ya pasó `expiresAt` (el teléfono va
+    /// adelantado): cuenta hasta la siguiente respuesta. Ver `StaffProfile.confirmed(at:)`.
+    public let inForceUntilNextAnswer: Bool
 
-    public init(id: String, permission: StaffPermission, dayId: String?, sessionId: String?, expiresAt: Date?, grantedBy: String) {
+    public init(
+        id: String,
+        permission: StaffPermission,
+        dayId: String?,
+        sessionId: String?,
+        expiresAt: Date?,
+        grantedBy: String,
+        inForceUntilNextAnswer: Bool = false
+    ) {
         self.id = id
         self.permission = permission
         self.dayId = dayId
         self.sessionId = sessionId
-        self.expiresAt = expiresAt
+        self.expiresAt = expiresAt?.wholeMilliseconds
         self.grantedBy = grantedBy
+        self.inForceUntilNextAnswer = inForceUntilNextAnswer
     }
 
     /// Para todo el evento: sin día ni función.
     public var isEventWide: Bool { dayId == nil && sessionId == nil }
 
-    /// Sigue vigente a esa hora (la API ya no da los vencidos, pero uno puede vencer con la app abierta).
+    /// Sigue vigente a esa hora del teléfono (la API ya no da los vencidos, pero uno puede vencer con la app abierta
+    /// o sin red).
     public func isActive(at date: Date) -> Bool {
-        expiresAt.map { $0 > date } ?? true
+        inForceUntilNextAnswer || (expiresAt.map { $0 > date } ?? true)
     }
 }
 
@@ -148,8 +161,8 @@ public struct StaffAccessRequest: Identifiable, Hashable, Sendable {
         self.eventTitle = eventTitle
         self.permission = permission
         self.status = status
-        self.createdAt = createdAt
-        self.decidedAt = decidedAt
+        self.createdAt = createdAt.wholeMilliseconds
+        self.decidedAt = decidedAt?.wholeMilliseconds
     }
 }
 
@@ -204,6 +217,61 @@ public struct StaffProfile: Hashable, Sendable {
     /// Los eventos donde tengo Entrada: los únicos cuya lista se guarda.
     public func checkinEventIds(at date: Date) -> Set<String> {
         Set(events.filter { $0.canCheckIn(at: date) }.map(\.id))
+    }
+
+    /// La huella de mi Entrada en cada evento donde la tengo (`StaffEvent.checkinScope`): la lista guardada de un
+    /// evento que no está, o con otra huella, ya no es la que me toca.
+    public func checkinScopes(at date: Date) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: events.filter { $0.canCheckIn(at: date) }.map { ($0.id, $0.checkinScope(at: date)) })
+    }
+
+    /// Los eventos cuya Entrada venció, según el reloj del teléfono, hace más de `interval`: sin respuesta del
+    /// servidor, sus listas guardadas se borran pasado ese tiempo.
+    public func checkinLapsed(for interval: TimeInterval, at date: Date) -> Set<String> {
+        Set(events.filter { event in
+            let checkin = event.grants.filter { $0.permission == .checkin }
+            guard !checkin.isEmpty, !event.canCheckIn(at: date) else { return false }
+            let last = checkin.compactMap(\.expiresAt).max()
+            return last.map { date.timeIntervalSince($0) > interval } ?? false
+        }.map(\.id))
+    }
+
+    /// Lo que el servidor acaba de contestar, a la hora del teléfono: sus permisos están vigentes (la API no da los
+    /// vencidos). Uno que el teléfono ya da por vencido (va adelantado) sigue en vigor hasta la siguiente respuesta;
+    /// los demás vencen con el reloj del teléfono, como siempre.
+    public func confirmed(at date: Date) -> StaffProfile {
+        StaffProfile(
+            personId: personId,
+            name: name,
+            events: events.map { event in
+                StaffEvent(
+                    id: event.id,
+                    title: event.title,
+                    startsOn: event.startsOn,
+                    endsOn: event.endsOn,
+                    grants: event.grants.map { grant in
+                        StaffGrant(
+                            id: grant.id, permission: grant.permission, dayId: grant.dayId, sessionId: grant.sessionId,
+                            expiresAt: grant.expiresAt, grantedBy: grant.grantedBy,
+                            inForceUntilNextAnswer: grant.expiresAt.map { $0 <= date } ?? false
+                        )
+                    }
+                )
+            },
+            accessRequests: accessRequests,
+            ticketKeys: ticketKeys
+        )
+    }
+
+    /// El mismo perfil con una solicitud nueva (o la que ya había, actualizada) al principio.
+    public func adding(_ request: StaffAccessRequest) -> StaffProfile {
+        StaffProfile(
+            personId: personId,
+            name: name,
+            events: events,
+            accessRequests: [request] + accessRequests.filter { $0.id != request.id },
+            ticketKeys: ticketKeys
+        )
     }
 }
 

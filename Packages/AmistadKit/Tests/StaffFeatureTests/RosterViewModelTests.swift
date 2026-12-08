@@ -1,3 +1,4 @@
+@testable import AmistadAPI
 import AmistadCore
 import AmistadTestSupport
 import Foundation
@@ -24,15 +25,22 @@ private let luis = registration("r3", "Luis Gómez", phone: "1200")
 struct RosterViewModelTests {
     private let session = FakeStaffSession()
     private let store = MemoryRosterStore()
+    /// Entrada en todo el evento.
+    private let mine = profile([staffEvent(grants: [grant(.checkin)])])
 
     private func list(
         repository: any StaffRepository = FakeStaffRepository(),
-        roster: any RosterRepository = FakeStaffRepository()
+        roster: any RosterRepository = FakeStaffRepository(),
+        rosters: OfflineRosters? = nil,
+        profile: (@MainActor () -> StaffProfile?)? = nil,
+        now: @escaping @Sendable () -> Date = { december12 },
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { _ in throw CancellationError() }
     ) -> RosterViewModel {
-        RosterViewModel(
-            eventId: "ev_1", title: "Obra de Navidad", scope: "event", keys: [], repository: repository,
-            rosters: OfflineRosters(store: store, session: session, repository: roster, now: { december12 }),
-            session: session
+        let mine = mine
+        return RosterViewModel(
+            eventId: "ev_1", title: "Obra de Navidad", repository: repository,
+            rosters: rosters ?? OfflineRosters(store: store, session: session, repository: roster, now: { december12 }),
+            session: session, profile: profile ?? { mine }, now: now, sleep: sleep
         )
     }
 
@@ -228,6 +236,165 @@ struct RosterViewModelTests {
         await refreshing.value
         await current.value
         #expect(model.rows.map(\.id) == ["r3"])
+    }
+}
+
+@MainActor
+@Suite("Servidores: la lista se pone al día")
+struct RosterFollowsTests {
+    private let session = FakeStaffSession()
+    private let store = MemoryRosterStore()
+    private let mine = profile([staffEvent(grants: [grant(.checkin)])])
+
+    private func stored(_ registrations: [RosterRegistration], scope: String = "event", syncedAt: Date = december12) -> StoredRoster {
+        StoredRoster(
+            eventId: "ev_1", owner: "cuenta-1", scope: scope, registrations: registrations,
+            since: Date(timeIntervalSince1970: 500), syncedAt: syncedAt, ticketKeys: []
+        )
+    }
+
+    @Test func aListOfAWiderScopeIsNotShownWithMyNarrowerPermission() async {
+        // Bajé la lista con Entrada en todo el evento; ahora solo tengo una función y no hay red.
+        await _ = store.save(stored([registration("r_1", sessionId: "se_1"), registration("r_2", sessionId: "se_2")], scope: "event"))
+        let offline = FakeStaffRepository(failing: true)
+        let narrow = profile([staffEvent(grants: [grant(.checkin, sessionId: "se_1")])])
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: offline,
+            rosters: OfflineRosters(store: store, session: session, repository: offline, now: { december12 }),
+            session: session, profile: { narrow }, now: { december12 }
+        )
+        await list.load()
+        #expect(list.rows.isEmpty)
+        await list.refresh()
+        #expect(list.rows.isEmpty, "Y jalar sin red tampoco la enseña")
+        #expect(list.rosterNotice(at: december12) == .init(text: "Sin conexión y sin lista guardada. Conéctate para descargarla.", isWarning: true))
+    }
+
+    @Test func aSyncMadeByAnotherScreenUpdatesTheOpenList() async {
+        let repository = FakeStaffRepository(registrations: [registration("r_1")])
+        let rosters = OfflineRosters(store: store, session: session, repository: repository, now: { december12 })
+        _ = await rosters.sync(eventId: "ev_1", scope: "event", keys: [])
+        let mine = mine
+        let list = RosterViewModel(eventId: "ev_1", title: "X", repository: repository, rosters: rosters, session: session, profile: { mine }, now: { december12 })
+        await list.load()
+        #expect(list.rows.map(\.id) == ["r_1"])
+        let key = list.reloadKey
+
+        // La pantalla del evento (debajo) sincroniza: llega uno nuevo y se cancela otro.
+        await repository.setChanges([registration("r_1", status: .cancelled), registration("r_2", "Beto")], serverTime: Date(timeIntervalSince1970: 2_000))
+        _ = await rosters.sync(eventId: "ev_1", scope: "event", keys: [])
+        #expect(list.reloadKey != key, "La pantalla vuelve a leer")
+        await list.load()
+        #expect(list.rows.map(\.id) == ["r_2"])
+        list.query = "beto"
+        #expect(list.rows.map(\.id) == ["r_2"])
+        #expect(!list.canSearchServer, "Ya está guardado: no se manda al servidor")
+    }
+
+    @Test func theEventAndTheListScreensDoNotDownloadTheWholeListAgainAndAgain() async {
+        let repository = FakeStaffRepository(registrations: [registration("r_1")])
+        let rosters = OfflineRosters(store: store, session: session, repository: repository, now: { december12 })
+        let box = ProfileBox(profile([staffEvent(grants: [grant(.checkin)])]))
+        let event = StaffEventViewModel(eventId: "ev_1", repository: repository, rosters: rosters, session: session, profile: { box.value }, now: { december12 })
+        let list = RosterViewModel(eventId: "ev_1", title: "X", repository: repository, rosters: rosters, session: session, profile: { box.value }, now: { december12 })
+        await event.sync()
+        // Cambian mis permisos con las dos abiertas: las dos leen los de ahora.
+        box.value = profile([staffEvent(grants: [grant(.checkin, sessionId: "se_1")])], requests: [])
+        for _ in 0 ..< 3 {
+            await event.sync()
+            await list.refresh()
+        }
+        let full = await repository.rosterRequests.filter { $0.since == nil }.count
+        #expect(full == 2, "Una al principio y una por los permisos nuevos")
+        #expect(await store.load(eventId: "ev_1")?.ticketKeys == box.value?.ticketKeys, "Las llaves de mis permisos de ahora")
+    }
+
+    @Test func theListSaysHowOldItIsAndWarnsWhenStale() async {
+        await _ = store.save(stored([registration("r_1")], syncedAt: december12.addingTimeInterval(-12 * 60)))
+        let offline = FakeStaffRepository(failing: true)
+        let mine = mine
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: offline,
+            rosters: OfflineRosters(store: store, session: session, repository: offline, now: { december12 }),
+            session: session, profile: { mine }, now: { december12 }
+        )
+        await list.load()
+        #expect(list.rosterAge(at: december12) == "Lista de hace 12 min")
+        #expect(list.rosterNotice(at: december12) == nil)
+        #expect(list.rosterNotice(at: december12.addingTimeInterval(3_600)) == .init(
+            text: "La lista tiene más de una hora: puede faltar quien se registró o pagó después.", isWarning: true
+        ))
+        await list.refresh()
+        #expect(list.rosterNotice(at: december12) == .init(text: "Sin conexión: usas la lista guardada.", isWarning: true))
+        #expect(list.rows.count == 1)
+    }
+
+    @Test func whileVisibleItSyncsEveryTwoMinutes() async {
+        let ticks = Gate<Void>()
+        let repository = FakeStaffRepository()
+        let mine = mine
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: repository,
+            rosters: OfflineRosters(store: store, session: session, repository: repository, now: { december12 }),
+            session: session, profile: { mine }, now: { december12 }, sleep: { _ in try await ticks.wait() }
+        )
+        let keeping = Task { await list.keepSynced() }
+        await ticks.requested()
+        #expect(await repository.rosterRequests.isEmpty)
+        await ticks.answer(())
+        await ticks.requested()
+        #expect(await repository.rosterRequests.count == 1)
+        #expect(list.rows.count == 2)
+        keeping.cancel()
+        await ticks.fail(CancellationError())
+        await keeping.value
+    }
+
+    @Test func refreshingWithoutChangesDoesNotRebuildTheIndex() async {
+        let repository = FakeStaffRepository(registrations: [registration("r_1")])
+        let clock = Clock(december12)
+        let mine = mine
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: repository,
+            rosters: OfflineRosters(store: store, session: session, repository: repository, now: { clock.now }),
+            session: session, profile: { mine }, now: { clock.now }
+        )
+        await list.refresh()
+        #expect(list.indexRevision == 1)
+        clock.now = december12.addingTimeInterval(120)
+        await list.refresh()
+        #expect(list.roster?.syncedAt == december12.addingTimeInterval(120), "La lista es la nueva (otra hora)")
+        #expect(list.indexRevision == 1, "Mismos registros: el índice no se vuelve a armar")
+        await repository.setChanges([registration("r_2")], serverTime: Date(timeIntervalSince1970: 3_000))
+        await list.refresh()
+        #expect(list.indexRevision == 2)
+    }
+
+    @Test func withoutCheckinNothingIsShownNorSearched() async {
+        await _ = store.save(stored([registration("r_1")]))
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: FakeStaffRepository(),
+            rosters: OfflineRosters(store: store, session: session, repository: FakeStaffRepository(), now: { december12 }),
+            session: session, profile: { profile([staffEvent(grants: [grant(.totals)])]) }, now: { december12 }
+        )
+        await list.load()
+        #expect(list.rows.isEmpty)
+        list.query = "zz"
+        #expect(!list.canSearchServer)
+        #expect(list.rosterNotice(at: december12)?.text == "No tienes el permiso de Entrada vigente en este evento.")
+    }
+
+    @Test func whatTheAPISaysWhenItRejectsTheSearchIsShown() async throws {
+        let api = RecordingAPI(responding: try real("StaffSearch.muy-corta"))
+        let mine = mine
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: StaffFeature.liveRepository(api: api.client),
+            rosters: OfflineRosters(store: store, session: session, repository: FakeStaffRepository(), now: { december12 }),
+            session: session, profile: { mine }, now: { december12 }
+        )
+        list.query = "zz"
+        await list.searchServer()
+        #expect(list.serverProblem == "Escribe al menos 2 letras.")
     }
 }
 

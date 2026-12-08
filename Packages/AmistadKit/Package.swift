@@ -56,7 +56,7 @@ var targets: [Target] = [
     // un producto y vive junto a ellas.
     .target(
         name: "AmistadTestSupport",
-        dependencies: ["AmistadAPI"],
+        dependencies: ["AmistadAPI", "AmistadCore"],
         path: "Tests/AmistadTestSupport",
         swiftSettings: swiftSettings
     ),

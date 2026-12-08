@@ -212,6 +212,8 @@ final class AppContainer {
 
 Para vistas previas y pruebas existe `AppContainer.preview`, armado con los repositorios falsos de cada funcionalidad. Una pantalla se puede ver y probar sin red.
 
+**Todo view model que fabrica el contenedor cae en un `@State`.** El de su pantalla (que lo recibe en su `init` con `State(initialValue:)`, como `TodayScreen` o `AccountScreen`) o el de un slot de la app (`GroupDetailSlot` en Amistad, `StaffSignInSlot` en Servidores). Nunca vive solo en un closure de `body`, pasado a una vista que lo recibe con `@Bindable` o `let`: cada redibujo de la raíz haría otro y se perdería lo que llevaba (revisión del PR #10: al volver de la hoja de Apple cambia `scenePhase`, la raíz se redibuja y la respuesta llegaba a un `SignInViewModel` nuevo, sin el `nonce` que se pidió: «No pudimos iniciar sesión»). Lo que vive lo que vive la app (la entrada de Servidores, «Completar perfil») lo guarda el contenedor.
+
 No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son buenas, pero funcionan como un registro global: esconden de qué depende cada clase, que es justo lo que el inicializador deja a la vista. Con menos de veinte repositorios, hacerlo a mano es más corto que configurarlas. Si el grafo crece, Factory se puede meter después sin tocar las funcionalidades.
 
 ## Navegación
@@ -228,7 +230,7 @@ No se usa librería de inyección (Factory, swift-dependencies, Swinject). Son b
 - **Errores.** La capa de datos convierte los errores de la API a `AppError`. La app decide por el `code` (`unauthenticated`, `maintenance`, `update_required`), nunca por el mensaje. Con `validation_failed`, la API dice además qué dato está mal y por qué (`extensions.fields`): `ServerError.fields` lo trae y la capa de datos de cada funcionalidad lo convierte a los datos de su pantalla (Familia: `MemberRejected`), para mostrar el mensaje junto a su campo.
 - **Reintentos.** Las mutaciones que registran, cobran o marcan una entrada llevan `Idempotency-Key`; la llave se crea en el caso de uso y se repite en el reintento.
 - **Caché.** Cada repositorio guarda en memoria lo último que trajo, para pintar de inmediato al volver a la pantalla. Los boletos y la última configuración se guardan en disco, porque deben abrir sin señal.
-- **Sin conexión en Servidores.** La lista de asistentes de cada evento se guarda en un archivo por evento, detrás de un protocolo de dominio (`RosterStore`), con dueño, protegido y fuera de los respaldos; no en SwiftData ni GRDB. Por qué, y con qué tiempos con 5 000 registros, en «La lista sin red: la decisión del almacén» («Cómo quedó el paso 7a»). La cola de entradas pendientes llega en el 7b.
+- **Sin conexión en Servidores.** La lista de asistentes de cada evento se guarda en un archivo por evento, detrás de un protocolo de dominio (`RosterStore`), con dueño, protegido y fuera de los respaldos; no en SwiftData ni GRDB. Mis permisos también se guardan, para entrar sin red (`OfflineProfile`). Por qué, con qué tiempos con 5 000 registros, y la regla de lo que vence sin red, en «Cómo quedó el paso 7a». La cola de entradas pendientes llega en el 7b.
 
 ### Por qué no Apollo
 
@@ -374,7 +376,8 @@ Un script (`scripts/check_architecture.py`) falla la compilación si:
 - una funcionalidad importa a otra;
 - un archivo importa SwiftUI fuera de `AmistadDesign` o de una carpeta `Presentation/Views/`;
 - una librería externa se importa fuera de su archivo envoltorio;
-- PassKit, EventKit o EventKitUI se importan fuera de su único archivo (la hoja de Apple Wallet y la de «Agendar»).
+- PassKit, EventKit o EventKitUI se importan fuera de su único archivo (la hoja de Apple Wallet y la de «Agendar»), o Network fuera de `NetworkWatch` (Servidores);
+- una app importa una funcionalidad que no es suya: lo de Servidores (`StaffFeature`) no entra en Amistad, y lo que es solo de Amistad (todo menos `AccountFeature`, `AnnouncementsFeature` y `StaffFeature`) no entra en Servidores ni en `Apps/Shared`, que compila en las dos.
 
 Además aplica la tabla de capas completa (lo que no está en la lista de una capa no se permite ahí), revisa que las pruebas no importen interfaz ni otra funcionalidad, que todo módulo importado sea conocido (uno nuevo pide decidir su regla en el script) y que cada funcionalidad tenga la misma forma: `Domain/`, `Data/Operations/`, `Presentation/Views/`, `Preview/`, `<Funcionalidad>.swift` y su carpeta de pruebas. Como interfaz cuentan SwiftUI, `AmistadDesign` y los marcos de Apple que no existen en Linux (UIKit, CoreImage, UserNotifications, Security, Combine…). Un `import` cuenta escrito de cualquier forma: con modificador de acceso (`private import`…), con atributos (`@testable`, `@preconcurrency`…, también en la línea de arriba) o junto a otro en la misma línea (`import A; import B`).
 
@@ -991,73 +994,89 @@ Lo que le falta a la API:
 
 ## Cómo quedó el paso 7a
 
-El paso 7 (Servidores) va en tres partes: **7a** la base y la lista sin red, **7b** escanear y **7c** taquilla, totales y equipo. En el 7a Servidores dejó de ser una pantalla de bienvenida: es una app con su contenedor, sus rutas y sus pestañas, que sabe mis permisos de verdad, baja la lista de asistentes de cada evento donde tengo Entrada y busca en ella con o sin señal. Lo que se decidió aquí y lo que se hizo distinto, y por qué.
+El paso 7 (Servidores) va en tres partes: **7a** la base y la lista sin red, **7b** escanear y **7c** taquilla, totales y equipo. En el 7a Servidores dejó de ser una pantalla de bienvenida: es una app con su contenedor, sus rutas y sus pestañas, que sabe mis permisos de verdad (también sin red), baja la lista de asistentes de cada evento donde tengo Entrada y busca en ella con o sin señal. Lo que se decidió aquí y lo que se hizo distinto, y por qué. Al final, lo que cambió con la revisión del PR #10.
 
 **Lo compartido**
 
-- **Módulo nuevo `StaffFeature`**: la entrada, «Hoy», «Eventos», un evento, la lista y un registro. Amistad no lo enlaza: nada de Servidores entra en Amistad.
-- **La bienvenida se mudó** de `AccountFeature` a `StaffFeature` (`StaffWelcomeViewModel` y su pantalla se quitaron; ahora es `StaffEntryViewModel`). Los botones de «Iniciar sesión» (`SignInButtons`) se hicieron públicos para que la entrada de Servidores los use; «Mi cuenta» sigue siendo la de `AccountFeature` (pestaña «Yo»).
+- **Módulo nuevo `StaffFeature`**: la entrada, «Hoy», «Eventos», un evento, la lista y un registro, y lo guardado en el teléfono (la lista de cada evento y mis permisos). Amistad no lo enlaza: nada de Servidores entra en Amistad (`check_architecture.py` lo revisa).
+- **La bienvenida se mudó** de `AccountFeature` a `StaffFeature` (`StaffWelcomeViewModel` y su pantalla se quitaron; ahora es `StaffEntryViewModel`). Los botones de «Iniciar sesión» (`SignInButtons`) se hicieron públicos para que la entrada de Servidores los use, dentro de su slot (`StaffSignInSlot`, ver «Inyección de dependencias»); «Mi cuenta» sigue siendo la de `AccountFeature` (pestaña «Yo»).
 - **`CheckinMode` pasó de Registro a `AmistadCore`**: lo usan Registro (el pase) y Servidores (cómo es la entrada).
-- **La app** (`Apps/Servidores`): `AppContainer` arma la sesión, los repositorios, el almacén de listas y los view models; `StaffRoute` (evento, lista, registro) y `StaffStack` son las pilas de «Hoy» y «Eventos»; `StaffLinks` convierte notificaciones y enlaces en rutas. La sesión de Cuenta llega a Servidores por un adaptador (`StaffAccountSession`: saber cuál es y salir) y mi correo por otro (`StaffAccountRepository`): `StaffFeature` no importa `AccountFeature`.
+- **`ProtectedFiles`** (`AmistadCore`): cómo se escribe lo que abre sin señal (los boletos, la lista, mis permisos). Las opciones (`.atomic` y `completeFileProtectionUntilFirstUserAuthentication`) son datos y escribir, quitar y sacar del respaldo se inyectan: cada almacén tiene una prueba que revisa con qué se escribió y qué salió del respaldo (`FileLog`, en `AmistadTestSupport`). `FileTicketStore` se pasó a esto.
+- **La app** (`Apps/Servidores`): `AppContainer` arma la sesión, los repositorios, los almacenes y los view models; `StaffRoute` (evento, lista, registro) y `StaffStack` son las pilas de «Hoy» y «Eventos»; `StaffLinks` convierte notificaciones y enlaces en rutas; `NetworkWatch` (el único archivo que importa `Network`) avisa cuando vuelve la red. La sesión de Cuenta llega a Servidores por un adaptador (`StaffAccountSession`: saber cuál es y salir) y mi correo por otro (`StaffAccountRepository`): `StaffFeature` no importa `AccountFeature`.
 - **Enlaces y notificaciones.** `SiteLink` lee `/servidores` y `/servidores/eventos/<id>` (`PublicLinksService.staffEvent`). En Amistad (`LinkTarget`) se abren en el sitio; en Servidores, `StaffLinkTarget` (`AmistadCore`, con pruebas) los vuelve «Hoy» o el evento, que se abre en la pila de «Hoy» (no en una hoja). Las notificaciones de Servidores (`type: 'staff'`: me cambiaron los permisos, me aprobaron una solicitud) traen ese enlace. Si la app no está lista (sin sesión, cargando o con «Completar perfil» encima), el destino espera.
-- **Operaciones nuevas**: `StaffMe` (con `ticketKeys`, que se guardan con la lista para el 7b), `StaffAssignments`, `StaffRequestAccess`, `StaffRoster` y `StaffSearch`. Son 53, con sus respuestas de ejemplo y el manifiesto al día.
+- **Operaciones nuevas**: `StaffMe` (con `ticketKeys`), `StaffAssignments`, `StaffRequestAccess`, `StaffRoster` y `StaffSearch`. Son 53, con sus respuestas de ejemplo y el manifiesto al día. Además, 17 **respuestas reales** del backend (la API levantada contra Postgres con datos de prueba inventados, pedida con el texto exacto del manifiesto) en `Responses/Real/`, con su prueba de decodificación y una que pasa la lista real por sincronizar, guardar, leer y buscar.
 
 **La entrada: tres estados**
 
 - **Sin sesión:** «Iniciar sesión».
-- **Con sesión y sin permisos vigentes:** la explicación, «Pedir acceso» (`staffRequestAccess` sin evento), mis solicitudes con su estado (pendiente, aprobada, rechazada, cancelada) y cuándo las pedí, «Revisar de nuevo» y «Entrar con otra cuenta» (sale; con el correo de la cuenta con que entré). Con una solicitud de entrada pendiente no se ofrece pedir otra (la API regresaría la misma).
+- **Con sesión y sin permisos vigentes:** la explicación, «Pedir acceso» (`staffRequestAccess` sin evento), mis solicitudes con su estado (pendiente, aprobada, rechazada, cancelada) y cuándo las pedí, «Revisar de nuevo» y «Entrar con otra cuenta» (sale; con el correo de la cuenta con que entré). Con una solicitud de entrada pendiente no se ofrece pedir otra (la API regresaría la misma). La solicitud se suma a los permisos que se ven en ese momento: si mientras iba llegaron permisos nuevos, no se pisan.
 - **Con permisos:** la app, con tres pestañas: «Hoy», «Eventos» y «Yo» («Mi cuenta»).
-- Mis permisos (`staffMe`) se piden al abrir, al cambiar la sesión y al volver al frente. Un permiso vencido no cuenta (la app revisa `expiresAt` con la hora, también entre una lectura y otra). Si ya no tengo ninguno, la app regresa a «sin permisos». Cada vez, las listas guardadas de los eventos donde ya no tengo Entrada se borran (`OfflineRosters.keep(only:)`).
+- Mis permisos (`staffMe`) se piden al abrir, al cambiar la sesión, al volver al frente, al volver la red y al jalar para refrescar («Hoy» y «Eventos»). Si ya no tengo ninguno vigente, la app regresa a «sin permisos».
 - Mientras carga o si falló, se puede cerrar sesión ahí mismo.
+
+**Mis permisos guardados: entrar sin red**
+
+- Cada respuesta de `staffMe` se guarda en el teléfono (`OfflineProfile`, en `Application Support/Staff/profile.json`): la persona, los eventos con sus permisos y vencimientos, mis solicitudes y las llaves de los boletos (el escáner del 7b las necesita sin red). Con las mismas reglas que la lista: lleva dueño (la llave de la cuenta), protegido, fuera de los respaldos, escritura atómica, se borra al terminar la sesión y al arrancar sin sesión, y el de otra cuenta se descarta sin mostrarse.
+- **Si el servidor no contesta** (sin red, una falla suya, mantenimiento, la sesión que no se pudo verificar), la app entra con lo guardado y lo dice arriba («Sin conexión · permisos de hace 3 h»). No cuenta una respuesta que dice algo: la sesión terminó (`unauthenticated`), hay que actualizar u otro código de la API. Sin nada guardado, el error de siempre.
+- Sin respuesta del servidor, «Hoy» muestra los eventos de hoy según esos permisos (sin horarios, y lo dice), para llegar a la lista desde la puerta.
+
+**Lo que vence sin red: una sola regla**
+
+- **El servidor contestó** `staffMe`: un evento que ya no trae Entrada vigente pierde su lista guardada (`OfflineRosters.keep(only:)`). Lo que el servidor da está vigente (la API no da los vencidos); si el teléfono ya lo ve vencido al llegar (va adelantado), cuenta hasta la siguiente respuesta (`StaffProfile.confirmed(at:)`); lo demás vence con el reloj del teléfono, aunque la app siga abierta.
+- **El servidor no contestó:** no se borra nada por eso. Pero un permiso vencido según lo guardado y el reloj del teléfono **deja de mostrarse en el momento**: ni la lista ni la búsqueda (la pantalla del evento y la de la lista leen mis permisos en cada uso). Su lista se borra cuando el servidor lo confirme, o cuando lleve 24 h vencido según el teléfono (`forget(_:)`).
+- Así, un reloj adelantado unos minutos no borra en la puerta la lista de un permiso vigente (cuando el servidor contesta, vuelve a verse sin bajarla otra vez), y una lista no se queda para siempre en un teléfono sin red.
 
 **«Hoy» y «Eventos»**
 
-- **«Hoy»** pide `staffAssignments` con la fecha de la iglesia (no la del teléfono): los eventos de hoy donde tengo un permiso que alcanza hoy, con mis funciones («Funciones: 6:00 p.m. y 8:00 p.m.») o el horario del día, y qué puedo hacer («Entrada · Taquilla»). Un evento cancelado lo dice. Ofrece activar las notificaciones mientras no se ha preguntado.
+- **«Hoy»** pide `staffAssignments` con la fecha de la iglesia (no la del teléfono): los eventos de hoy donde tengo un permiso que alcanza hoy, con mis funciones («Funciones: 6:00 p.m. y 8:00 p.m.») o el horario del día, y qué puedo hacer («Entrada · Taquilla»). Un evento cancelado lo dice. Ofrece activar las notificaciones mientras no se ha preguntado. Vuelve a cargar al aparecer, al volver al frente, al jalar y cuando cambia la fecha de la iglesia con la app abierta (`keepCurrent`): lo de ayer no se muestra como de hoy.
 - **«Eventos»** son todos los eventos donde tengo permisos (`staffMe.events`): los que no han terminado primero, por fecha; los que terminaron, al final. Sirve para abrir uno de otro día y bajar su lista antes de llegar. Jalar para refrescar vuelve a pedir mis permisos.
 
 **Un evento, según mis permisos**
 
 - Mis permisos y qué alcanza cada uno: «Todo el evento», «El sábado 12 de diciembre» o «Función del sábado 12 de diciembre, 6:00 p.m. · Auditorio A»; si vence, «Vence el…». Los nombres de días y funciones salen de `staffAssignments` en cada día del evento (hasta 14): `staffMe` solo da sus ids. Sin ellos se dice «Un día del evento» o «Una función del evento». De ahí sale también cómo es la entrada («Una entrada por función · Se permite reingreso · Se entrega: pulsera») y si el evento se canceló.
-- **Con Entrada:** la lista guardada (cuántos registros y personas, de cuándo es) con «Ver la lista y buscar» y «Actualizar ahora». **Sin Entrada:** se explica y se ofrece «Pedir permiso de Entrada» (`staffRequestAccess` con el evento), o se dice que ya está pedido.
+- **Con Entrada:** la lista guardada (cuántos registros y personas, de cuándo es) con «Ver la lista y buscar» y «Actualizar ahora». **Sin Entrada:** se explica y se ofrece «Pedir permiso de Entrada» (`staffRequestAccess` con el evento), o se dice que ya está pedido; en un evento que ya terminó no se ofrece («Este evento ya terminó.»). Si la API no acepta la solicitud, se dice su motivo (`validation_failed` en `input.eventId`: «Ese evento ya terminó.», que la app recibe como `StaffRejected`).
+- La pantalla vuelve a cargar días, funciones y lista cada vez que cambian mis permisos en el evento (`.task(id: permissionKey)`): la notificación «te dieron Entrada» puede abrirla antes de que lleguen.
 - **Solo lo que ya funciona en el 7a**: la lista y buscar. Escanear (7b) y taquilla, totales y equipo (7c) no tienen botón todavía.
 
 **La lista sin red: la decisión del almacén**
 
-La lista de asistentes de cada evento se guarda en **un archivo por evento** (`FileRosterStore`, en `StaffFeature/Data`), detrás de un protocolo de dominio (`RosterStore`: leer, guardar, quitar, listar). Las reglas viven en `OfflineRosters` (dominio, probado en Linux); el almacén solo guarda. No se usa SwiftData ni GRDB:
+La lista de asistentes de cada evento se guarda en **un archivo por evento** (`FileRosterStore`, en `StaffFeature/Data`), detrás de un protocolo de dominio (`RosterStore`: leer, guardar, quitar, listar, reintentar borrados). Las reglas viven en `OfflineRosters` (dominio, probado en Linux); el almacén solo guarda. No se usa SwiftData ni GRDB:
 
 - **SwiftData** no existe en Linux: las reglas y sus pruebas (dueño, borrado, corte de escritura) solo correrían en una Mac.
 - **GRDB** sería la primera dependencia externa del paquete en el teléfono (en Linux solo está `swift-crypto`, en lugar de CryptoKit), con soporte de Linux de la comunidad, para algo que no necesita consultas: la lista se lee entera, se busca en memoria y se escribe entera.
-- **El tamaño no lo pide.** Con 5 000 registros (tres personas y tres pases cada uno; la prueba `fiveThousandRegistrations`), medido en Linux: el archivo pesa 3.8 MB; guardarlo, 0.14–0.23 s; abrirlo, 0.14 s; aplicar un cambio, 0.02 s; ordenar y normalizar los nombres una vez, 0.14 s; cada búsqueda, menos de 0.02 s (cuatro en 0.07 s). Nada es cuadrático: aplicar cambios va por diccionario y buscar recorre la lista una vez, con los nombres ya normalizados.
-- **Lo que pide la privacidad sale igual que con los boletos**: cada archivo lleva dueño (la llave de la cuenta) y versión; se escribe de una vez (`.atomic`: una escritura que se corta deja la anterior), con `completeFileProtectionUntilFirstUserAuthentication` y fuera de los respaldos, en `Application Support/Rosters`. Uno de otra versión, sin dueño, de otro evento o que no se entiende no se entrega y se quita. Un borrado que falla escribe encima un archivo sin dueño, que nadie lee; si tampoco se puede, se vuelve a intentar. El nombre del archivo solo admite ids seguros.
+- **El tamaño no lo pide.** Con 5 000 registros (tres personas y tres pases cada uno; la prueba `fiveThousandRegistrations`), medido en Linux: el archivo pesa 3.8 MB; guardarlo, 0.14–0.23 s; abrirlo, 0.14–0.2 s; aplicar un cambio, 0.02 s; ordenar y normalizar los nombres una vez, 0.14–0.23 s; cada búsqueda, menos de 0.03 s. Nada es cuadrático: aplicar cambios va por diccionario y buscar recorre la lista una vez, con los nombres ya normalizados. Ordenar y normalizar se hace fuera del hilo principal y solo cuando cambian los registros; leer otra vez una lista ya leída en la sesión no abre el archivo (una copia en memoria, que se borra con la lista).
+- **Lo que pide la privacidad sale igual que con los boletos** (`ProtectedFiles`): cada archivo lleva dueño (la llave de la cuenta) y versión; se escribe de una vez (`.atomic`: una escritura que se corta deja la anterior), con `completeFileProtectionUntilFirstUserAuthentication` y fuera de los respaldos, en `Application Support/Rosters`. Las fechas van en milisegundos enteros y el dominio las guarda así desde que llegan: lo que se lee es idéntico a lo guardado. Uno de otra versión, sin dueño, de otro evento o que no se entiende no se entrega y se quita. Un borrado que falla escribe encima un archivo sin dueño, que nadie lee; si tampoco se puede, la lista queda **marcada para borrar** (`pending-removals.json`): no se vuelve a entregar, tampoco a la misma cuenta ni después de reiniciar, y se reintenta en cada operación y al arrancar. El nombre del archivo solo admite ids seguros.
 
 **Las reglas de la lista** (`OfflineRosters`)
 
-- **Dueño.** La lista solo se entrega a la cuenta que la bajó; la de otra no se entrega y se borra. Al terminar la sesión (salir, vencer, otra cuenta) y al arrancar sin sesión se borran todas (salvo antes del primer desbloqueo, cuando no se pueden leer). Al perder Entrada en un evento (al releer mis permisos, o la API que contesta `permission_denied`), se borra la de ese evento. Lo pedido con otra sesión no se guarda ni se muestra.
-- **Bajar.** La primera vez, completa, por páginas de 100. Mientras baja no se guarda ni se muestra (se dice «Descargando la lista… 240 registros.»). Si se corta, lo que llegó se queda en memoria y la siguiente vez sigue desde esa página, solo con la misma cuenta, la misma sesión y los mismos permisos; si no, se empieza de nuevo. Nunca queda una lista a medias presentada como completa.
-- **Actualizar.** Después, solo lo que cambió: `since` es el `serverTime` de la primera página de la bajada anterior (la API ya le resta un minuto). Lo que llega reemplaza; lo cancelado o vencido se quita; aplicar lo mismo dos veces da lo mismo. Si se corta, no se aplica nada y la siguiente vez se pide desde el mismo `since`.
-- **Mis permisos de Entrada tienen huella** (`checkinScope`: todo el evento, o los días y funciones). Si cambia, la lista guardada ya no es la que me toca: se baja completa otra vez.
-- **Una a la vez por evento.** Si se pide otra mientras una va en camino, al terminar esa se pide una vez más con lo último que se pidió, y quien pidió espera a esa última: no se pierde. Eventos distintos no se esperan. La sincronización va en su propia tarea: cancelar la pantalla no deja nada a medias.
-- **Cuándo:** al abrir el evento, al volver al frente, al jalar para refrescar (en el evento y en la lista) y cada 2 minutos con el evento a la vista.
-- **Sin red** se usa lo guardado y se dice de cuándo es («Lista de hace 12 min», que avanza sola). Más de una hora es una lista vieja: se avisa («puede faltar quien se registró o pagó después»), con o sin red. Un error de la API lo dice y sigue con lo guardado.
+- **Dueño.** La lista solo se entrega a la cuenta que la bajó; la de otra no se entrega y se borra. Al terminar la sesión (salir, vencer, otra cuenta) y al arrancar sin sesión se borran todas (salvo antes del primer desbloqueo, cuando no se pueden leer). Lo pedido con otra sesión no se guarda ni se muestra, tampoco un error.
+- **Permisos.** Solo se entrega con la misma huella de Entrada con que se bajó (`saved(eventId:scope:)`); la de otra huella se queda sin mostrarse hasta que la siguiente sincronización la reemplace (se baja completa). Cuándo se borra por permisos: ver «Lo que vence sin red». Si la API contesta `permission_denied`, se borra la de ese evento. Una sincronización en camino cuando se borra su evento se detiene y no guarda nada.
+- **Bajar.** La primera vez, completa, por páginas de 100. Mientras baja no se guarda ni se muestra (se dice «Descargando la lista… 240 registros.»; la cuenta no es observable página por página: se pone al día con el reloj de la tarjeta, cada 30 s, y al terminar). Si se corta, lo que llegó se queda en memoria y la siguiente vez sigue desde esa página, solo con la misma cuenta, la misma sesión y los mismos permisos; si no, se empieza de nuevo. Una página que dice «hay más» sin cursor es una bajada fallida. Nunca queda una lista a medias presentada como completa.
+- **Actualizar.** Después, solo lo que cambió: `since` es el `serverTime` de la primera página de la bajada anterior (la API ya le resta un minuto). Lo que llega reemplaza; lo cancelado o vencido se quita (y lo de lista de espera, que la API no manda); aplicar lo mismo dos veces da lo mismo. Si se corta, no se aplica nada y la siguiente vez se pide desde el mismo `since`.
+- **Si no se puede guardar** (sin espacio), se dice («No pudimos guardar la lista en el teléfono») y se sigue con la que había: la pantalla nunca dice que hay lista sobre un archivo que no existe.
+- **Una a la vez por evento.** Si se pide otra mientras una va en camino, al terminar esa se pide una vez más con lo último que se pidió, y quien pidió espera a esa última: no se pierde. Eventos distintos no se esperan. La sincronización va en su propia tarea: cancelar la pantalla no deja nada a medias. La pantalla del evento y la de la lista leen la huella y las llaves de mis permisos de ahora, así que no se provocan bajadas completas una a la otra.
+- **Avisa.** Cada vez que se guarda o se borra la lista de un evento cambia `version(of:)` (`RosterChanges`, observado por `RosterLog`): la pantalla de la lista y la del evento vuelven a leerla aunque la sincronización la haya pedido otra.
+- **Cuándo:** al abrir el evento, al volver al frente, al jalar para refrescar y cada 2 minutos a la vista, en el evento y en la lista.
+- **Sin red** se usa lo guardado y se dice de cuándo es («Lista de hace 12 min», que avanza sola), en el evento y en la lista. Más de una hora es una lista vieja: se avisa («puede faltar quien se registró o pagó después»), con o sin red. Un error de la API lo dice y sigue con lo guardado.
 - **Privacidad:** la lista trae nombres y los últimos 4 dígitos del celular de otras personas. No se escribe en registros ni en textos de error, y lo guardado no sobrevive a la sesión que lo bajó.
 
 **Buscar**
 
-- **Local e inmediato**, con y sin red: el nombre sin acentos ni mayúsculas (cada palabra, en un mismo nombre: el de contacto o el de una persona, también las que ya no van) o los últimos 4 dígitos del celular (se puede escribir el número completo, con espacios, guiones o paréntesis). Las mismas reglas que `staffSearch`: «Escribe al menos 2 letras.», «Escribe al menos 4 dígitos del celular.». Sin nada escrito, toda la lista por nombre.
-- Con red y sin resultados en la lista, se ofrece **«Buscar en el servidor»** (`staffSearch`; trae también cancelados y vencidos, que se marcan). Una respuesta para algo que ya se cambió, o de otra sesión, no se muestra. Sin red se dice que solo se busca en la lista guardada.
+- **Local e inmediato**, con y sin red: el nombre sin acentos ni mayúsculas (cada palabra, en un mismo nombre: el de contacto o el de una persona, también las que ya no van) o los últimos 4 dígitos del celular (se puede escribir el número completo, con espacios, guiones o paréntesis). Las mismas reglas que `staffSearch`: «Escribe al menos 2 letras.», «Escribe al menos 4 dígitos del celular.». Sin nada escrito, toda la lista por nombre. Cada búsqueda se recuerda mientras no cambien lo escrito ni la lista.
+- Con red, con Entrada y sin resultados en la lista, se ofrece **«Buscar en el servidor»** (`staffSearch`; trae también cancelados y vencidos, que se marcan). Una respuesta para algo que ya se cambió, o de otra sesión, no se muestra. Sin red se dice que solo se busca en la lista guardada; si la API no acepta lo escrito, se dice su motivo.
 - Cada resultado abre **el registro, solo para ver**: a nombre de quién, su estado, el pago («Falta pagar $250», «Reembolsado · puede entrar»), su función, cada persona (también las que ya no van) con su pase, sus entradas ya marcadas y lo que se le entregó, y el boleto del registro.
 
 **Sesión y doble toque**
 
-- Todo anota la generación: la entrada, «Hoy», el evento (sus días, su lista y su solicitud), la lista (su refresco y la búsqueda en el servidor). Lo de otra sesión no se muestra y una carga vieja no detiene a la de la sesión nueva. Cancelada no es error.
+- Todo anota la generación: la entrada, «Hoy», el evento (sus días, su lista y su solicitud), la lista (su refresco y la búsqueda en el servidor) y lo guardado. Lo de otra sesión no se muestra (tampoco lo que ya se había cargado) y una carga vieja no detiene a la de la sesión nueva. Cancelada no es error.
 - Pedir acceso, pedir Entrada, buscar en el servidor y refrescar no se piden dos veces mientras van.
 
 **Lo que hace la API (leído en `modules/staff` del backend)**
 
-- `staffRoster` exige Entrada en alguna parte del evento (`permission_denied` si no), da hasta 100 por página y solo lo que alcanzan mis permisos. Sin `since`, los confirmados y los apartados; con `since`, todo lo que cambió menos la lista de espera (así llegan los cancelados y vencidos). `serverTime` es la hora del servidor menos un minuto, en cada página.
+- `staffRoster` exige Entrada en alguna parte del evento (`permission_denied` si no), da hasta 100 por página y solo lo que alcanzan mis permisos (con y sin `since`). Sin `since`, los confirmados y los apartados; con `since`, todo lo que cambió menos la lista de espera (así llegan los cancelados y vencidos). `serverTime` es la hora del servidor menos un minuto, en cada página.
 - `staffSearch` busca por celular si lo escrito son dígitos (al menos 4) y si no por palabras (al menos 2 letras); hasta 30; incluye cancelados y vencidos.
-- `staffRequestAccess`: una pendiente por persona, evento y permiso (regresa la que había); «No encontramos ese evento.», «Ese evento ya terminó.».
-- `staffMe`: las solicitudes decididas se muestran 30 días, hasta 50. `staffAssignments(date)`: por omisión la fecha de la iglesia; sin borradores; solo los días y funciones de mi alcance.
+- `staffRequestAccess`: una pendiente por persona, evento y permiso (regresa la que había); «No encontramos ese evento.», «Ese evento ya terminó.» (`validation_failed`, en `input.eventId`).
+- `staffMe`: solo los permisos vigentes; las solicitudes decididas se muestran 30 días, hasta 50. `staffAssignments(date)`: por omisión la fecha de la iglesia; sin borradores; solo los días y funciones de mi alcance.
 - Avisa por notificación (`type: 'staff'`, enlace `/servidores/eventos/<id>`) cuando cambian mis permisos y cuando me aprueban una solicitud; no cuando la rechazan.
 
 **Lo que no está en el lienzo, o está distinto**
@@ -1065,7 +1084,19 @@ La lista de asistentes de cada evento se guarda en **un archivo por evento** (`F
 - «Eventos» del lienzo es «¿Qué vas a escanear?» (elegir función, con «Descargar lista» por función): eso es del 7b. Aquí «Eventos» son mis eventos, cada uno con su pantalla, y la lista se baja por evento con todo lo que alcanzan mis permisos.
 - «Yo y mis permisos» del lienzo (mis permisos por tipo, quién me dio acceso, la lista descargada y «Vibrar y sonar al escanear») queda para el 7b y el 7c: «Yo» es «Mi cuenta», y mis permisos se ven en cada evento y en «Eventos». «Abrir la app Amistad» no se agregó.
 - «Hoy» del lienzo trae «Ya entraron X de Y» y «Escanear»: son del 7b (los totales, del 7c).
-- Pantallas que no estaban en el lienzo: un evento con mis permisos y su alcance, la tarjeta de la lista (de cuándo es, vieja, sin red, descargando), mis solicitudes en «sin permisos», «Pedir permiso de Entrada» en un evento, la lista completa con buscar y «Buscar en el servidor», y el registro para ver.
+- Pantallas que no estaban en el lienzo: un evento con mis permisos y su alcance, la tarjeta de la lista (de cuándo es, vieja, sin red, descargando, sin guardar), mis solicitudes en «sin permisos», «Pedir permiso de Entrada» en un evento, la lista completa con buscar y «Buscar en el servidor», el registro para ver, y el aviso «Sin conexión · permisos de hace…».
+
+**Revisión del PR #10**
+
+- **El inicio de sesión de Servidores** perdía su view model en cada redibujo (B1): ahora vive en `StaffSignInSlot`, y la regla de `@State` quedó escrita en «Inyección de dependencias».
+- **Arranque en frío sin red** (B2): mis permisos se guardan y se entra con ellos (ver arriba).
+- **Vencimiento y borrado sin red** (C1): la regla de arriba.
+- **La lista** (C2): huella y llaves de mis permisos de ahora; no se entrega una lista de otra huella; se pone al día cuando otra pantalla sincroniza; edad, aviso de vieja, al volver al frente y cada 2 minutos.
+- **El evento** vuelve a cargar con permisos nuevos (C3); **«Hoy»**, al volver al frente y con el cambio de fecha (C4); **pedir Entrada** dice el motivo de la API y no se ofrece en un evento terminado (C5).
+- **`OfflineRosters`** (C6): un permiso perdido con la última página en camino no deja la lista guardada; no poder guardar se dice; una lista cuyo borrado falló no se entrega nunca; «hay más» sin cursor es una bajada fallida; pedir acceso se suma a los permisos de ahora.
+- **El índice de búsqueda** (C7): fuera del hilo principal y solo con registros nuevos; las fechas vuelven idénticas del archivo.
+- **Pruebas** (C8): una para cada mutación que sobrevivía, y las opciones de escritura de los tres almacenes como datos.
+- **Reglas** (C9): `check_architecture.py` revisa qué funcionalidades importa cada app.
 
 **Pendientes conocidos**
 
@@ -1073,8 +1104,10 @@ Solo se pueden comprobar en un teléfono:
 
 - Que un enlace `/servidores/eventos/<id>` abra Servidores: necesita el dominio asociado en el target Servidores y esas rutas, con el bundle de Servidores, en el `apple-app-site-association` del sitio (ver el README).
 - Que la notificación de permisos abra el evento en «Hoy», también con la app cerrada y sin sesión todavía.
-- Que la lista guardada no se lea antes del primer desbloqueo y no aparezca en un respaldo.
+- Que la lista y mis permisos guardados no se lean antes del primer desbloqueo ni aparezcan en un respaldo.
 - Que «Lista de hace…» avance sola con la pantalla abierta y que la lista se actualice al volver al frente.
+- Que, en modo avión, la app abra con «Sin conexión · permisos de hace…» y llegue a la lista desde «Hoy», y que al volver la red (`NetworkWatch`) vuelva a pedir mis permisos.
+- Que «Iniciar sesión con Apple» termine bien en Servidores (el arreglo B1).
 - El permiso de cámara es del 7b.
 
 Lo que le falta a la API:
@@ -1082,6 +1115,7 @@ Lo que le falta a la API:
 - **Lo que sale de mi alcance no llega como cambio.** Si un registro se cambia a una función que no me toca, `staffRoster` con `since` ya no lo trae (filtra por alcance) y se queda en mi lista hasta la siguiente bajada completa. Hace falta una señal de «ya no te toca» (o que los cambios fuera de alcance lleguen como quitados).
 - `staffAssignments` solo es por fecha: para nombrar los días y funciones de un evento la app lo pide una vez por día del evento. Un `staffEvent(eventId)` con días, funciones y reglas de entrada lo haría en una.
 - `staffMe.events` no dice si el evento se canceló: «Eventos» no lo puede marcar (el evento sí, por `staffAssignments`).
+- `staffMe` no da la hora del servidor: con un reloj adelantado, la app no sabe cuánto le queda a un permiso que el servidor da por vigente (cuenta hasta la siguiente respuesta).
 - `staffRoster` no da cuántos registros son en total: la bajada dice cuántos lleva, no cuántos faltan.
 - Rechazar una solicitud no avisa: la persona lo ve al volver a la app o con «Revisar de nuevo».
 

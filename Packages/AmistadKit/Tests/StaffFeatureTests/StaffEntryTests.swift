@@ -72,11 +72,17 @@ struct StaffEntryTests {
         #expect(model.canRequestAccess)
     }
 
-    @Test func anExpiredPermissionIsNoAccess() async {
-        let expired = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(-60))])
-        let model = entry(FakeStaffRepository(profile: profile([expired])))
+    @Test func aPermissionThatExpiresWithTheAppOpenIsNoAccess() async {
+        let clock = Clock(december12)
+        let expiring = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(60))])
+        let model = StaffEntryViewModel(
+            repository: FakeStaffRepository(profile: profile([expiring])), session: session,
+            rosters: OfflineRosters(store: store, session: session, repository: FakeStaffRepository()), now: { clock.now }
+        )
         await model.load()
-        #expect(model.stage == .noAccess)
+        #expect(model.stage == .ready)
+        clock.now = december12.addingTimeInterval(61)
+        #expect(model.stage == .noAccess, "Vence con el reloj del teléfono, sin esperar otra respuesta")
     }
 
     @Test func askingForAccessShowsItAsPendingAndDoesNotAskTwice() async {
@@ -304,6 +310,77 @@ struct StaffTodayTests {
         #expect(model.rows.map(\.id) == ["ev_play"])
     }
 
+    @Test func yesterdaysEventsAreNotShownAsTodays() async {
+        let clock = Clock(december12)
+        let repository = FakeStaffRepository()
+        let model = TodayViewModel(repository: repository, session: session, profile: { .sample }, now: { clock.now })
+        let key = model.reloadKey
+        await model.load()
+        #expect(model.rows.map(\.id) == ["ev_play"])
+        // La app sigue abierta al día siguiente.
+        clock.now = december12.addingTimeInterval(24 * 3_600)
+        #expect(model.rows.isEmpty, "La fecha de hoy con los eventos de ayer, no")
+        #expect(model.state == .loading)
+        #expect(model.reloadKey != key, "La pantalla vuelve a cargar")
+        await model.load()
+        #expect(await repository.assignmentRequests.last == CalendarDay(year: 2026, month: 12, day: 13))
+        #expect(model.state == .empty)
+    }
+
+    @Test func withTheAppOpenAChangeOfDateReloads() async {
+        let clock = Clock(december12)
+        let ticks = Gate<Void>()
+        let repository = FakeStaffRepository()
+        let model = TodayViewModel(
+            repository: repository, session: session, profile: { .sample }, now: { clock.now },
+            sleep: { _ in try await ticks.wait() }
+        )
+        await model.load()
+        let keeping = Task { await model.keepCurrent() }
+        await ticks.requested()
+        await ticks.answer(())
+        await ticks.requested()
+        #expect(await repository.assignmentRequests.count == 1, "El mismo día no vuelve a pedir")
+        clock.now = december12.addingTimeInterval(24 * 3_600)
+        await ticks.answer(())
+        await ticks.requested()
+        #expect(await repository.assignmentRequests.count == 2)
+        keeping.cancel()
+        await ticks.fail(CancellationError())
+        await keeping.value
+    }
+
+    @Test func pullingAlsoAsksForMyPermissions() async {
+        var asked = 0
+        let model = TodayViewModel(repository: FakeStaffRepository(), session: session, profile: { .sample }, refresh: { asked += 1 }, now: { december12 })
+        await model.refresh()
+        #expect(asked == 1)
+        #expect(model.rows.count == 1)
+    }
+
+    @Test func withoutConnectionTodaysEventsComeFromMyPermissions() async {
+        let today = staffEvent("ev_today", grants: [grant(.checkin)])
+        let later = staffEvent("ev_later", grants: [grant(.checkin)], startsOn: CalendarDay(year: 2026, month: 12, day: 20))
+        let model = TodayViewModel(
+            repository: FakeStaffRepository(failing: true), session: session, profile: { profile([later, today]) }, now: { december12 }
+        )
+        await model.load()
+        #expect(model.isOffline)
+        #expect(model.rows == [.init(id: "ev_today", title: "Obra de Navidad", when: nil, permissions: "Entrada", isCancelled: false)])
+
+        let failing = TodayViewModel(repository: FakeStaffRepository(failing: true), session: session, profile: { nil }, now: { december12 })
+        await failing.load()
+        #expect(failing.state.error == AppError(.offline), "Sin permisos que leer, el error")
+    }
+
+    @Test func todaysEventsOfThePreviousSessionAreNotShown() async {
+        let model = TodayViewModel(repository: FakeStaffRepository(), session: session, profile: { .sample }, now: { december12 })
+        await model.load()
+        #expect(!model.rows.isEmpty)
+        session.switchAccount()
+        #expect(model.rows.isEmpty)
+    }
+
     @Test func notificationsAreOfferedWhileNotAsked() async {
         let permissions = FixedNotificationPermissions(.notDetermined)
         let model = TodayViewModel(repository: FakeStaffRepository(), session: session, profile: { nil }, permissions: permissions)
@@ -330,3 +407,223 @@ struct StaffTodayTests {
         #expect(refreshed == 1)
     }
 }
+
+@MainActor
+@Suite("Servidores: la entrada sin red y lo que vence")
+struct StaffEntryOfflineTests {
+    private let session = FakeStaffSession()
+    private let lists = MemoryRosterStore()
+    private let profiles = MemoryProfileStore()
+    private let clock = Clock(december12)
+
+    private func entry(_ repository: any StaffRepository, rosters: OfflineRosters? = nil) -> StaffEntryViewModel {
+        let clock = clock
+        return StaffEntryViewModel(
+            repository: repository,
+            session: session,
+            rosters: rosters ?? OfflineRosters(store: lists, session: session, repository: FakeStaffRepository()),
+            savedProfile: OfflineProfile(store: profiles, session: session),
+            now: { clock.now }
+        )
+    }
+
+    private func savedList(_ eventId: String = "ev_1", scope: String = "event") async {
+        await _ = lists.save(StoredRoster(
+            eventId: eventId, owner: "cuenta-1", scope: scope, registrations: [registration("r_1")],
+            since: december12, syncedAt: december12, ticketKeys: []
+        ))
+    }
+
+    // MARK: - Arranque en frío sin red (B2)
+
+    @Test func eachAnswerIsSavedAndWithoutConnectionTheAppEntersWithIt() async {
+        let repository = FakeStaffRepository()
+        await entry(repository).load()
+        #expect(await profiles.contents?.profile == .sample, "Lo que contestó el servidor, con sus vencimientos")
+        #expect(await profiles.contents?.owner == "cuenta-1")
+
+        // Otro arranque, tres horas después y sin red.
+        clock.now = december12.addingTimeInterval(3 * 3_600)
+        await repository.setFailure(AppError(.offline))
+        let cold = entry(repository)
+        await cold.load()
+        #expect(cold.stage == .ready)
+        #expect(cold.profile == .sample)
+        #expect(cold.source == .saved(at: december12))
+        #expect(cold.offlineNotice == "Sin conexión · permisos de hace 3 h")
+        #expect(cold.profile?.ticketKeys == StaffProfile.sample.ticketKeys, "Las llaves, para escanear sin red")
+
+        // Vuelve la red.
+        await repository.setFailure(nil)
+        await cold.load()
+        #expect(cold.source == .server)
+        #expect(cold.offlineNotice == nil)
+    }
+
+    @Test func aServerFailureOrMaintenanceAlsoUseWhatIsSaved() async {
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: .sample, savedAt: december12))
+        for error in [AppError(.failed), AppError(.failed, code: "internal_error"), AppError(.maintenance, code: "maintenance"), AppError(.sessionUnverified)] {
+            let repository = FakeStaffRepository()
+            await repository.setFailure(error)
+            let model = entry(repository)
+            await model.load()
+            #expect(model.stage == .ready, "\(error)")
+        }
+    }
+
+    @Test func anAnswerThatSaysSomethingDoesNotUseWhatIsSaved() async {
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: .sample, savedAt: december12))
+        for error in [AppError(.unauthenticated, code: "unauthenticated"), AppError(.updateRequired, code: "update_required"), AppError(.failed, code: "permission_denied")] {
+            let repository = FakeStaffRepository()
+            await repository.setFailure(error)
+            let model = entry(repository)
+            await model.load()
+            #expect(model.stage == .failed(error), "\(error)")
+        }
+    }
+
+    @Test func withoutConnectionAndNothingSavedItIsTheError() async {
+        let model = entry(FakeStaffRepository(failing: true))
+        await model.load()
+        #expect(model.stage == .failed(AppError(.offline)))
+    }
+
+    @Test func anotherAccountsSavedProfileIsNotUsed() async {
+        await _ = profiles.save(StoredStaffProfile(owner: "otra-cuenta", profile: .sample, savedAt: december12))
+        let model = entry(FakeStaffRepository(failing: true))
+        await model.load()
+        #expect(model.stage == .failed(AppError(.offline)))
+        #expect(await profiles.contents == nil, "Se borra sin mostrarse")
+    }
+
+    // MARK: - Lo que vence sin red (C1)
+
+    @Test func expiredAMinuteAgoWithoutConnectionIsNotShownButTheFileStays() async {
+        let expiring = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(3_600))])
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([expiring]), savedAt: december12))
+        await savedList()
+        clock.now = december12.addingTimeInterval(3_660)
+        let repository = FakeStaffRepository(failing: true)
+        let rosters = OfflineRosters(store: lists, session: session, repository: repository)
+        let model = entry(repository, rosters: rosters)
+        await model.load()
+        #expect(model.stage == .noAccess, "No se ofrece un permiso vencido")
+        #expect(await lists.eventIds() == ["ev_1"], "Un reloj adelantado unos minutos no borra la lista")
+
+        // Ni la lista ni la búsqueda: la pantalla de la lista ya no la muestra.
+        let clock = clock
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: repository, rosters: rosters, session: session,
+            profile: { profile([expiring]) }, now: { clock.now }
+        )
+        await list.load()
+        list.query = "ana"
+        #expect(list.rows.isEmpty)
+        #expect(!list.canSearchServer)
+    }
+
+    @Test func expiredMoreThanADayAgoWithoutConnectionIsRemoved() async {
+        let expiring = staffEvent(grants: [grant(.checkin, expiresAt: december12)])
+        let other = staffEvent("ev_2", grants: [grant(.checkin)])
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([expiring, other]), savedAt: december12))
+        await savedList()
+        await savedList("ev_2")
+        clock.now = december12.addingTimeInterval(25 * 3_600)
+        await entry(FakeStaffRepository(failing: true)).load()
+        #expect(await lists.eventIds() == ["ev_2"])
+    }
+
+    @Test func whenTheServerAnswersWithoutThePermissionItIsRemoved() async {
+        await savedList()
+        let model = entry(FakeStaffRepository(profile: profile([staffEvent(grants: [grant(.totals)])])))
+        await model.load()
+        #expect(await lists.eventIds() == [])
+    }
+
+    @Test func aClockAheadThenTheServerConfirmsThePermissionAndTheListIsBackWithoutDownloading() async {
+        // El permiso vence a las 13:00 (en el servidor todavía no); el teléfono va 5 min adelantado.
+        let expires = december12.addingTimeInterval(3_600)
+        let event = staffEvent(grants: [grant(.checkin, expiresAt: expires)])
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: profile([event]), savedAt: december12))
+        await savedList()
+        clock.now = expires.addingTimeInterval(300)
+        let repository = FakeStaffRepository(profile: profile([event]))
+        await repository.setFailure(AppError(.offline))
+        let rosters = OfflineRosters(store: lists, session: session, repository: repository)
+        let model = entry(repository, rosters: rosters)
+        let clock = clock
+        let list = RosterViewModel(
+            eventId: "ev_1", title: "X", repository: repository, rosters: rosters, session: session,
+            profile: { model.profile }, now: { clock.now }
+        )
+
+        await model.load()
+        await list.load()
+        #expect(list.rows.isEmpty, "Sin red, vencido según el teléfono")
+
+        // El servidor contesta: el permiso sigue vigente.
+        await repository.setFailure(nil)
+        await model.load()
+        #expect(model.stage == .ready)
+        await list.load()
+        #expect(list.rows.map(\.id) == ["r_1"], "Vuelve a verse")
+        #expect(await repository.rosterRequests.isEmpty, "Sin bajarla de nuevo")
+        #expect(await lists.eventIds() == ["ev_1"])
+    }
+
+    // MARK: - Revisión del PR #10
+
+    @Test func askingForAccessDoesNotOverwriteNewerPermissions() async {
+        let gated = GatedStaff()
+        let model = entry(gated)
+        let first = Task { await model.load() }
+        await gated.me.requested()
+        await gated.me.answer(profile([]))
+        await first.value
+        #expect(model.stage == .noAccess)
+
+        let asking = Task { await model.requestAccess() }
+        await gated.request.requested()
+        // Mientras tanto me dan permisos y la app vuelve al frente.
+        let reload = Task { await model.load() }
+        await gated.me.requested()
+        await gated.me.answer(profile([staffEvent(grants: [grant(.checkin)])]))
+        await reload.value
+        #expect(model.stage == .ready)
+        await gated.request.answer(StaffAccessRequest(id: "rq", eventId: nil, eventTitle: nil, permission: nil, status: .pending, createdAt: december12, decidedAt: nil))
+        await asking.value
+        #expect(model.stage == .ready, "La solicitud se suma a los permisos de ahora")
+        #expect(model.requests.map(\.id) == ["rq"])
+    }
+
+    @Test func theProfileOfThePreviousSessionIsNotShown() async {
+        let model = entry(FakeStaffRepository())
+        await model.load()
+        #expect(model.stage == .ready)
+        session.switchAccount()
+        #expect(model.stage == .loading, "Sin volver a cargar, lo de la otra cuenta no se ve")
+        #expect(model.profile == nil)
+        #expect(model.source == nil)
+    }
+
+    @Test func aCancelledLoadIsNotAnError() async {
+        let gated = GatedStaff()
+        let model = entry(gated)
+        let loading = Task { await model.load() }
+        await gated.me.requested()
+        loading.cancel()
+        await gated.me.fail(CancellationError())
+        await loading.value
+        #expect(model.stage == .loading)
+    }
+
+    @Test func aRejectedRequestSaysWhyTheAPISays() async {
+        let repository = FakeStaffRepository(profile: profile([]))
+        let model = entry(repository)
+        await model.load()
+        await repository.setFailure(StaffRejected(message: "Ese evento ya terminó."))
+        await model.requestAccess()
+        #expect(model.requestProblem == "Ese evento ya terminó.")
+    }
+}
+

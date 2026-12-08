@@ -1,0 +1,68 @@
+{
+  "data": {
+    "staffMe": {
+      "person": {
+        "id": "01a25477-e586-763c-ad3b-6863699941d6",
+        "name": "Sara Servidora"
+      },
+      "events": [
+        {
+          "eventId": "01a25469-7ea7-7382-86d3-b7a4d431ba5e",
+          "title": {
+            "es": "Noche de prueba 1796712529569",
+            "en": null
+          },
+          "startsOn": "2026-12-08",
+          "endsOn": "2026-12-08",
+          "grants": [
+            {
+              "id": "01a25477-e645-74ca-8a32-19d0761cc9c6",
+              "permission": "box_office",
+              "dayId": null,
+              "sessionId": null,
+              "expiresAt": "2026-12-09T01:04:33-06:00",
+              "grantedBy": {
+                "id": "01a25467-2c3c-738b-b558-02ea699235e7",
+                "name": ""
+              }
+            },
+            {
+              "id": "01a25477-e645-74ca-8a32-170b003b07f3",
+              "permission": "checkin",
+              "dayId": null,
+              "sessionId": null,
+              "expiresAt": null,
+              "grantedBy": {
+                "id": "01a25467-2c3c-738b-b558-02ea699235e7",
+                "name": ""
+              }
+            }
+          ]
+        }
+      ],
+      "accessRequests": [
+        {
+          "id": "01a25477-e5db-7032-91ef-fd63567d6573",
+          "eventId": "01a25469-7ea7-7382-86d3-b7a4d431ba5e",
+          "eventTitle": {
+            "es": "Noche de prueba 1796712529569",
+            "en": null
+          },
+          "permission": "checkin",
+          "status": "pending",
+          "createdAt": "2026-12-08T01:04:33-06:00",
+          "decidedAt": null
+        }
+      ],
+      "ticketKeys": [
+        {
+          "keyId": "dev",
+          "algorithm": "Ed25519",
+          "publicKey": "SXrOILlAGt3rbeqDjTTtHJ-hNZLiMjPXzJbqH6HTWVw",
+          "pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEASXrOILlAGt3rbeqDjTTtHJ+hNZLiMjPXzJbqH6HTWVw=\n-----END PUBLIC KEY-----\n",
+          "current": true
+        }
+      ]
+    }
+  }
+}

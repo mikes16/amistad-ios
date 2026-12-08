@@ -106,7 +106,7 @@ public actor FakeStaffRepository: StaffRepository, RosterRepository {
     private var assignmentsByDay: [CalendarDay: [StaffAssignment]]
     private var registrations: [RosterRegistration]
     private var changes: [RosterRegistration] = []
-    private var error: AppError?
+    private var error: (any Error)?
     private var serverTime: Date
 
     /// Lo que se pidió de la lista, en orden.
@@ -130,7 +130,8 @@ public actor FakeStaffRepository: StaffRepository, RosterRepository {
         error = failing ? AppError(.offline) : nil
     }
 
-    public func setFailure(_ error: AppError?) { self.error = error }
+    /// Desde ahora todo falla con `error` (`nil`: ya no).
+    public func setFailure(_ error: (any Error)?) { self.error = error }
     public func setProfile(_ profile: StaffProfile) { self.profile = profile }
     /// Lo que contesta la lista con `since`.
     public func setChanges(_ changes: [RosterRegistration], serverTime: Date) {
@@ -186,9 +187,11 @@ public actor FakeStaffRepository: StaffRepository, RosterRepository {
     }
 }
 
-/// Las listas guardadas en memoria, para vistas previas y pruebas.
+/// Las listas guardadas en memoria, para vistas previas y pruebas. Un borrado que falla deja la lista marcada: no se
+/// entrega hasta que `retryRemovals()` la quite (como `FileRosterStore`).
 public actor MemoryRosterStore: RosterStore {
     private var rosters: [String: StoredRoster] = [:]
+    private var marked: Set<String> = []
     private var failsRemove = false
     private var failsSave = false
     public private(set) var saves = 0
@@ -203,22 +206,83 @@ public actor MemoryRosterStore: RosterStore {
         failsSave = save
     }
 
-    public func load(eventId: String) async -> StoredRoster? { rosters[eventId] }
+    /// Lo que no se pudo borrar y quedó marcado.
+    public var markedForRemoval: Set<String> { marked }
+
+    public func load(eventId: String) async -> StoredRoster? {
+        marked.contains(eventId) ? nil : rosters[eventId]
+    }
 
     public func save(_ roster: StoredRoster) async -> Bool {
         guard !failsSave else { return false }
         saves += 1
         rosters[roster.eventId] = roster
+        marked.remove(roster.eventId)
         return true
     }
 
     public func remove(eventId: String) async -> Bool {
-        guard !failsRemove else { return false }
+        guard rosters[eventId] != nil else { return true }
+        guard !failsRemove else {
+            marked.insert(eventId)
+            return false
+        }
         rosters[eventId] = nil
+        marked.remove(eventId)
         return true
     }
 
     public func eventIds() async -> [String] { rosters.keys.sorted() }
+
+    public func retryRemovals() async -> Bool {
+        guard !failsRemove else { return marked.isEmpty }
+        for eventId in marked { rosters[eventId] = nil }
+        marked = []
+        return true
+    }
+}
+
+/// Mis permisos guardados en memoria, para vistas previas y pruebas. Como `MemoryRosterStore`: un borrado que falla
+/// lo deja marcado y no se entrega.
+public actor MemoryProfileStore: StaffProfileStore {
+    private var stored: StoredStaffProfile?
+    private var marked = false
+    private var failsRemove = false
+    private var failsSave = false
+
+    public init(_ stored: StoredStaffProfile? = nil) {
+        self.stored = stored
+    }
+
+    public func setFailures(remove: Bool = false, save: Bool = false) {
+        failsRemove = remove
+        failsSave = save
+    }
+
+    /// Lo que hay, se entregue o no.
+    public var contents: StoredStaffProfile? { stored }
+
+    public func load() async -> StoredStaffProfile? {
+        marked ? nil : stored
+    }
+
+    public func save(_ profile: StoredStaffProfile) async -> Bool {
+        guard !failsSave else { return false }
+        stored = profile
+        marked = false
+        return true
+    }
+
+    public func remove() async -> Bool {
+        guard stored != nil else { return true }
+        guard !failsRemove else {
+            marked = true
+            return false
+        }
+        stored = nil
+        marked = false
+        return true
+    }
 }
 
 /// Una sesión de Servidores fija, para vistas previas y pruebas. Como `FixedSession`, y además sale.
@@ -303,11 +367,11 @@ public extension RosterViewModel {
         return RosterViewModel(
             eventId: "ev_play",
             title: "Obra de Navidad",
-            scope: "session:se_1",
-            keys: [],
             repository: repository,
             rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: repository),
-            session: session
+            session: session,
+            profile: { .sample },
+            now: { CalendarDay(year: 2026, month: 12, day: 12).date ?? Date() }
         )
     }
 }

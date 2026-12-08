@@ -1,0 +1,21 @@
+{
+  "data": {
+    "staffMe": {
+      "person": {
+        "id": "01a25477-e586-763c-ad3b-6863699941d6",
+        "name": "Sara Servidora"
+      },
+      "events": [],
+      "accessRequests": [],
+      "ticketKeys": [
+        {
+          "keyId": "dev",
+          "algorithm": "Ed25519",
+          "publicKey": "SXrOILlAGt3rbeqDjTTtHJ-hNZLiMjPXzJbqH6HTWVw",
+          "pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEASXrOILlAGt3rbeqDjTTtHJ+hNZLiMjPXzJbqH6HTWVw=\n-----END PUBLIC KEY-----\n",
+          "current": true
+        }
+      ]
+    }
+  }
+}

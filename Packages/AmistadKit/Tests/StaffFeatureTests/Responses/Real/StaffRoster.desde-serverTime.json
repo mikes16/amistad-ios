@@ -1,0 +1,12 @@
+{
+  "data": {
+    "staffRoster": {
+      "nodes": [],
+      "pageInfo": {
+        "endCursor": null,
+        "hasNextPage": false
+      },
+      "serverTime": "2026-12-08T01:03:33-06:00"
+    }
+  }
+}

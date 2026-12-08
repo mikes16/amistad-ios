@@ -1,0 +1,65 @@
+{
+  "data": {
+    "staffAssignments": [
+      {
+        "eventId": "01a25469-7ea7-7382-86d3-b7a4d431ba5e",
+        "title": {
+          "es": "Noche de prueba 1796712529569",
+          "en": null
+        },
+        "startsOn": "2026-12-08",
+        "endsOn": "2026-12-08",
+        "cancelled": false,
+        "ticketing": "per_registration",
+        "checkinMode": "single_use",
+        "reentryAllowed": false,
+        "credentials": [],
+        "points": [
+          "Puerta 1"
+        ],
+        "grants": [
+          {
+            "id": "01a25477-e645-74ca-8a32-19d0761cc9c6",
+            "permission": "box_office",
+            "dayId": null,
+            "sessionId": null,
+            "expiresAt": "2026-12-09T01:04:33-06:00",
+            "grantedBy": {
+              "id": "01a25467-2c3c-738b-b558-02ea699235e7",
+              "name": ""
+            }
+          },
+          {
+            "id": "01a25477-e645-74ca-8a32-170b003b07f3",
+            "permission": "checkin",
+            "dayId": null,
+            "sessionId": null,
+            "expiresAt": null,
+            "grantedBy": {
+              "id": "01a25467-2c3c-738b-b558-02ea699235e7",
+              "name": ""
+            }
+          }
+        ],
+        "days": [
+          {
+            "id": "01a25469-7ea9-731e-821f-fcdfa0d5f8ff",
+            "date": "2026-12-08",
+            "startTime": null,
+            "endTime": null
+          }
+        ],
+        "sessions": [
+          {
+            "id": "01a25469-7ed7-7619-9352-7a510c14b2a1",
+            "title": null,
+            "startsAt": "2026-12-08T20:00:00-06:00",
+            "endsAt": null,
+            "dayId": "01a25469-7ea9-731e-821f-fcdfa0d5f8ff",
+            "cancelled": false
+          }
+        ]
+      }
+    ]
+  }
+}

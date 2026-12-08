@@ -54,8 +54,15 @@ public struct StaffEventScreen: View {
         .navigationTitle("Evento")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.sync() }
-        .task { await model.loadDetails() }
-        .task { await model.open() }
+        // Al aparecer y cada vez que cambian mis permisos en el evento (la notificación «te dieron Entrada» puede
+        // abrirla antes de que lleguen).
+        .task(id: model.permissionKey) {
+            async let details: Void = model.loadDetails()
+            await model.open()
+            await details
+        }
+        // Otra pantalla guardó o borró la lista.
+        .task(id: model.rosterKey) { await model.reload() }
         // Con la pantalla a la vista, la lista se actualiza sola cada cierto tiempo.
         .task { await model.keepSynced() }
         .onChange(of: scenePhase) { _, phase in
@@ -150,6 +157,10 @@ public struct StaffEventScreen: View {
             Text("Solicitud enviada. Tu líder de equipo la revisa desde el panel.")
                 .textStyle(.callout)
                 .foregroundStyle(palette.inkMuted)
+        } else if model.hasEnded {
+            Text("Este evento ya terminó.")
+                .textStyle(.callout)
+                .foregroundStyle(palette.inkMuted)
         } else {
             Button {
                 Task { await model.requestCheckin() }
@@ -161,7 +172,7 @@ public struct StaffEventScreen: View {
                 }
             }
             .buttonStyle(.amistad(.inverse, fullWidth: true))
-            .disabled(model.isRequesting)
+            .disabled(!model.canRequestCheckin || model.isRequesting)
         }
     }
 }

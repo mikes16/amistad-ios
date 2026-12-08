@@ -19,13 +19,28 @@ struct GraphQLStaffRepository: StaffRepository, RosterRepository {
         var input: [String: JSONValue] = [:]
         if let eventId { input["eventId"] = .string(eventId) }
         if let permission, permission != .unknown { input["permission"] = .string(permission.rawValue) }
-        return try await api.perform(Operations.staffRequestAccess, variables: ["input": .object(input)])
-            .staffRequestAccess.toDomain()
+        return try await rejecting(field: "input.eventId") {
+            try await api.perform(Operations.staffRequestAccess, variables: ["input": .object(input)]).staffRequestAccess.toDomain()
+        }
     }
 
     func search(eventId: String, query: String) async throws -> [RosterRegistration] {
-        try await api.perform(Operations.staffSearch, variables: ["eventId": .string(eventId), "query": .string(query)])
-            .staffSearch.map { $0.toDomain() }
+        try await rejecting(field: "query") {
+            try await api.perform(Operations.staffSearch, variables: ["eventId": .string(eventId), "query": .string(query)])
+                .staffSearch.map { $0.toDomain() }
+        }
+    }
+
+    /// Con `validation_failed`, el motivo que da la API («Ese evento ya terminó.», «Escribe al menos 2 letras.»):
+    /// el de `field` si viene, si no el primero. Cualquier otro error sigue como llegó.
+    private func rejecting<Value>(field: String, _ operation: () async throws -> Value) async throws -> Value {
+        do {
+            return try await operation()
+        } catch let error as APIError {
+            let messages = error.fieldMessages
+            guard let message = messages[field] ?? messages.sorted(by: { $0.key < $1.key }).first?.value else { throw error }
+            throw StaffRejected(message: message)
+        }
     }
 
     func roster(eventId: String, first: Int, after cursor: String?, since: Date?) async throws -> RosterPage {

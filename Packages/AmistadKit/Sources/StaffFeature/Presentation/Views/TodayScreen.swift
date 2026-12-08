@@ -3,8 +3,11 @@ import AmistadDesign
 import SwiftUI
 
 /// «Hoy»: los eventos de hoy donde tengo permiso, con qué puedo hacer en cada uno. Tocar uno lo abre (`open`).
+///
+/// Vuelve a cargar al aparecer, al volver al frente, al jalar y cuando cambia la fecha de la iglesia.
 public struct TodayScreen: View {
     @Environment(\.palette) private var palette
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model: TodayViewModel
     private let open: (String) -> Void
 
@@ -22,6 +25,9 @@ public struct TodayScreen: View {
                 Text(model.greeting)
                     .textStyle(.titleLg)
                     .foregroundStyle(palette.ink)
+                if model.isOffline {
+                    Banner("Sin conexión: tus eventos de hoy según tus permisos guardados, sin horarios.", tone: .warning)
+                }
                 if model.offersNotifications {
                     Button("Activar notificaciones") {
                         Task { await model.requestNotifications() }
@@ -36,8 +42,15 @@ public struct TodayScreen: View {
         .background(palette.bg)
         .navigationTitle("Hoy")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await model.load() }
-        .task(id: model.sessionGeneration) { await model.load() }
+        .refreshable { await model.refresh() }
+        .task(id: model.reloadKey) { await model.load() }
+        // Con la app abierta después de medianoche: «Hoy» es el día nuevo.
+        .task { await model.keepCurrent() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await model.load() }
+            }
+        }
     }
 
     @ViewBuilder

@@ -10,7 +10,12 @@ import Observation
 ///
 /// La lista se sincroniza al abrir, al volver al frente, al jalar para refrescar y cada cierto tiempo con la pantalla
 /// a la vista (`keepSynced`). Sin red se usa lo guardado y se dice de cuándo es; si es vieja, se avisa. Lo que llega
-/// con otra sesión no se muestra. Sin Entrada se ofrece pedirlo.
+/// con otra sesión no se muestra. Sin Entrada se ofrece pedirlo, salvo si el evento ya terminó.
+///
+/// La pantalla vuelve a cargar (días, funciones y lista) cada vez que cambian mis permisos en el evento
+/// (`permissionKey`): la notificación «te dieron Entrada» puede abrirla antes de que lleguen. Y vuelve a leer la lista
+/// cuando otra pantalla la actualizó (`rosterKey`). Una Entrada que vence (también sin red, con el reloj del
+/// teléfono) deja de mostrar la lista en ese momento.
 @MainActor
 @Observable
 public final class StaffEventViewModel {
@@ -37,12 +42,6 @@ public final class StaffEventViewModel {
         public let expiry: String?
     }
 
-    /// Algo que decir sobre la lista.
-    public struct Notice: Equatable, Sendable {
-        public let text: String
-        public let isWarning: Bool
-    }
-
     public let eventId: String
     /// Lo que se sabe del evento por sus días, si es de esta sesión; `nil` mientras no llega (o si no se pudo).
     public var details: Details? {
@@ -50,13 +49,13 @@ public final class StaffEventViewModel {
     }
     /// Se está sincronizando la lista (al abrir, al jalar o cada cierto tiempo: pueden coincidir).
     public var isSyncing: Bool { syncs > 0 }
-    /// Cómo terminó la última sincronización (de esta sesión).
+    /// Cómo terminó la última sincronización (de esta sesión), mientras tenga Entrada.
     public var syncStatus: OfflineRosters.Status? {
-        loadedGeneration == session.generation ? loadedStatus : nil
+        loadedGeneration == session.generation && canCheckIn ? loadedStatus : nil
     }
-    /// La lista guardada, si es de esta sesión.
+    /// La lista guardada, si es de esta sesión y todavía tengo Entrada.
     public var roster: StoredRoster? {
-        loadedGeneration == session.generation ? loadedRoster : nil
+        loadedGeneration == session.generation && canCheckIn ? loadedRoster : nil
     }
     public private(set) var isRequesting = false
     /// Se pidió Entrada con esta pantalla abierta.
@@ -77,7 +76,7 @@ public final class StaffEventViewModel {
     private let sleep: @Sendable (Duration) async throws -> Void
 
     /// Una lista de más de una hora se avisa como vieja.
-    public static let staleAfter: TimeInterval = 60 * 60
+    public static let staleAfter = RosterText.staleAfter
 
     /// - Parameters:
     ///   - profile: mis permisos (de la entrada).
@@ -110,13 +109,35 @@ public final class StaffEventViewModel {
     /// «Sábado 12 de diciembre».
     public var dates: String? { event.map { StaffText.dates($0.startsOn, $0.endsOn) } }
 
-    /// No tengo ningún permiso vigente en el evento (me lo quitaron, o el enlace era de otro).
+    /// No tengo ningún permiso vigente en el evento (me lo quitaron, venció, o el enlace era de otro).
     public var hasNoPermissions: Bool { event.map { $0.permissions(at: now()).isEmpty } ?? true }
 
     public var isCancelled: Bool { details?.cancelled ?? false }
 
+    /// El evento ya terminó (en la fecha de la iglesia): no se ofrece pedir permisos.
+    public var hasEnded: Bool { event.map { $0.endsOn < CalendarDay(now()) } ?? false }
+
     /// Tengo Entrada: la lista y buscar.
     public var canCheckIn: Bool { event?.canCheckIn(at: now()) ?? false }
+
+    /// Se ofrece «Pedir permiso de Entrada»: sin Entrada, sin una pendiente y con el evento por venir.
+    public var canRequestCheckin: Bool {
+        !canCheckIn && !hasPendingCheckinRequest && !hasEnded && session.isSignedIn
+    }
+
+    /// La huella de mis permisos vigentes en el evento (y de la sesión): la pantalla vuelve a cargar cuando cambia.
+    public var permissionKey: String {
+        let date = now()
+        let grants = (event?.grants ?? []).filter { $0.isActive(at: date) }.map { grant in
+            "\(grant.permission.rawValue):\(grant.dayId ?? ""):\(grant.sessionId ?? "")"
+        }
+        return "\(session.generation)|" + grants.sorted().joined(separator: ",")
+    }
+
+    /// Cambia cuando otra pantalla guardó o borró la lista: se vuelve a leer.
+    public var rosterKey: String {
+        "\(permissionKey)#\(rosters.version(of: eventId))"
+    }
 
     public var permissionRows: [PermissionRow] {
         guard let event else { return [] }
@@ -157,33 +178,16 @@ public final class StaffEventViewModel {
 
     /// «Lista de hace 12 min».
     public func rosterAge(at date: Date) -> String? {
-        roster.map { "Lista de \(StaffText.age(of: $0.syncedAt, now: date))" }
+        RosterText.age(roster, at: date)
     }
 
-    /// Lo que hay que decir de la lista: que se está bajando, sin red, que falló, que ya no hay permiso o que es vieja.
-    public func rosterNotice(at date: Date) -> Notice? {
-        if isSyncing, roster == nil {
-            let count = rosters.downloading(eventId: eventId) ?? 0
-            let text = count > 0 ? "Descargando la lista… \(StaffText.registrations(count))." : "Descargando la lista…"
-            return Notice(text: text, isWarning: false)
-        }
-        let isStale = roster.map { date.timeIntervalSince($0.syncedAt) > Self.staleAfter } ?? false
-        let stale = "La lista tiene más de una hora: puede faltar quien se registró o pagó después."
-        switch syncStatus {
-        case .noPermission:
-            return Notice(text: "Ya no tienes el permiso de Entrada en este evento. La lista guardada se borró.", isWarning: true)
-        case .offline:
-            guard roster != nil else {
-                return Notice(text: "Sin conexión y sin lista guardada. Conéctate para descargarla.", isWarning: true)
-            }
-            return Notice(text: isStale ? "Sin conexión. \(stale)" : "Sin conexión: usas la lista guardada.", isWarning: true)
-        case .failed(let error):
-            let what = StaffText.failure(error, doing: "actualizar la lista")
-            guard roster != nil else { return Notice(text: what, isWarning: true) }
-            return Notice(text: isStale ? "\(what) \(stale)" : "\(what) Usas la lista guardada.", isWarning: true)
-        case .synced, .sessionChanged, nil:
-            return isStale ? Notice(text: stale, isWarning: true) : nil
-        }
+    /// Lo que hay que decir de la lista: que se está bajando, sin red, que falló, que no se guardó, que ya no hay
+    /// permiso o que es vieja.
+    public func rosterNotice(at date: Date) -> RosterNotice? {
+        guard canCheckIn else { return nil }
+        return RosterText.notice(
+            roster: roster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId), at: date
+        )
     }
 
     /// Hay una solicitud pendiente de Entrada en este evento (de antes, o pedida aquí).
@@ -222,8 +226,14 @@ public final class StaffEventViewModel {
         }
     }
 
-    /// Al abrir: lo guardado de inmediato, y luego se sincroniza.
+    /// Al abrir y cada vez que cambian mis permisos: lo guardado de inmediato, y luego se sincroniza.
     public func open() async {
+        await reload()
+        await sync()
+    }
+
+    /// Vuelve a leer la lista guardada (otra pantalla la actualizó o la borró).
+    public func reload() async {
         guard session.isSignedIn else { return }
         let generation = session.generation
         if loadedGeneration != generation {
@@ -231,12 +241,10 @@ public final class StaffEventViewModel {
             loadedStatus = nil
             loadedGeneration = generation
         }
-        if canCheckIn, loadedRoster == nil {
-            let saved = await rosters.saved(eventId: eventId)
-            guard session.generation == generation else { return }
-            if loadedRoster == nil { loadedRoster = saved }
-        }
-        await sync()
+        guard let event, event.canCheckIn(at: now()) else { return }
+        let saved = await rosters.saved(eventId: eventId, scope: event.checkinScope(at: now()))
+        guard session.generation == generation else { return }
+        loadedRoster = saved
     }
 
     /// Sincroniza la lista: al abrir, al volver al frente y al jalar para refrescar. Sin Entrada no hay lista.
@@ -267,7 +275,7 @@ public final class StaffEventViewModel {
 
     /// «Pedir permiso de Entrada» en este evento. Si ya había una pendiente, la API regresa esa.
     public func requestCheckin() async {
-        guard !isRequesting, !hasPendingCheckinRequest, session.isSignedIn else { return }
+        guard !isRequesting, canRequestCheckin else { return }
         let generation = session.generation
         isRequesting = true
         requestProblem = nil
@@ -278,7 +286,7 @@ public final class StaffEventViewModel {
             requestedCheckin = true
         } catch {
             guard session.generation == generation else { return }
-            requestProblem = StaffText.failure(AppError(error), doing: "enviar tu solicitud")
+            requestProblem = (error as? StaffRejected)?.message ?? StaffText.failure(AppError(error), doing: "enviar tu solicitud")
         }
     }
 

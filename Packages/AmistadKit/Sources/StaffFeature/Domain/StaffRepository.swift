@@ -32,3 +32,13 @@ public protocol StaffAccountSession: SessionAccount {
     var isSigningOut: Bool { get }
     func signOut() async
 }
+
+/// La API no aceptó lo que se pidió y dijo por qué (`validation_failed`): «Ese evento ya terminó.», «Escribe al
+/// menos 2 letras.». El texto es para mostrarlo tal cual.
+public struct StaffRejected: Error, Hashable, Sendable {
+    public let message: String
+
+    public init(message: String) {
+        self.message = message
+    }
+}

@@ -21,8 +21,11 @@ struct ServidoresApp: App {
 ///
 /// Sin sesión, sin permisos, mientras carga o si falló, la entrada (`StaffEntryScreen`). Con permisos, tres pestañas:
 /// Hoy, Eventos y Yo («Mi cuenta»), cada una con su pila de rutas (`StaffRoute`). Mis permisos se vuelven a pedir al
-/// abrir, al cambiar la sesión y al volver al frente; si se quitaron, la app regresa a la entrada y se borran las
-/// listas de esos eventos.
+/// abrir, al cambiar la sesión, al volver al frente y al volver la red; si se quitaron, la app regresa a la entrada y
+/// se borran las listas de esos eventos. Sin red entra con los permisos guardados y lo dice arriba.
+///
+/// Todo view model que arma el contenedor cae en un `@State`: el de su pantalla o el de un slot de la app
+/// (`StaffSignInSlot`). Ninguno vive solo en este `body`: cada redibujo haría otro.
 struct RootView: View {
     @Environment(AppContainer.self) private var container
     @Environment(\.openURL) private var openURL
@@ -34,6 +37,8 @@ struct RootView: View {
     /// Lo que abrió una notificación o un enlace antes de tener la app a la vista (sin sesión, cargando o con
     /// «Completar perfil» encima): espera.
     @State private var waiting: StaffLinks.Destination?
+    /// Si hay red: al volver, se vuelven a pedir mis permisos.
+    @State private var network = NetworkWatch()
 
     var body: some View {
         Group {
@@ -42,7 +47,7 @@ struct RootView: View {
             } else {
                 NavigationStack {
                     StaffEntryScreen(model: container.entry) {
-                        SignInButtons(model: container.makeSignIn())
+                        StaffSignInSlot(model: container.makeSignIn())
                     } account: {
                         AccountScreen(model: container.makeAccount())
                     }
@@ -52,7 +57,10 @@ struct RootView: View {
         .task(id: container.session.generation) { await container.entry.load() }
         // Cada entrada y cada salida: las listas guardadas de una sesión que terminó se borran.
         .onChange(of: container.session.generation) {
-            Task { await container.rosters.sessionChanged() }
+            Task {
+                await container.rosters.sessionChanged()
+                await container.savedProfile.sessionChanged()
+            }
             todayPath = []
             eventsPath = []
         }
@@ -61,6 +69,12 @@ struct RootView: View {
                 // A lo mejor me dieron (o me quitaron) permisos desde el panel.
                 Task { await container.entry.load() }
                 Task { await container.notifications.refreshPermission() }
+            }
+        }
+        .onChange(of: network.isOnline) { _, online in
+            // Volvió la red: a lo mejor entré con los permisos guardados.
+            if online {
+                Task { await container.entry.load() }
             }
         }
         .onChange(of: container.notifications.opened) { _, push in
@@ -102,6 +116,14 @@ struct RootView: View {
             }
             .tabItem { Label("Yo", systemImage: "person.crop.circle") }
             .tag(StaffTab.me)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // Sin respuesta del servidor: se entró con lo guardado.
+            if let notice = container.entry.offlineNotice {
+                Banner(notice, tone: .warning)
+                    .padding(.horizontal, Space.s14)
+                    .padding(.bottom, Space.s6)
+            }
         }
     }
 

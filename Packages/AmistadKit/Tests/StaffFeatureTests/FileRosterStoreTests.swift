@@ -1,4 +1,5 @@
 import AmistadCore
+import AmistadTestSupport
 import Foundation
 import Testing
 @testable import StaffFeature
@@ -57,7 +58,7 @@ struct FileRosterStoreTests {
         #expect(!FileManager.default.fileExists(atPath: file().path))
 
         // Sin dueño.
-        try Data(#"{"version":1,"eventId":"ev_1","owner":"","scope":"event","since":0,"syncedAt":0,"ticketKeys":[],"registrations":[]}"#.utf8).write(to: file())
+        try Data(#"{"version":2,"eventId":"ev_1","owner":"","scope":"event","since":0,"syncedAt":0,"ticketKeys":[],"registrations":[]}"#.utf8).write(to: file())
         #expect(await store.load(eventId: "ev_1") == nil)
 
         // De otro evento (el archivo cambió de nombre).
@@ -71,11 +72,62 @@ struct FileRosterStoreTests {
         let good = FileRosterStore(directory: directory)
         #expect(await good.save(roster()))
         struct NoSpace: Error {}
-        let full = FileRosterStore(directory: directory, writeData: { _, _ in throw NoSpace() })
+        let full = FileRosterStore(directory: directory, writeData: { _, _, _ in throw NoSpace() })
         var changed = roster()
         changed = changed.applying([registration("r_3")], since: changed.since, syncedAt: changed.syncedAt, ticketKeys: [])
         #expect(await full.save(changed) == false)
         #expect(await good.load(eventId: "ev_1") == roster(), "La anterior se queda, entera")
+    }
+
+    @Test func eachFileIsWrittenAtOnceProtectedAndOutOfBackups() async {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = FileLog()
+        let store = FileRosterStore(files: log.files(directory: directory))
+        #expect(await store.save(roster()))
+        #expect(log.written == [.init(name: "roster-ev_1.json", options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])])
+        #expect(log.excludedFromBackup == [directory.lastPathComponent, "roster-ev_1.json"], "La carpeta y el archivo")
+    }
+
+    @Test func whatIsReadIsExactlyWhatWasSaved() async {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = FileRosterStore(directory: directory)
+        // La hora del teléfono, con más precisión que milisegundos: se guarda en milisegundos y vuelve idéntica.
+        for offset in [0.000_123_4, 0.000_5, 0.999_9, 0.123_456_7] {
+            let saved = StoredRoster(
+                eventId: "ev_1", owner: "cuenta-1", scope: "event", registrations: [registration("r_1")],
+                since: Date(timeIntervalSince1970: 1_797_000_000 + offset), syncedAt: Date().addingTimeInterval(offset), ticketKeys: []
+            )
+            #expect(await store.save(saved))
+            let read = await store.load(eventId: "ev_1")
+            #expect(read == saved)
+            #expect(read?.syncedAt.timeIntervalSinceReferenceDate == saved.syncedAt.timeIntervalSinceReferenceDate)
+        }
+    }
+
+    @Test func aRemovalThatCannotBeDoneIsMarkedAndNeverDeliveredAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // Quitar falla, y escribir encima también (en lugar del archivo hay una carpeta con algo dentro).
+        struct Denied: Error {}
+        let denied = FileRosterStore(directory: directory, removeItem: { _ in throw Denied() })
+        #expect(await denied.save(roster()))
+        try FileManager.default.removeItem(at: file())
+        try FileManager.default.createDirectory(at: file(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: file().appendingPathComponent("algo"))
+        #expect(await denied.remove(eventId: "ev_1") == false)
+        #expect(await denied.eventIds() == ["ev_1"], "Sigue en la lista para reintentar")
+        #expect(await denied.retryRemovals() == false)
+
+        // Al reiniciar la app (otro almacén sobre la misma carpeta) sigue marcado: no se entrega.
+        try FileManager.default.removeItem(at: file())
+        try JSONEncoder().encode(StoredRosterDTO(roster())).write(to: file())
+        let restarted = FileRosterStore(directory: directory)
+        #expect(await restarted.load(eventId: "ev_1") == nil, "Una lista cuyo borrado falló no se entrega")
+        #expect(await restarted.retryRemovals())
+        #expect(!FileManager.default.fileExists(atPath: file().path))
+        #expect(await restarted.eventIds() == [])
+        // Guardar de nuevo la quita de las marcadas: lo de antes ya no está.
+        #expect(await restarted.save(roster()))
+        #expect(await restarted.load(eventId: "ev_1") == roster())
     }
 
     @Test func aRemovalThatFailsLeavesAFileNobodyReads() async {

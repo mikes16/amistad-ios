@@ -4,6 +4,27 @@ import Foundation
 import Testing
 @testable import StaffFeature
 
+/// Un reloj que la prueba mueve.
+final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Date
+
+    init(_ value: Date) { self.value = value }
+
+    var now: Date {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
+/// Mis permisos, que la prueba cambia (lo que la entrada daría en cada momento).
+@MainActor
+final class ProfileBox {
+    var value: StaffProfile?
+
+    init(_ value: StaffProfile?) { self.value = value }
+}
+
 /// Una respuesta de ejemplo de `Responses/`, tal como la manda la API.
 func sample(_ name: String) throws -> Data {
     try Data(contentsOf: #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Responses")))
@@ -80,6 +101,17 @@ final class GatedRoster: RosterRepository, Sendable {
         await log.add(eventId: eventId, first: first, after: cursor, since: since)
         return try await pages.wait()
     }
+}
+
+/// Un almacén de listas que contesta cuando la prueba quiere (para cambiar la sesión a media lectura).
+final class GatedRosterStore: RosterStore, Sendable {
+    let loads = Gate<StoredRoster?>()
+
+    func load(eventId: String) async -> StoredRoster? { (try? await loads.wait()) ?? nil }
+    func save(_ roster: StoredRoster) async -> Bool { true }
+    func remove(eventId: String) async -> Bool { true }
+    func eventIds() async -> [String] { [] }
+    func retryRemovals() async -> Bool { true }
 }
 
 /// Lo que se pidió de la lista, en orden.

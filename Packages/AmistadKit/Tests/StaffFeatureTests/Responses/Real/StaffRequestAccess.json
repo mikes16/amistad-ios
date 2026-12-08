@@ -1,0 +1,16 @@
+{
+  "data": {
+    "staffRequestAccess": {
+      "id": "01a25477-e5db-7032-91ef-fd63567d6573",
+      "eventId": "01a25469-7ea7-7382-86d3-b7a4d431ba5e",
+      "eventTitle": {
+        "es": "Noche de prueba 1796712529569",
+        "en": null
+      },
+      "permission": "checkin",
+      "status": "pending",
+      "createdAt": "2026-12-08T01:04:33-06:00",
+      "decidedAt": null
+    }
+  }
+}

@@ -1,3 +1,4 @@
+@testable import AmistadAPI
 import AmistadCore
 import AmistadTestSupport
 import Foundation
@@ -371,4 +372,115 @@ struct StaffEventTests {
         await asking.value
         #expect(!model.requestedCheckin)
     }
+
+    // MARK: - Revisión del PR #10
+
+    @Test func newPermissionsReloadTheScreen() async {
+        // La notificación «te dieron Entrada» abrió el evento antes de que llegaran mis permisos nuevos.
+        let box = ProfileBox(profile([staffEvent("ev_other", grants: [grant(.totals)])]))
+        let day = StaffDay(id: "d_1", date: CalendarDay(december12), startTime: "18:00", endTime: nil)
+        let repository = FakeStaffRepository(
+            assignments: [CalendarDay(december12): [assignment(cancelled: true, mode: .perDay, days: [day])]],
+            registrations: [registration("r_1")]
+        )
+        let model = StaffEventViewModel(
+            eventId: "ev_1", repository: repository,
+            rosters: OfflineRosters(store: store, session: session, repository: repository, now: { december12 }),
+            session: session, profile: { box.value }, now: { december12 }
+        )
+        await model.loadDetails()
+        await model.open()
+        #expect(model.hasNoPermissions)
+        let before = model.permissionKey
+
+        box.value = profile([staffEvent(grants: [grant(.checkin, dayId: "d_1")])])
+        #expect(model.permissionKey != before, "La pantalla vuelve a cargar")
+        // Lo que corre la pantalla con la huella nueva.
+        await model.loadDetails()
+        await model.open()
+        #expect(model.roster?.registrations.map(\.id) == ["r_1"])
+        #expect(model.isCancelled)
+        #expect(model.permissionRows.first?.scope == "El sábado 12 de diciembre")
+    }
+
+    @Test func anEndedEventDoesNotOfferToAskForCheckin() async {
+        let repository = FakeStaffRepository()
+        let ended = staffEvent(grants: [grant(.totals)], startsOn: CalendarDay(year: 2026, month: 12, day: 1))
+        let model = screen([ended], repository: repository)
+        #expect(model.hasEnded)
+        #expect(!model.canRequestCheckin)
+        await model.requestCheckin()
+        #expect(await repository.accessRequests.isEmpty)
+        #expect(!screen([staffEvent(grants: [grant(.totals)])]).hasEnded)
+        #expect(screen([staffEvent(grants: [grant(.totals)])]).canRequestCheckin)
+    }
+
+    @Test func whatTheAPISaysWhenItRejectsTheRequestIsShown() async throws {
+        // Lo que contesta la API a un evento terminado o en borrador (`staff.service.ts`).
+        let json = #"{"errors":[{"path":["staffRequestAccess"],"message":"Revisa los datos marcados.","extensions":{"fields":[{"field":"input.eventId","message":"Ese evento ya terminó."}],"code":"validation_failed","requestId":"x"}}],"data":null}"#
+        let api = RecordingAPI(responding: Data(json.utf8))
+        let model = screen([staffEvent(grants: [grant(.totals)])], repository: StaffFeature.liveRepository(api: api.client))
+        await model.requestCheckin()
+        #expect(model.requestProblem == "Ese evento ya terminó.")
+    }
+
+    @Test func whatWasLoadedWithAnotherSessionIsNotShown() async {
+        let day = StaffDay(id: "d_1", date: CalendarDay(december12), startTime: nil, endTime: nil)
+        let repository = FakeStaffRepository(assignments: [CalendarDay(december12): [assignment(days: [day])]])
+        let model = screen([staffEvent(grants: [grant(.checkin)])], repository: repository)
+        await model.loadDetails()
+        await model.open()
+        #expect(model.details != nil)
+        #expect(model.roster != nil)
+        #expect(model.syncStatus == .synced)
+        session.switchAccount()
+        #expect(model.details == nil)
+        #expect(model.roster == nil)
+        #expect(model.syncStatus == nil)
+    }
+
+    @Test func aCheckinThatExpiresHidesTheListAtThatMoment() async {
+        let clock = Clock(december12)
+        let event = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(60))])
+        let roster = FakeStaffRepository()
+        let model = StaffEventViewModel(
+            eventId: "ev_1", repository: FakeStaffRepository(),
+            rosters: OfflineRosters(store: store, session: session, repository: roster, now: { december12 }),
+            session: session, profile: { profile([event]) }, now: { clock.now }
+        )
+        await model.open()
+        #expect(model.roster != nil)
+        clock.now = december12.addingTimeInterval(61)
+        #expect(model.roster == nil, "Sin esperar respuesta del servidor")
+        #expect(model.rosterSummary == nil)
+        #expect(model.rosterNotice(at: clock.now) == nil)
+        #expect(await store.eventIds() == ["ev_1"], "El archivo se queda (lo borra la entrada, con sus reglas)")
+    }
+
+    @Test func aListUpdatedByAnotherScreenIsReadAgain() async {
+        let repository = FakeStaffRepository(registrations: [registration("r_1")])
+        let rosters = OfflineRosters(store: store, session: session, repository: repository, now: { december12 })
+        let mine = profile([staffEvent(grants: [grant(.checkin)])])
+        let model = StaffEventViewModel(
+            eventId: "ev_1", repository: repository, rosters: rosters, session: session, profile: { mine }, now: { december12 }
+        )
+        await model.open()
+        let key = model.rosterKey
+        await repository.setChanges([registration("r_2", "Beto")], serverTime: Date(timeIntervalSince1970: 2_000))
+        _ = await rosters.sync(eventId: "ev_1", scope: "event", keys: [])
+        #expect(model.rosterKey != key)
+        await model.reload()
+        #expect(model.rosterSummary == "2 registros · 2 personas")
+    }
+
+    @Test func aListThatCouldNotBeSavedSaysSo() async {
+        await store.setFailures(save: true)
+        let model = screen([staffEvent(grants: [grant(.checkin)])])
+        await model.open()
+        #expect(model.roster == nil)
+        #expect(model.rosterNotice(at: december12) == .init(
+            text: "No pudimos guardar la lista en el teléfono. Revisa que haya espacio libre.", isWarning: true
+        ))
+    }
 }
+

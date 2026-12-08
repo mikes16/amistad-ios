@@ -106,3 +106,60 @@ extension RegistrationStatus {
         }
     }
 }
+
+/// Algo que decir sobre la lista guardada de un evento.
+public struct RosterNotice: Equatable, Sendable {
+    public let text: String
+    public let isWarning: Bool
+
+    public init(text: String, isWarning: Bool) {
+        self.text = text
+        self.isWarning = isWarning
+    }
+}
+
+/// Lo que se dice de la lista guardada, igual en la pantalla del evento y en la de la lista.
+enum RosterText {
+    /// Una lista de más de una hora se avisa como vieja.
+    static let staleAfter: TimeInterval = 60 * 60
+
+    /// «Lista de hace 12 min».
+    static func age(_ roster: StoredRoster?, at date: Date) -> String? {
+        roster.map { "Lista de \(StaffText.age(of: $0.syncedAt, now: date))" }
+    }
+
+    /// Que se está bajando, sin red, que falló, que no se pudo guardar, que ya no hay permiso o que es vieja.
+    static func notice(
+        roster: StoredRoster?,
+        status: OfflineRosters.Status?,
+        isSyncing: Bool,
+        downloading: Int?,
+        at date: Date
+    ) -> RosterNotice? {
+        if isSyncing, roster == nil {
+            let count = downloading ?? 0
+            let text = count > 0 ? "Descargando la lista… \(StaffText.registrations(count))." : "Descargando la lista…"
+            return RosterNotice(text: text, isWarning: false)
+        }
+        let isStale = roster.map { date.timeIntervalSince($0.syncedAt) > staleAfter } ?? false
+        let stale = "La lista tiene más de una hora: puede faltar quien se registró o pagó después."
+        switch status {
+        case .noPermission:
+            return RosterNotice(text: "Ya no tienes el permiso de Entrada en este evento. La lista guardada se borró.", isWarning: true)
+        case .offline:
+            guard roster != nil else {
+                return RosterNotice(text: "Sin conexión y sin lista guardada. Conéctate para descargarla.", isWarning: true)
+            }
+            return RosterNotice(text: isStale ? "Sin conexión. \(stale)" : "Sin conexión: usas la lista guardada.", isWarning: true)
+        case .failed(let error):
+            let what = StaffText.failure(error, doing: "actualizar la lista")
+            guard roster != nil else { return RosterNotice(text: what, isWarning: true) }
+            return RosterNotice(text: isStale ? "\(what) \(stale)" : "\(what) Usas la lista guardada.", isWarning: true)
+        case .notSaved:
+            let what = "No pudimos guardar la lista en el teléfono. Revisa que haya espacio libre."
+            return RosterNotice(text: roster == nil ? what : "\(what) Usas la que ya tenías.", isWarning: true)
+        case .synced, .sessionChanged, nil:
+            return isStale ? RosterNotice(text: stale, isWarning: true) : nil
+        }
+    }
+}

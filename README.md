@@ -174,7 +174,7 @@ Sin eso, los enlaces se siguen abriendo en el sitio, como hoy.
 
 ### La lista de Servidores sin red
 
-Con el permiso de Entrada, Servidores guarda la lista de asistentes de cada evento en el teléfono (`Application Support/Rosters`, un archivo por evento, protegido hasta el primer desbloqueo y fuera de los respaldos), con la cuenta que la bajó, y la borra al cerrar sesión, cambiar de cuenta o perder el permiso. La primera vez baja completa; después, solo lo que cambió. Detalle, y por qué archivos y no SwiftData ni GRDB, en «Cómo quedó el paso 7a», en `docs/ARQUITECTURA.md`.
+Con el permiso de Entrada, Servidores guarda la lista de asistentes de cada evento en el teléfono (`Application Support/Rosters`, un archivo por evento, protegido hasta el primer desbloqueo y fuera de los respaldos), con la cuenta que la bajó, y la borra al cerrar sesión, cambiar de cuenta o perder el permiso. La primera vez baja completa; después, solo lo que cambió. También guarda mis permisos (`Application Support/Staff`), para abrir sin red: dice «Sin conexión · permisos de hace…» y vuelve a preguntar al volver la red. Detalle, la regla de lo que vence sin red, y por qué archivos y no SwiftData ni GRDB, en «Cómo quedó el paso 7a», en `docs/ARQUITECTURA.md`.
 
 ## Compilación automática
 
