@@ -40,7 +40,8 @@ struct InvitationTests {
         await model.load()
         #expect(model.title == "Daniel te agregó a su familia")
         #expect(model.question == "¿Eres Ana Torres?")
-        #expect(model.nameNote == "Tu cuenta toma el lugar de «Ana Torres» en la familia de Daniel Ramírez: ahí te verán con ese nombre.")
+        #expect(model.nameNote == "Tu cuenta toma el lugar de «Ana Torres» en la familia de Daniel Ramírez, y ese pasa a ser el "
+            + "nombre de tu perfil en todos lados: «Mi cuenta», tus registros y tus solicitudes. Después puedes cambiarlo en «Mi cuenta».")
         #expect(model.expiry?.hasPrefix("La invitación vence el ") == true)
         #expect(model.canAccept, "Se ve sin sesión: aceptar pide entrar después")
     }
@@ -159,6 +160,91 @@ struct InvitationTests {
         await gated.accept.answer(.joined(.sample))
         await second.value
         #expect(model.outcome != nil)
+    }
+
+    // MARK: - La respuesta que se pierde
+
+    @Test func ifTheAnswerWasLostAndTheRetrySaysUsedTheAccountIsAlreadyIn() async {
+        session.isSignedIn = true
+        let (model, gated) = await loaded()
+        // La API unió la cuenta, pero la respuesta no llegó.
+        let first = Task { await model.accept() }
+        await gated.accept.requested()
+        await gated.accept.fail(AppError(.offline))
+        await first.value
+        #expect(model.problem == AppError(.offline).message)
+        #expect(changes.version == 0)
+
+        // El reintento dice que la invitación ya se usó: se pregunta por mi familia, que ya tiene a los demás.
+        let retry = Task { await model.accept() }
+        await gated.accept.requested()
+        await gated.accept.answer(.expired("La invitación venció, se canceló o ya se usó. Pide una nueva."))
+        await gated.family.requested()
+        #expect(model.isAccepting, "Mientras pregunta, no se acepta otra vez")
+        await gated.family.answer(.sample)
+        await retry.value
+        #expect(model.outcome == .joinedBefore(members: "Daniel Ramírez, Ana Torres, Mateo y Emma"))
+        #expect(changes.version == 1, "La familia cambió")
+        #expect(registrations.version == 1, "Y de quién son mis registros y boletos")
+    }
+
+    @Test func ifTheAnswerWasLostButIAmStillAloneItSaysItNoLongerWorks() async {
+        session.isSignedIn = true
+        let (model, gated) = await loaded()
+        let first = Task { await model.accept() }
+        await gated.accept.requested()
+        await gated.accept.fail(AppError(.failed))
+        await first.value
+
+        let retry = Task { await model.accept() }
+        await gated.accept.requested()
+        await gated.accept.answer(.expired("La invitación venció, se canceló o ya se usó. Pide una nueva."))
+        await gated.family.requested()
+        await gated.family.answer(Family(id: "f_solo", members: [member("p_9", "Ana", isMe: true, hasAccount: true)]))
+        await retry.value
+        #expect(model.outcome == .refused(
+            title: "Esta invitación ya no sirve", message: "La invitación venció, se canceló o ya se usó. Pide una nueva.", action: nil
+        ))
+        // No se sabe si el primer intento cambió algo: se vuelve a pedir lo mío.
+        #expect(changes.version == 1)
+        #expect(registrations.version == 1)
+    }
+
+    @Test func anAnswerTheAPIGaveIsNotALostOne() async {
+        session.isSignedIn = true
+        let repository = FakeFamilyRepository()
+        let model = open(repository)
+        await model.load()
+        // La API contestó con un código: no unió la cuenta.
+        await repository.setFailure(AppError(.failed, code: "internal_error"))
+        await model.accept()
+        #expect(model.problem != nil)
+        await repository.setFailure(nil)
+        await repository.setAcceptOutcome(.expired("x"))
+        let requests = await repository.familyRequests
+        await model.accept()
+        #expect(model.outcome == .refused(title: "Esta invitación ya no sirve", message: "x", action: nil))
+        #expect(await repository.familyRequests == requests, "No hay nada que volver a preguntar")
+        #expect(changes.version == 0)
+        #expect(registrations.version == 0)
+    }
+
+    @Test func aFamilyThatArrivesWithAnotherSessionIsNotShown() async {
+        session.isSignedIn = true
+        let (model, gated) = await loaded()
+        let first = Task { await model.accept() }
+        await gated.accept.requested()
+        await gated.accept.fail(AppError(.offline))
+        await first.value
+
+        let retry = Task { await model.accept() }
+        await gated.accept.requested()
+        await gated.accept.answer(.expired("x"))
+        await gated.family.requested()
+        session.switchAccount()
+        await gated.family.answer(.sample)
+        await retry.value
+        #expect(model.outcome == nil)
     }
 
     @Test func sharingTurnedOffWhenAccepting() async {

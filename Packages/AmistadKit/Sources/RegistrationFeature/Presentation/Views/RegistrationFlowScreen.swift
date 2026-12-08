@@ -161,6 +161,14 @@ public struct RegistrationFlowScreen: View {
             )
         case .loaded:
             VStack(alignment: .leading, spacing: Space.s10) {
+                if let added = model.addedMemberProblem {
+                    // Se agregó a alguien y la lista no se pudo actualizar: lo elegido se queda.
+                    Banner(added, tone: .warning)
+                    Button("Reintentar") {
+                        Task { await model.retryAddedMember() }
+                    }
+                    .buttonStyle(.amistad(.outline, height: .medium))
+                }
                 if let text = model.everyoneHasPlaceText {
                     // Nadie más que elegir: se dice en lugar de una lista apagada. Sí se puede agregar a alguien más.
                     Banner(text, tone: .info)

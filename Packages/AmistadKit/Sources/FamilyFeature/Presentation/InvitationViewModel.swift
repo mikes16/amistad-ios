@@ -37,6 +37,8 @@ public final class InvitationViewModel {
     public enum Outcome: Equatable, Sendable {
         /// Ya estoy en la familia: quiénes la forman («Daniel Ramírez, Ana Torres, Mateo y Emma»).
         case joined(members: String)
+        /// Un intento anterior sí unió mi cuenta, pero su respuesta no llegó: «Ya eres parte de la familia».
+        case joinedBefore(members: String)
         /// La API no dejó: por qué (su texto) y qué hacer.
         case refused(title: String, message: String, action: Action?)
     }
@@ -69,6 +71,9 @@ public final class InvitationViewModel {
     private let registrationChanges: any RegistrationChanges
     private var continuation: Continuation?
     private var isAccountReady = false
+    /// Un intento de aceptar se quedó sin respuesta (sin conexión, o una respuesta que no se entendió): la API pudo
+    /// haber unido mi cuenta.
+    private var answerLost = false
 
     private enum Continuation: Equatable {
         /// Tocó «Sí, soy yo» sin sesión y «Entrar» sigue abierta.
@@ -109,11 +114,12 @@ public final class InvitationViewModel {
         state.value.flatMap { $0.invitedName.isEmpty ? nil : "¿Eres \($0.invitedName)?" }
     }
 
-    /// Qué pasa con mi nombre: lo de la familia se queda.
+    /// Qué pasa con mi nombre: el que me puso la familia pasa a ser el de mi perfil.
     public var nameNote: String? {
         guard let preview = state.value, !preview.invitedName.isEmpty else { return nil }
         let family = preview.inviterName.isEmpty ? "esa familia" : "la familia de \(preview.inviterName)"
-        return "Tu cuenta toma el lugar de «\(preview.invitedName)» en \(family): ahí te verán con ese nombre."
+        return "Tu cuenta toma el lugar de «\(preview.invitedName)» en \(family), y ese pasa a ser el nombre de tu "
+            + "perfil en todos lados: «Mi cuenta», tus registros y tus solicitudes. Después puedes cambiarlo en «Mi cuenta»."
     }
 
     /// Lo que se comparte con la familia al aceptar (lo que dice `family-merge.ts`).
@@ -208,16 +214,39 @@ public final class InvitationViewModel {
             let result = try await repository.accept(token: token)
             // Con otra sesión no se muestra: la nueva ve lo suyo al cargar.
             guard session.generation == generation else { return }
-            outcome = handle(result)
+            if case .expired = result, answerLost {
+                outcome = await afterLostAnswer(result, generation: generation)
+            } else {
+                outcome = handle(result)
+            }
         } catch {
             guard session.generation == generation else { return }
             let appError = AppError(error)
             if appError.code == "feature_disabled" {
                 isUnavailable = true
             } else {
+                // Sin conexión o una respuesta que no se entendió: la API pudo haber unido la cuenta. Con un código de
+                // la API, contestó y no la unió.
+                if appError.code == nil, appError.reason == .offline || appError.reason == .failed {
+                    answerLost = true
+                }
                 problem = FamilyText.failure(appError, doing: "unir tu cuenta a la familia")
             }
         }
+    }
+
+    /// La invitación «ya se usó» después de un intento sin respuesta: lo más probable es que ese intento sí me unió
+    /// (la API revisa «ya usada» antes que «ya eres de esta familia»). Mi familia y mis registros pudieron cambiar:
+    /// se avisa a los dos y se pregunta por mi familia; si ya tiene a otros, ya soy parte. Si no, el texto de siempre.
+    private func afterLostAnswer(_ result: AcceptOutcome, generation: Int) async -> Outcome? {
+        changes.record()
+        registrationChanges.record()
+        let family = try? await repository.family()
+        guard session.generation == generation else { return nil }
+        if let family, family.members.count > 1 {
+            return .joinedBefore(members: FamilyText.names(family.members.map(\.name).filter { !$0.isEmpty }))
+        }
+        return handle(result)
     }
 
     private func handle(_ result: AcceptOutcome) -> Outcome {

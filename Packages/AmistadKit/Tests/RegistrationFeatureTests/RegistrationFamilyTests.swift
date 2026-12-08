@@ -89,13 +89,25 @@ struct RegistrationFamilyTests {
         let family = HeldFamily()
         let model = await opened(family)
 
-        // La recarga falla: la lista se queda como estaba y no se elige a nadie.
+        // La recarga falla: la lista se queda como estaba, se dice con «Reintentar» y lo elegido no se pierde.
+        model.toggle("p_2")
         let failed = Task { await model.memberAdded("p_9") }
         await family.members.requested()
         await family.members.fail(AppError(.offline))
         await failed.value
-        #expect(model.selected == ["p_1"])
+        #expect(model.selected == ["p_1", "p_2"])
         #expect(model.family.value?.count == 3)
+        #expect(model.addedMemberProblem == "La persona que agregaste ya está en tu familia, pero no pudimos actualizar esta lista.")
+
+        let retried = Task { await model.retryAddedMember() }
+        await family.members.requested()
+        #expect(model.addedMemberProblem == nil)
+        await family.members.answer(FamilyMember.samples + [leo])
+        await retried.value
+        #expect(model.selected == ["p_1", "p_2", "p_9"], "Al reintentar, la persona nueva queda elegida")
+        #expect(model.addedMemberProblem == nil)
+        model.toggle("p_2")
+        model.toggle("p_9")
 
         // Otra sesión mientras recargaba.
         let other = Task { await model.memberAdded("p_9") }
@@ -122,6 +134,31 @@ struct RegistrationFamilyTests {
         await family.members.answer(FamilyMember.samples + [leo])
         await added.value
         #expect(model.selected == ["p_1"], "No se elige con la sesión de otra cuenta")
+    }
+
+    @Test func inTheSummaryTheChoiceIsNotTouched() async {
+        let family = HeldFamily()
+        let model = await opened(family)
+        // Sigue al resumen (la cotización falla: se queda ahí).
+        await model.continueFromPeople()
+        #expect(model.step == .summary)
+
+        let added = Task { await model.memberAdded("p_9") }
+        await family.members.requested()
+        await family.members.answer(FamilyMember.samples + [leo])
+        await added.value
+        #expect(model.selected == ["p_1"], "Lo que se está cotizando no cambia")
+    }
+
+    @Test func aCancelledLoadIsNotAnError() async {
+        let family = HeldFamily()
+        let model = flow(family: family)
+        let load = Task { await model.loadFamily() }
+        await family.members.requested()
+        load.cancel()
+        await family.members.fail(CancellationError())
+        await load.value
+        #expect(model.family == .loading, "Cerrar la hoja no es «Sin conexión»")
     }
 
     @Test func anOlderLoadThatArrivesLateDoesNotHideTheNewPerson() async {

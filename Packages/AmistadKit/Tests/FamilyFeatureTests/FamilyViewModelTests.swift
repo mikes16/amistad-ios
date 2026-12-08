@@ -155,6 +155,34 @@ struct FamilyViewModelTests {
         #expect(model.state.value == .sample)
     }
 
+    @Test func withAnotherAccountTheOldFamilyIsNotShownWhileTheNewOneArrives() async {
+        let gated = GatedFamily()
+        let model = open(gated)
+        let first = Task { await model.load() }
+        await gated.family.requested()
+        await gated.family.answer(.sample)
+        await first.value
+        #expect(model.adults.count == 2)
+
+        session.switchAccount()
+        let mine = Task { await model.load() }
+        await gated.family.requested()
+        #expect(model.state == .loading, "La familia de la otra cuenta no se ve mientras llega la nueva")
+        #expect(model.adults.isEmpty)
+        await gated.family.answer(Family(id: "f_2", members: [member("p_9", "Otra", isMe: true, hasAccount: true)]))
+        await mine.value
+        #expect(model.adults.map(\.name) == ["Otra"])
+    }
+
+    @Test func withoutSessionNothingIsAsked() async {
+        session.isSignedIn = false
+        let repository = FakeFamilyRepository()
+        let model = open(repository)
+        await model.load()
+        #expect(await repository.familyRequests == 0)
+        #expect(model.state == .loading)
+    }
+
     @Test func aResponseFromAnotherSessionIsNotShown() async {
         let gated = GatedFamily()
         let model = open(gated)

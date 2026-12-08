@@ -79,6 +79,9 @@ public final class RegistrationFlowViewModel {
     public private(set) var selected: [String] = []
     /// Máximo de personas por registro; `nil` sin límite. La API puede corregirlo (`partyTooLarge`).
     public private(set) var maxPartySize: Int?
+    /// Se agregó a alguien desde «Agregar a otra persona» y la lista no se pudo volver a cargar: se dice, con
+    /// «Reintentar» (`retryAddedMember()`). Lo ya elegido se queda.
+    public private(set) var addedMemberProblem: String?
 
     // Resumen
     public private(set) var quote: ViewState<QuoteContent> = .loading
@@ -120,6 +123,10 @@ public final class RegistrationFlowViewModel {
     private var didPreselect = false
     /// Cuenta las cargas de la familia: solo la última se muestra (una vieja que llega tarde no pisa a la nueva).
     private var familyLoads = 0
+    /// La última carga de la familia falló (no cuenta la cancelada).
+    private var familyLoadFailed = false
+    /// La persona que se acaba de agregar, mientras no aparece en la lista.
+    private var addedPending: String?
     /// Lo que la API rechazó con «ya registrado» sin decir quién: esas mismas personas no se vuelven a mandar.
     private var rejected: QuoteRequest?
     /// El lugar ofrecido de la lista de espera que se acepta, si es eso.
@@ -297,6 +304,7 @@ public final class RegistrationFlowViewModel {
             async let mine = registrations.registrations(.upcoming)
             let (loadedMembers, loadedPlaces) = try await (members, mine)
             guard !sessionChanged, load == familyLoads else { return }
+            familyLoadFailed = false
             let options = loadedMembers.map(PersonOption.init)
             places = loadedPlaces
             family = options.isEmpty ? .empty : .loaded(options)
@@ -305,6 +313,7 @@ public final class RegistrationFlowViewModel {
             settleSelection()
         } catch {
             guard !sessionChanged, load == familyLoads, !isCancellation(error) else { return }
+            familyLoadFailed = true
             family.fail(with: error)
         }
     }
@@ -312,10 +321,25 @@ public final class RegistrationFlowViewModel {
     /// Se agregó a alguien a la familia desde «Agregar a otra persona»: la lista vuelve a cargar y la persona nueva
     /// queda elegida si cabe (no tiene lugar ya y no se pasa del máximo).
     public func memberAdded(_ personId: String) async {
+        addedPending = personId
+        addedMemberProblem = nil
         await loadFamily()
-        guard !sessionChanged, step == .people, family.value?.contains(where: { $0.id == personId }) == true,
+        guard !sessionChanged else { return }
+        if family.value?.contains(where: { $0.id == personId }) == true {
+            addedPending = nil
+        } else if familyLoadFailed, addedPending == personId {
+            addedMemberProblem = "La persona que agregaste ya está en tu familia, pero no pudimos actualizar esta lista."
+            return
+        }
+        guard step == .people, family.value?.contains(where: { $0.id == personId }) == true,
               !isSelected(personId) else { return }
         toggle(personId)
+    }
+
+    /// «Reintentar» después de que la lista no se pudo actualizar al agregar a alguien.
+    public func retryAddedMember() async {
+        guard let personId = addedPending else { return }
+        await memberAdded(personId)
     }
 
     public func isSelected(_ personId: String) -> Bool {

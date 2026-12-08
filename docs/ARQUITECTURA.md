@@ -903,7 +903,7 @@ Familia: armarla en la app (agregar a los hijos y a otros adultos, corregir sus 
 
 - El enlace abre la pantalla (`InvitationScreen`) con la vista previa pública: quién invita («Daniel te agregó a su familia») y con qué nombre («¿Eres Ana Torres?»), y hasta cuándo sirve.
 - **Qué pasa al aceptar**, como lo hace la API (`family-merge.ts`):
-  - mi cuenta toma el lugar de la persona invitada en esa familia, y ahí me ven con el nombre con que me agregaron;
+  - mi cuenta toma el lugar de la persona invitada en esa familia, y el nombre con que me agregaron pasa a ser el de mi perfil en todos lados («Mi cuenta», mis registros, mis solicitudes); después lo puedo cambiar en «Mi cuenta» (`updateMe` cambia ese nombre);
   - mis registros, mis lugares en lista de espera y mis boletos pasan a la familia, y veo e inscribo a los suyos;
   - mi correo, mi idioma, mis avisos y mis solicitudes a grupos siguen siendo míos; mi celular y mi fecha de nacimiento solo se usan si la familia no los tenía;
   - para aceptar, mi cuenta no puede tener a otros familiares agregados, y la API avisa a los adultos de la familia.
@@ -911,15 +911,17 @@ Familia: armarla en la app (agregar a los hijos y a otros adultos, corregir sus 
 - Cada respuesta con su texto (el de la API) y a dónde lleva: unido («Ya estás en la familia», con quiénes la forman, «Ver mis eventos» y «Ver mi familia»); `AlreadyInFamily` (lleva a «Mi familia»); `AlreadyRegistered` (lleva a «Mis eventos», donde se cancela uno de los dos lugares); `InvitationExpired` («Pide una nueva»). Una invitación que ya no sirve al abrirla (la API da `null`) lo dice sin ofrecer aceptar.
 - Con la función apagada, la API contesta `feature_disabled` y la pantalla dice que no está disponible. Aquí no se usa la bandera recordada: quien abre el enlace puede estar recién instalando la app, sin configuración todavía.
 - El token vive solo en la ruta (`AppRoute.familyInvitation`): no se guarda.
+- **La respuesta que se pierde** (revisión del PR #9). Si la API une la cuenta y la respuesta no llega, la pantalla dice «no pudimos» y deja reintentar; el reintento recibe `InvitationExpired`, porque la API revisa «ya se usó» antes que «ya eres de esta familia». Por eso, si llega `InvitationExpired` después de un intento sin respuesta (sin conexión, o una respuesta que no se entendió; con un código, la API contestó y no unió nada) en la misma pantalla, se avisa a `FamilyChanges` y a `RegistrationChanges` y se pregunta por mi familia: si ya tiene a otros, «Ya eres parte de la familia» con «Ver mi familia»; si no, el texto de siempre.
 
 **Salir de la familia**
 
-- Al pie de «Mi familia», si hay alguien más, con confirmación: mi cuenta sigue igual y quedo en una familia propia; los hijos, los demás familiares y los registros (también los que hice) se quedan en la familia donde se dieron de alta. `LastAdultInFamily` con su texto. Sola, no se ofrece: la API no cambiaría nada.
+- Al pie de «Mi familia», si hay alguien más, con confirmación: mi cuenta sigue igual y quedo en una familia propia; los hijos, los demás familiares y los registros (también los que hice) se quedan en la familia donde se dieron de alta, así que ya no los veo en «Mis eventos» ni los puedo pagar o cancelar desde mi cuenta. Mis boletos (los de los eventos a los que voy yo) los sigo viendo: la API muestra cada boleto a quien asiste (`tickets.service.ts`). `LastAdultInFamily` con su texto. Sola, no se ofrece: la API no cambiaría nada.
 
 **El registro se conecta**
 
 - «Agregar a otra persona», en «¿Quién va?», abre la hoja de Familia encima del registro (`RegistrationFlowSlot`, en la app). Al guardar, la lista del registro vuelve a cargar y la persona nueva queda elegida si cabe (`memberAdded`: sin lugar ya y sin pasar del máximo). También se ofrece cuando todos ya tienen lugar.
 - La familia del registro lleva su número de carga: una carga vieja que llega tarde ya no pisa a la que trae a la persona nueva.
+- Si esa recarga falla, el paso lo dice («La persona que agregaste ya está en tu familia, pero no pudimos actualizar esta lista») con «Reintentar»; lo ya elegido se queda, y al reintentar la persona nueva queda elegida si cabe.
 
 **Los cambios avisan**
 
@@ -939,8 +941,8 @@ Familia: armarla en la app (agregar a los hijos y a otros adultos, corregir sus 
 
 **La compuerta de las pruebas**
 
-- En la primera corrida del PR, en el simulador, falló una prueba que este paso no toca (`PayFromDetailTests.tappingPayTwiceOpensOneSheet`): «La petición no llegó en 10 segundos». No se reprodujo en Linux (cientos de corridas, sola, con la suite completa y con la máquina cargada), y en el pago no se encontró una carrera: el segundo toque sale por `isPaying`, que se marca antes de la primera espera, y la hoja se pide sin esperas reales (están inyectadas).
-- Lo que sí dependía de un orden no garantizado es la prueba (es la explicación más probable; no se pudo comprobar sin una Mac): `Gate.requested()` preguntaba en un ciclo con `Task.yield()`, ocupando el actor de la compuerta. En Apple las tareas tienen prioridad (y se escalan); en Linux no. Si la prueba corría con más prioridad que la tarea que tenía que llegar a `wait()`, el ciclo podía no dejarla entrar hasta que se acababa el tope.
+- En la primera corrida del PR (corrida 47991795220, sobre `7270405`), en el simulador, falló una prueba que este paso no toca (`RegistrationFeatureTests/PayFromDetailTests/tappingPayTwiceOpensOneSheet()`): «La petición no llegó en 10 segundos». Si vuelve a aparecer, es esa. No se reprodujo en Linux (cientos de corridas, sola, con la suite completa y con la máquina cargada), y en el pago no se encontró una carrera: el segundo toque sale por `isPaying`, que se marca antes de la primera espera, y la hoja se pide sin esperas reales (están inyectadas).
+- **La falla no se reprodujo, y el mecanismo exacto es una hipótesis, no algo demostrado.** Lo que sí dependía de un orden no garantizado es la prueba: `Gate.requested()` preguntaba en un ciclo ocupado con `Task.yield()`, en el actor de la compuerta, con cientos de pruebas en paralelo. Puede ser por prioridades (en Apple las tareas tienen prioridad y se escalan; en Linux no: si la prueba corría con más prioridad que la tarea que tenía que llegar a `wait()`, el ciclo podía no dejarla entrar) o solo por carga; no se pudo distinguir sin una Mac.
 - Ahora `requested()` se suspende y `wait()` la despierta al llegar la petición, con el mismo tope de 10 segundos: no hay ciclo que gane el turno. Lo que comprueba cada prueba no cambia. La compuerta tiene sus propias pruebas (también con la tarea que llega con prioridad de fondo).
 
 **Lo que hace la API (leído en el backend)**
@@ -951,13 +953,14 @@ Familia: armarla en la app (agregar a los hijos y a otros adultos, corregir sus 
 - `createFamilyInvitation` pide la bandera, cancela la invitación anterior de esa persona y vence según un ajuste del panel (`family.invitation_valid_days`). `cancelFamilyInvitation` de una ya cancelada no hace nada; de una usada, `InvitationExpired`.
 - `familyInvitation` es pública y devuelve `null` para todo lo que no se puede aceptar, sin decir por qué.
 - Aceptar: mi cuenta toma el lugar de la persona invitada; mi familia de antes (sola) se disuelve y sus registros, entradas en lista de espera e invitaciones pasan a la nueva. Mi correo y mi idioma vienen conmigo; el celular y la fecha, solo si faltaban; mis preferencias de avisos ganan. Los dispositivos y los boletos compartidos siguen a la cuenta. Avisa por notificación a los demás adultos.
-- Salir: quedo en una familia nueva, sola; los hijos y los registros se quedan. Avisa a los demás adultos.
+- Aceptar cambia el nombre de mi perfil por el que me puso la familia (`full_name` de la persona invitada se queda) y no me lo avisa; `updateMe` lo puede cambiar después.
+- Salir: quedo en una familia nueva, sola; los hijos y los registros se quedan. Los boletos donde yo asisto los sigo viendo (se muestran a la familia del registro y a quien asiste). Avisa a los demás adultos.
 
 **Lo que no está en el lienzo, o está distinto**
 
 - La invitación del lienzo trae un QR y botones de WhatsApp y «Copiar enlace»: aquí es la hoja de compartir del sistema (WhatsApp y copiar están ahí). Un QR en pantalla dejaría el enlace a la vista más allá de compartirlo una vez.
 - «¿Eres tú?» del lienzo muestra a los hijos de la familia y el parentesco («su esposa»): la vista previa de la API no los da (es pública), así que no se muestran.
-- La salida del lienzo dice «Los pases a tu nombre se quedan contigo»: la API deja los registros en la familia, así que se dice eso.
+- La salida dice, como el lienzo, que mis boletos se quedan conmigo, y además lo que el lienzo no dice: que el registro se queda en la familia y ya no lo veo en «Mis eventos» ni lo puedo pagar o cancelar desde mi cuenta. «Los hijos» del lienzo («por definir con la iglesia») es lo que hace la API: se quedan en la familia.
 - Agregar tiene, además de parentesco, «¿Adulto o hijo?» (la API pide los dos) y los seis parentescos de la API, no tres.
 - «Ya estás en la familia» no lista los eventos de la familia: lleva a «Mis eventos».
 - Pantallas que no estaban en el lienzo: editar y quitar a alguien (con los lugares que lo impiden), cancelar y volver a invitar, «Esta invitación ya no sirve», «No disponible», y los avisos de cada respuesta.
@@ -979,6 +982,9 @@ Lo que le falta a la API:
 - `AlreadyRegistered` al aceptar da un registro que puede ser de cualquiera de las dos familias: la app lleva a «Mis eventos» en lugar de abrirlo.
 - Las mutaciones que devuelven `FamilyMember` o `Family` no dicen cuál soy yo (`me` no se puede pedir en una mutación): la app recarga `family` con `me`. Un `isMe` en `FamilyMember` lo evitaría.
 - La vigencia de una invitación solo se sabe al crearla (el lienzo la dice antes).
+- Cuando quien llama ya usó esa invitación (su respuesta se perdió), `acceptFamilyInvitation` contesta `InvitationExpired`; podría contestar `AlreadyInFamily` («Ya eres parte de esta familia»). La app lo deduce preguntando por mi familia.
+- Al aceptar, el nombre de mi perfil cambia por el que me puso la familia sin avisarme: ni la vista previa ni la respuesta lo dicen (la app lo explica antes de aceptar).
+- Al salir, quien se va conserva sus boletos pero pierde el registro: no lo puede pagar, cancelar ni ver en «Mis eventos». La API no ofrece mover el registro ni dividirlo.
 
 ## Plan
 

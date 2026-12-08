@@ -341,8 +341,9 @@ public final class FamilyViewModel {
     /// Lo que se explica antes de salir.
     public static let leaveTitle = "¿Salir de la familia?"
     public static let leaveMessage = "Tu cuenta sigue igual y quedas en una familia propia. Los hijos, los demás familiares y "
-        + "los registros, también los que hiciste tú, se quedan en esta familia: dejas de ver sus boletos y de poder "
-        + "inscribirlos. Avisamos a los demás adultos. Para volver, pide otra invitación."
+        + "los registros, también los que hiciste tú, se quedan en esta familia: ya no los ves en «Mis eventos» ni puedes "
+        + "pagarlos o cancelarlos desde tu cuenta. Tus boletos, los de los eventos a los que vas tú, los sigues viendo. "
+        + "Avisamos a los demás adultos. Para volver, pide otra invitación."
 
     /// «Salir de la familia», ya confirmado.
     public func leave() async {
@@ -361,7 +362,7 @@ public final class FamilyViewModel {
                 registrationChanges.record()
                 notice = Notice(
                     title: "Saliste de la familia",
-                    message: "Tu cuenta quedó en una familia propia. Los registros de la familia se quedaron con ella."
+                    message: "Tu cuenta quedó en una familia propia. Los registros se quedaron en la familia; tus boletos los sigues viendo."
                 )
             case .lastAdult(let message):
                 notice = Notice(

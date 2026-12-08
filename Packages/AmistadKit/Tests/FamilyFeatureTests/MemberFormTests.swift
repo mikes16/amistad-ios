@@ -71,6 +71,13 @@ struct MemberFormTests {
         #expect(model.problems[.birthDate] != nil)
         model.role = .adult
         #expect(model.problems[.birthDate] == nil, "De adulto, la fecha ya no es obligatoria")
+
+        // Al elegir la fecha, se quita su aviso.
+        model.role = .child
+        await model.save()
+        #expect(model.problems[.birthDate] != nil)
+        model.birthDate = CalendarDay(year: 2020, month: 1, day: 1)
+        #expect(model.problems[.birthDate] == nil)
     }
 
     // MARK: - Agregar

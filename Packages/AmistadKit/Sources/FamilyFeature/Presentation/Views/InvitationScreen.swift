@@ -62,6 +62,20 @@ public struct InvitationScreen: View {
                 if !members.isEmpty {
                     Banner(members)
                 }
+            case .joinedBefore(let members):
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 56))
+                    .foregroundStyle(palette.successText)
+                    .accessibilityHidden(true)
+                Text("Ya eres parte de la familia")
+                    .textStyle(.titleMd)
+                    .foregroundStyle(palette.ink)
+                Text("Tu cuenta ya se había unido: la respuesta del primer intento no llegó.")
+                    .textStyle(.body)
+                    .foregroundStyle(palette.inkMuted)
+                if !members.isEmpty {
+                    Banner(members)
+                }
             case .refused(let title, let message, _):
                 Text(title)
                     .textStyle(.titleMd)
@@ -156,6 +170,11 @@ public struct InvitationScreen: View {
                 Button("Ver mis eventos", action: openMyEvents)
                     .buttonStyle(.amistad(.primary, fullWidth: true))
                 Button("Ver mi familia", action: openFamily)
+                    .buttonStyle(.amistad(.outline, fullWidth: true))
+            case .joinedBefore:
+                Button("Ver mi familia", action: openFamily)
+                    .buttonStyle(.amistad(.primary, fullWidth: true))
+                Button("Ver mis eventos", action: openMyEvents)
                     .buttonStyle(.amistad(.outline, fullWidth: true))
             case .refused(_, _, let action):
                 switch action {
