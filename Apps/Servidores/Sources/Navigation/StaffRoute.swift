@@ -34,6 +34,18 @@ enum StaffRoute: Hashable {
     case team(eventId: String)
 }
 
+extension StaffRoute {
+    /// El escáner o su historial: mantenimiento y versión no los tapan (se avisa arriba).
+    var isScanner: Bool {
+        switch self {
+        case .scan, .scanHistory:
+            return true
+        case .event, .roster, .registration, .boxOffice, .payment, .totals, .team:
+            return false
+        }
+    }
+}
+
 /// La pantalla de cada ruta, armada con los view models del contenedor.
 struct StaffRouteView: View {
     @Environment(AppContainer.self) private var container

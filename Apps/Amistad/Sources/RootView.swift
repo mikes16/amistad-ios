@@ -11,7 +11,6 @@ import SwiftUI
 struct RootView: View {
     @Environment(AppContainer.self) private var container
     @Environment(\.openURL) private var openURL
-    @Environment(\.scenePhase) private var scenePhase
 
     @State private var tab: AppTab = .home
     @State private var homePath: [AppRoute] = []
@@ -25,118 +24,120 @@ struct RootView: View {
     /// (un registro, un pago). Espera a que se cierren: abrir algo antes quitaría la pantalla obligatoria, se
     /// empujaría debajo de la hoja sin verse, o la cerraría.
     @State private var waiting: AppLinks.Destination?
-    /// Cuántas veces volvió al frente desde el fondo (no cuenta el arranque): vuelve a guardar mis boletos.
-    @State private var returns = 0
-    @State private var wasInBackground = false
 
+    // El cuerpo va por partes, cada una pequeña y con sus tipos a la vista: encadenado en una sola expresión, el
+    // compilador de Xcode no alcanza a revisarlo a tiempo.
     var body: some View {
+        tabs
+            .modifier(ForegroundUpkeep(container: container))
+            .modifier(NotificationListener(inbox: container.notifications.inbox, opened: opened))
+            .modifier(reactions)
+            .modifier(Presentations(container: container, presented: $presented))
+    }
+
+    // MARK: - Pestañas
+
+    private var tabs: some View {
         TabView(selection: $tab) {
-            RouteStack(path: $homePath) {
-                HomeScreen(model: container.home, navigate: navigate) {
-                    ContinueWatchingShelf(model: container.continueWatching, open: { homePath.append(AppRoute($0)) })
-                }
-            }
-            .tabItem { Label("Inicio", systemImage: "house") }
-            .tag(AppTab.home)
-
-            RouteStack(path: $eventsPath) {
-                EventsScreen(model: container.makeEvents(), open: { eventsPath.append(.event($0)) })
-            }
-            .tabItem { Label("Eventos", systemImage: "calendar") }
-            .tag(AppTab.events)
-
-            RouteStack(path: $messagesPath) {
-                MessagesScreen(
-                    model: container.makeMessages(),
-                    continueWatching: container.continueWatching,
-                    open: { messagesPath.append(AppRoute($0)) }
-                )
-            }
-            .tabItem { Label("Mensajes", systemImage: "play.rectangle") }
-            .tag(AppTab.messages)
-
+            homeTab
+            eventsTab
+            messagesTab
             // Con `features.groups` apagado, la pestaña no aparece.
             if container.isGroupsEnabled {
-                RouteStack(path: $groupsPath) {
-                    GroupsScreen(model: container.makeGroups(), open: { groupsPath.append(.group($0)) })
-                }
-                .tabItem { Label("Grupos", systemImage: "person.2") }
-                .tag(AppTab.groups)
+                groupsTab
             }
+            moreTab
+        }
+    }
 
-            RouteStack(path: $morePath) {
-                MoreScreen(
-                    model: container.makeMore(),
-                    accountRoute: AppRoute.account,
-                    familyRoute: AppRoute.family,
-                    announcementsRoute: AppRoute.announcements,
-                    notificationsRoute: AppRoute.notificationSettings,
-                    myEventsRoute: AppRoute.myEvents,
-                    myTicketsRoute: AppRoute.myTickets,
-                    makeSignIn: { container.makeSignIn() }
-                )
-            }
-            .tabItem { Label("Más", systemImage: "line.3.horizontal") }
-            .tag(AppTab.more)
-        }
-        // Se apagaron los grupos con la pestaña a la vista: vuelve a Inicio.
-        .onChange(of: container.isGroupsEnabled) { _, isEnabled in
-            if !isEnabled, tab == .groups {
-                tab = .home
-                groupsPath = []
+    private var homeTab: some View {
+        RouteStack(path: $homePath) {
+            HomeScreen(model: container.home, navigate: navigate) {
+                ContinueWatchingShelf(model: container.continueWatching, open: { (destination: MessagesDestination) in
+                    homePath.append(AppRoute(destination))
+                })
             }
         }
-        // La notificación que se toca, también la que abrió la app antes de que esta vista se dibujara.
-        .onAppear { container.notifications.inbox.listen { opened($0) } }
-        .onDisappear { container.notifications.inbox.stopListening() }
-        .onChange(of: isBusy) { _, busy in
-            guard !busy, let destination = waiting else { return }
-            waiting = nil
-            // Si en lugar de completar el perfil salió de la cuenta, la notificación ya no se abre.
-            if container.profile.isSignedIn {
-                show(destination)
+        .tabItem { Label("Inicio", systemImage: "house") }
+        .tag(AppTab.home)
+    }
+
+    private var eventsTab: some View {
+        RouteStack(path: $eventsPath) {
+            EventsScreen(model: container.makeEvents(), open: { (event: EventCard) in eventsPath.append(.event(event)) })
+        }
+        .tabItem { Label("Eventos", systemImage: "calendar") }
+        .tag(AppTab.events)
+    }
+
+    private var messagesTab: some View {
+        RouteStack(path: $messagesPath) {
+            MessagesScreen(
+                model: container.makeMessages(),
+                continueWatching: container.continueWatching,
+                open: { (destination: MessagesDestination) in messagesPath.append(AppRoute(destination)) }
+            )
+        }
+        .tabItem { Label("Mensajes", systemImage: "play.rectangle") }
+        .tag(AppTab.messages)
+    }
+
+    private var groupsTab: some View {
+        RouteStack(path: $groupsPath) {
+            GroupsScreen(model: container.makeGroups(), open: { (group: GroupSummary) in groupsPath.append(.group(group)) })
+        }
+        .tabItem { Label("Grupos", systemImage: "person.2") }
+        .tag(AppTab.groups)
+    }
+
+    private var moreTab: some View {
+        RouteStack(path: $morePath) {
+            MoreScreen<AppRoute>(
+                model: container.makeMore(),
+                accountRoute: .account,
+                familyRoute: .family,
+                myEventsRoute: .myEvents,
+                myTicketsRoute: .myTickets,
+                announcementsRoute: .announcements,
+                notificationsRoute: .notificationSettings,
+                makeSignIn: { container.makeSignIn() }
+            )
+        }
+        .tabItem { Label("Más", systemImage: "line.3.horizontal") }
+        .tag(AppTab.more)
+    }
+
+    // MARK: - Lo que cambia
+
+    /// Los grupos que se apagan, lo que esperaba a que se cerrara una hoja y los enlaces del sitio.
+    private var reactions: RootReactions {
+        RootReactions(
+            isGroupsEnabled: container.isGroupsEnabled,
+            isBusy: isBusy,
+            groupsTurnedOff: {
+                // Se apagaron los grupos con la pestaña a la vista: vuelve a Inicio.
+                if tab == .groups {
+                    tab = .home
+                    groupsPath = []
+                }
+            },
+            becameFree: {
+                guard let destination = waiting else { return }
+                waiting = nil
+                // Si en lugar de completar el perfil salió de la cuenta, la notificación ya no se abre.
+                if container.profile.isSignedIn {
+                    show(destination)
+                }
+            },
+            openURL: { (url: URL) in
+                // Un enlace del sitio que abre la app (enlace universal, con el dominio asociado configurado): lo que
+                // tiene pantalla en la app se abre donde dice `LinkTarget.placement`; lo demás no es de aquí (el
+                // regreso del banco lo atiende Stripe).
+                if let destination = AppLinks.appLink(for: url, site: container.siteURL, isSignedIn: container.session.isSignedIn) {
+                    open(destination)
+                }
             }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                Task { await container.notifications.refreshPermission() }
-            }
-            if phase == .background {
-                wasInBackground = true
-            } else if phase == .active, wasInBackground {
-                wasInBackground = false
-                returns += 1
-            }
-        }
-        // Al arrancar (una vez), al volver al frente, al entrar o salir y cada vez que cambian mis registros: mis
-        // boletos se guardan para abrir sin señal, aunque no se abra «Mis boletos». Una sola tarea, que se cancela
-        // si cambia lo que la pidió; `OfflineTickets` lleva uno solo a la vez.
-        .task(id: container.ticketsKey + [returns]) {
-            await container.keepTicketsCurrent()
-        }
-        // Cada entrada y cada salida: los boletos guardados de una sesión que terminó se borran.
-        .onChange(of: container.session.generation) {
-            Task { await container.offlineTickets.sessionChanged() }
-            // «Seguir viendo» es del teléfono: al terminar una sesión se borra.
-            Task { await container.watchHistory.sessionChanged() }
-        }
-        // Un enlace del sitio que abre la app (enlace universal, con el dominio asociado configurado): lo que tiene
-        // pantalla en la app se abre donde dice `LinkTarget.placement`; lo demás no es de aquí (el regreso del
-        // banco lo atiende Stripe).
-        .onOpenURL { url in
-            if let destination = AppLinks.appLink(for: url, site: container.siteURL, isSignedIn: container.session.isSignedIn) {
-                open(destination)
-            }
-        }
-        // «Completar perfil» espera a que esta hoja termine de cerrarse.
-        .gatedSheet(item: $presented) { route in
-            RouteSheet(route: route, close: { presented = nil })
-        }
-        .accountGate(container.profile)
-        // Mantenimiento y versión: encima de todo.
-        .serviceGate(container.gate)
-        // La hoja de pago con tarjeta, encima de lo que esté arriba; se cierra si la sesión cambia.
-        .stripeCardSheet(container.cardSheet as? StripeCardSheet, sessionGeneration: container.session.generation)
+        )
     }
 
     /// Una notificación que se tocó.
@@ -216,6 +217,91 @@ struct RootView: View {
         case .web(let url):
             openURL(url)
         }
+    }
+}
+
+/// Al volver al frente, el permiso de notificaciones. Y mis boletos guardados para abrir sin señal: al arrancar (una
+/// vez), al volver al frente, al entrar o salir y cada vez que cambian mis registros, aunque no se abra «Mis boletos».
+/// Una sola tarea, que se cancela si cambia lo que la pidió; `OfflineTickets` lleva uno solo a la vez. Cada entrada y
+/// cada salida: los boletos guardados de una sesión que terminó se borran, y «Seguir viendo» (es del teléfono) también.
+private struct ForegroundUpkeep: ViewModifier {
+    let container: AppContainer
+    @Environment(\.scenePhase) private var scenePhase
+    /// Cuántas veces volvió al frente desde el fondo (no cuenta el arranque): vuelve a guardar mis boletos.
+    @State private var returns = 0
+    @State private var wasInBackground = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: scenePhase) { (_: ScenePhase, phase: ScenePhase) in
+                if phase == .active {
+                    Task { await container.notifications.refreshPermission() }
+                }
+                if phase == .background {
+                    wasInBackground = true
+                } else if phase == .active, wasInBackground {
+                    wasInBackground = false
+                    returns += 1
+                }
+            }
+            .task(id: container.ticketsKey + [returns]) {
+                await container.keepTicketsCurrent()
+            }
+            .onChange(of: container.session.generation) {
+                Task { await container.offlineTickets.sessionChanged() }
+                Task { await container.watchHistory.sessionChanged() }
+            }
+    }
+}
+
+/// La notificación que se toca, también la que abrió la app antes de que la raíz se dibujara (`NotificationInbox`).
+private struct NotificationListener: ViewModifier {
+    let inbox: NotificationInbox
+    let opened: (PushDestination) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { inbox.listen { (push: PushDestination) in opened(push) } }
+            .onDisappear { inbox.stopListening() }
+    }
+}
+
+/// Lo que la raíz atiende cuando cambia: los grupos que se apagan, una hoja que se cerró (lo que esperaba se abre) y
+/// los enlaces del sitio que abren la app.
+private struct RootReactions: ViewModifier {
+    let isGroupsEnabled: Bool
+    let isBusy: Bool
+    let groupsTurnedOff: () -> Void
+    let becameFree: () -> Void
+    let openURL: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: isGroupsEnabled) { (_: Bool, isEnabled: Bool) in
+                if !isEnabled { groupsTurnedOff() }
+            }
+            .onChange(of: isBusy) { (_: Bool, busy: Bool) in
+                if !busy { becameFree() }
+            }
+            .onOpenURL { (url: URL) in openURL(url) }
+    }
+}
+
+/// Lo que se presenta encima de la raíz, en orden: el aviso que abrió una notificación (en hoja, que «Completar
+/// perfil» respeta), «Completar perfil», mantenimiento y versión (encima de todo) y la hoja de pago con tarjeta (se
+/// cierra si la sesión cambia).
+private struct Presentations: ViewModifier {
+    let container: AppContainer
+    @Binding var presented: AppRoute?
+
+    func body(content: Content) -> some View {
+        content
+            .gatedSheet(item: $presented) { (route: AppRoute) in
+                RouteSheet(route: route, close: { presented = nil })
+            }
+            .accountGate(container.profile)
+            .serviceGate(container.gate)
+            .stripeCardSheet(container.cardSheet as? StripeCardSheet, sessionGeneration: container.session.generation)
     }
 }
 
