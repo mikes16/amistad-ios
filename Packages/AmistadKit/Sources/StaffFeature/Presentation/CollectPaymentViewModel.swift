@@ -201,7 +201,7 @@ public final class CollectPaymentViewModel: Identifiable {
         if case .unknown = outcome, case .unconfirmed(let still) = pending {
             pendingProblem = BoxOfficeText.noAnswerAgain(still.lastSentAt)
         }
-        show(outcome, of: charge.content)
+        show(outcome, of: charge.content, reviewed: true)
     }
 
     /// «Volver a intentar» leer el cobro guardado que no se pudo leer.
@@ -220,8 +220,9 @@ public final class CollectPaymentViewModel: Identifiable {
         await charges.discard(eventId: eventId)
     }
 
-    /// Lo que contestó el servidor a un cobro (el de esta pantalla, o el sin confirmar que se revisó).
-    private func show(_ outcome: PendingCharges.Outcome, of content: PendingCharge.Content) {
+    /// Lo que contestó el servidor a un cobro (el de esta pantalla, o el sin confirmar que se revisó: `reviewed`, y entonces
+    /// se dice que era ese intento).
+    private func show(_ outcome: PendingCharges.Outcome, of content: PendingCharge.Content, reviewed: Bool = false) {
         guard session.generation == generation else { return }
         guard case .payment(let request, _) = content, request.registrationId == registration.id else {
             // Un cobro sin confirmar de otra pantalla (otro registro, o una venta): se dice cómo terminó, y una venta
@@ -258,7 +259,7 @@ public final class CollectPaymentViewModel: Identifiable {
             case .notPayable, .nothingDue, .noRoom, .unknown:
                 break
             }
-            problem = BoxOfficeText.refusal(refusal)
+            problem = reviewed ? BoxOfficeText.unconfirmedRefused(refusal) : BoxOfficeText.refusal(refusal)
         case .rejected(let error):
             if let rejected = error as? StaffRejected {
                 // Junto a su dato si está a la vista (el folio con terminal, el monto al cobrar una parte); si no, arriba.

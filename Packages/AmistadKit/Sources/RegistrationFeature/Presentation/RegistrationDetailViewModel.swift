@@ -39,6 +39,8 @@ public final class RegistrationDetailViewModel {
     private let now: @Sendable () -> Date
     /// El saldo que dio la API al cambiar el precio (`priceChanged`): lo que se espera pagar ahora.
     private var repricedBalance: Int?
+    /// La API contestó que este registro ya no se paga (`HoldExpired`): no se vuelve a ofrecer pagarlo.
+    private var payClosed = false
 
     /// - Parameters:
     ///   - registration: el registro como venía en la lista, si se llegó desde una.
@@ -156,13 +158,13 @@ public final class RegistrationDetailViewModel {
 
     /// «Pagar $250 con tarjeta» o «Pagar anticipo de $100» a la hora `now`: lo que falta, si se puede pagar
     /// desde la app. `nil` si no: ya pagado, las reglas no aceptan tarjeta, la app no cobra con tarjeta, venció
-    /// el apartado o el plazo, o se está confirmando un pago que la hoja ya terminó. La pantalla lo pide con su
-    /// reloj: el botón desaparece cuando vence.
+    /// el apartado o el plazo, la iglesia canceló el evento, la API ya dijo que no se paga (`HoldExpired`), o se está
+    /// confirmando un pago que la hoja ya terminó. La pantalla lo pide con su reloj: el botón desaparece cuando vence.
     public func payTitle(at now: Date) -> String? {
-        guard let content = state.value, let checkout, checkout.isAvailable else { return nil }
+        guard let content = state.value, let checkout, checkout.isAvailable, !payClosed else { return nil }
         let details = content.details
         guard details.status == .pendingPayment, details.balanceDue > 0, details.terms.paymentMethods.contains(.card),
-              !checkout.isConfirming(details.payment) else { return nil }
+              !details.event.cancelled, !checkout.isConfirming(details.payment) else { return nil }
         if let holdExpiresAt = details.holdExpiresAt, holdExpiresAt <= now { return nil }
         if let payBy = details.payBy, details.holdExpiresAt == nil, payBy <= now { return nil }
         if let payment = details.payment, payment.isDeposit, payment.status == .pending || payment.status == .failed {
@@ -195,8 +197,11 @@ public final class RegistrationDetailViewModel {
                 // `CardCheckout` mira la sesión después de cada espera: si cambió, contesta `sessionChanged`.
                 show(await checkout.pay(registration), generation: generation)
             case .holdExpired(let message):
+                // Ya no se paga: venció, o la iglesia canceló su función o su evento (el `message` dice cuál). No se
+                // vuelve a ofrecer.
+                payClosed = true
                 changes.record()
-                dialog = .notice(title: "Venció el apartado", message: Fmt.sentence(message))
+                await refused(message, generation: generation)
             case .paymentFailed(_, let message):
                 dialog = .notice(title: "No pudimos cobrar", message: Fmt.sentence(message))
             case .paymentMethodNotAllowed:
@@ -227,6 +232,22 @@ public final class RegistrationDetailViewModel {
     }
 
     // MARK: - Privado
+
+    /// `HoldExpired` al pagar. El `message` de la API dice por qué (venció el apartado, o se canceló la función o el
+    /// evento), salvo con un registro que ya estaba cancelado: ahí dice «Venció el apartado». Por eso se vuelve a leer
+    /// el registro: cancelado, se dice eso (sin decir quién lo canceló).
+    private func refused(_ message: String, generation: Int) async {
+        let fresh = try? await repository.registration(id: id)
+        guard session.generation == generation else { return }
+        if let fresh {
+            loaded = (.loaded(RegistrationContent(fresh, now: now())), generation)
+        }
+        if let fresh, fresh.status == .cancelled {
+            dialog = .notice(title: "Este registro se canceló", message: RegistrationContent.cancelledNote(fresh.event))
+        } else {
+            dialog = .notice(title: "Ya no se puede pagar", message: Fmt.sentence(message))
+        }
+    }
 
     private func show(_ result: CardCheckout.Outcome, generation: Int) {
         switch result {
@@ -323,8 +344,12 @@ public struct RegistrationContent: Equatable, Sendable {
     public let payBy: String?
     /// «En efectivo en la iglesia».
     public let paymentMethod: String?
-    /// Las reglas con que se hizo: cancelación, reembolsos, el apartado.
+    /// Las reglas con que se hizo: cancelación, reembolsos, el apartado. Ninguna si ya se canceló o si la iglesia canceló
+    /// el evento: ya no aplican (lo que cancela la iglesia se devuelve completo).
     public let terms: [String]
+    /// Por qué ya no está activo, si se canceló o si la iglesia canceló el evento, y qué pasa con lo pagado. Sin decir
+    /// quién lo canceló: el contrato no lo dice.
+    public let statusNote: String?
     /// Para «Ver boletos».
     public let registration: MyRegistration
     /// El registro completo, para pagarlo.
@@ -374,9 +399,21 @@ public struct RegistrationContent: Equatable, Sendable {
             case .unknown: return nil
             }
         }
-        terms = Self.terms(details.terms, pending: pending, paid: details.amountPaid > 0)
+        let endedByChurchOrCancelled = details.status == .cancelled || event.cancelled
+        terms = endedByChurchOrCancelled ? [] : Self.terms(details.terms, pending: pending, paid: details.amountPaid > 0)
+        statusNote = endedByChurchOrCancelled ? Self.cancelledNote(event) : nil
         ticketCount = details.summary.activeTickets.count
         canCancel = (details.status == .confirmed || pending) && !event.cancelled
+    }
+
+    /// Lo que se dice de un registro cancelado, o de uno de un evento que la iglesia canceló. La API no dice quién
+    /// canceló un registro ni por qué (la persona, el panel, o la iglesia al cancelar la función): el texto es verdad en
+    /// todos los casos y no dice que lo canceló la persona. Lo que cancela la iglesia (la función o el evento) se
+    /// devuelve completo.
+    static func cancelledNote(_ event: RegisteredEvent) -> String {
+        event.cancelled
+            ? "La iglesia canceló el evento. Si tu registro seguía activo, lo que pagaste se te devuelve completo."
+            : "Este registro se canceló y sus lugares quedaron libres. Si fue porque la iglesia canceló la función, lo que pagaste se te devuelve completo."
     }
 
     /// El reloj del apartado de tarjeta: «Termina tu pago: quedan 12 min (hasta las 6:42 p.m.)», o que venció.

@@ -1,0 +1,38 @@
+{
+  "data": {
+    "me": {
+      "personId": "01a25b6c-48ba-75fc-b2b0-d6d29c91381f",
+      "name": "Bruno Prueba",
+      "email": null,
+      "phone": "8447654321"
+    },
+    "registrations": [
+      {
+        "id": "01a25b6c-48f6-70c7-9afd-6cfb416b7ef2",
+        "status": "cancelled",
+        "balanceDue": 0,
+        "payBy": "2026-12-11T09:29:12-06:00",
+        "holdExpiresAt": null,
+        "event": {
+          "id": "01a25b6c-4825-7768-acf7-592ff621c3b6",
+          "startsOn": "2026-12-12",
+          "endsOn": "2026-12-13",
+          "cancelled": false,
+          "title": {
+            "es": "Obra de prueba",
+            "en": null
+          }
+        },
+        "tickets": [
+          {
+            "id": "01a25b6c-493d-7726-958b-f522181ba220",
+            "kind": "ticket",
+            "status": "void",
+            "code": "AMS1.dev.Wrqk5O6a_pqL8VLnq0GnMw.xC3Dda7DbTefzvWeBUPubpubZ3UULPcfdI-PmMomH5LUetfwG2b44sDREeI6Aif1hnoxYy97ym-n4LnjCFztCQ",
+            "sessionStartsAt": "2026-12-12T18:00:00-06:00"
+          }
+        ]
+      }
+    ]
+  }
+}

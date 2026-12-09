@@ -1,0 +1,11 @@
+{
+  "data": {
+    "staffRecordPayment": {
+      "__typename": "PaymentNotAccepted",
+      "code": "payment_not_accepted",
+      "message": "Este registro ya no recibe pagos (cancelado o cerrado).",
+      "reason": "not_payable",
+      "balanceDue": 0
+    }
+  }
+}

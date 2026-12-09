@@ -1246,11 +1246,6 @@ struct PayFromDetailTests {
         let model = detail(repository)
         await model.load()
 
-        await repository.enqueuePay(.holdExpired(message: "Venció el apartado. Empieza el registro de nuevo."))
-        await model.payByCard()
-        #expect(model.dialog == .notice(title: "Venció el apartado", message: "Venció el apartado. Empieza el registro de nuevo."))
-        #expect(changes.version == 1)
-
         await repository.enqueuePay(.paymentFailed(declineCode: "generic_decline", message: "Stripe no aceptó el cobro"))
         await model.payByCard()
         #expect(model.dialog == .notice(title: "No pudimos cobrar", message: "Stripe no aceptó el cobro."))
@@ -1271,7 +1266,15 @@ struct PayFromDetailTests {
         await model.payByCard()
         #expect(model.dialog == .notice(title: "No pudimos abrir el pago", message: AppError(.offline).message))
 
-        #expect(await repository.payRequests.map(\.request.expectedBalanceDue) == [25000, 25000, 25000, 25000, 30000])
+        // Ya no se paga: lo que dice la API (venció, o se canceló la función o el evento), y no se vuelve a ofrecer.
+        await repository.setFailure(nil)
+        await repository.enqueuePay(.holdExpired(message: "Venció el apartado. Empieza el registro de nuevo."))
+        await model.payByCard()
+        #expect(model.dialog == .notice(title: "Ya no se puede pagar", message: "Venció el apartado. Empieza el registro de nuevo."))
+        #expect(changes.version == 1)
+        #expect(model.payTitle(at: Sample.now) == nil, "No se ofrece pagar otra vez")
+
+        #expect(await repository.payRequests.map(\.request.expectedBalanceDue) == [25000, 25000, 25000, 30000, 30000])
     }
 
     @Test func theKeyOfPayIsRepeatedSpentAndChanged() async {

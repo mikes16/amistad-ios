@@ -99,6 +99,10 @@ public struct RegistrationDetailScreen: View {
                 }
             }
 
+            if let note = registration.statusNote {
+                Banner(note, tone: .info)
+            }
+
             if model.isConfirmingPayment {
                 Banner("Estamos confirmando tu pago. Esta pantalla se actualiza sola.", tone: .info)
             } else if registration.holdExpiresAt != nil {

@@ -1,0 +1,9 @@
+{
+  "data": {
+    "payRegistration": {
+      "__typename": "HoldExpired",
+      "code": "hold_expired",
+      "message": "Venció el apartado. Empieza el registro de nuevo."
+    }
+  }
+}

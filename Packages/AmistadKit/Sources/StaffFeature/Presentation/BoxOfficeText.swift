@@ -53,7 +53,7 @@ enum BoxOfficeText {
         case .sold: "La venta que estaba sin confirmar sí quedó registrada. Ya puedes cobrar aquí."
         case .recorded: "El cobro que estaba sin confirmar sí quedó registrado. Ya puedes cobrar aquí."
         case .saleRefused(let refusal): "La venta que estaba sin confirmar no se registró: \(Self.refusal(refusal)) Ya puedes cobrar aquí."
-        case .paymentRefused(let refusal): "El cobro que estaba sin confirmar no se registró: \(Self.refusal(refusal)) Ya puedes cobrar aquí."
+        case .paymentRefused(let refusal): "\(unconfirmedRefused(refusal)) Ya puedes cobrar aquí."
         case .rejected: "El cobro que estaba sin confirmar no se registró: el servidor no lo aceptó. Ya puedes cobrar aquí."
         default: nil
         }
@@ -94,10 +94,17 @@ enum BoxOfficeText {
         }
     }
 
-    /// Por qué no se aceptó un pago.
+    /// Un cobro que estaba sin confirmar no se registró: por qué. Si ya no se le puede cobrar (se canceló), lo que se
+    /// haya recibido por ese intento se devuelve.
+    static func unconfirmedRefused(_ refusal: PaymentRefusal) -> String {
+        let text = "El cobro que estaba sin confirmar no se registró: \(Self.refusal(refusal))"
+        return refusal.reason == .notPayable ? "\(text) Si recibiste ese dinero, devuélvelo." : text
+    }
+
+    /// Por qué no se aceptó un pago. `not_payable`: se canceló (el registro, o su función o su evento) y no debe nada.
     static func refusal(_ refusal: PaymentRefusal) -> String {
         switch refusal.reason {
-        case .notPayable: "Este registro ya no recibe pagos: está cancelado o cerrado."
+        case .notPayable: "Se canceló; no debe nada."
         case .nothingDue: "Este registro ya está pagado."
         case .amountTooLarge: "El monto pasa de lo que falta por pagar (\(Fmt.money(refusal.balanceDueCents)))."
         case .partialNotAllowed: "Este registro se paga completo: no tiene una fecha límite de pago por delante, así que no acepta pagos parciales."

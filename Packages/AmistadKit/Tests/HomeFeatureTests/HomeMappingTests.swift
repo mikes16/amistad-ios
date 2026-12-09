@@ -81,6 +81,15 @@ struct HomeOperationTests {
         #expect(minimal.me.email == nil)
         #expect(minimal.nextRegistration == nil)
     }
+
+    @Test func aRegistrationCancelledWithItsSessionIsNotTheNextEvent() throws {
+        // Respuesta real (paso 9b): la iglesia canceló la función de Bruno; su registro queda cancelado, con el boleto
+        // anulado. Inicio no lo muestra como su próximo evento (ni ofrece boletos ni pagar).
+        let mine = try response("Real/HomeMine.funcion-cancelada", as: HomeMineDTO.self).toDomain()
+        #expect(mine.registrations.map(\.status) == [.cancelled])
+        #expect(mine.registrations.first?.event.cancelled == false)
+        #expect(mine.nextRegistration == nil)
+    }
 }
 
 // Pasaron de AmistadAPITests: ahora Inicio decodifica a su DTO y lo convierte en entidades.

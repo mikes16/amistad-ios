@@ -1,0 +1,55 @@
+{
+  "data": {
+    "registration": {
+      "id": "01a25b6c-48cf-704d-bcae-83d8d13381de",
+      "status": "cancelled",
+      "total": 25000,
+      "amountPaid": 0,
+      "balanceDue": 0,
+      "payBy": "2026-12-11T09:29:12-06:00",
+      "holdExpiresAt": null,
+      "paymentMethod": "cash",
+      "payment": null,
+      "attendees": [
+        {
+          "id": "01a25b6c-48d0-74ff-892e-fbe39f226479",
+          "name": "Ana Prueba",
+          "amount": 25000,
+          "active": false,
+          "personId": "01a25b6c-48ad-77db-8f60-18d79729c107"
+        }
+      ],
+      "terms": {
+        "cancelByAttendee": true,
+        "cancellationSteps": [
+          {
+            "untilHoursBefore": 24,
+            "refundPercent": 50
+          }
+        ],
+        "paymentMethods": [
+          "card",
+          "cash"
+        ],
+        "payLaterEnabled": true,
+        "payBy": "2026-12-11T09:29:12-06:00",
+        "depositRefundable": false,
+        "keepsPrice": true
+      },
+      "tickets": [],
+      "event": {
+        "id": "01a25b6c-4825-7768-acf7-592ff621c3b6",
+        "startsOn": "2026-12-12",
+        "endsOn": "2026-12-13",
+        "cancelled": false,
+        "title": {
+          "es": "Obra de prueba",
+          "en": null
+        }
+      },
+      "sessionId": "01a25b6c-4858-72c1-90aa-492f674122b2",
+      "createdAt": "2026-12-09T09:29:12-06:00",
+      "cancelledAt": "2026-12-09T09:29:19-06:00"
+    }
+  }
+}

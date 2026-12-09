@@ -524,11 +524,12 @@ public final class RegistrationFlowViewModel {
                 self.hold = registration
                 await runCheckout(registration)
             case .holdExpired(let message):
+                // Ya no se paga: venció, o la iglesia canceló su función o su evento. El `message` de la API dice cuál.
                 changes.record()
                 if offer == nil {
                     checkoutState = .ended(message: Fmt.sentence(message))
                 } else {
-                    await endOffer()
+                    await endOffer(refusal: message)
                 }
             case .paymentFailed(_, let message):
                 checkoutState = .notPaid(message: Fmt.sentence(message))
@@ -812,14 +813,30 @@ public final class RegistrationFlowViewModel {
 
     /// Venció el apartado de un lugar ofrecido: si la oferta volvió, se dice y se puede empezar de nuevo con ella;
     /// si no, que pasó a la siguiente familia.
-    private func endOffer() async {
+    /// Venció el apartado de un lugar ofrecido (o la API dijo que ya no se paga, con su `refusal`): si la oferta volvió,
+    /// se puede registrar otra vez con ella. Si no, «venció» solo si el evento y la función siguen en pie al volver a
+    /// leerlos: con la función o el evento cancelados la API contesta lo mismo (`HoldExpired`), y entonces (o si no se
+    /// pudieron leer) se dice lo que dice ella.
+    private func endOffer(refusal: String? = nil) async {
         if let back = await offerAfterExpiry() {
             useOffer(back)
             offerIsBack = true
             checkoutState = .ended(message: Self.offerBackText(back))
+        } else if let refusal, await !stillStanding() {
+            checkoutState = .ended(message: Fmt.sentence(refusal))
         } else {
             checkoutState = .ended(message: Self.offerLost)
         }
+    }
+
+    /// El evento y la función del apartado siguen en pie, vueltos a leer: el evento no se canceló y la función sigue en
+    /// sus funciones (lo público omite las canceladas, y una función con registros no se borra). `false` si no se
+    /// pudo leer.
+    private func stillStanding() async -> Bool {
+        guard let waitlist, let found = try? await waitlist.event(id: event.id) else { return false }
+        guard !found.event.cancelled else { return false }
+        guard let sessionId = hold?.sessionId else { return true }
+        return found.sessionStarts[sessionId] != nil
     }
 
     /// La misma oferta, si la API la devolvió y sigue vigente. Se vuelve a pedir la lista de espera.
