@@ -3,7 +3,8 @@ import AmistadAPI
 import AmistadCore
 import Foundation
 
-/// Lo que cada app declara en su Info.plist (lo llena `project.yml`).
+/// Lo que cada app declara en su Info.plist (lo llena `project.yml` con las llaves de `Config/*.xcconfig`). Una llave
+/// vacía o con el marcador del ejemplo (`<…>`) cuenta como que falta (`BuildSetting`).
 enum AppInfo {
     /// Qué app es: `amistad` o `servidores`.
     static var app: ClientApp {
@@ -19,12 +20,12 @@ enum AppInfo {
     }
 
     static var apiURL: URL {
-        url(forKey: "AmistadAPIURL") ?? URL(string: "https://api.somosamistad.org/graphql")!
+        webURL(forKey: "AmistadAPIURL") ?? URL(string: "https://api.somosamistad.org/graphql")!
     }
 
     /// El sitio público: lo que se comparte al invitar.
     static var siteURL: URL {
-        url(forKey: "AmistadSiteURL") ?? URL(string: "https://somosamistad.org")!
+        webURL(forKey: "AmistadSiteURL") ?? URL(string: "https://somosamistad.org")!
     }
 
     /// El aviso de privacidad y los términos de la app (`AMISTAD_PRIVACY_URL`, por omisión `<sitio>/privacidad`, y
@@ -56,13 +57,12 @@ enum AppInfo {
     /// El proyecto de Supabase Auth (`SUPABASE_URL` en `project.yml`). `nil` mientras no se configure: sin
     /// él la app no ofrece Apple ni Google.
     static var supabaseURL: URL? {
-        url(forKey: "SupabaseURL")
+        webURL(forKey: "SupabaseURL")
     }
 
     /// La llave pública (`anon`) de ese proyecto (`SUPABASE_ANON_KEY` en `project.yml`). Vacía si falta.
     static var supabaseAnonKey: String {
-        (Bundle.main.object(forInfoDictionaryKey: "SupabaseAnonKey") as? String ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        nonEmpty(forKey: "SupabaseAnonKey") ?? ""
     }
 
     /// La llave publicable de Stripe (`STRIPE_PUBLISHABLE_KEY` en `project.yml`). `nil` mientras no se configure:
@@ -88,17 +88,15 @@ enum AppInfo {
     }
 
     private static func nonEmpty(forKey key: String) -> String? {
-        let text = (Bundle.main.object(forInfoDictionaryKey: key) as? String ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
+        BuildSetting.value(Bundle.main.object(forInfoDictionaryKey: key))
+    }
+
+    private static func webURL(forKey key: String) -> URL? {
+        BuildSetting.webURL(Bundle.main.object(forInfoDictionaryKey: key))
     }
 
     private static func url(forKey key: String) -> URL? {
-        guard let text = Bundle.main.object(forInfoDictionaryKey: key) as? String,
-              let url = URL(string: text), url.scheme != nil else {
-            return nil
-        }
-        return url
+        BuildSetting.url(Bundle.main.object(forInfoDictionaryKey: key))
     }
 }
 

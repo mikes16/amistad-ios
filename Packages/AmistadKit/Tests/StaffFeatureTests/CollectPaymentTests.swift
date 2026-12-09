@@ -278,6 +278,12 @@ struct CollectPaymentTests {
         #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") == .none, "Nada guardado: no bloquea el evento")
     }
 
+    /// Un mensaje del panel sin punto no se pega con «No se cobró nada.».
+    @Test func aPanelMessageWithoutItsPeriodIsStillASentence() {
+        let error = AppError(.updateRequired, code: "update_required", serverMessage: "Actualiza Servidores")
+        #expect(BoxOfficeText.notCharged(error) == "Actualiza Servidores. No se cobró nada.")
+    }
+
     @Test func withoutSignalNothingIsSent() async {
         online.value = false
         let model = model()

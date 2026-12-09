@@ -141,7 +141,7 @@ public final class ServiceGateViewModel {
     public func bannerText(_ block: Block) -> String {
         switch block {
         case .maintenance: maintenanceBanner
-        case .updateRequired(_, let storeURL): storeURL == nil ? "\(updateBanner) \(storeHint)" : updateBanner
+        case .updateRequired(_, let storeURL): storeURL == nil ? Sentences.join(updateBanner, storeHint) : updateBanner
         }
     }
 

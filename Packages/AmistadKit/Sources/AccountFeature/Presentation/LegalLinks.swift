@@ -40,13 +40,8 @@ public struct LegalLinks: Equatable, Sendable {
         )
     }
 
-    /// Una dirección web (`https` o `http`, con servidor); lo demás no se abre.
+    /// Una dirección web (`https` o `http`, con servidor, sin marcador de ejemplo); lo demás no se abre.
     private static func web(_ text: String?) -> URL? {
-        guard let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
-              let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
-              url.host?.isEmpty == false else {
-            return nil
-        }
-        return url
+        BuildSetting.webURL(text)
     }
 }

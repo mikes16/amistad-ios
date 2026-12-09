@@ -152,7 +152,7 @@ public final class StaffEntryViewModel {
     /// en puerta sin confirmar (tampoco se borran).
     public var unsentNotice: String? {
         let parts = [ScanText.unsentBeforeSignOut(unsentScans()), ChargeText.unconfirmedBeforeSignOut(unconfirmedCharges())].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " ")
+        return parts.isEmpty ? nil : Sentences.join(parts)
     }
 
     public var isSignedIn: Bool { session.isSignedIn }

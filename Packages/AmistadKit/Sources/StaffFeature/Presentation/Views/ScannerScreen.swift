@@ -460,15 +460,24 @@ private struct DoorResultView: View {
                 }
                 ForEach(result.people) { person in
                     if result.kind == .choose, person.selectable {
-                        Toggle(isOn: Binding(
-                            get: { selection.contains(person.id) },
-                            set: { on in
-                                if on { selection.insert(person.id) } else { selection.remove(person.id) }
+                        // Una casilla con el color del texto del veredicto, no un interruptor del sistema: su riel no
+                        // se leía encima del verde o del rojo (1.49 y 1.64:1) y su perilla siempre es blanca.
+                        let selected = selection.contains(person.id)
+                        Button {
+                            if selected { selection.remove(person.id) } else { selection.insert(person.id) }
+                        } label: {
+                            HStack(spacing: Space.s12) {
+                                line(person)
+                                Spacer(minLength: 0)
+                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                    .font(.title2)
+                                    .foregroundStyle(foreground)
+                                    .accessibilityHidden(true)
                             }
-                        )) {
-                            line(person)
+                            .contentShape(Rectangle())
                         }
-                        .amistadSwitch()
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
                     } else {
                         line(person)
                             .opacity(person.selectable ? 1 : 0.75)
@@ -503,7 +512,7 @@ private struct DoorResultView: View {
                 secondary("Dejar de esperar", action: stopChecking)
             case .paidNotUpdated:
                 Button("Reintentar", action: retryPaid)
-                    .buttonStyle(.amistad(.inverse, fullWidth: true))
+                    .buttonStyle(VerdictButtonStyle(filled: true, ink: foreground, paper: background))
                 secondary("Buscar a mano", action: search)
                 secondary("Escanear otro", action: dismiss)
             case .choose:
@@ -514,16 +523,16 @@ private struct DoorResultView: View {
                         Text(selection.count == 1 ? "Registrar entrada de 1" : "Registrar entrada de \(selection.count)")
                     }
                 }
-                .buttonStyle(.amistad(.inverse, fullWidth: true))
+                .buttonStyle(VerdictButtonStyle(filled: true, ink: foreground, paper: background))
                 .disabled(selection.isEmpty || isRecording)
                 secondary("No dar entrada", action: dismiss)
             case .entered, .verdict, .notSaved:
                 if let cents = result.collectCents, let collect {
                     Button("Cobrar \(Fmt.money(cents))", action: collect)
-                        .buttonStyle(.amistad(.inverse, fullWidth: true))
+                        .buttonStyle(VerdictButtonStyle(filled: true, ink: foreground, paper: background))
                 }
                 Button("Escanear otro", action: dismiss)
-                    .buttonStyle(.amistad(result.collectCents != nil && collect != nil ? .outline : .inverse, fullWidth: true))
+                    .buttonStyle(VerdictButtonStyle(filled: result.collectCents == nil || collect == nil, ink: foreground, paper: background))
                 if result.offersSearch {
                     secondary("Buscar a mano", action: search)
                 }
@@ -562,6 +571,31 @@ private struct DoorResultView: View {
         case .caution: palette.onDoorCaution
         case .stop: palette.onDoorStop
         }
+    }
+}
+
+/// Un botón encima de un veredicto, con su mismo par de colores (`door-*` y `on-door-*`, en la prueba de contraste):
+/// relleno con el color del texto y el texto con el del fondo, o solo el borde y el texto con el color del texto. Los
+/// botones de siempre (`inverse`, `outline`) dejaban «Escanear otro» crema sobre crema en el veredicto de atención.
+private struct VerdictButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    let filled: Bool
+    let ink: Color
+    let paper: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .textStyle(.button)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(filled ? paper : ink)
+            .padding(.horizontal, Space.s20)
+            .padding(.vertical, Space.s8)
+            .frame(maxWidth: .infinity, minHeight: Size.touchMin)
+            .background(filled ? ink : .clear, in: Capsule())
+            .overlay { Capsule().strokeBorder(ink, lineWidth: filled ? 0 : 2) }
+            .contentShape(Capsule())
+            .opacity(isEnabled ? (configuration.isPressed ? 0.85 : 1) : 0.5)
     }
 }
 

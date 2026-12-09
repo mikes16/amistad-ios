@@ -153,7 +153,7 @@ public final class GroupJoinViewModel {
             // El texto de toda la app (con cuánto esperar, si el servidor lo dijo).
             return error.message
         default:
-            return "No pudimos mandar tu solicitud. \(error.message)"
+            return Sentences.join("No pudimos mandar tu solicitud.", error.message)
         }
     }
 }

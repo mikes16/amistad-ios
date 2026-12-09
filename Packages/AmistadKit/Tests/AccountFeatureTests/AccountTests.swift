@@ -181,6 +181,23 @@ struct LegalLinksTests {
         #expect(LegalLinks.resolve(server: LegalTexts(privacyUrl: "no es una dirección", termsUrl: nil), app: app) == app)
     }
 
+    /// Los bordes: los términos del servidor también ganan, `https:` sin servidor (un `//` crudo en el `.xcconfig`) o
+    /// una llave de ejemplo sin llenar no son dirección, los espacios se quitan, y vacío es vacío.
+    @Test func theEdgesOfTheLegalLinks() {
+        let app = LegalLinks.app(privacy: nil, terms: "https://somosamistad.org/terminos", site: site)
+        let server = LegalLinks.resolve(server: LegalTexts(privacyUrl: nil, termsUrl: "https://panel.org/terminos"), app: app)
+        #expect(server.termsURL == URL(string: "https://panel.org/terminos"), "Los términos del servidor ganan")
+        #expect(server.privacyURL == URL(string: "https://somosamistad.org/privacidad"))
+        for broken in ["https:", "https://", "https://<proyecto>.org/aviso", "<dirección>"] {
+            #expect(LegalLinks.app(privacy: broken, terms: broken, site: site)
+                == LegalLinks(privacyURL: URL(string: "https://somosamistad.org/privacidad"), termsURL: nil), "\(broken)")
+        }
+        #expect(LegalLinks.app(privacy: "  https://ejemplo.org/aviso \n", terms: nil, site: site).privacyURL == URL(string: "https://ejemplo.org/aviso"))
+        #expect(LegalLinks.none.isEmpty)
+        #expect(!LegalLinks(privacyURL: nil, termsURL: URL(string: "https://ejemplo.org")).isEmpty)
+        #expect(!LegalLinks(privacyURL: URL(string: "https://ejemplo.org"), termsURL: nil).isEmpty)
+    }
+
     @Test func signInAndMyAccountShowWhatTheyAreGiven() async {
         let links = LegalLinks.app(privacy: nil, terms: nil, site: site)
         let signIn = SignInViewModel(session: FakeAccountSession(isSignedIn: false), nonces: FixedAppleNonces(), allowsDevToken: false, legal: { links })

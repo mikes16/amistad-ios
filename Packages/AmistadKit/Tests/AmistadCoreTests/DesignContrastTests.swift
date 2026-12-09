@@ -97,11 +97,16 @@ struct DesignContrastTests {
         ("on-door-pass", ["door-pass"], 4.5),
         ("on-door-caution", ["door-caution"], 4.5),
         ("on-door-stop", ["door-stop"], 4.5),
+        // Los botones y las casillas encima de un veredicto: rellenos con el color del texto y su letra con el del
+        // fondo, o borde y casilla con el color del texto (`VerdictButtonStyle` en el escáner).
+        ("door-pass", ["on-door-pass"], 4.5),
+        ("door-caution", ["on-door-caution"], 4.5),
+        ("door-stop", ["on-door-stop"], 4.5),
     ]
 
     /// Lo que va encima de algo que no es un color liso (la cámara) tiene que ser opaco: un fondo translúcido deja
     /// el texto sobre lo que haya detrás.
-    private static let opaque = ["door-pass", "door-caution", "door-stop", "switch-on"]
+    private static let opaque = ["door-pass", "door-caution", "door-stop", "on-door-pass", "on-door-caution", "on-door-stop", "switch-on"]
 
     @Test func whatGoesOverTheCameraIsOpaqueInBothThemes() throws {
         let tokens = try Tokens()

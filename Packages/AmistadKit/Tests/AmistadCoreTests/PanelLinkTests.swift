@@ -53,6 +53,13 @@ struct PanelLinkTests {
         func url(_ link: String) -> String? { LinkTarget.url(fromLink: link, site: site)?.absoluteString }
         // Sin esquema y sin un servidor que se vea como uno: ante la duda, no hay a dónde ir.
         #expect(url("guia.pdf") == nil)
+        #expect(url("foto.JPG") == nil)
+        #expect(url("v1.2/notas") == nil, "un número no es dominio")
+        // Sin lista de dominios: cualquier etiqueta de letras que no sea una extensión de archivo.
+        #expect(url("bit.ly/amistad") == "https://bit.ly/amistad")
+        #expect(url("forms.gle/abc") == "https://forms.gle/abc")
+        #expect(url("youtu.be/xyz") == "https://youtu.be/xyz")
+        #expect(url("www.ejemplo.pdf") == "https://www.ejemplo.pdf", "con www sí es servidor")
         #expect(url("ejemplo.org:8080/x") == "https://ejemplo.org:8080/x", "un servidor con puerto")
         #expect(url("tel:+528441234567") == "tel:+528441234567")
         #expect(LinkTarget(link: "HTTPS://SomosAmistad.org/eventos/ev_1", site: site, isSignedIn: true) == .event(id: "ev_1"))

@@ -32,7 +32,7 @@ public struct GroupDetailScreen: View {
                     Banner("Este grupo ya no está en el directorio.", tone: .warning)
                 } else if let error = model.detailError {
                     VStack(alignment: .leading, spacing: Space.s10) {
-                        Banner("No pudimos cargar todo. \(error.message)", tone: .warning)
+                        Banner(Sentences.join("No pudimos cargar todo.", error.message), tone: .warning)
                         Button("Reintentar") { Task { await model.load() } }
                             .buttonStyle(.amistad(.tint, height: .medium))
                     }

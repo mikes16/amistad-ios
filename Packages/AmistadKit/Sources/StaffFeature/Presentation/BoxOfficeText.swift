@@ -24,7 +24,7 @@ enum BoxOfficeText {
     static let unavailable = "Hay un cobro guardado de este evento que no se pudo leer (¿el teléfono se acaba de reiniciar y sigue bloqueado?). No se sabe si está sin confirmar: mientras no se lea, aquí no se cobra. Toca «Volver a intentar»."
     /// El servidor no cobró (contestó con un error o lo rechazó antes de correr la operación).
     static func notCharged(_ error: AppError) -> String {
-        "\(StaffText.failure(error, doing: "cobrar")) No se cobró nada."
+        Sentences.join(StaffText.failure(error, doing: "cobrar"), "No se cobró nada.")
     }
     /// No se pudo escribir el cobro en el teléfono antes de mandarlo.
     static let notSaved = "No se pudo guardar el cobro en el teléfono antes de mandarlo (¿sin espacio?). No se cobró nada: libera espacio y vuelve a intentarlo."

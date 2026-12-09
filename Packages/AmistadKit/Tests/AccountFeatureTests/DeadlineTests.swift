@@ -6,7 +6,9 @@ import Testing
 @Suite("Cuenta: el tope de espera")
 struct DeadlineTests {
     @Test func inTimeTheOperationAnswers() async {
-        let value = await withDeadline(.seconds(5), fallback: "tope") {
+        // Un tope muy largo: la operación contesta de inmediato y gana sin depender de qué tan cargada esté la máquina
+        // (con 5 s, en un simulador saturado el tope podía llegar antes de que la operación empezara).
+        let value = await withDeadline(.seconds(3600), fallback: "tope") {
             Task.isCancelled ? "cancelada" : "operación"
         }
         #expect(value == "operación")
