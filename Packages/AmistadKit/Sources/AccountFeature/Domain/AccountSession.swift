@@ -9,6 +9,9 @@ public protocol AccountSession: SessionAccount {
     var isSigningOut: Bool { get }
     /// Con qué se puede entrar. Vacío si esta compilación no tiene configurado Supabase.
     var providers: [SignInProvider] { get }
+    /// Las identidades de mi cuenta (Apple, Google): todas las que tiene, no solo con la que entré esta vez. Con Apple
+    /// entre ellas, borrar la cuenta pide confirmar con Apple. Vacío sin sesión.
+    var linkedProviders: Set<SignInProvider> { get }
     /// Algo que la app le dice una vez a la persona (la sesión terminó, la cuenta se borró). `nil` si no hay.
     var notice: SessionNotice? { get }
     /// El nombre que entregó Apple al entrar por primera vez, para no volver a pedirlo en blanco.
@@ -22,8 +25,9 @@ public protocol AccountSession: SessionAccount {
     /// Sale de la cuenta: da de baja el teléfono primero, mientras el token todavía sirve. Siempre se puede:
     /// si la baja falla o tarda, se sale igual. Si ya se está saliendo, espera a que termine.
     func signOut() async
-    /// La API ya borró la cuenta (y con ella el teléfono registrado): la sesión se cierra solo aquí.
-    func endAfterDeletion() async
+    /// La API ya borró la cuenta (y con ella el teléfono registrado): la sesión se cierra solo aquí. Si se borró sin
+    /// confirmar con Apple (`appleAccessRemains`), el aviso dice cómo quitarle el acceso en Ajustes.
+    func endAfterDeletion(appleAccessRemains: Bool) async
     /// La app volvió al frente: si hay una sesión guardada que no se pudo leer al arrancar (el teléfono no
     /// se había desbloqueado), la abre. Mientras hay un inicio de sesión en curso no abre nada: esa sesión
     /// la abre la entrada.
@@ -37,11 +41,14 @@ public enum SessionNotice: Hashable, Sendable {
     case expired
     /// La cuenta se borró desde «Mi cuenta».
     case accountDeleted
+    /// La cuenta se borró sin confirmar con Apple («Borrar de todos modos»): la app sigue en «Iniciar sesión con
+    /// Apple» de su Apple ID hasta que la persona la quite.
+    case accountDeletedAppleAccessRemains
 
     public var title: String {
         switch self {
         case .expired: return "Tu sesión terminó"
-        case .accountDeleted: return "Tu cuenta se borró"
+        case .accountDeleted, .accountDeletedAppleAccessRemains: return "Tu cuenta se borró"
         }
     }
 
@@ -49,7 +56,17 @@ public enum SessionNotice: Hashable, Sendable {
         switch self {
         case .expired: return "Inicia sesión de nuevo para ver tus boletos, tu familia y tus avisos."
         case .accountDeleted: return "Tu perfil y tus datos de contacto ya no están en Amistad."
+        case .accountDeletedAppleAccessRemains:
+            return "Tu perfil y tus datos de contacto ya no están en Amistad. "
+                + "Para quitarle a la app el acceso a tu Apple ID, ve a Ajustes → Apple ID → Iniciar sesión con Apple."
         }
+    }
+}
+
+public extension AccountSession {
+    /// Se borró confirmando con Apple, o la cuenta no tenía Apple.
+    func endAfterDeletion() async {
+        await endAfterDeletion(appleAccessRemains: false)
     }
 }
 

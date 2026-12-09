@@ -8,9 +8,24 @@ public protocol GroupsRepository: Sendable {
     /// Un grupo activo; `not_found` si ya no existe o no está activo.
     func group(id: GroupSummary.ID) async throws -> GroupDetail
     /// Pide unirse a un grupo con mi sesión: la API toma nombre y celular de mi perfil, y lo que se manda aquí
-    /// solo llena lo que al perfil le falta. Devuelve el mensaje para mostrar (el mismo aunque ya hubiera una
-    /// solicitud pendiente).
+    /// solo llena lo que al perfil le falta (un celular del perfil que no cumple la regla, la API no lo usa). Devuelve
+    /// el mensaje para mostrar (el mismo aunque ya hubiera una solicitud pendiente). Sin un celular que sirva, ni en el
+    /// perfil ni en lo que se manda, lanza `JoinPhoneRejected`; sin sesión, `unauthenticated`.
     func requestToJoin(groupId: GroupSummary.ID, name: String?, phone: String?) async throws -> String
+}
+
+/// La API no aceptó la solicitud por el celular (`validation_failed` en `input.phone`): no hay uno que sirva, ni en mi
+/// perfil ni en lo que se mandó. Con su mensaje, para mostrarlo junto al campo.
+public struct JoinPhoneRejected: Error, Hashable, Sendable {
+    public let message: String
+
+    public init(message: String) {
+        self.message = message
+    }
+}
+
+extension JoinPhoneRejected: AppErrorConvertible {
+    public var appError: AppError { AppError(.failed, code: "validation_failed") }
 }
 
 /// Lo que se muestra de mi perfil al pedir unirse: con quien dirige el grupo se comparten mi nombre y mi celular.

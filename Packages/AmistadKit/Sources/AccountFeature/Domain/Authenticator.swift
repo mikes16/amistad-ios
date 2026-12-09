@@ -68,6 +68,9 @@ public enum RejectionOutcome: Hashable, Sendable {
 public protocol Authenticator: Sendable {
     /// Con qué se puede entrar en esta compilación. Vacío si falta configurar Supabase.
     var providers: [SignInProvider] { get }
+    /// Las identidades de la cuenta guardada ahora, según lo que el servicio sabe de ella: todas las que tiene (Apple,
+    /// Google), no solo con la que entró esta vez. Vacío sin sesión o con un token de desarrollo.
+    var linkedProviders: Set<SignInProvider> { get }
     /// Si hay una sesión guardada en el teléfono. Puede estar vencida: se renueva al pedir el token.
     var hasSession: Bool { get }
     /// El token guardado ahora, sin renovarlo. Sirve para saber si un rechazo de la API es del token vigente.

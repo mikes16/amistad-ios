@@ -21,15 +21,12 @@ struct ProfileFormTests {
         #expect(form(name: String(repeating: "a", count: 201)).problems(today: today) == [.name: "El nombre es demasiado largo."])
         #expect(form(name: String(repeating: "a", count: 200)).problems(today: today).isEmpty)
 
-        for phone in ["8441234567", "+52 (844) 123-4567", " 844 123 4567 "] {
+        // La regla única de la API para un celular (`PhoneNumber`): también con puntos, que antes el perfil no aceptaba.
+        for phone in ["8441234567", "+52 (844) 123-4567", " 844 123 4567 ", "844.123.4567"] {
             #expect(form(phone: phone).problems(today: today).isEmpty, "\(phone)")
         }
-        for phone in ["123456", "844-ABC-1234", "844.123.4567", String(repeating: "1", count: 26)] {
-            #expect(form(phone: phone).problems(today: today) == [.phone: "Escribe un celular válido."], "\(phone)")
-        }
-        // Lo guarda la API, pero no sirve para que quien dirige un grupo te contacte.
-        for phone in [" 1234567 ", "1234567890123456"] {
-            #expect(form(phone: phone).problems(today: today) == [.phone: "Escribe un celular de 10 dígitos, o con la lada del país."], "\(phone)")
+        for phone in ["123456", "844-ABC-1234", String(repeating: "1", count: 26), " 1234567 ", "1234567890123456", "844\t123\t4567", "52+8441234567"] {
+            #expect(form(phone: phone).problems(today: today) == [.phone: "Escribe un celular válido (de 10 a 15 dígitos)."], "\(phone)")
         }
 
         #expect(form(birthDate: today).problems(today: today).isEmpty)
@@ -39,15 +36,19 @@ struct ProfileFormTests {
         #expect(form(birthDate: CalendarDay(year: 1899, month: 12, day: 31)).problems(today: today) == invalid)
     }
 
-    @Test func aSavedShortPhoneOnlyAsksToBeFixedWhenEdited() {
-        let me = Me(personId: "p", name: "Ana", email: nil, phone: "8441234", birthDate: nil)
-        var edited = ProfileForm(me)
-        edited.name = "Ana Torres"
-        #expect(edited.problems(today: today).isEmpty, "No impide guardar lo demás")
-        edited.phone = "8441235"
-        #expect(edited.problems(today: today) == [.phone: "Escribe un celular de 10 dígitos, o con la lada del país."])
-        edited.phone = "844 123 4567"
-        #expect(edited.problems(today: today).isEmpty)
+    @Test func aSavedPhoneThatBreaksTheRuleOnlyAsksToBeFixedWhenEdited() {
+        // Uno corto, y uno con letras: los dos se guardaron antes de la regla única.
+        for saved in ["8441234", "844 123 4567 cel"] {
+            let me = Me(personId: "p", name: "Ana", email: nil, phone: saved, birthDate: nil)
+            var edited = ProfileForm(me)
+            edited.name = "Ana Torres"
+            #expect(edited.problems(today: today).isEmpty, "\(saved): no impide guardar lo demás")
+            #expect(edited.changes(from: me) == ProfileChanges(name: "Ana Torres"), "\(saved): ni se manda")
+            edited.phone = "8441235"
+            #expect(edited.problems(today: today) == [.phone: "Escribe un celular válido (de 10 a 15 dígitos)."])
+            edited.phone = "844 123 4567"
+            #expect(edited.problems(today: today).isEmpty)
+        }
     }
 
     @Test func changesAreOnlyWhatDiffers() {
@@ -145,7 +146,7 @@ struct CompleteProfileViewModelTests {
 
         #expect(model.problems == [
             .name: "Escribe tu nombre.",
-            .phone: "Escribe un celular válido.",
+            .phone: "Escribe un celular válido (de 10 a 15 dígitos).",
             .birthDate: "La fecha de nacimiento no es válida.",
         ])
         #expect(await repository.savedChanges.isEmpty)
@@ -314,7 +315,7 @@ struct AccountViewModelTests {
         let (model, repository, session) = makeModel()
         await model.load()
 
-        await model.deleteAccount()
+        await model.deleteAccount(confirmingWith: FakeAppleConfirmation())
 
         #expect(await repository.deleteRequests == 1)
         #expect(model.isDeleted)
@@ -327,7 +328,7 @@ struct AccountViewModelTests {
         let (model, _, session) = makeModel(deletion: .blocked(registrations: 2, waitlistEntries: 1))
         await model.load()
 
-        await model.deleteAccount()
+        await model.deleteAccount(confirmingWith: FakeAppleConfirmation())
 
         #expect(!model.isDeleted)
         #expect(session.calls.isEmpty)
@@ -347,13 +348,13 @@ struct AccountViewModelTests {
         let (model, repository, session) = makeModel()
         await model.load()
         await repository.setFailure(AppError(.offline))
-        await model.deleteAccount()
+        await model.deleteAccount(confirmingWith: FakeAppleConfirmation())
         #expect(model.errorMessage == AppError(.offline).message)
         #expect(!model.isDeleted)
         #expect(session.calls.isEmpty)
 
         await repository.setFailure(AppError(.failed))
-        await model.deleteAccount()
+        await model.deleteAccount(confirmingWith: FakeAppleConfirmation())
         #expect(model.errorMessage == "No pudimos borrar tu cuenta. Inténtalo de nuevo.")
     }
 }

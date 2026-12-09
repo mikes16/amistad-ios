@@ -40,12 +40,18 @@ public final class TicketViewModel {
     private let offline: OfflineTickets
     private let session: any SessionStatus
     private let isWalletEnabled: @MainActor () -> Bool
+    private let registrations: (any MyRegistrationsRepository)?
     private let now: @Sendable () -> Date
     /// La sesión con que se abrió: lo que llegue con otra no se muestra.
     private let generation: Int
+    /// Su registro dice que la iglesia ya canceló la función (`sessionCancelled`), aunque la API todavía no anule el
+    /// boleto: no sirve, no se comparte ni va a Wallet.
+    public private(set) var sessionCancelled = false
 
     /// - Parameters:
     ///   - isWalletEnabled: si Apple Wallet está encendido en la configuración remota (`features.wallet`).
+    ///   - registrations: para leer el registro de un boleto de mi familia con función: dice si la iglesia ya la canceló
+    ///     (el boleto no lo dice hasta que la API lo anula). Sin él no se pregunta.
     ///   - now: la hora de ahora; las pruebas la fijan.
     public init(
         ticket: Ticket,
@@ -54,6 +60,7 @@ public final class TicketViewModel {
         offline: OfflineTickets,
         session: any SessionStatus,
         isWalletEnabled: @escaping @MainActor () -> Bool,
+        registrations: (any MyRegistrationsRepository)? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.ticket = ticket
@@ -62,6 +69,7 @@ public final class TicketViewModel {
         self.offline = offline
         self.session = session
         self.isWalletEnabled = isWalletEnabled
+        self.registrations = registrations
         self.now = now
         generation = session.generation
     }
@@ -72,7 +80,7 @@ public final class TicketViewModel {
     }
 
     public var content: TicketContent {
-        TicketContent(ticket, now: now())
+        TicketContent(ticket, now: now(), sessionCancelled: sessionCancelled)
     }
 
     /// El título de la pantalla: «Pase de Ana López», o solo «Boleto» si la sesión cambió (ya no se nombra a
@@ -93,12 +101,13 @@ public final class TicketViewModel {
         !sessionChanged && isWalletEnabled() && isUsable
     }
 
-    /// Activo, de un evento que no se canceló ni terminó.
+    /// Activo, de un evento (y una función) que no se canceló ni terminó.
     private var isUsable: Bool {
-        ticket.status == .active && !ticket.event.cancelled && !ticket.eventEnded(now: now())
+        ticket.status == .active && !ticket.event.cancelled && !sessionCancelled && !ticket.eventEnded(now: now())
     }
 
-    /// Pregunta a la API cómo está el boleto. Sin respuesta, se queda lo que había.
+    /// Pregunta a la API cómo está el boleto. Sin respuesta, se queda lo que había. Un boleto activo de mi familia, con
+    /// función, pregunta además por su registro: si la iglesia ya canceló la función, se dice (`sessionCancelled`).
     public func refresh() async {
         guard !sessionChanged else { return }
         do {
@@ -110,7 +119,12 @@ public final class TicketViewModel {
         } catch {
             guard !sessionChanged else { return }
             isOffline = AppError(error).reason == .offline
+            return
         }
+        guard let registrations, !ticket.shared, ticket.sessionId != nil, ticket.status == .active, !ticket.event.cancelled,
+              let registration = try? await registrations.registration(id: ticket.registrationId),
+              !sessionChanged else { return }
+        sessionCancelled = registration.sessionCancelled
     }
 
     /// «Compartir boleto»: pide el enlace y abre la hoja de compartir. Tocar dos veces no pide dos enlaces.
@@ -207,6 +221,8 @@ public struct TicketContent: Equatable, Sendable {
         case used(String)
         /// El evento se canceló.
         case eventCancelled
+        /// La iglesia canceló la función del boleto (lo dice su registro; la API lo anula después).
+        case sessionCancelled
         /// El evento ya terminó (un boleto de un registro anterior).
         case eventEnded
         /// La API dio un estado que la app no conoce: ni válido ni anulado.
@@ -233,7 +249,7 @@ public struct TicketContent: Equatable, Sendable {
     /// «Compartido contigo».
     public let sharedNote: String?
 
-    init(_ ticket: Ticket, now: Date) {
+    init(_ ticket: Ticket, now: Date, sessionCancelled: Bool = false) {
         title = ticket.event.title.localized
         let row = TicketRow(ticket, now: now)
         kind = row.title
@@ -244,20 +260,21 @@ public struct TicketContent: Equatable, Sendable {
         code = ticket.code
         sharedNote = ticket.shared ? "Compartido contigo" : nil
         let entry = ticket.entry(now: now)
-        validity = Self.validity(ticket, entry: entry, now: now)
+        validity = Self.validity(ticket, entry: entry, now: now, sessionCancelled: sessionCancelled)
         progress = validity == .valid ? Self.progress(entry) : nil
         entries = ticket.kind == .pass
             ? ticket.checkins.sorted { $0.scannedAt < $1.scannedAt }.map { Fmt.sentence("Entró el \(Fmt.dayAndTimeInSentence($0.scannedAt))") }
             : []
     }
 
-    private static func validity(_ ticket: Ticket, entry: TicketEntry, now: Date) -> Validity {
+    private static func validity(_ ticket: Ticket, entry: TicketEntry, now: Date, sessionCancelled: Bool) -> Validity {
         switch ticket.status {
         case .void: return .void
         case .unknown: return .unconfirmed
         case .active: break
         }
         if ticket.event.cancelled { return .eventCancelled }
+        if sessionCancelled { return .sessionCancelled }
         if ticket.eventEnded(now: now) { return .eventEnded }
         guard entry.everyone, let last = entry.last else { return .valid }
         let when = Fmt.dayAndTimeInSentence(last)

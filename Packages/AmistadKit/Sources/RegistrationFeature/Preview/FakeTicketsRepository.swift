@@ -68,6 +68,11 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
         mine = tickets
     }
 
+    /// Desde ahora, el enlace de `token` contesta esto (p. ej. `mine` con otra sesión).
+    public func setShared(_ ticket: SharedTicket, token: String) {
+        shared[token] = ticket
+    }
+
     /// Las siguientes veces que me anote contesta esto, en orden.
     public func enqueueJoin(_ outcomes: JoinWaitlistOutcome...) {
         joinOutcomes.append(contentsOf: outcomes)
@@ -115,8 +120,14 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
     public func claimSharedTicket(token: String) async throws -> Ticket {
         claimRequests.append(token)
         if let error { throw error }
-        // Como la API: un enlace ya guardado en una cuenta no se vuelve a guardar.
-        guard let ticket = shared[token], !ticket.claimed else { throw AppError(.failed, code: "not_found") }
+        // Como la API: un enlace ya guardado en una cuenta no se vuelve a guardar, salvo que ya sea mío (no lo gasta).
+        guard let ticket = shared[token], !ticket.claimed || ticket.mine else { throw AppError(.failed, code: "not_found") }
+        // Desde ahora el enlace dice que ya se guardó, y que es mío.
+        shared[token] = SharedTicket(
+            code: ticket.code, kind: ticket.kind, status: ticket.status, holderNames: ticket.holderNames,
+            sessionStartsAt: ticket.sessionStartsAt, event: ticket.event, expiresAt: ticket.expiresAt,
+            claimed: ticket.mine ? ticket.claimed : true, mine: true
+        )
         let saved = Ticket(
             id: "t_shared_\(token)",
             code: ticket.code,

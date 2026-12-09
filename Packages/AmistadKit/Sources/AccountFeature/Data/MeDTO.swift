@@ -68,3 +68,57 @@ enum DeleteMeResultDTO: Decodable, Sendable {
         }
     }
 }
+
+/// Respuesta de `AccountDeletionCheck`: mi persona, mi familia y mis registros próximos.
+struct AccountDeletionCheckResponse: Decodable, Sendable {
+    let me: CheckedMe
+    let registrations: [CheckedRegistration]
+
+    struct CheckedMe: Decodable, Sendable {
+        let personId: String
+        let family: Family?
+    }
+
+    struct Family: Decodable, Sendable {
+        let members: [Member]
+    }
+
+    struct Member: Decodable, Sendable {
+        let personId: String
+        let hasAccount: Bool
+    }
+
+    struct CheckedRegistration: Decodable, Sendable {
+        let id: String
+        let status: String
+        let event: Event
+        let attendees: [Attendee]
+    }
+
+    struct Event: Decodable, Sendable {
+        let cancelled: Bool
+    }
+
+    struct Attendee: Decodable, Sendable {
+        let personId: String?
+        let active: Bool
+    }
+
+    /// Los estados que ocupan lugar para la API al borrar la cuenta (`ACTIVE_REGISTRATION_STATUSES`). Uno que esta
+    /// versión no conozca no cuenta: lo que no se sabe lo dice la API al borrar.
+    static let holdingPlaces: Set<String> = ["pending_payment", "confirmed", "waitlisted"]
+
+    func toDomain() -> DeletionCheck {
+        DeletionCheck(
+            personId: me.personId,
+            othersHaveAccount: (me.family?.members ?? []).filter { $0.personId != me.personId }.map(\.hasAccount),
+            registrations: registrations.map { registration in
+                DeletionCheck.Registration(
+                    id: registration.id,
+                    holdsPlaces: Self.holdingPlaces.contains(registration.status) && !registration.event.cancelled,
+                    peopleWithPlace: Set(registration.attendees.filter(\.active).compactMap(\.personId))
+                )
+            }
+        )
+    }
+}

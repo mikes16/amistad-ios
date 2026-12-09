@@ -7,20 +7,33 @@ public actor FakeAccountRepository: AccountRepository {
     private var account: Me
     private var error: (any Error)?
     private let deletion: AccountDeletion
+    private var check: DeletionCheck?
+    private var checkError: (any Error)?
 
     /// Cuántas veces se pidió `me`.
     public private(set) var requests = 0
     /// Los cambios que se guardaron, en orden.
     public private(set) var savedChanges: [ProfileChanges] = []
-    public private(set) var deleteRequests = 0
+    /// El código de Apple de cada vez que se pidió borrar, en orden (`nil`: sin código).
+    public private(set) var deletedWith: [AppleAuthorizationCode?] = []
+    public var deleteRequests: Int { deletedWith.count }
+    /// Cuántas veces se revisó si se puede borrar.
+    public private(set) var checkRequests = 0
 
     /// - Parameters:
     ///   - failing: si es `true`, todo falla sin conexión.
     ///   - deletion: lo que contesta `deleteMe`.
-    public init(me: Me = .sample, failing: Bool = false, deletion: AccountDeletion = .deleted) {
+    ///   - check: lo que contesta `deletionCheck`; `nil`: mi persona sin familia ni registros.
+    public init(me: Me = .sample, failing: Bool = false, deletion: AccountDeletion = .deleted, check: DeletionCheck? = nil) {
         account = me
         error = failing ? AppError(.offline) : nil
         self.deletion = deletion
+        self.check = check
+    }
+
+    /// Revisar si se puede borrar falla con esto (`nil`: ya no falla).
+    public func setCheckFailure(_ error: (any Error)?) {
+        checkError = error
     }
 
     /// Desde ahora falla (`nil`: ya no falla).
@@ -41,10 +54,16 @@ public actor FakeAccountRepository: AccountRepository {
         return account
     }
 
-    public func deleteMe() async throws -> AccountDeletion {
-        deleteRequests += 1
+    public func deleteMe(appleAuthorizationCode: AppleAuthorizationCode?) async throws -> AccountDeletion {
+        deletedWith.append(appleAuthorizationCode)
         if let error { throw error }
         return deletion
+    }
+
+    public func deletionCheck() async throws -> DeletionCheck {
+        checkRequests += 1
+        if let checkError { throw checkError }
+        return check ?? DeletionCheck(personId: account.personId, othersHaveAccount: [], registrations: [])
     }
 }
 
@@ -93,6 +112,9 @@ public final class FakeAccountSession: AccountSession {
     public private(set) var notice: SessionNotice?
     public private(set) var suggestedName: String?
     public var providers: [SignInProvider]
+    /// Las identidades de la cuenta: con Apple, borrarla pide confirmar con Apple.
+    public var linkedIdentities: Set<SignInProvider>
+    public var linkedProviders: Set<SignInProvider> { isSignedIn ? linkedIdentities : [] }
     public private(set) var calls: [Call] = []
     /// Si no es `nil`, entrar con Apple o Google falla con esto.
     public var signInError: SignInError?
@@ -103,9 +125,15 @@ public final class FakeAccountSession: AccountSession {
     /// Si no es `nil`, entrar con Google espera esto antes de terminar: las pruebas ven la pantalla trabajando.
     public var pendingSignIn: (@MainActor () async -> Void)?
 
-    public init(isSignedIn: Bool = true, providers: [SignInProvider] = [.apple, .google], suggestedName: String? = nil) {
+    public init(
+        isSignedIn: Bool = true,
+        providers: [SignInProvider] = [.apple, .google],
+        linkedProviders: Set<SignInProvider> = [.google],
+        suggestedName: String? = nil
+    ) {
         self.isSignedIn = isSignedIn
         self.providers = providers
+        linkedIdentities = linkedProviders
         self.suggestedName = suggestedName
     }
 
@@ -141,10 +169,10 @@ public final class FakeAccountSession: AccountSession {
         setSignedIn(false)
     }
 
-    public func endAfterDeletion() async {
+    public func endAfterDeletion(appleAccessRemains: Bool) async {
         calls.append(.endAfterDeletion)
         setSignedIn(false)
-        notice = .accountDeleted
+        notice = appleAccessRemains ? .accountDeletedAppleAccessRemains : .accountDeleted
     }
 
     public func restoreIfNeeded() {
@@ -231,13 +259,15 @@ public extension CompleteProfileViewModel {
 }
 
 public extension AccountViewModel {
+    /// - Parameter linked: las identidades de la cuenta; con Apple, borrar pide confirmar con Apple.
     static func preview(
         deletion: AccountDeletion = .deleted,
-        signedIn: Bool = true
+        signedIn: Bool = true,
+        linked: Set<SignInProvider> = [.google]
     ) -> AccountViewModel {
         AccountViewModel(
             repository: FakeAccountRepository(deletion: deletion),
-            session: FakeAccountSession(isSignedIn: signedIn),
+            session: FakeAccountSession(isSignedIn: signedIn, linkedProviders: linked),
             now: { Sample.now }
         )
     }

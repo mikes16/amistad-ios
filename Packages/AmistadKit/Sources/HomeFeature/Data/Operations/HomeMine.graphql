@@ -11,6 +11,7 @@ query HomeMine {
     balanceDue
     payBy
     holdExpiresAt
+    sessionCancelled
     event {
       id
       startsOn

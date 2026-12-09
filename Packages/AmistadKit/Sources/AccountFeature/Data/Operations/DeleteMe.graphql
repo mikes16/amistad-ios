@@ -1,5 +1,5 @@
-mutation DeleteMe {
-  deleteMe {
+mutation DeleteMe($appleAuthorizationCode: String) {
+  deleteMe(appleAuthorizationCode: $appleAuthorizationCode) {
     __typename
     ... on AccountDeleted {
       deletedAt

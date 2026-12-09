@@ -57,6 +57,20 @@ final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
         client == nil ? [] : [.apple, .google]
     }
 
+    /// Las identidades de la cuenta guardada, según Supabase: las de `identities` y las que anota en `app_metadata`
+    /// (`providers`, todas las que tiene; `provider`, con la que se creó), que es lo que la API lee del token. No solo
+    /// con la que entró esta vez: con Apple entre ellas, borrar la cuenta pide confirmar con Apple. Con un token de
+    /// desarrollo, ninguna.
+    var linkedProviders: Set<SignInProvider> {
+        guard storedDevToken == nil, let user = client?.currentSession?.user else { return [] }
+        var names = Set((user.identities ?? []).map(\.provider))
+        names.formUnion(user.appMetadata["providers"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+        if let provider = user.appMetadata["provider"]?.stringValue {
+            names.insert(provider)
+        }
+        return Set(names.compactMap(SignInProvider.init(rawValue:)))
+    }
+
     var hasSession: Bool {
         currentToken != nil
     }

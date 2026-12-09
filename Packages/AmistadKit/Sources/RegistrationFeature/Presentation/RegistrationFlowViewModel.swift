@@ -108,7 +108,7 @@ public final class RegistrationFlowViewModel {
     private let register: RegisterForEvent
     private let payRegistration: PayRegistration
     private let cancelRegistration: CancelRegistration
-    /// El saldo que dio la API al cambiar el precio (`priceChanged`): lo que se espera pagar ahora.
+    /// Lo que se debe ahora según la API (`priceChanged`: cambió el precio o entró un pago): lo que se espera pagar.
     private var repricedBalance: Int?
     private let now: @Sendable () -> Date
     /// La sesión con la que se abrió el registro. Lo que llegue con otra se descarta.
@@ -535,10 +535,23 @@ public final class RegistrationFlowViewModel {
                 checkoutState = .notPaid(message: Fmt.sentence(message))
             case .paymentMethodNotAllowed:
                 checkoutState = .notPaid(message: "Este registro ya no se puede pagar con tarjeta. Paga en la iglesia.")
-            case .priceChanged(let newTotal):
-                let balance = max(0, newTotal - hold.amountPaid)
-                repricedBalance = balance
-                checkoutState = .notPaid(message: "El precio cambió: ahora falta pagar \(Fmt.money(balance)). Revisa y paga de nuevo.")
+            case .priceChanged(let newTotal, let newBalanceDue):
+                // Lo que se debe ya no es lo que se vio: cambió el precio, o entró un pago entretanto. Se muestra y se
+                // manda lo que la API dice que se debe; sin eso (una API anterior), se vuelve a leer el registro y es el
+                // total nuevo menos lo pagado de ahora.
+                let due: Int
+                if let newBalanceDue {
+                    due = newBalanceDue
+                } else {
+                    let fresh = try? await registrations.registration(id: hold.id)
+                    guard !sessionChanged else { return }
+                    due = max(0, newTotal - (fresh ?? hold).amountPaid)
+                }
+                repricedBalance = due
+                let what = newTotal == hold.total ? "Lo que debes cambió" : "El precio cambió"
+                checkoutState = .notPaid(message: due > 0
+                    ? "\(what): ahora falta pagar \(Fmt.money(due)). Revisa y paga de nuevo."
+                    : "\(what): ya no falta nada por pagar.")
             }
         } catch {
             guard !sessionChanged else { return }

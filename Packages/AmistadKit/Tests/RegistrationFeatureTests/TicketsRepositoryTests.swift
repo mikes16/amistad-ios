@@ -60,6 +60,7 @@ struct TicketsMappingTests {
     @Test func aSharedTicketMaps() throws {
         let full = try response("SharedTicket.full", as: SharedTicketResponse.self).sharedTicket.toDomain()
         #expect(full.holderNames == ["SharedTicket.holderNames"])
+        #expect(full.mine, "Ya es mío: lo dice la API")
         let minimal = try response("SharedTicket.minimal", as: SharedTicketResponse.self).sharedTicket.toDomain()
         #expect(minimal.sessionStartsAt == nil)
         #expect(minimal.claimed)

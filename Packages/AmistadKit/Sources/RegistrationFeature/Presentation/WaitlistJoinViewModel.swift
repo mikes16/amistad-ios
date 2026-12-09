@@ -132,6 +132,8 @@ public final class WaitlistJoinViewModel {
             return "Todavía hay lugares para tu grupo: regístrate directamente."
         case .notWaiting:
             return "Esa entrada ya no está en la lista de espera."
+        case .noFamily:
+            return "La lista de espera es por familia y tu cuenta todavía no tiene una. Pide ayuda en la iglesia para darla de alta."
         case .unknown:
             return message.isEmpty ? "No se puede entrar a la lista de espera." : Fmt.sentence(message)
         }

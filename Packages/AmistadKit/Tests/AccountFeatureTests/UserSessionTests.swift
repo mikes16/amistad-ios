@@ -231,6 +231,31 @@ struct UserSessionTests {
         #expect(fixture.log.events == ["auth.google", "device.sync(signedIn: true)", "auth.signOut"])
     }
 
+    @Test func deletedWithoutAppleTheNoticeSaysHowToRemoveTheAccess() async throws {
+        let fixture = SessionFixture()
+        let session = fixture.session
+        try await session.signInWithGoogle()
+
+        await session.endAfterDeletion(appleAccessRemains: true)
+
+        #expect(!session.isSignedIn)
+        #expect(session.notice == .accountDeletedAppleAccessRemains)
+        #expect(session.notice?.message.hasSuffix("ve a Ajustes → Apple ID → Iniciar sesión con Apple.") == true)
+    }
+
+    @Test func theAccountsIdentitiesAreAllItHasNotOnlyTheOneUsedNow() async throws {
+        let fixture = SessionFixture()
+        let session = fixture.session
+        fixture.authenticator.link([.apple, .google])
+        #expect(session.linkedProviders.isEmpty, "Sin sesión, ninguna")
+
+        try await session.signInWithGoogle()
+        #expect(session.linkedProviders == [.apple, .google], "Entró con Google, pero la cuenta también tiene Apple")
+
+        await session.signOut()
+        #expect(session.linkedProviders.isEmpty)
+    }
+
     // MARK: - F4: volver al frente
 
     @Test func returningToTheForegroundOpensASessionSavedMeanwhile() async {

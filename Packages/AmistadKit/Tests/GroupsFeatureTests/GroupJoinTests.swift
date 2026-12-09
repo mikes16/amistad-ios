@@ -101,10 +101,11 @@ struct GroupJoinTests {
         let repository = FakeGroupsRepository()
         let model = open(repository: repository, profiles: FixedJoinProfile(me(phone: nil)))
         await model.load()
-        for phone in ["844 123 4567 ext 12", "٨٤٤١٢٣٤٥٦٧", "844123456"] {
+        // La regla única (`PhoneNumber`): un espacio raro o un `+` en medio tampoco.
+        for phone in ["844 123 4567 ext 12", "٨٤٤١٢٣٤٥٦٧", "844123456", "844\t123\t4567", "52+8441234567"] {
             model.phone = phone
             await model.send()
-            #expect(model.phoneProblem == "Escribe un celular válido: 10 dígitos, o con la lada del país.", "\(phone)")
+            #expect(model.phoneProblem == "Escribe un celular válido (de 10 a 15 dígitos).", "\(phone)")
         }
         #expect(await repository.joinRequests.isEmpty)
         model.phone = "844.123.4567"
@@ -112,22 +113,73 @@ struct GroupJoinTests {
         #expect(await repository.joinRequests.first?.phone == "844.123.4567")
     }
 
-    @Test func aShortPhoneInTheProfileLeadsToMyAccount() async {
-        let repository = FakeGroupsRepository()
-        let profiles = FixedJoinProfile(me(phone: "8441234"))
-        let model = open(repository: repository, profiles: profiles)
-        await model.load()
-        #expect(model.profilePhoneIsIncomplete, "Mi cuenta lo guardó, pero la API de grupos no lo acepta")
-        #expect(!model.needsPhone, "No se puede escribir otro: con sesión manda el del perfil")
-        #expect(!model.canSend)
-        await model.send()
-        #expect(await repository.joinRequests.isEmpty)
+    @Test func aProfilePhoneThatBreaksTheRuleIsAskedHere() async {
+        // Los dos los guardó el perfil antes de la regla única; la API ya no los usa y toma el que se escriba aquí.
+        for saved in ["8441234", "844 123 4567 cel"] {
+            let repository = FakeGroupsRepository()
+            let model = open(repository: repository, profiles: FixedJoinProfile(me(phone: saved)))
+            await model.load()
+            #expect(model.profilePhoneIsIncomplete, "\(saved)")
+            #expect(model.profilePhone == nil, "\(saved): no se muestra como el que se comparte")
+            #expect(model.needsPhone, "\(saved): se escribe aquí, sin ir a «Mi cuenta»")
+            #expect(model.phoneHelp == "El celular de tu perfil no está completo. Se manda solo con esta solicitud; no se guarda en tu perfil.")
+            #expect(model.canSend)
 
-        // Lo corrige en «Mi cuenta» y vuelve: se pide el perfil de nuevo.
-        await profiles.set(me(phone: "844 123 4567"))
+            model.phone = " 844 123 4567 "
+            await model.send()
+            #expect(await repository.joinRequests.first?.phone == "844 123 4567", "\(saved)")
+            #expect(model.sentMessage != nil)
+        }
+    }
+
+    @Test func whenTheAPIAsksForThePhoneItIsAskedRightThere() async {
+        // El perfil tenía uno que sirve, pero ya no (lo borró en otro teléfono): la API contesta `validation_failed` en
+        // `input.phone`.
+        let repository = FakeGroupsRepository()
+        let model = open(repository: repository, profiles: FixedJoinProfile(me(phone: "8441234567")))
         await model.load()
-        #expect(!model.profilePhoneIsIncomplete)
+        #expect(!model.needsPhone)
+        await repository.setFailure(JoinPhoneRejected(message: "Escribe tu celular."))
+
+        await model.send()
+
+        #expect(model.needsPhone, "Se pide aquí mismo")
+        #expect(model.phoneProblem == "Escribe tu celular.", "Con el texto de la API, junto al campo")
+        #expect(model.problem == nil, "No es un error general")
+        #expect(model.phoneHelp == "Escribe tu celular. Se manda solo con esta solicitud; no se guarda en tu perfil.")
         #expect(model.canSend)
+
+        await repository.setFailure(nil)
+        model.phone = "844 765 4321"
+        await model.send()
+        #expect(await repository.joinRequests.map(\.phone) == [nil, "844 765 4321"])
+        #expect(model.sentMessage != nil)
+    }
+
+    @Test func whenTheSessionEndedItLeadsToSignIn() async {
+        let held = HeldJoin()
+        var signIns = 0
+        let model = GroupJoinViewModel(
+            group: GroupSummary.samples[0], repository: held, profiles: FixedJoinProfile(me(phone: "8441234567")),
+            session: session, sent: {}, signIn: { signIns += 1 }
+        )
+        await model.load()
+        #expect(!model.needsSignIn)
+        model.signIn()
+        #expect(signIns == 0, "Con sesión no se ofrece")
+
+        let sending = Task { await model.send() }
+        await held.answers.requested()
+        // La API contestó `unauthenticated` y la sesión se cerró (lo hace la sesión de la app, no la hoja).
+        session.isSignedIn = false
+        await held.answers.fail(AppError(.unauthenticated, code: "unauthenticated"))
+        await sending.value
+
+        #expect(model.needsSignIn, "Lleva a entrar")
+        #expect(model.problem == nil, "No es un error genérico")
+        #expect(!model.canSend)
+        model.signIn()
+        #expect(signIns == 1)
     }
 
     @Test func aDoubleTapSendsOnce() async {
@@ -171,7 +223,8 @@ struct GroupJoinTests {
 
         #expect(GroupJoinViewModel.text(for: AppError(.failed, code: "rate_limited")) == "Demasiados intentos. Espera un momento.")
         #expect(GroupJoinViewModel.text(for: AppError(.failed, code: "rate_limited", retryAfter: 120)) == "Demasiados intentos. Espera 2 minutos e inténtalo de nuevo.")
-        #expect(GroupJoinViewModel.text(for: AppError(.failed, code: "validation_failed")) == "No pudimos verificar tu sesión. Inténtalo de nuevo en un momento.")
+        // La sesión sigue, pero la API no pudo comprobarla: se dice, y se puede reintentar (no lleva a entrar).
+        #expect(GroupJoinViewModel.text(for: AppError(.sessionUnverified, code: "unauthenticated")) == "No pudimos verificar tu sesión. Inténtalo de nuevo en un momento.")
     }
 
     @Test func withoutAMessageFromTheAPIThereIsOneOfItsOwn() async {

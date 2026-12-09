@@ -106,6 +106,9 @@ public final class UserSession: AccountSession {
 
     public var providers: [SignInProvider] { authenticator.providers }
 
+    /// Las identidades de la cuenta guardada, según el servicio de sesión. Vacío sin sesión.
+    public var linkedProviders: Set<SignInProvider> { isSignedIn ? authenticator.linkedProviders : [] }
+
     /// La llave de la cuenta, mientras hay sesión.
     public var accountKey: String? {
         isSignedIn ? authenticator.accountKey : nil
@@ -176,10 +179,10 @@ public final class UserSession: AccountSession {
         await finish(task)
     }
 
-    public func endAfterDeletion() async {
+    public func endAfterDeletion(appleAccessRemains: Bool) async {
         guard isSignedIn, closing == nil else { return }
         // La API ya borró el teléfono con la cuenta: no hay baja que hacer.
-        close(notice: .accountDeleted)
+        close(notice: appleAccessRemains ? .accountDeletedAppleAccessRemains : .accountDeleted)
         let task = Task { await forget() }
         closing = task
         await finish(task)

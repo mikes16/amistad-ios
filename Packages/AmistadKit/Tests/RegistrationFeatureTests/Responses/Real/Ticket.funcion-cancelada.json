@@ -1,27 +1,27 @@
 {
   "data": {
     "ticket": {
-      "id": "01a25b6c-493d-7726-958b-f522181ba220",
-      "code": "AMS1.dev.Wrqk5O6a_pqL8VLnq0GnMw.xC3Dda7DbTefzvWeBUPubpubZ3UULPcfdI-PmMomH5LUetfwG2b44sDREeI6Aif1hnoxYy97ym-n4LnjCFztCQ",
+      "id": "01a25c0f-803e-75ee-853d-ac9cf11932d6",
+      "code": "AMS1.dev.7H3R_RdakmKOdiz1h2n2Pw.WVEFMavheDkiPG12CNdjKid6cU4YSjlG5Q_6gp89_9XYyLw0sgqWKoxJHES5tHx6GaOwoKolLc3GxRKL7YceDQ",
       "kind": "ticket",
       "status": "void",
-      "registrationId": "01a25b6c-48f6-70c7-9afd-6cfb416b7ef2",
-      "sessionId": "01a25b6c-4858-72c1-90aa-492f674122b2",
+      "registrationId": "01a25c0f-7fca-7749-b747-a23f746c102b",
+      "sessionId": "01a25c0f-7ebb-7414-8782-efcf624fda87",
       "sessionStartsAt": "2026-12-12T18:00:00-06:00",
       "shared": false,
       "holders": [],
       "checkins": [
         {
-          "id": "01a25b6c-4958-74d5-87bf-d2ec1de6d172",
-          "attendeeId": "01a25b6c-48f7-7287-94a7-0c5d7ac47ccf",
+          "id": "01a25c0f-806f-72da-bcdb-7d86feacb735",
+          "attendeeId": "01a25c0f-7fcc-74a0-9af7-2aa77c3eba7c",
           "mode": "per_session",
-          "scannedAt": "2026-12-09T09:29:13-06:00",
+          "scannedAt": "2026-12-09T12:27:29-06:00",
           "dayId": null,
-          "sessionId": "01a25b6c-4858-72c1-90aa-492f674122b2"
+          "sessionId": "01a25c0f-7ebb-7414-8782-efcf624fda87"
         }
       ],
       "event": {
-        "id": "01a25b6c-4825-7768-acf7-592ff621c3b6",
+        "id": "01a25c0f-7e5e-70d4-a1a5-c09fa6c850f9",
         "startsOn": "2026-12-12",
         "endsOn": "2026-12-13",
         "cancelled": false,

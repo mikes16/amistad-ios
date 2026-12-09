@@ -3,6 +3,19 @@ import Foundation
 import Observation
 
 /// «Mi cuenta»: ver y editar mis datos, cerrar sesión y borrar la cuenta.
+///
+/// **Borrar con Apple.** La App Store pide revocar el token de «Iniciar sesión con Apple» al borrar la cuenta; la API lo
+/// hace con el código de una confirmación con Apple pedida justo antes (`deleteMe(appleAuthorizationCode:)`). Si la
+/// cuenta tiene Apple entre sus identidades (`AccountSession.linkedProviders`, no solo con la que entró esta vez):
+/// 1. Primero se sabe si se puede borrar (`deletionCheck()`, lo que la app alcanza a ver de la regla de la API): con
+///    lugares en eventos que no han terminado, se explica como `HasActiveRegistrations` y no se le pide nada a Apple.
+/// 2. Se le pide a la persona confirmar con Apple. El código va en una sola llamada a `deleteMe` y no se guarda: ni en
+///    una propiedad, ni en el teléfono, ni en bitácoras; otro intento pide otra confirmación.
+/// 3. Si cierra la hoja de Apple, no se borra nada. Si Apple falla o no está, se dice (`appleProblem`) y puede
+///    «Borrar de todos modos» (`deleteWithoutApple()`): la cuenta se borra y el aviso explica cómo quitar el acceso en
+///    Ajustes.
+///
+/// Una cuenta solo de Google borra como siempre, sin pedir nada a Apple.
 @MainActor
 @Observable
 public final class AccountViewModel {
@@ -23,8 +36,12 @@ public final class AccountViewModel {
     public var errorMessage: String?
     /// La API no dejó borrar la cuenta: por qué y qué hacer.
     public var deletionBlocked: DeletionBlocked?
+    /// Confirmar con Apple falló o no está disponible: se dice, con «Borrar de todos modos».
+    public var appleProblem: AppleConfirmationProblem?
     /// La cuenta se borró: la pantalla se cierra y la app avisa.
     public private(set) var isDeleted = false
+    /// La confirmación con Apple falló con esta sesión: «Borrar de todos modos» se permite una vez.
+    private var mayDeleteWithoutApple: Int?
 
     private var loadedState: ViewState<Me> = .loading
     /// De qué sesión es `loadedState`.
@@ -152,30 +169,99 @@ public final class AccountViewModel {
         await session.signOut()
     }
 
-    /// Borra la cuenta, ya confirmado. Si la API no deja, explica por qué en `deletionBlocked`.
-    public func deleteAccount() async {
+    /// Con Apple entre las identidades de mi cuenta, borrarla pide confirmar con Apple.
+    public var deletionAsksApple: Bool { session.linkedProviders.contains(.apple) }
+
+    /// Lo que dice «¿Borrar tu cuenta?».
+    public var deletionMessage: String {
+        let base = "Se borran tu perfil y tus datos de contacto, y sales de tu familia. Tus registros pasados se quedan, sin tu nombre. No se puede deshacer."
+        return deletionAsksApple ? "\(base) Te pediremos confirmar con Apple." : base
+    }
+
+    /// Borra la cuenta, ya confirmado en el diálogo. Si la API no deja, explica por qué en `deletionBlocked`. Con Apple,
+    /// primero revisa que se pueda y luego le pide a la persona confirmar con Apple (`apple`).
+    public func deleteAccount(confirmingWith apple: any AppleReauthorizing) async {
         guard !isDeleting, state.value != nil else { return }
         let generation = session.generation
+        mayDeleteWithoutApple = nil
+        appleProblem = nil
         isDeleting = true
         defer { isDeleting = false }
+        guard deletionAsksApple else {
+            await delete(appleAuthorizationCode: nil, appleAccessRemains: false, generation: generation)
+            return
+        }
+        // 1. Si se sabe que no se puede, no se le pide a Apple: el código no serviría para nada.
         do {
-            let result = try await repository.deleteMe()
+            let blocking = try await repository.deletionCheck().blockingRegistrations
+            guard session.generation == generation else { return }
+            if blocking > 0 {
+                deletionBlocked = DeletionBlocked(registrations: blocking, waitlistEntries: 0)
+                return
+            }
+        } catch {
+            guard session.generation == generation else { return }
+            errorMessage = Self.deletionFailure(error)
+            return
+        }
+        // 2. Apple.
+        let confirmation = await apple.confirm()
+        guard session.generation == generation else { return }
+        switch confirmation {
+        case .authorized(let code):
+            await delete(appleAuthorizationCode: code, appleAccessRemains: false, generation: generation)
+        case .cancelled:
+            // Cerró la hoja: no se borra nada. Puede volver a intentarlo.
+            break
+        case .failed:
+            mayDeleteWithoutApple = generation
+            appleProblem = AppleConfirmationProblem()
+        }
+    }
+
+    /// «Borrar de todos modos», después de que confirmar con Apple falló: se borra sin revocar el token, y el aviso dice
+    /// cómo quitar el acceso en Ajustes.
+    public func deleteWithoutApple() async {
+        let generation = session.generation
+        guard !isDeleting, state.value != nil, mayDeleteWithoutApple == generation else { return }
+        mayDeleteWithoutApple = nil
+        appleProblem = nil
+        isDeleting = true
+        defer { isDeleting = false }
+        await delete(appleAuthorizationCode: nil, appleAccessRemains: true, generation: generation)
+    }
+
+    /// `deleteMe`, con el código de Apple si lo hay. El código solo vive en esta llamada.
+    private func delete(appleAuthorizationCode: AppleAuthorizationCode?, appleAccessRemains: Bool, generation: Int) async {
+        do {
+            let result = try await repository.deleteMe(appleAuthorizationCode: appleAuthorizationCode)
             guard session.generation == generation else { return }
             switch result {
             case .deleted:
                 isDeleted = true
-                await session.endAfterDeletion()
+                await session.endAfterDeletion(appleAccessRemains: appleAccessRemains)
             case .blocked(let registrations, let waitlistEntries):
                 deletionBlocked = DeletionBlocked(registrations: registrations, waitlistEntries: waitlistEntries)
             }
         } catch {
             guard session.generation == generation else { return }
-            let error = AppError(error)
-            errorMessage = error.codeMessage ?? (error.reason == .failed
-                ? "No pudimos borrar tu cuenta. Inténtalo de nuevo."
-                : error.message)
+            errorMessage = Self.deletionFailure(error)
         }
     }
+
+    static func deletionFailure(_ error: any Error) -> String {
+        let error = AppError(error)
+        return error.codeMessage ?? (error.reason == .failed ? "No pudimos borrar tu cuenta. Inténtalo de nuevo." : error.message)
+    }
+}
+
+/// Confirmar con Apple falló o no está disponible, como se le explica a la persona.
+public struct AppleConfirmationProblem: Hashable, Sendable, Identifiable {
+    public init() {}
+
+    public var id: String { "apple" }
+    public let title = "No pudimos confirmar con Apple"
+    public let message = "Puedes intentarlo de nuevo más tarde, o borrar tu cuenta de todos modos. Si la borras así, quita después el acceso en Ajustes → Apple ID → Iniciar sesión con Apple."
 }
 
 /// Por qué no se pudo borrar la cuenta, como se le explica a la persona.

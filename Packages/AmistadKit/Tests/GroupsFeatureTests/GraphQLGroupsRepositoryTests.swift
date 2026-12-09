@@ -75,4 +75,38 @@ struct GraphQLGroupsRepositoryTests {
         _ = try await repository.requestToJoin(groupId: "group_1", name: nil, phone: nil)
         #expect(api.requests.last?.variables == ["input": .object(["groupId": .string("group_1")])])
     }
+
+    /// Respuestas reales del backend local (API `main`, paso de cuenta).
+    private func real(_ name: String) throws -> Data {
+        try Data(contentsOf: #require(Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Responses/Real")))
+    }
+
+    @Test func whatTheAPIAnswersARequestNowIsReadAsSuch() async throws {
+        // Desde una app sin sesión: `unauthenticated` (antes `validation_failed`), que lleva a entrar.
+        let signedOutAPI = RecordingAPI(responding: try real("RequestToJoinGroup.sin-sesion"))
+        let signedOut = GroupsFeature.liveRepository(api: signedOutAPI.client)
+        do {
+            _ = try await signedOut.requestToJoin(groupId: "g", name: nil, phone: nil)
+            Issue.record("La API pide sesión")
+        } catch {
+            #expect(AppError(error).reason == .unauthenticated)
+            #expect(!(error is JoinPhoneRejected))
+        }
+
+        // Con sesión y sin un celular que sirva (ninguno en el perfil, o uno guardado antes de la regla): se pide aquí.
+        for name in ["RequestToJoinGroup.sin-celular", "RequestToJoinGroup.celular-del-perfil-corto"] {
+            let api = RecordingAPI(responding: try real(name))
+            let repository = GroupsFeature.liveRepository(api: api.client)
+            do {
+                _ = try await repository.requestToJoin(groupId: "g", name: "Carla Prueba", phone: nil)
+                Issue.record("\(name): la API pide el celular")
+            } catch let rejected as JoinPhoneRejected {
+                #expect(rejected.message == "Escribe tu celular.", "\(name)")
+            }
+        }
+
+        let sentAPI = RecordingAPI(responding: try real("RequestToJoinGroup.con-celular"))
+        let sent = GroupsFeature.liveRepository(api: sentAPI.client)
+        #expect(try await sent.requestToJoin(groupId: "g", name: "Carla Prueba", phone: "844 111 2233") == "Recibimos tu solicitud. Quien dirige el grupo se pondrá en contacto contigo.")
+    }
 }

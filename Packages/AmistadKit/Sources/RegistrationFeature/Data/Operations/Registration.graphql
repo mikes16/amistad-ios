@@ -55,5 +55,7 @@ query Registration($id: ID!) {
     sessionId
     createdAt
     cancelledAt
+    cancellationReason
+    sessionCancelled
   }
 }

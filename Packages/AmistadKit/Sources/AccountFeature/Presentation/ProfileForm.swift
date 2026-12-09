@@ -10,10 +10,9 @@ public enum ProfileField: Hashable, Sendable {
 
 /// El perfil como se escribe en pantalla, con las mismas reglas que aplica la API al guardar.
 ///
-/// Lo usan «Completar perfil» y «Mi cuenta». Valida al guardar, no mientras la persona escribe. Un celular nuevo
-/// también tiene que servirle a la API para unirse a un grupo (`ContactPhone`: de 10 a 15 dígitos), que es más
-/// estricta que la de guardar; uno ya guardado que no la cumple no impide guardar lo demás: solo se pide corregirlo
-/// al editarlo.
+/// Lo usan «Completar perfil» y «Mi cuenta». Valida al guardar, no mientras la persona escribe. El celular, con la
+/// regla única de la API (`PhoneNumber`), solo si cambió: uno ya guardado que no la cumple (de antes de la regla) no
+/// impide guardar lo demás, igual que en la API, que solo lo pide otra vez al editarlo.
 public struct ProfileForm: Hashable, Sendable {
     public var name = ""
     public var phone = ""
@@ -45,10 +44,8 @@ public struct ProfileForm: Hashable, Sendable {
             problems[.name] = "El nombre es demasiado largo."
         }
         let phone = trimmedPhone
-        if !phone.isEmpty, phone.range(of: #"^\+?[0-9 ()-]{7,25}$"#, options: .regularExpression) == nil {
-            problems[.phone] = "Escribe un celular válido."
-        } else if !phone.isEmpty, phone != savedPhone, !ContactPhone.isValid(phone) {
-            problems[.phone] = "Escribe un celular de 10 dígitos, o con la lada del país."
+        if !phone.isEmpty, phone != savedPhone.map(PhoneNumber.trimmed), !PhoneNumber.isValid(phone) {
+            problems[.phone] = PhoneNumber.problem
         }
         if let birthDate, birthDate > today || birthDate < Self.earliestBirthDate {
             problems[.birthDate] = "La fecha de nacimiento no es válida."
@@ -77,8 +74,9 @@ public struct ProfileForm: Hashable, Sendable {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Recortado como lo recorta la API.
     private var trimmedPhone: String {
-        phone.trimmingCharacters(in: .whitespacesAndNewlines)
+        PhoneNumber.trimmed(phone)
     }
 }
 

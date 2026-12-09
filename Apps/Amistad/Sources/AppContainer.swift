@@ -267,7 +267,8 @@ final class AppContainer {
         )
     }
 
-    /// Un boleto a pantalla completa. Apple Wallet solo con `features.wallet` encendido en la configuración remota.
+    /// Un boleto a pantalla completa. Apple Wallet solo con `features.wallet` encendido en la configuración remota. Su
+    /// registro dice si la iglesia ya canceló la función (el boleto no lo dice).
     func makeTicket(_ ticket: Ticket) -> TicketViewModel {
         TicketViewModel(
             ticket: ticket,
@@ -275,7 +276,8 @@ final class AppContainer {
             passes: repositories.walletPasses,
             offline: offlineTickets,
             session: session,
-            isWalletEnabled: { [remoteConfig] in remoteConfig.isWalletEnabled }
+            isWalletEnabled: { [remoteConfig] in remoteConfig.isWalletEnabled },
+            registrations: repositories.myRegistrations
         )
     }
 

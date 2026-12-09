@@ -1,0 +1,9 @@
+{
+  "data": {
+    "payRegistration": {
+      "__typename": "HoldExpired",
+      "code": "hold_expired",
+      "message": "Este registro se canceló: ya no se paga."
+    }
+  }
+}

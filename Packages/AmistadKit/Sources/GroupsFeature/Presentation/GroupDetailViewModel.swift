@@ -189,7 +189,10 @@ public final class GroupDetailViewModel {
             profiles: profiles,
             session: session,
             sent: { [weak self] in self?.requestedWith = generation },
-            gone: { [weak self] in self?.goneWhenJoining = true }
+            gone: { [weak self] in self?.goneWhenJoining = true },
+            // La sesión terminó con la hoja abierta (la API contestó `unauthenticated`): «Entrar» y, con la cuenta
+            // lista, la confirmación otra vez, como al tocar «Quiero unirme» sin sesión.
+            signIn: { [weak self] in self?.join() }
         )
         sheet = .join
     }

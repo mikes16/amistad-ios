@@ -101,6 +101,7 @@ struct SharedTicketResponse: Decodable, Sendable {
         let sessionStartsAt: Date?
         let expiresAt: Date
         let claimed: Bool
+        let mine: Bool
         let event: RegisteredEventDTO
 
         func toDomain() -> SharedTicket {
@@ -112,7 +113,8 @@ struct SharedTicketResponse: Decodable, Sendable {
                 sessionStartsAt: sessionStartsAt,
                 event: event.toDomain(),
                 expiresAt: expiresAt,
-                claimed: claimed
+                claimed: claimed,
+                mine: mine
             )
         }
     }
