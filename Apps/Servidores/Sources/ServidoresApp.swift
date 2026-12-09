@@ -274,6 +274,7 @@ private struct StaffLinksListener: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onAppear {
+                inbox.listenArrivals { (push: PushDestination) in arrived(push) }
                 inbox.listen { (push: PushDestination) in
                     arrived(push)
                     if let destination = StaffLinks.destination(for: push, site: site) {
