@@ -51,6 +51,17 @@ struct ProfileFormTests {
         }
     }
 
+    @Test func aSavedPhoneWithSpacesAroundIsNotAChangeIfNotTouched() {
+        // Un celular heredado (de antes de que la API recortara al guardar) con espacios alrededor y que no cumple la
+        // regla: sin tocarlo, el formulario no tiene cambios ni lo manda.
+        let me = Me(personId: "p", name: "Ana", email: nil, phone: "  8441234  ", birthDate: nil)
+        var form = ProfileForm(me)
+        #expect(form.changes(from: me).isEmpty)
+        #expect(form.problems(today: today).isEmpty)
+        form.name = "Ana Torres"
+        #expect(form.changes(from: me) == ProfileChanges(name: "Ana Torres"), "Solo el nombre")
+    }
+
     @Test func changesAreOnlyWhatDiffers() {
         let me = Me.sample
         #expect(ProfileForm(me).changes(from: me).isEmpty)
@@ -150,6 +161,19 @@ struct CompleteProfileViewModelTests {
             .birthDate: "La fecha de nacimiento no es válida.",
         ])
         #expect(await repository.savedChanges.isEmpty)
+        #expect(model.isRequired)
+    }
+
+    @Test func whatTheAPIRejectsGoesNextToItsFieldHereToo() async {
+        let (model, repository, _) = makeModel()
+        await model.check()
+        await repository.setFailure(ProfileRejected(fields: [.name: "El nombre es demasiado largo."]))
+
+        model.form.name = "Ana Torres"
+        await model.save()
+
+        #expect(model.problems == [.name: "El nombre es demasiado largo."])
+        #expect(model.errorMessage == nil)
         #expect(model.isRequired)
     }
 
@@ -281,6 +305,19 @@ struct AccountViewModelTests {
         model.discardChanges()
         #expect(model.form == ProfileForm(.sample))
         #expect(model.problems.isEmpty)
+    }
+
+    @Test func whatTheAPIRejectsGoesNextToItsField() async {
+        let (model, repository, _) = makeModel()
+        await model.load()
+        await repository.setFailure(ProfileRejected(fields: [.phone: "Escribe un celular válido (de 10 a 15 dígitos)."]))
+
+        model.form.phone = "8441234567"
+        await model.save()
+
+        #expect(model.problems == [.phone: "Escribe un celular válido (de 10 a 15 dígitos)."])
+        #expect(model.errorMessage == nil, "No en una alerta")
+        #expect(model.form.phone == "8441234567")
     }
 
     @Test func aFailedSaveKeepsWhatWasWritten() async {

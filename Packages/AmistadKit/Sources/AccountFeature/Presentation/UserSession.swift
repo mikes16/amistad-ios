@@ -106,8 +106,8 @@ public final class UserSession: AccountSession {
 
     public var providers: [SignInProvider] { authenticator.providers }
 
-    /// Las identidades de la cuenta guardada, según el servicio de sesión. Vacío sin sesión.
-    public var linkedProviders: Set<SignInProvider> { isSignedIn ? authenticator.linkedProviders : [] }
+    /// Las identidades de la cuenta guardada, según el servicio de sesión. Ninguna sin sesión.
+    public var identities: AccountIdentities { isSignedIn ? authenticator.identities : .none }
 
     /// La llave de la cuenta, mientras hay sesión.
     public var accountKey: String? {

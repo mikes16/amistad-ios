@@ -156,7 +156,7 @@ public final class GroupJoinViewModel {
         problem = nil
         defer { isSending = false }
         do {
-            let message = try await repository.requestToJoin(groupId: groupId, name: me.name.isEmpty ? nil : me.name, phone: typed)
+            let message = try await repository.requestToJoin(groupId: groupId, name: Self.nameToSend(me.name), phone: typed)
             guard !sessionChanged else { return }
             sentMessage = message.isEmpty ? "Recibimos tu solicitud." : message
             sent()
@@ -182,6 +182,25 @@ public final class GroupJoinViewModel {
     /// El perfil, si es de la sesión con que se abrió.
     private var current: Me? {
         sessionChanged ? nil : state.value
+    }
+
+    /// Lo más largo que acepta la API en el nombre de una solicitud (`MaxLength(120)`, en unidades de JavaScript). El
+    /// perfil acepta hasta 200.
+    static let maxNameLength = 120
+
+    /// El nombre que se manda: el del perfil (con sesión la API usa ese de todos modos), sin pasar de lo que acepta la
+    /// API aquí; si no, contesta `validation_failed` en `input.name` y la solicitud no sale. Se corta entre letras, nunca
+    /// a media letra.
+    static func nameToSend(_ name: String) -> String? {
+        guard !name.isEmpty else { return nil }
+        var kept = ""
+        var length = 0
+        for character in name {
+            length += character.utf16.count
+            guard length <= maxNameLength else { break }
+            kept.append(character)
+        }
+        return kept
     }
 
     static func text(for error: AppError) -> String {

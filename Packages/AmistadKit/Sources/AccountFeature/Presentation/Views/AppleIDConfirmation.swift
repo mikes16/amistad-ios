@@ -24,7 +24,8 @@ struct AppleIDConfirmation: AppleReauthorizing {
                   !code.isEmpty else {
                 return .failed
             }
-            return .authorized(AppleAuthorizationCode(code))
+            // Quién confirmó: lo compara `AccountViewModel` con el Apple ID de la cuenta.
+            return .authorized(AppleAuthorizationCode(code), user: credential.user)
         } catch let error as ASAuthorizationError where error.code == .canceled {
             return .cancelled
         } catch {

@@ -52,7 +52,7 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
     private var refreshResult: RefreshResult?
     private var devTokens = true
     private var account = "usuario-a"
-    private var linked: Set<SignInProvider> = [.google]
+    private var linked = AccountIdentities(providers: [.google])
 
     init(
         log: EventLog = EventLog(),
@@ -108,11 +108,11 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
     }
 
     /// Las identidades de la cuenta guardada (lo que Supabase sabe de ella).
-    func link(_ providers: Set<SignInProvider>) {
-        locked { linked = providers }
+    func link(_ identities: AccountIdentities) {
+        locked { linked = identities }
     }
 
-    var linkedProviders: Set<SignInProvider> { locked { token == nil ? [] : linked } }
+    var identities: AccountIdentities { locked { token == nil ? .none : linked } }
 
     func signInWithApple(identityToken: String, nonce: String) async throws {
         log.append("auth.apple(\(identityToken), \(nonce))")
@@ -355,5 +355,17 @@ final class FakeAppleConfirmation: AppleReauthorizing {
         requests += 1
         whileConfirming?()
         return answers.isEmpty ? .cancelled : answers.removeFirst()
+    }
+}
+
+/// La confirmación con Apple con la hoja abierta hasta que la prueba contesta.
+@MainActor
+final class HeldAppleConfirmation: AppleReauthorizing {
+    let answers = Gate<AppleReauthorization>()
+    private(set) var requests = 0
+
+    func confirm() async -> AppleReauthorization {
+        requests += 1
+        return (try? await answers.wait()) ?? .cancelled
     }
 }

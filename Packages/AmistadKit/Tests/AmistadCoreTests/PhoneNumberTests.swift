@@ -50,6 +50,9 @@ struct PhoneNumberTests {
         #expect(PhoneNumber.trimmed("  844 123 4567\n") == "844 123 4567")
         #expect(PhoneNumber.trimmed("\u{3000}8441234567\u{FEFF}") == "8441234567")
         #expect(PhoneNumber.trimmed("\u{2003}") == "")
+        // El espacio duro (U+00A0) también se recorta, como en JavaScript; por dentro no se acepta.
+        #expect(PhoneNumber.trimmed("\u{A0}844 123 4567\u{A0}") == "844 123 4567")
+        #expect(PhoneNumber.isValid("\u{A0}8441234567\u{A0}"))
         #expect(PhoneNumber.trimmed("844 123") == "844 123", "Lo de adentro se queda")
     }
 

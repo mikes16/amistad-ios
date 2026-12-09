@@ -40,8 +40,9 @@ struct AccountRealTests {
         do {
             _ = try await AccountFeature.liveRepository(api: rejected.client).updateMe(ProfileChanges(phone: .set(tab)))
             Issue.record("La API lo rechaza")
-        } catch let error as APIError {
-            #expect(error.fieldMessages == ["input.phone": PhoneNumber.problem])
+        } catch let error as ProfileRejected {
+            // Llega junto a su campo, con el mismo texto que la app.
+            #expect(error.fields == [.phone: PhoneNumber.problem])
         }
 
         #expect(PhoneNumber.isValid("844.123.4567"))

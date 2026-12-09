@@ -9,9 +9,9 @@ public protocol AccountSession: SessionAccount {
     var isSigningOut: Bool { get }
     /// Con qué se puede entrar. Vacío si esta compilación no tiene configurado Supabase.
     var providers: [SignInProvider] { get }
-    /// Las identidades de mi cuenta (Apple, Google): todas las que tiene, no solo con la que entré esta vez. Con Apple
-    /// entre ellas, borrar la cuenta pide confirmar con Apple. Vacío sin sesión.
-    var linkedProviders: Set<SignInProvider> { get }
+    /// Las identidades de mi cuenta (Apple, Google) y el identificador de su Apple ID: todas las que tiene, no solo con
+    /// la que entré esta vez. Con Apple entre ellas, borrar la cuenta pide confirmar con Apple. Ninguna sin sesión.
+    var identities: AccountIdentities { get }
     /// Algo que la app le dice una vez a la persona (la sesión terminó, la cuenta se borró). `nil` si no hay.
     var notice: SessionNotice? { get }
     /// El nombre que entregó Apple al entrar por primera vez, para no volver a pedirlo en blanco.
@@ -57,8 +57,8 @@ public enum SessionNotice: Hashable, Sendable {
         case .expired: return "Inicia sesión de nuevo para ver tus boletos, tu familia y tus avisos."
         case .accountDeleted: return "Tu perfil y tus datos de contacto ya no están en Amistad."
         case .accountDeletedAppleAccessRemains:
-            return "Tu perfil y tus datos de contacto ya no están en Amistad. "
-                + "Para quitarle a la app el acceso a tu Apple ID, ve a Ajustes → Apple ID → Iniciar sesión con Apple."
+            return "Tu perfil y tus datos de contacto ya no están en Amistad. Para quitarle a la app el acceso a tu Apple ID, "
+                + "ve a \(AppleSettings.signInWithApple)."
         }
     }
 }
@@ -76,4 +76,9 @@ public extension AccountSession {
 public protocol SessionDevice: AnyObject, Sendable {
     func syncDevice() async
     func unregisterDevice() async
+}
+
+/// Dónde se quita, en el iPhone, el acceso de una app al Apple ID (iOS 17 en adelante).
+public enum AppleSettings {
+    public static let signInWithApple = "Ajustes → [tu nombre] → Inicio de sesión y seguridad → Iniciar sesión con Apple"
 }

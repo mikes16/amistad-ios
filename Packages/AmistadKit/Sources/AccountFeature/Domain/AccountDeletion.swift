@@ -67,8 +67,9 @@ public struct AppleAuthorizationCode: Hashable, Sendable, CustomStringConvertibl
 
 /// Lo que pasó al pedirle a la persona que confirme con Apple.
 public enum AppleReauthorization: Hashable, Sendable {
-    /// Confirmó: el código para revocar el token.
-    case authorized(AppleAuthorizationCode)
+    /// Confirmó: el código para revocar el token y el identificador del Apple ID que confirmó (`credential.user`), que
+    /// tiene que ser el de la cuenta (`AccountIdentities.isAppleAccount(_:)`).
+    case authorized(AppleAuthorizationCode, user: String)
     /// Cerró la hoja de Apple: no se borra nada.
     case cancelled
     /// Apple no está disponible o falló.

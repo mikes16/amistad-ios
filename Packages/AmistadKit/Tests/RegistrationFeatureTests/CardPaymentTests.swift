@@ -955,6 +955,22 @@ struct CardRegistrationTests {
         #expect(await repository.payRequests.map(\.request.expectedBalanceDue) == [50000, 30000], "El segundo intento manda lo que se debe")
     }
 
+    @Test func whenNothingIsOwedAnymoreItConfirmsWithoutCharging() async throws {
+        // El precio bajó por debajo de lo pagado: la API contesta que se debe 0. No hay «Pagar $0»: se confirma, y la API
+        // lo confirma sin cobrar.
+        let repository = FakeRegistrationRepository(pricing: .cardOnly, upcoming: [])
+        let model = await summary(repository, sheet: PreviewCardSheet(results: [.canceled, .canceled]))
+        await model.confirm()
+
+        await repository.enqueuePay(.priceChanged(newTotal: 40000, newBalanceDue: 0))
+        await model.payAgain()
+
+        #expect(model.checkoutState == .notPaid(message: "El precio cambió: ya no falta nada por pagar. Toca «Confirmar registro» para terminar; no se cobra nada."))
+        #expect(model.payTitle == "Confirmar registro")
+        await model.payAgain()
+        #expect(await repository.payRequests.map(\.request.expectedBalanceDue) == [50000, 0])
+    }
+
     @Test func withoutWhatIsOwedTheRegistrationIsReadAgain() async throws {
         // Una API anterior no manda `newBalanceDue`: se lee otra vez el registro y es el total nuevo menos lo pagado de
         // ahora ($200 en la puerta), no lo pagado que se tenía.
@@ -1217,6 +1233,41 @@ struct PayFromDetailTests {
         #expect(model.payTitle(at: Sample.now) == "Pagar $150 con tarjeta")
         await model.payByCard()
         #expect(await repository.payRequests.map(\.request.expectedBalanceDue) == [25000, 15000], "No vuelve a pedir $250")
+    }
+
+    @Test func whenNothingIsOwedAnymoreTheDetailConfirmsWithoutCharging() async throws {
+        let repository = FakeRegistrationRepository()
+        let model = detail(repository)
+        await model.load()
+
+        await repository.enqueuePay(.priceChanged(newTotal: 30000, newBalanceDue: 0))
+        await model.payByCard()
+
+        #expect(model.dialog == .notice(
+            title: "El precio cambió",
+            message: "Ya no falta nada por pagar. Toca «Confirmar registro» para terminar; no se cobra nada."
+        ))
+        #expect(model.payTitle(at: Sample.now) == "Confirmar registro", "No «Pagar $0 con tarjeta»")
+        await model.payByCard()
+        #expect(await repository.payRequests.map(\.request.expectedBalanceDue) == [25000, 0])
+    }
+
+    @Test func whatWasOwedDoesNotOutliveAReload() async throws {
+        let repository = FakeRegistrationRepository()
+        let pending = try await repository.registration(id: "r_2")
+        let model = detail(repository)
+        await model.load()
+        await repository.enqueuePay(.priceChanged(newTotal: 30000, newBalanceDue: 20000))
+        await model.payByCard()
+        #expect(model.payTitle(at: Sample.now) == "Pagar $200 con tarjeta")
+
+        // Otro pago en la puerta y el registro vuelve a cargar: se manda lo leído, no lo que dijo la API antes.
+        await repository.put(pending.replacing(amountPaid: 10000, balanceDue: 15000))
+        await model.load()
+
+        #expect(model.payTitle(at: Sample.now) == "Pagar $150 con tarjeta")
+        await model.payByCard()
+        #expect(await repository.payRequests.map(\.request.expectedBalanceDue) == [25000, 15000])
     }
 
     @Test func withoutWhatIsOwedItComesFromTheRegistrationReadAgain() async throws {

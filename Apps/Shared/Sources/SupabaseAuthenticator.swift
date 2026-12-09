@@ -57,18 +57,14 @@ final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
         client == nil ? [] : [.apple, .google]
     }
 
-    /// Las identidades de la cuenta guardada, según Supabase: las de `identities` y las que anota en `app_metadata`
-    /// (`providers`, todas las que tiene; `provider`, con la que se creó), que es lo que la API lee del token. No solo
-    /// con la que entró esta vez: con Apple entre ellas, borrar la cuenta pide confirmar con Apple. Con un token de
-    /// desarrollo, ninguna.
-    var linkedProviders: Set<SignInProvider> {
-        guard storedDevToken == nil, let user = client?.currentSession?.user else { return [] }
-        var names = Set((user.identities ?? []).map(\.provider))
-        names.formUnion(user.appMetadata["providers"]?.arrayValue?.compactMap(\.stringValue) ?? [])
-        if let provider = user.appMetadata["provider"]?.stringValue {
-            names.insert(provider)
-        }
-        return Set(names.compactMap(SignInProvider.init(rawValue:)))
+    /// Las identidades de la cuenta guardada, según Supabase: todas las que tiene, no solo con la que entró esta vez, y
+    /// el identificador de su Apple ID. Las lee el paquete (`AccountFeature.identities(ofSessionUser:)`, con pruebas) del
+    /// usuario de la sesión codificado como lo guarda el SDK (`identities` y `app_metadata`, lo mismo que la API lee del
+    /// token). Con un token de desarrollo, ninguna.
+    var identities: AccountIdentities {
+        guard storedDevToken == nil, let user = client?.currentSession?.user,
+              let json = try? AuthClient.Configuration.jsonEncoder.encode(user) else { return .none }
+        return AccountFeature.identities(ofSessionUser: json)
     }
 
     var hasSession: Bool {

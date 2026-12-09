@@ -50,7 +50,7 @@ public struct AccountScreen: View {
                 Text(model.deletionMessage)
             }
             .alert(
-                AppleConfirmationProblem().title,
+                model.appleProblem?.title ?? "",
                 isPresented: Binding(
                     get: { model.appleProblem != nil },
                     set: { isPresented in

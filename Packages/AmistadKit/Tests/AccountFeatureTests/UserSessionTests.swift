@@ -240,20 +240,21 @@ struct UserSessionTests {
 
         #expect(!session.isSignedIn)
         #expect(session.notice == .accountDeletedAppleAccessRemains)
-        #expect(session.notice?.message.hasSuffix("ve a Ajustes → Apple ID → Iniciar sesión con Apple.") == true)
+        #expect(session.notice?.message.hasSuffix("ve a Ajustes → [tu nombre] → Inicio de sesión y seguridad → Iniciar sesión con Apple.") == true)
     }
 
     @Test func theAccountsIdentitiesAreAllItHasNotOnlyTheOneUsedNow() async throws {
         let fixture = SessionFixture()
         let session = fixture.session
-        fixture.authenticator.link([.apple, .google])
-        #expect(session.linkedProviders.isEmpty, "Sin sesión, ninguna")
+        let both = AccountIdentities(providers: [.apple, .google], appleUserIds: ["apple.ana"])
+        fixture.authenticator.link(both)
+        #expect(session.identities == .none, "Sin sesión, ninguna")
 
         try await session.signInWithGoogle()
-        #expect(session.linkedProviders == [.apple, .google], "Entró con Google, pero la cuenta también tiene Apple")
+        #expect(session.identities == both, "Entró con Google, pero la cuenta también tiene Apple")
 
         await session.signOut()
-        #expect(session.linkedProviders.isEmpty)
+        #expect(session.identities == .none)
     }
 
     // MARK: - F4: volver al frente

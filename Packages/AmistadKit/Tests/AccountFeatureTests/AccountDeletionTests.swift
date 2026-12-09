@@ -1,5 +1,6 @@
 @testable import AmistadAPI
 import AmistadCore
+import AmistadTestSupport
 import Foundation
 import Testing
 @testable import AccountFeature
@@ -80,7 +81,7 @@ struct AppleDeletionTests {
 
     @Test func aGoogleOnlyAccountDeletesAsAlwaysWithoutApple() async {
         let (model, repository, session) = makeModel(linked: [.google])
-        let apple = FakeAppleConfirmation(.authorized(code))
+        let apple = FakeAppleConfirmation(.authorized(code, user: "apple.ana"))
         await model.load()
         #expect(!model.deletionAsksApple)
         #expect(!model.deletionMessage.contains("Apple"))
@@ -96,7 +97,7 @@ struct AppleDeletionTests {
     @Test func withAppleAmongItsIdentitiesItConfirmsAndSendsTheCodeOnce() async {
         // Entró con Google esta vez, pero la cuenta también tiene Apple.
         let (model, repository, session) = makeModel(linked: [.google, .apple])
-        let apple = FakeAppleConfirmation(.authorized(code))
+        let apple = FakeAppleConfirmation(.authorized(code, user: "apple.ana"))
         await model.load()
         #expect(model.deletionAsksApple)
         #expect(model.deletionMessage.hasSuffix("No se puede deshacer. Te pediremos confirmar con Apple."))
@@ -114,7 +115,7 @@ struct AppleDeletionTests {
     @Test func aFailedDeletionNeverReusesTheCode() async {
         let (model, repository, _) = makeModel()
         let second = AppleAuthorizationCode("c0de.apple.2")
-        let apple = FakeAppleConfirmation(.authorized(code), .authorized(second))
+        let apple = FakeAppleConfirmation(.authorized(code, user: "apple.ana"), .authorized(second, user: "apple.ana"))
         await model.load()
         await repository.setFailure(AppError(.offline))
 
@@ -132,7 +133,7 @@ struct AppleDeletionTests {
 
     @Test func closingTheAppleSheetDeletesNothingAndCanBeTriedAgain() async {
         let (model, repository, session) = makeModel()
-        let apple = FakeAppleConfirmation(.cancelled, .authorized(code))
+        let apple = FakeAppleConfirmation(.cancelled, .authorized(code, user: "apple.ana"))
         await model.load()
 
         await model.deleteAccount(confirmingWith: apple)
@@ -157,7 +158,7 @@ struct AppleDeletionTests {
         await model.deleteAccount(confirmingWith: FakeAppleConfirmation(.failed))
 
         #expect(model.appleProblem?.title == "No pudimos confirmar con Apple")
-        #expect(model.appleProblem?.message == "Puedes intentarlo de nuevo más tarde, o borrar tu cuenta de todos modos. Si la borras así, quita después el acceso en Ajustes → Apple ID → Iniciar sesión con Apple.")
+        #expect(model.appleProblem?.message == "Puedes intentarlo de nuevo más tarde, o borrar tu cuenta de todos modos. Si la borras así, quita después el acceso en Ajustes → [tu nombre] → Inicio de sesión y seguridad → Iniciar sesión con Apple.")
         #expect(await repository.deleteRequests == 0, "Todavía no se borra")
 
         await model.deleteWithoutApple()
@@ -166,7 +167,7 @@ struct AppleDeletionTests {
         #expect(model.isDeleted)
         #expect(session.notice == .accountDeletedAppleAccessRemains)
         #expect(session.notice?.title == "Tu cuenta se borró")
-        #expect(session.notice?.message == "Tu perfil y tus datos de contacto ya no están en Amistad. Para quitarle a la app el acceso a tu Apple ID, ve a Ajustes → Apple ID → Iniciar sesión con Apple.")
+        #expect(session.notice?.message == "Tu perfil y tus datos de contacto ya no están en Amistad. Para quitarle a la app el acceso a tu Apple ID, ve a Ajustes → [tu nombre] → Inicio de sesión y seguridad → Iniciar sesión con Apple.")
     }
 
     @Test func deletingAnywayIsOfferedOnceAndOnlyToThatSession() async {
@@ -186,7 +187,7 @@ struct AppleDeletionTests {
             registration("r_1", people: ["me_1"]),
         ])
         let (model, repository, session) = makeModel(check: check)
-        let apple = FakeAppleConfirmation(.authorized(code))
+        let apple = FakeAppleConfirmation(.authorized(code, user: "apple.ana"))
         await model.load()
 
         await model.deleteAccount(confirmingWith: apple)
@@ -200,7 +201,7 @@ struct AppleDeletionTests {
     @Test func whatTheCheckCannotSeeTheAPIStillSays() async {
         // Un lugar en lista de espera, o un registro de otra familia: la revisión no lo ve; la API sí, después de Apple.
         let (model, repository, _) = makeModel(deletion: .blocked(registrations: 0, waitlistEntries: 1))
-        let apple = FakeAppleConfirmation(.authorized(code))
+        let apple = FakeAppleConfirmation(.authorized(code, user: "apple.ana"))
         await model.load()
 
         await model.deleteAccount(confirmingWith: apple)
@@ -213,7 +214,7 @@ struct AppleDeletionTests {
 
     @Test func aFailedCheckDoesNotAskApple() async {
         let (model, repository, _) = makeModel()
-        let apple = FakeAppleConfirmation(.authorized(code))
+        let apple = FakeAppleConfirmation(.authorized(code, user: "apple.ana"))
         await model.load()
         await repository.setCheckFailure(AppError(.offline))
 
@@ -224,9 +225,97 @@ struct AppleDeletionTests {
         #expect(model.errorMessage == AppError(.offline).message)
     }
 
+    @Test func anotherAppleIDIsLikeAppleFailing() async {
+        // El Apple ID del teléfono no es el de la cuenta (un iPad de la familia; entró con Google en un teléfono ajeno):
+        // ese código revocaría la autorización de otra persona. No se manda.
+        let (model, repository, session) = makeModel()
+        await model.load()
+
+        await model.deleteAccount(confirmingWith: FakeAppleConfirmation(.authorized(code, user: "apple.otra-persona")))
+
+        #expect(await repository.deleteRequests == 0, "El código de otro Apple ID no se manda")
+        #expect(model.appleProblem?.reason == .otherAppleID)
+        #expect(model.appleProblem?.title == "Ese no es el Apple ID de tu cuenta")
+        #expect(model.appleProblem?.message == "Confirmaste con un Apple ID que no es el de tu cuenta. Puedes intentarlo con el de tu cuenta, o borrarla de todos modos. Si la borras así, quita después el acceso en Ajustes → [tu nombre] → Inicio de sesión y seguridad → Iniciar sesión con Apple.")
+
+        await model.deleteWithoutApple()
+        #expect(await repository.deletedWith == [nil])
+        #expect(session.notice == .accountDeletedAppleAccessRemains)
+    }
+
+    @Test func withoutTheAccountsAppleIDInTheSessionTheCodeIsNotSentEither() async {
+        // La sesión dice que hay Apple (`app_metadata`) pero no trae su identidad: no se puede saber quién confirmó.
+        let repository = FakeAccountRepository()
+        let session = FakeAccountSession(isSignedIn: true, linkedProviders: [.apple], appleUserIds: [])
+        let model = AccountViewModel(repository: repository, session: session, now: { Sample.now })
+        await model.load()
+
+        await model.deleteAccount(confirmingWith: FakeAppleConfirmation(.authorized(code, user: "apple.ana")))
+
+        #expect(await repository.deleteRequests == 0)
+        #expect(model.appleProblem?.reason == .otherAppleID)
+    }
+
+    @Test func aCheckThatFailsForAnotherReasonDoesNotStopTheDeletion() async {
+        // La revisión es un ahorro, no un requisito: si falla por algo que no es la conexión ni la sesión, se sigue y la
+        // API decide.
+        for failure in [AppError(.failed, code: "internal_error"), AppError(.failed)] {
+            let (model, repository, _) = makeModel()
+            let apple = FakeAppleConfirmation(.authorized(code, user: "apple.ana"))
+            await model.load()
+            await repository.setCheckFailure(failure)
+
+            await model.deleteAccount(confirmingWith: apple)
+
+            #expect(apple.requests == 1, "\(failure)")
+            #expect(await repository.deletedWith == [code])
+            #expect(model.errorMessage == nil)
+            #expect(model.isDeleted)
+        }
+        // Sin sesión comprobada, como sin conexión: se dice y no se pide nada a Apple.
+        let (model, repository, _) = makeModel()
+        let apple = FakeAppleConfirmation(.authorized(code, user: "apple.ana"))
+        await model.load()
+        await repository.setCheckFailure(AppError(.sessionUnverified, code: "unauthenticated"))
+        await model.deleteAccount(confirmingWith: apple)
+        #expect(apple.requests == 0)
+        #expect(model.errorMessage == AppError(.sessionUnverified).message)
+    }
+
+    @Test func aDoubleTapAsksAppleOnceAndSendsOneCode() async {
+        let (model, repository, _) = makeModel()
+        let apple = HeldAppleConfirmation()
+        await model.load()
+
+        let first = Task { await model.deleteAccount(confirmingWith: apple) }
+        await apple.answers.requested()
+        #expect(model.isDeleting)
+        // El segundo toque, con la hoja de Apple abierta: no pide otra confirmación ni manda nada.
+        await model.deleteAccount(confirmingWith: apple)
+        await apple.answers.answer(.authorized(code, user: "apple.ana"))
+        await first.value
+
+        #expect(apple.requests == 1)
+        #expect(await repository.deletedWith == [code])
+    }
+
+    @Test func deletingAnywayIsDoneOnce() async {
+        // La API se niega (un lugar en lista de espera que la revisión no ve): «Borrar de todos modos» ya se usó; tocarlo
+        // otra vez no manda otro `deleteMe` sin confirmar.
+        let (model, repository, _) = makeModel(deletion: .blocked(registrations: 0, waitlistEntries: 1))
+        await model.load()
+        await model.deleteAccount(confirmingWith: FakeAppleConfirmation(.failed))
+
+        await model.deleteWithoutApple()
+        await model.deleteWithoutApple()
+
+        #expect(await repository.deletedWith == [nil])
+        #expect(model.deletionBlocked == DeletionBlocked(registrations: 0, waitlistEntries: 1))
+    }
+
     @Test func aConfirmationThatEndsWithAnotherSessionSendsNothing() async {
         let (model, repository, session) = makeModel()
-        let apple = FakeAppleConfirmation(.authorized(code))
+        let apple = FakeAppleConfirmation(.authorized(code, user: "apple.ana"))
         apple.whileConfirming = { session.switchAccount() }
         await model.load()
 

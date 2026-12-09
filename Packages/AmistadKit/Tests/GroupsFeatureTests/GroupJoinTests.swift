@@ -156,6 +156,38 @@ struct GroupJoinTests {
         #expect(model.sentMessage != nil)
     }
 
+    @Test func whenAnotherAccountSignedInItDoesNotOfferToSignIn() async {
+        // Lo que pasó es que entró otra cuenta: no hay que entrar, sino cerrar (lo de esta hoja era de la otra).
+        var signIns = 0
+        let model = GroupJoinViewModel(
+            group: GroupSummary.samples[0], repository: FakeGroupsRepository(), profiles: FixedJoinProfile(me(phone: "8441234567")),
+            session: session, sent: {}, signIn: { signIns += 1 }
+        )
+        await model.load()
+        session.switchAccount()
+
+        #expect(model.sessionChanged)
+        #expect(!model.needsSignIn)
+        model.signIn()
+        #expect(signIns == 0)
+    }
+
+    @Test func aLongProfileNameIsSentAsLongAsTheAPIAccepts() async {
+        // El perfil acepta hasta 200 caracteres; aquí la API, hasta 120 (si no, `validation_failed` en `input.name`).
+        let long = String(repeating: "Ana Lucía ", count: 20).trimmingCharacters(in: .whitespaces)
+        let repository = FakeGroupsRepository()
+        let model = open(repository: repository, profiles: FixedJoinProfile(Me(personId: "p", name: long, email: nil, phone: "8441234567", birthDate: nil)))
+        await model.load()
+        await model.send()
+        let sent = await repository.joinRequests.first?.name
+        #expect(sent == String(long.prefix(120)))
+        #expect(sent.map { $0.utf16.count } == 120)
+        // Contado como la API (JavaScript): una letra de dos unidades no se parte.
+        let emoji = String(repeating: "a", count: 119) + "👋🏽" + "b"
+        #expect(GroupJoinViewModel.nameToSend(emoji) == String(repeating: "a", count: 119))
+        #expect(GroupJoinViewModel.nameToSend("") == nil)
+    }
+
     @Test func whenTheSessionEndedItLeadsToSignIn() async {
         let held = HeldJoin()
         var signIns = 0

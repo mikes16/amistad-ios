@@ -92,6 +92,9 @@ public final class RegistrationDetailViewModel {
             let registration = try await repository.registration(id: id)
             guard session.generation == generation, changes.version == version else { return }
             loaded = (.loaded(RegistrationContent(registration, now: now())), generation)
+            // Lo que dijo un `priceChanged` anterior no sobrevive a otra lectura: se manda lo leído (si volvió a cambiar,
+            // la API lo dice otra vez).
+            repricedBalance = nil
         } catch {
             guard session.generation == generation, changes.version == version else { return }
             state.fail(with: error)
@@ -156,17 +159,21 @@ public final class RegistrationDetailViewModel {
 
     // MARK: - Pagar con tarjeta
 
-    /// «Pagar $250 con tarjeta» o «Pagar anticipo de $100» a la hora `now`: lo que falta, si se puede pagar
+    /// «Pagar $250 con tarjeta», «Pagar anticipo de $100» o, si ya no falta nada, «Confirmar registro», a la hora `now`:
+    /// lo que falta, si se puede pagar
     /// desde la app. `nil` si no: ya pagado, las reglas no aceptan tarjeta, la app no cobra con tarjeta, venció
     /// el apartado o el plazo, la iglesia canceló el evento, la API ya dijo que no se paga (`HoldExpired`), o se está
     /// confirmando un pago que la hoja ya terminó. La pantalla lo pide con su reloj: el botón desaparece cuando vence.
     public func payTitle(at now: Date) -> String? {
         guard let content = state.value, let checkout, checkout.isAvailable, !payClosed else { return nil }
         let details = content.details
-        guard details.status == .pendingPayment, details.balanceDue > 0, details.terms.paymentMethods.contains(.card),
+        guard details.status == .pendingPayment, details.balanceDue > 0 || repricedBalance == 0,
+              details.terms.paymentMethods.contains(.card),
               !details.summary.cancelledByChurch, !checkout.isConfirming(details.payment) else { return nil }
         if let holdExpiresAt = details.holdExpiresAt, holdExpiresAt <= now { return nil }
         if let payBy = details.payBy, details.holdExpiresAt == nil, payBy <= now { return nil }
+        // Ya no falta nada (el precio bajó por debajo de lo pagado): se confirma sin cobrar (`expectedBalanceDue` 0).
+        if repricedBalance == 0 { return Self.confirmTitle }
         if let payment = details.payment, payment.isDeposit, payment.status == .pending || payment.status == .failed {
             return "Pagar anticipo de \(Fmt.money(payment.amount))"
         }
@@ -247,9 +254,14 @@ public final class RegistrationDetailViewModel {
         let title = newTotal == shown.total ? "Lo que debes cambió" : "El precio cambió"
         dialog = .notice(
             title: title,
-            message: balance > 0 ? "Ahora falta pagar \(Fmt.money(balance)). Revisa y paga de nuevo." : "Ya no falta nada por pagar."
+            message: balance > 0
+                ? "Ahora falta pagar \(Fmt.money(balance)). Revisa y paga de nuevo."
+                : "Ya no falta nada por pagar. Toca «\(Self.confirmTitle)» para terminar; no se cobra nada."
         )
     }
+
+    /// El botón cuando ya no falta nada por pagar: la API confirma el registro sin cobrar.
+    static let confirmTitle = "Confirmar registro"
 
     private func show(_ result: CardCheckout.Outcome, generation: Int) {
         switch result {
@@ -378,7 +390,10 @@ public struct RegistrationContent: Equatable, Sendable {
         }
         registration = details.summary
         self.details = details
-        holdExpiresAt = details.status == .pendingPayment ? details.holdExpiresAt : nil
+        // Lo que la iglesia canceló (el evento o la función) ya no se paga, aunque la API todavía no lo cancele: no se
+        // dice cuánto falta, hasta cuándo se paga ni el reloj del apartado.
+        let cancelledByChurch = details.summary.cancelledByChurch
+        holdExpiresAt = details.status == .pendingPayment && !cancelledByChurch ? details.holdExpiresAt : nil
         badge = StatusBadge(details.summary)
         people = details.attendees.map {
             Person(id: $0.id, name: $0.name, amount: $0.amount == 0 ? "Sin costo" : Fmt.money($0.amount), isInactive: !$0.isActive)
@@ -386,9 +401,9 @@ public struct RegistrationContent: Equatable, Sendable {
         total = details.total == 0 ? "Sin costo" : Fmt.money(details.total)
         amountPaid = details.amountPaid
         paid = details.amountPaid > 0 ? Fmt.money(details.amountPaid) : nil
-        balance = details.balanceDue > 0 ? Fmt.money(details.balanceDue) : nil
+        balance = details.balanceDue > 0 && !cancelledByChurch ? Fmt.money(details.balanceDue) : nil
         let pending = details.status == .pendingPayment
-        payBy = pending ? details.payBy.map { date in
+        payBy = pending && !cancelledByChurch ? details.payBy.map { date in
             date <= now
                 ? "Venció el plazo de pago (era el \(Fmt.dayAndTimeInSentence(date)))"
                 : "Paga antes del \(Fmt.dayAndTimeInSentence(date))"
@@ -401,7 +416,7 @@ public struct RegistrationContent: Equatable, Sendable {
             case .unknown: return nil
             }
         }
-        let endedByChurchOrCancelled = details.status == .cancelled || details.summary.cancelledByChurch
+        let endedByChurchOrCancelled = details.status == .cancelled || cancelledByChurch
         terms = endedByChurchOrCancelled ? [] : Self.terms(details.terms, pending: pending, paid: details.amountPaid > 0)
         statusNote = endedByChurchOrCancelled ? Self.cancelledNote(details) : nil
         // Con la función cancelada, los boletos ya no sirven aunque la API todavía no los anule.

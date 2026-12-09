@@ -93,8 +93,11 @@ public final class RegistrationFlowViewModel {
 
     // Pago con tarjeta
     public private(set) var checkoutState: CheckoutState?
-    /// El registro apartado que se está pagando.
-    public private(set) var hold: RegistrationDetails?
+    /// El registro apartado que se está pagando. Cada vez que cambia (se leyó otra vez), lo que dijo un `priceChanged`
+    /// anterior ya no cuenta: se manda lo leído.
+    public private(set) var hold: RegistrationDetails? {
+        didSet { repricedBalance = nil }
+    }
 
     // Listo
     public private(set) var result: DoneContent?
@@ -481,6 +484,8 @@ public final class RegistrationFlowViewModel {
     /// (la API deshace el cambio hasta que se confirma, así que el pago abierto todavía trae el monto viejo).
     public var payTitle: String {
         guard let hold else { return "Pagar" }
+        // Ya no falta nada (el precio bajó por debajo de lo pagado): se confirma sin cobrar (`expectedBalanceDue` 0).
+        if repricedBalance == 0 { return RegistrationDetailViewModel.confirmTitle }
         if let repricedBalance, hold.payment?.isDeposit != true {
             return "Pagar \(Fmt.money(repricedBalance))"
         }
@@ -520,7 +525,6 @@ public final class RegistrationFlowViewModel {
             guard !sessionChanged else { return }
             switch outcome {
             case .registration(let registration):
-                repricedBalance = nil
                 self.hold = registration
                 await runCheckout(registration)
             case .holdExpired(let message):
@@ -551,7 +555,7 @@ public final class RegistrationFlowViewModel {
                 let what = newTotal == hold.total ? "Lo que debes cambió" : "El precio cambió"
                 checkoutState = .notPaid(message: due > 0
                     ? "\(what): ahora falta pagar \(Fmt.money(due)). Revisa y paga de nuevo."
-                    : "\(what): ya no falta nada por pagar.")
+                    : "\(what): ya no falta nada por pagar. Toca «\(RegistrationDetailViewModel.confirmTitle)» para terminar; no se cobra nada.")
             }
         } catch {
             guard !sessionChanged else { return }

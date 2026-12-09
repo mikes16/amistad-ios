@@ -1,13 +1,6 @@
 import AmistadCore
 import Foundation
 
-/// Un dato del perfil en pantalla.
-public enum ProfileField: Hashable, Sendable {
-    case name
-    case phone
-    case birthDate
-}
-
 /// El perfil como se escribe en pantalla, con las mismas reglas que aplica la API al guardar.
 ///
 /// Lo usan «Completar perfil» y «Mi cuenta». Valida al guardar, no mientras la persona escribe. El celular, con la
@@ -60,8 +53,9 @@ public struct ProfileForm: Hashable, Sendable {
         if name != me?.name {
             changes.name = name
         }
+        // Recortado los dos, como al revisarlo: un celular guardado con espacios alrededor no es un cambio si no se toca.
         let phone = trimmedPhone
-        if phone != (me?.phone ?? "") {
+        if phone != PhoneNumber.trimmed(me?.phone ?? "") {
             changes.phone = phone.isEmpty ? .clear : .set(phone)
         }
         if birthDate != me?.birthDate {
@@ -78,6 +72,12 @@ public struct ProfileForm: Hashable, Sendable {
     private var trimmedPhone: String {
         PhoneNumber.trimmed(phone)
     }
+}
+
+/// Lo que la API no aceptó al guardar, por dato (`ProfileRejected`), para mostrarlo junto a su campo. `nil` si la falla
+/// no es de un dato.
+func rejectedFields(_ error: any Error) -> [ProfileField: String]? {
+    (error as? ProfileRejected).map(\.fields)
 }
 
 /// El texto que se muestra cuando guardar falla.

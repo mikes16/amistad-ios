@@ -125,8 +125,15 @@ struct CancelledByChurchTests {
         #expect(model.state.value?.badge == StatusBadge(text: "Función cancelada", tone: .warning))
         #expect(model.state.value?.statusNote == "La iglesia canceló la función de este registro: ya no se usa ni se paga. Lo que pagaste se te devuelve completo.")
         #expect(model.state.value?.terms.isEmpty == true, "Lo que cancela la iglesia se devuelve completo: las reglas no aplican")
+        // Y no se contradice: ni «Paga antes del…», ni «Por pagar», ni el reloj del apartado.
+        #expect(model.state.value?.payBy == nil)
+        #expect(model.state.value?.balance == nil)
+        #expect(model.state.value?.paid == nil, "No había pagado nada")
         await model.payByCard()
         #expect(model.dialog == nil)
+
+        let cardHold = RegistrationContent(before.replacing(holdExpiresAt: now.addingTimeInterval(600)), now: now)
+        #expect(cardHold.holdText(at: now) == nil, "Sin «Termina tu pago: quedan 10 min»")
     }
 
     @Test func payingAHoldOfACancelledEventIsNotOffered() async throws {
@@ -138,6 +145,8 @@ struct CancelledByChurchTests {
         let model = detail(Scripted(details: [pending], pays: [refusal]))
         await model.load()
         #expect(model.payTitle(at: now) == nil)
+        #expect(model.state.value?.payBy == nil, "Con el evento cancelado no se dice hasta cuándo se paga")
+        #expect(model.state.value?.balance == nil)
         #expect(model.state.value?.statusNote == "La iglesia canceló el evento. Si tu registro seguía activo, lo que pagaste se te devuelve completo.")
         #expect(model.state.value?.terms.isEmpty == true, "Lo que cancela la iglesia se devuelve completo: las reglas no aplican")
     }

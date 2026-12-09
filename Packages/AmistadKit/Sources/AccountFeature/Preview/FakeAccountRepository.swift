@@ -113,8 +113,8 @@ public final class FakeAccountSession: AccountSession {
     public private(set) var suggestedName: String?
     public var providers: [SignInProvider]
     /// Las identidades de la cuenta: con Apple, borrarla pide confirmar con Apple.
-    public var linkedIdentities: Set<SignInProvider>
-    public var linkedProviders: Set<SignInProvider> { isSignedIn ? linkedIdentities : [] }
+    public var linkedIdentities: AccountIdentities
+    public var identities: AccountIdentities { isSignedIn ? linkedIdentities : .none }
     public private(set) var calls: [Call] = []
     /// Si no es `nil`, entrar con Apple o Google falla con esto.
     public var signInError: SignInError?
@@ -129,11 +129,12 @@ public final class FakeAccountSession: AccountSession {
         isSignedIn: Bool = true,
         providers: [SignInProvider] = [.apple, .google],
         linkedProviders: Set<SignInProvider> = [.google],
+        appleUserIds: Set<String> = ["apple.ana"],
         suggestedName: String? = nil
     ) {
         self.isSignedIn = isSignedIn
         self.providers = providers
-        linkedIdentities = linkedProviders
+        linkedIdentities = AccountIdentities(providers: linkedProviders, appleUserIds: linkedProviders.contains(.apple) ? appleUserIds : [])
         self.suggestedName = suggestedName
     }
 

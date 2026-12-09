@@ -166,7 +166,12 @@ public final class CompleteProfileViewModel {
             loaded = (saved, generation)
         } catch {
             guard session.generation == generation else { return }
-            errorMessage = saveFailureMessage(error)
+            if let fields = rejectedFields(error) {
+                // Lo que la API no aceptó va junto a su campo.
+                problems = fields
+            } else {
+                errorMessage = saveFailureMessage(error)
+            }
         }
     }
 
