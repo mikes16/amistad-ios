@@ -91,7 +91,7 @@ Apps/
                             privacidad; Sources/Preview/ con el contenedor de vista previa
   Servidores/               AppContainer, rutas (StaffRoute), enlaces (StaffLinks) y
                             pestañas de Servidores; igual, Resources/ y Sources/Preview/
-  Package.resolved          (Cuando exista) las versiones de todos los paquetes de las apps
+  Package.resolved          Las versiones de todos los paquetes de las apps (23)
 Config/                     Las llaves de compilación (*.xcconfig; Local.xcconfig no se commitea)
 ```
 
@@ -330,7 +330,7 @@ Primero lo de Apple. Una librería externa entra solo si Apple no trae la pieza 
 | Pruebas | Swift Testing y XCTest | Apple | |
 | Formato del código | `swift format` | Apple | Viene con Xcode |
 
-Todas las versiones directas son exactas (`exactVersion` en `project.yml`): un cambio de versión es siempre un commit. Las transitivas todavía no quedan fijas en el repositorio: el CI imprime las que resolvió y `Apps/Package.resolved` las fijará cuando exista (ver «Cómo quedó el paso 8b»).
+Todas las versiones son fijas, también las transitivas: las directas con `exactVersion` en `project.yml`, y las 23 que se resuelven (directas y transitivas) en `Apps/Package.resolved`. Un cambio de versión es siempre un commit de ese archivo (cómo: README, «Cambiar la versión de un paquete de las apps»). Xcode 27 lee y escribe la resolución de las apps en el `Package.resolved` del paquete local (`Packages/AmistadKit/Package.resolved`), no en el proyecto: en el CI, `scripts/copy_package_resolved.sh` (lo llama XcodeGen) copia ahí `Apps/Package.resolved` y las compilaciones corren con `-disableAutomaticPackageResolution`; después `scripts/package_versions.py` compara lo que Xcode resolvió (`workspace-state.json`) con lo commiteado y falla si alguna versión o revisión difiere («Apps» y «Release para iPhone»). Fuera del CI no se copia nada: el `Package.resolved` commiteado del paquete es el de Linux (swift-crypto y swift-asn1), y en una Mac Xcode resuelve las suyas. Ver «Cómo quedó el paso 8c».
 
 Lo que **no** se usa y por qué:
 
@@ -1465,6 +1465,17 @@ El 8b cierra el proyecto: la configuración, las dependencias, el CI y lo que pi
 - **El icono de cada app y las fuentes de la marca**: son del dueño (no hay arte en el repositorio). Sin el icono, la tienda no acepta la app («Antes de publicar», punto 8).
 - **Revocar el token de Apple y borrar una cuenta con registros activos**: es del backend y una decisión del dueño («Lo que le falta a la API», 38 y 39).
 
+## Cómo quedó el paso 8c
+
+Las versiones de todos los paquetes de las apps quedan fijas, no solo las directas. Ninguna versión cambió: se fijaron las que ya se resolvían.
+
+- **`Apps/Package.resolved`**: la resolución que Xcode 27 escribió en la última corrida verde de `main` (48290102263), con sus 23 paquetes. Se reconstruyó del diff que esa corrida imprime: el artefacto no se pudo bajar desde la máquina de trabajo. Coincide paquete por paquete (versión, revisión y dirección) con el `workspace-state.json` de esa corrida, y las directas con `project.yml`.
+- **Dónde la lee Xcode**: en el `Package.resolved` del paquete local. En el CI, `scripts/copy_package_resolved.sh` (lo llama XcodeGen; solo con `GITHUB_ACTIONS=true`) la copia ahí, y «Apps» y «Release para iPhone» compilan con `-disableAutomaticPackageResolution`.
+- **La prueba** (corrida 48302251724): el paso de generar confirma la copia (`cmp`). Las dos apps compilan, en simulador y en Release, con la resolución automática apagada, y el único `Package.resolved` de las apps en el checkout es esa copia. Después de compilar, Xcode no la reescribió («sin cambios»). Lo que resolvió (`workspace-state.json`) es lo commiteado: «Las 23 versiones resueltas son las de Apps/Package.resolved.», en los dos trabajos. Ninguna corrida probó un pin distinto de lo que Xcode resolvería solo (eso pedía cambiar una versión).
+- **La guarda**: `scripts/package_versions.py` compara `workspace-state.json` con `Apps/Package.resolved` y pone el CI en rojo si alguna versión o revisión difiere, si falta un paquete o si aparece otro. Así un cambio de versión transitiva es siempre un commit visible aunque Xcode dejara de respetar el archivo. Su autoprueba (en «Reglas») también corre el script de copia como proceso: copia en el CI, no toca el archivo de Linux fuera de él y no hace nada sin `Apps/Package.resolved`.
+- **Linux no cambia**: `Packages/AmistadKit/Package.resolved` commiteado sigue fijando solo swift-crypto y swift-asn1 (las mismas versiones que en la resolución de las apps).
+- **Cómo se cambia una versión**: README, «Cambiar la versión de un paquete de las apps».
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
@@ -1481,9 +1492,10 @@ El 8b cierra el proyecto: la configuración, las dependencias, el CI y lo que pi
    - **7b. Escanear**, con y sin señal (hecho; ver «Cómo quedó el paso 7b»): el escáner, las firmas de los boletos, marcar entradas (también a mano) y las credenciales de la primera llegada, la cola de lo marcado sin señal y su subida.
    - **7c. Taquilla, totales y equipo** (hecho; ver «Cómo quedó el paso 7c»): vender y cobrar en puerta (solo con red, sin doble cobro), los totales del evento y los permisos del equipo.
 
-8. **Cierre**, en dos partes:
+8. **Cierre**, en tres partes:
    - **8a. Lo que ve la gente** (hecho; ver «Cómo quedó el paso 8a»): «Actualiza la app» y mantenimiento, el idioma, los errores, los avisos, la accesibilidad y lo pendiente de otra cuenta.
    - **8b. El proyecto y la App Store** (hecho; ver «Cómo quedó el paso 8b»): privacidad, llaves por configuración, Release en el CI, versiones fijas y el documento al día.
+   - **8c. Versiones fijas de todos los paquetes** (hecho; ver «Cómo quedó el paso 8c»): las 23, también las transitivas, en `Apps/Package.resolved`.
 
 Los ocho pasos están cerrados. Lo que le falta a la API está en «Lo que le falta a la API»; lo que queda para publicar, en «Antes de publicar».
 
@@ -1628,7 +1640,7 @@ Una lista que se puede seguir sin leer el resto. Nada de esto va al repositorio 
 16. **Servidores en la tienda.** Es para el equipo de la iglesia: distribución **no listada** (*Unlisted App Distribution*, se pide a Apple) o solo **TestFlight**.
 17. **Borrar la cuenta.** La tienda pide que se pueda borrar desde la app y que se revoque el token de «Iniciar sesión con Apple». Hoy la API se niega mientras haya registros activos y no revoca el token («Lo que le falta a la API», puntos 38 y 39): **pendiente del backend; qué hacer con los registros activos lo decide el dueño.**
 18. **El panel y la API.** Para la taquilla, cada evento que venda en puerta necesita un precio de taquilla vigente (canal `box_office`) y efectivo o terminal entre sus formas de pago; los permisos de Servidores se dan desde el panel (Coordinación, solo desde ahí). Apple Wallet: el certificado del Pass Type ID en la API (`APPLE_WALLET_*`). La API acepta tokens `dev:<uuid>` solo con `AUTH_DEV_TOKENS=true`, para desarrollo; en producción, nunca. **Antes de publicar, el manifiesto de esta versión (`trusted-documents/apps-ios.json`, 61 operaciones) va desplegado en la API**: hoy a la API le faltan `ServiceStatus` y los textos nuevos de `Home`, `HomeMine`, `Me` y `UpdateMe` («Lo que le falta a la API»).
-19. **Las versiones transitivas.** Lo que se sabe: las directas son exactas (`project.yml`) y el CI imprime las 23 que resuelve, con versión y revisión (de `workspace-state.json`, artefacto «versiones-de-los-paquetes»). Lo que se vio en el CI (corrida 48270831094): Xcode no escribe `Package.resolved` en el proyecto ni en DerivedData; **modifica el del paquete local, `Packages/AmistadKit/Package.resolved`** (el CI imprime lo que cambió y lo sube con las versiones). Si en tu Mac aparece `Amistad.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved` después de abrir el proyecto, compáralo con las del CI y cópialo a `Apps/Package.resolved`: desde ahí el CI compila con esas versiones y falla si Xcode resolviera otras. No commitees el `Packages/AmistadKit/Package.resolved` que Xcode reescribe: el de Linux solo tiene swift-crypto. Generarlo desde `workspace-state.json` queda para un PR propio.
+19. **Las versiones de los paquetes** (paso 8c). Las 23 están fijas en `Apps/Package.resolved` y el CI compila con ellas y falla si Xcode resolviera otras («Apps» y «Release para iPhone»). Para archivar en tu Mac con exactamente esas versiones: antes de abrir el proyecto, copia `Apps/Package.resolved` a `Packages/AmistadKit/Package.resolved` (ahí lee Xcode 27 la resolución de las apps), archiva, y después deshaz ese cambio (`git checkout -- Packages/AmistadKit/Package.resolved`): el archivo commiteado del paquete es el de Linux (swift-crypto y swift-asn1) y nunca lleva los 23. Para cambiar una versión: README, «Cambiar la versión de un paquete de las apps».
 
 **Lo que solo se comprueba en un teléfono** (las pruebas corren en Linux y en el simulador, sin cámara, sin proveedores reales y sin pantallas a la vista). Lo de cada paso está en su sección («Pendientes conocidos»); juntos:
 
