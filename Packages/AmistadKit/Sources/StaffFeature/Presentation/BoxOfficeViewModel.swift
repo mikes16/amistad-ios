@@ -197,6 +197,8 @@ public final class BoxOfficeViewModel {
         guard let sale else { return [] }
         var notices: [String] = []
         if sale.limited { notices.append(BoxOfficeText.limited) }
+        // Con el estado de hoy (una venta sin confirmar que se revisó): se canceló después.
+        if RosterRegistration.isGone(sale.registration.status) { notices.append(BoxOfficeText.cancelledAfterward) }
         if let similar = sale.similarRecentSale { notices.append(BoxOfficeText.similarSale(similar)) }
         return notices
     }
@@ -207,8 +209,9 @@ public final class BoxOfficeViewModel {
         return "La otra quedó a nombre de \(similarContact)."
     }
 
-    /// Se ofrece marcar la entrada de la venta: no si mi Taquilla ya no cubre ese registro (no llegan sus personas).
-    public var canAdmitSale: Bool { sale.map { !$0.limited } ?? false }
+    /// Se ofrece marcar la entrada de la venta: no si mi Taquilla ya no cubre ese registro (no llegan sus personas) ni si
+    /// se canceló después.
+    public var canAdmitSale: Bool { sale.map { !$0.limited && !RosterRegistration.isGone($0.registration.status) } ?? false }
 
     /// Se puede pedir la cotización: cada persona con nombre y, si hace falta, la función.
     public var canQuote: Bool {

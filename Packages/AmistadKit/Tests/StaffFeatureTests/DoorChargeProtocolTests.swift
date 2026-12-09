@@ -354,6 +354,52 @@ struct DoorChargeProtocolTests {
         #expect(await store.contents(owner: "cuenta-1", eventId: "ev_1") != .none, "Nunca se borra solo")
     }
 
+    @Test func internalErrorOnTheFirstSendKeepsThePending() async throws {
+        // Es lo único que la API puede contestar después de guardar el cobro: aun en el primer envío, no dice nada.
+        #expect(ChargeError.classify(AppError(.failed, code: "internal_error")) == .noAnswer)
+        for content in [Self.payment, Self.sale] {
+            let store = MemoryPendingChargeStore()
+            let door = ScriptedDoor(sends: [.failure(AppError(.failed, code: "internal_error"))])
+            let charges = charges(store, door)
+            #expect(await charges.start(content, eventId: "ev_1").isUnknown)
+            #expect(door.questions.isEmpty, "No se pregunta: se revisa con «Revisar»")
+            guard case .unconfirmed = charges.state(eventId: "ev_1"), case .charge(let saved) = await store.contents(owner: "cuenta-1", eventId: "ev_1") else {
+                Issue.record("Queda sin confirmar, guardado")
+                continue
+            }
+            #expect(saved.attempts == 1)
+            #expect(saved.content == content)
+        }
+    }
+
+    @Test func aChargeOnMyKeyThatIsNotThisOneIsNeverTakenAsMine() async throws {
+        let at = doorNow
+        func paid(_ cents: Int) -> DoorPayment { DoorPayment(id: "pay_x", method: .cash, amountCents: cents, reference: nil, createdAt: at) }
+        let cases: [(String, PendingCharge.Content, DoorCharge)] = [
+            ("una venta de otro monto", Self.sale,
+             DoorCharge(operation: .sale, registrationId: "r_x", payment: paid(25000), limited: false, sale: nil, recorded: nil)),
+            ("un cobro en lugar de la venta", Self.sale,
+             DoorCharge(operation: .payment, registrationId: "r_x", payment: paid(35000), limited: false, sale: nil, recorded: nil)),
+            ("un cobro de otro monto", Self.payment,
+             DoorCharge(operation: .payment, registrationId: "r_2", payment: paid(10000), limited: false, sale: nil, recorded: nil)),
+            ("una venta en lugar del cobro", Self.payment,
+             DoorCharge(operation: .sale, registrationId: "r_2", payment: paid(25000), limited: false, sale: nil, recorded: nil)),
+        ]
+        for (what, content, found) in cases {
+            let store = MemoryPendingChargeStore([Self.unconfirmed(content)])
+            let door = ScriptedDoor(sends: [.failure(AppError(.failed, code: "not_found"))], lookups: [.success(found)])
+            let charges = charges(store, door)
+            #expect(await charges.review(eventId: "ev_1").isCannotConfirm, "\(what)")
+            guard case .cannotConfirm(let kept?) = charges.state(eventId: "ev_1") else {
+                Issue.record("\(what): queda para resolverlo a mano")
+                continue
+            }
+            #expect(kept.mismatch, "\(what)")
+            #expect(await store.contents(owner: "cuenta-1", eventId: "ev_1") != .none, "\(what): nunca se borra solo")
+        }
+        #expect(await listed("r_2") == pendingRegistration, "La lista no se toca")
+    }
+
     @Test func thePaymentAnswerUpdatesTheSavedListWithItsRegistrationAndTickets() async throws {
         let store = MemoryPendingChargeStore()
         let door = ScriptedDoor(sends: [.success(.payment(.recorded(Self.recorded())))])

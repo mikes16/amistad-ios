@@ -106,7 +106,8 @@ struct SoldSaleView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s16) {
             Banner(soldText)
-            ForEach(sale.tickets) { ticket in
+            // Solo los que sirven para entrar (una venta que se canceló después trae sus boletos anulados).
+            ForEach(sale.tickets.filter { $0.status == .active }) { ticket in
                 VStack(spacing: Space.s8) {
                     QRCodeImage(code: ticket.code, maxWidth: 220)
                     Text(owner(of: ticket))
@@ -119,8 +120,9 @@ struct SoldSaleView: View {
     }
 
     private var soldText: String {
-        if sale.limited {
-            // Mi Taquilla ya no cubre ese registro: no llegan sus personas ni sus boletos, solo el cobro.
+        if sale.limited || RosterRegistration.isGone(sale.registration.status) {
+            // Mi Taquilla ya no cubre ese registro (no llegan sus personas ni sus boletos), o se canceló después: no está
+            // «listo»; solo el cobro (el aviso de la venta dice lo demás).
             guard let payment = sale.payment else { return "Venta registrada, sin costo." }
             return "Venta registrada. Se cobró \(Fmt.money(payment.amountCents)) en \(BoxOfficeText.method(payment.method).lowercased())."
         }

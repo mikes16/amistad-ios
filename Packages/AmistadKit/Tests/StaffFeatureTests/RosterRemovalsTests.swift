@@ -130,27 +130,55 @@ struct RosterRemovalsTests {
 
     // MARK: - fullSyncRequired
 
-    @Test func fullSyncRequiredAppliesNothingDiscardsTheListAndDownloadsItWhole() async throws {
+    @Test func fullSyncRequiredAppliesNothingAndTheWholeListReplacesTheSavedOneWhenItArrives() async throws {
         await saved([doorRegistration("r_1"), doorRegistration("r_2")])
         let repository = ScriptedRoster([
             .success(update([doorRegistration("r_x")], removed: [removal("r_1", .cancelled)], full: true)),
             .success(RosterPage(registrations: [doorRegistration("r_7")], endCursor: nil, hasNextPage: false, serverTime: later)),
         ])
-        let result = await rosters(repository).sync(eventId: "ev_1", scope: "event", keys: [])
+        let model = rosters(repository)
+        let result = await model.sync(eventId: "ev_1", scope: "event", keys: [])
         let roster = try #require(result.roster)
         #expect(repository.sinces == [first, nil], "La actualización, y luego la bajada completa")
-        #expect(roster.registrations.map(\.id) == ["r_7"], "Nada de esa respuesta se aplicó")
+        #expect(roster.registrations.map(\.id) == ["r_7"], "Nada de esa respuesta se aplicó: la nueva reemplaza a la guardada")
         #expect(roster.removed.isEmpty)
+        #expect(roster.since == later)
         #expect(await store.load(eventId: "ev_1") == roster)
+        #expect(!model.needsRenewal(eventId: "ev_1"))
     }
 
-    @Test func ifTheFullDownloadFailsTheDiscardedListIsNotHandedBack() async {
-        await saved([doorRegistration("r_1")])
-        let repository = ScriptedRoster([.success(update([], full: true)), .failure(AppError(.offline))])
-        let result = await rosters(repository).sync(eventId: "ev_1", scope: "event", keys: [])
+    @Test func ifTheFullDownloadFailsTheSavedListStaysWholeServesTheDoorAndIsTriedAgain() async throws {
+        let before = [doorRegistration("r_1"), doorRegistration("r_2")]
+        await saved(before)
+        let repository = ScriptedRoster([
+            .success(update([doorRegistration("r_x")], removed: [removal("r_1", .cancelled)], full: true)),
+            .failure(AppError(.offline)),
+        ])
+        let model = rosters(repository)
+        let result = await model.sync(eventId: "ev_1", scope: "event", keys: [])
         #expect(result.status == .offline)
-        #expect(result.roster == nil, "La lista que ya no sirve no se entrega")
-        #expect(await store.load(eventId: "ev_1") == nil)
+        let kept = try #require(result.roster, "La guardada se sigue entregando")
+        #expect(kept.registrations == before, "Entera: de la respuesta del aviso no se aplicó nada")
+        #expect(kept.since == first, "`since` no avanza")
+        #expect(await store.load(eventId: "ev_1")?.registrations == before, "En el teléfono, entera")
+        #expect(model.needsRenewal(eventId: "ev_1"))
+        #expect(RosterText.notice(roster: kept, status: result.status, isSyncing: false, downloading: nil, renewing: true, at: Date(timeIntervalSince1970: 5_000))
+            == RosterNotice(text: "Sin conexión. La lista guardada sigue sirviendo, pero el servidor pidió bajarla completa otra vez: se vuelve a intentar en la siguiente actualización.", isWarning: true))
+        // Sin red se escanea con ella.
+        #expect(door(kept).check(signed("hash-r_1"), at: doorNow).verdict == .admit)
+
+        // La app se cierra y se abre sin red: sigue ahí.
+        let reopened = rosters(ScriptedRoster([.failure(AppError(.offline))]))
+        let offline = await reopened.sync(eventId: "ev_1", scope: "event", keys: [])
+        #expect(offline.roster?.registrations == before)
+
+        // Con red, la siguiente sincronización la vuelve a bajar completa (sin `since`) y la reemplaza.
+        repository.answer(.success(RosterPage(registrations: [doorRegistration("r_7")], endCursor: nil, hasNextPage: false, serverTime: later)))
+        let renewed = try #require(await model.sync(eventId: "ev_1", scope: "event", keys: []).roster)
+        #expect(repository.sinces == [first, nil, nil])
+        #expect(renewed.registrations.map(\.id) == ["r_7"])
+        #expect(await store.load(eventId: "ev_1") == renewed)
+        #expect(!model.needsRenewal(eventId: "ev_1"))
     }
 
     @Test func rightAfterAFullDownloadTheNoticeDoesNotDownloadItAgainUntilSeventySeconds() async throws {

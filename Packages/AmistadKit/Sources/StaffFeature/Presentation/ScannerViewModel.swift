@@ -361,7 +361,8 @@ public final class ScannerViewModel {
     /// Sin red, que la lista es vieja, que no se pudo actualizar.
     public func rosterNotice(at date: Date) -> RosterNotice? {
         RosterText.notice(
-            roster: currentRoster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId), at: date
+            roster: currentRoster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId),
+            renewing: rosters.needsRenewal(eventId: eventId), at: date
         )
     }
 

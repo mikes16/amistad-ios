@@ -138,7 +138,7 @@ public struct CollectPaymentScreen: View {
 
     private func result(_ summary: String) -> some View {
         VStack(alignment: .leading, spacing: Space.s16) {
-            StatusTag(model.resultTitle, tone: model.isPaid || model.limitedCharge || model.recorded?.limited == true ? .success : .warning)
+            StatusTag(model.resultTitle, tone: model.resultIsGood ? .success : .warning)
             Text(summary)
                 .textStyle(.body)
                 .foregroundStyle(palette.ink)

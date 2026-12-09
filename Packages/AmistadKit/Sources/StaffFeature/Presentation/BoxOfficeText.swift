@@ -64,13 +64,19 @@ enum BoxOfficeText {
     /// Se resolvió un cobro sin confirmar que no era el de esta pantalla.
     static func resolved(_ outcome: PendingCharges.Outcome) -> String? {
         switch outcome {
-        case .sold(let sale) where sale.limited: "\(limited) Ya puedes cobrar aquí."
-        case .recorded(let recorded) where recorded.limited: "\(limited) Ya puedes cobrar aquí."
+        case .sold(let sale) where sale.limited:
+            RosterRegistration.isGone(sale.registration.status)
+                ? "\(limited) \(cancelledAfterward) Ya puedes cobrar aquí." : "\(limited) Ya puedes cobrar aquí."
+        case .recorded(let recorded) where recorded.limited:
+            RosterRegistration.isGone(recorded.status)
+                ? "\(limited) \(cancelledAfterward) Ya puedes cobrar aquí." : "\(limited) Ya puedes cobrar aquí."
         case .charged: "\(limited) Ya puedes cobrar aquí."
         case .notCharged:
             "\(notCharged) Ya puedes cobrar aquí."
+        case .sold(let sale) where RosterRegistration.isGone(sale.registration.status):
+            "La venta que estaba sin confirmar sí quedó registrada, pero después se canceló el registro: \(refundedAfterward) Ya puedes cobrar aquí."
         case .sold: "La venta que estaba sin confirmar sí quedó registrada. Ya puedes cobrar aquí."
-        case .recorded(let recorded) where recorded.status == .cancelled:
+        case .recorded(let recorded) where RosterRegistration.isGone(recorded.status):
             "El cobro que estaba sin confirmar sí quedó registrado, pero después se canceló el registro: \(refundedAfterward) Ya puedes cobrar aquí."
         case .recorded: "El cobro que estaba sin confirmar sí quedó registrado. Ya puedes cobrar aquí."
         case .saleRefused(let refusal): "La venta que estaba sin confirmar no se registró: \(Self.refusal(refusal)) Ya puedes cobrar aquí."
@@ -117,6 +123,8 @@ enum BoxOfficeText {
 
     /// Un cobro que sí quedó registrado y cuyo registro se canceló después (lo dice `registrationStatus`).
     static let refundedAfterward = "ese dinero se devuelve."
+    /// Lo mismo, como oración: junto a «Cobrado…» de `limited`, o después de una venta.
+    static let cancelledAfterward = "El cobro sí quedó registrado, pero después se canceló el registro: \(refundedAfterward)"
 
     /// Un cobro que estaba sin confirmar no se registró: por qué. Si ya no se le puede cobrar (`not_payable`), lo que se
     /// haya recibido por ese intento se devuelve.

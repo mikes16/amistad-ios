@@ -128,14 +128,29 @@ enum RosterText {
         roster.map { "Lista de \(StaffText.age(of: $0.syncedAt, now: date))" }
     }
 
-    /// Que se está bajando, sin red, que falló, que no se pudo guardar, que ya no hay permiso o que es vieja.
+    /// La guardada sigue sirviendo, pero hay que bajarla completa otra vez (`OfflineRosters.needsRenewal`).
+    static let renewal = "La lista guardada sigue sirviendo, pero el servidor pidió bajarla completa otra vez: se vuelve a intentar en la siguiente actualización."
+
+    /// Que se está bajando, sin red, que falló, que no se pudo guardar, que ya no hay permiso, que es vieja o que está
+    /// pendiente de renovarse completa (`renewing`).
     static func notice(
         roster: StoredRoster?,
         status: OfflineRosters.Status?,
         isSyncing: Bool,
         downloading: RosterDownload?,
+        renewing: Bool = false,
         at date: Date
     ) -> RosterNotice? {
+        if renewing, roster != nil, status != .noPermission {
+            if isSyncing {
+                return RosterNotice(text: "Bajando la lista completa otra vez… Mientras tanto sirve la guardada.", isWarning: false)
+            }
+            switch status {
+            case .offline: return RosterNotice(text: "Sin conexión. \(renewal)", isWarning: true)
+            case .failed(let error): return RosterNotice(text: "\(StaffText.failure(error, doing: "bajar la lista")) \(renewal)", isWarning: true)
+            default: return RosterNotice(text: renewal, isWarning: true)
+            }
+        }
         if isSyncing, roster == nil {
             let count = downloading?.count ?? 0
             let text: String

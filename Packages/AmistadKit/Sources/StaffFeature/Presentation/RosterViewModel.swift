@@ -154,7 +154,8 @@ public final class RosterViewModel {
             return RosterNotice(text: "No tienes el permiso de Entrada vigente en este evento.", isWarning: true)
         }
         return RosterText.notice(
-            roster: roster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId), at: date
+            roster: roster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId),
+            renewing: rosters.needsRenewal(eventId: eventId), at: date
         )
     }
 

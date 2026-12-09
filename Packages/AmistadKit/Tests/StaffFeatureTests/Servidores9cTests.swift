@@ -137,6 +137,26 @@ struct CollectPayment9cTests {
         #expect(await lists.load(eventId: "ev_1")?.registrations.first { $0.id == "r_2" } == pending, "La lista no se toca")
     }
 
+    @Test func aLimitedPaymentWhoseRegistrationWasCancelledAfterSaysBoth() async {
+        let model = model()
+        await pay(model, answer: .recorded(PaymentRecorded(
+            registrationId: "r_2", status: .cancelled, totalCents: 25000, amountPaidCents: 25000, balanceDueCents: 0,
+            payment: DoorPayment(id: "pay_1", method: .cash, amountCents: 25000, reference: nil, createdAt: doorNow),
+            registration: nil, tickets: [], limited: true
+        )))
+        #expect(model.resultTitle == "Cancelado")
+        #expect(!model.resultIsGood)
+        #expect(model.summary == "Cobrado. Tu permiso de Taquilla ya no cubre este registro, así que no se muestran sus boletos. El cobro sí quedó registrado, pero después se canceló el registro: ese dinero se devuelve.")
+        #expect(await lists.load(eventId: "ev_1")?.registrations.first { $0.id == "r_2" } == pending, "`limited`: la lista no se toca")
+        // Resuelto desde otra pantalla, lo mismo.
+        guard case .recorded(let recorded) = PaymentOutcome.recorded(PaymentRecorded(
+            registrationId: "r_2", status: .cancelled, totalCents: 25000, amountPaidCents: 25000, balanceDueCents: 0,
+            payment: DoorPayment(id: "pay_1", method: .cash, amountCents: 25000, reference: nil, createdAt: doorNow),
+            registration: nil, tickets: [], limited: true
+        )) else { return }
+        #expect(BoxOfficeText.resolved(.recorded(recorded)) == "Cobrado. Tu permiso de Taquilla ya no cubre este registro, así que no se muestran sus boletos. El cobro sí quedó registrado, pero después se canceló el registro: ese dinero se devuelve. Ya puedes cobrar aquí.")
+    }
+
     @Test func aReviewedPaymentWithoutAChargeOnItsKeyIsNotChargedAndCanBeChargedAgain() async {
         let model = model()
         await reviewedAfterNotFound(model, lookups: [nil, nil])
@@ -253,6 +273,33 @@ struct BoxOffice9cTests {
         #expect(model.soldNotices == ["Cobrado. Tu permiso de Taquilla ya no cubre este registro, así que no se muestran sus boletos."])
         #expect(!model.canAdmitSale, "Sin sus personas no se marca su entrada")
         #expect(await lists.load(eventId: "ev_1")?.registrations.map(\.id) == ["r_1"], "Nunca entra a la lista guardada")
+    }
+
+    @Test func aReviewedSaleWhoseRegistrationWasCancelledAfterSaysSoAndDoesNotAdmit() async throws {
+        let model = await quoted()
+        let first = Task { await model.charge() }
+        await repository.sales.requested()
+        await repository.sales.fail(AppError(.offline))
+        await first.value
+        guard case .sold(let sold) = sale() else { return }
+        let r = sold.registration
+        let cancelled = RosterRegistration(
+            id: r.id, status: .cancelled, sessionId: r.sessionId, contactName: r.contactName, phoneLast4: r.phoneLast4,
+            paymentState: r.paymentState, amountDueCents: 0, attendees: r.attendees,
+            tickets: r.tickets.map { RosterTicket(id: $0.id, kind: $0.kind, status: .void, codeHash: $0.codeHash, attendeeId: $0.attendeeId) },
+            checkins: [], credentials: []
+        )
+        let review = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.answer(.sold(BoxOfficeSale(
+            totalCents: sold.totalCents, payment: sold.payment, registration: cancelled,
+            tickets: sold.tickets.map { SoldTicket(id: $0.id, kind: $0.kind, status: .void, attendeeId: $0.attendeeId, codeHash: $0.codeHash, code: $0.code) }
+        )))
+        await review.value
+        #expect(model.step == .sold)
+        #expect(model.soldNotices == ["El cobro sí quedó registrado, pero después se canceló el registro: ese dinero se devuelve."])
+        #expect(!model.canAdmitSale)
+        #expect(await lists.load(eventId: "ev_1")?.registrations.map(\.id) == ["r_1"], "Cancelado: no entra a la lista")
     }
 
     @Test func aReviewedSaleFoundByItsKeyWithoutDetailsStartsOver() async throws {

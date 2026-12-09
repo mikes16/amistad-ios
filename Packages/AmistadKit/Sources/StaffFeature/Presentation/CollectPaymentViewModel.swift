@@ -165,25 +165,35 @@ public final class CollectPaymentViewModel: Identifiable {
     /// Quedó pagado: ya puede entrar.
     public var isPaid: Bool { recorded?.status == .confirmed }
 
-    /// «Pagado», «Pago parcial», «Cancelado» si el registro se canceló después del cobro, o «Cobrado» si mi Taquilla ya
-    /// no cubre ese registro.
+    /// «Pagado», «Pago parcial», «Cancelado» si el registro se canceló después del cobro (también con `limited`), o
+    /// «Cobrado» si mi Taquilla ya no cubre ese registro.
     public var resultTitle: String {
+        if recorded?.status == .cancelled { return "Cancelado" }
         if limitedCharge || recorded?.limited == true { return "Cobrado" }
-        return recorded?.status == .cancelled ? "Cancelado" : isPaid ? "Pagado" : "Pago parcial"
+        return isPaid ? "Pagado" : "Pago parcial"
+    }
+
+    /// El resultado se muestra como bueno: pagado, o cobrado sin que se cancelara después.
+    public var resultIsGood: Bool {
+        guard recorded?.status != .cancelled else { return false }
+        return isPaid || limitedCharge || recorded?.limited == true
     }
 
     /// Después de cobrar: «Pagado · total $700 · pagado $700» o «Quedan $300 por pagar» (o que se canceló después).
     public var summary: String? {
         if limitedCharge { return BoxOfficeText.limited }
         guard let recorded else { return nil }
-        if recorded.limited { return BoxOfficeText.limited }
+        if recorded.limited {
+            // Sin el registro: solo el cobro y su estado de hoy. Si se canceló después, también se dice.
+            return recorded.status == .cancelled ? "\(BoxOfficeText.limited) \(BoxOfficeText.cancelledAfterward)" : BoxOfficeText.limited
+        }
         let figures = "Total \(Fmt.money(recorded.totalCents)) · pagado \(Fmt.money(recorded.amountPaidCents))"
         switch recorded.status {
         case .confirmed:
             return "Pagado. \(figures)."
         case .cancelled:
             // El cobro sí quedó, y el registro se canceló después: no se dice «pagado».
-            return "El cobro sí quedó registrado, pero después se canceló el registro: \(BoxOfficeText.refundedAfterward)"
+            return BoxOfficeText.cancelledAfterward
         default:
             return "Quedan \(Fmt.money(recorded.balanceDueCents)) por pagar. \(figures)."
         }

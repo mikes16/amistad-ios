@@ -223,7 +223,8 @@ public final class StaffEventViewModel {
     public func rosterNotice(at date: Date) -> RosterNotice? {
         guard canCheckIn else { return nil }
         return RosterText.notice(
-            roster: roster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId), at: date
+            roster: roster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId),
+            renewing: rosters.needsRenewal(eventId: eventId), at: date
         )
     }
 
