@@ -67,14 +67,14 @@ public final class ServiceGateViewModel {
 
     private var storedRecommendation: Recommendation?
     /// Dónde va algo en el orden de «lo más nuevo»: la señal de la petición `n` en `(n, 0)` y su configuración justo
-    /// después, en `(n, 1, k)`, con `k` el número de configuración que llegó (dos sin orden de petición no empatan).
+    /// después, en `(n, k)`, con `k ≥ 1` el número de configuración que llegó (así dos sin orden de petición tampoco
+    /// empatan).
     private struct Position: Comparable {
         var request: UInt64
-        var isConfiguration: Int = 0
-        var arrival: UInt64 = 0
+        var configuration: UInt64 = 0
 
         static func < (lhs: Position, rhs: Position) -> Bool {
-            (lhs.request, lhs.isConfiguration, lhs.arrival) < (rhs.request, rhs.isConfiguration, rhs.arrival)
+            (lhs.request, lhs.configuration) < (rhs.request, rhs.configuration)
         }
     }
 
@@ -172,7 +172,7 @@ public final class ServiceGateViewModel {
     public func received(_ status: ServiceStatus) {
         if let order = status.requestOrder { latest = max(latest, order) }
         configurations += 1
-        let position = Position(request: status.requestOrder ?? latest, isConfiguration: 1, arrival: configurations)
+        let position = Position(request: status.requestOrder ?? latest, configuration: configurations)
         if let texts = status.texts { self.texts = texts }
         if status.maintenance.active {
             close(.maintenance(message: status.maintenance.message?.localized.nonEmpty ?? AppError(.maintenance).message), at: position)

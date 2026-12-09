@@ -233,7 +233,10 @@ struct ServiceGateTests {
 
     /// Una espera que termina con la tarea ya cancelada (la compuerta dejó de verse) no pregunta.
     @Test func aCancelledLoopDoesNotAskAgain() async {
-        let gate = gate(wait: { _ in withUnsafeCurrentTask { $0?.cancel() } })
+        // La espera se cancela sin lanzar (como una que termina justo cuando la pantalla deja de verse). Con tope de
+        // vueltas: si siguiera preguntando, la prueba falla en vez de quedarse dando vueltas.
+        let waits = Waits(allowed: 3) { _ in withUnsafeCurrentTask { $0?.cancel() } }
+        let gate = gate(wait: { try waits.wait($0) })
         repository.set(maintenanceStatus)
         await gate.refresh()
         #expect(checks.count == 1)
