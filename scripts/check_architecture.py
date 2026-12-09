@@ -36,6 +36,8 @@ Los comentarios y el texto entre comillas no cuentan para ninguna regla.
     python3 scripts/check_architecture.py               # revisa el repositorio
     python3 scripts/check_architecture.py --self-test   # prueba el propio script con casos armados
 """
+from __future__ import annotations
+
 import dataclasses
 import pathlib
 import re
@@ -100,7 +102,21 @@ STORES = {
     "Apps/Shared/Sources/AppInfo.swift",
     "Apps/Shared/Sources/SupabaseAuthenticator.swift",
 }
-STORAGE = re.compile(r"\b(UserDefaults|FileManager)\b")
+# Lo que lee o escribe en el teléfono: `UserDefaults` (también por `@AppStorage`/`@SceneStorage`), archivos y sus
+# carpetas (`FileManager`, `FileHandle`, `NSTemporaryDirectory()`, `URL.documentsDirectory`…, `write(to:)`).
+STORAGE = re.compile(
+    r"\b(UserDefaults|FileManager|AppStorage|SceneStorage|FileHandle|NSTemporaryDirectory|NSHomeDirectory|"
+    r"NSKeyedArchiver|documentsDirectory|cachesDirectory|applicationSupportDirectory|temporaryDirectory|"
+    r"homeDirectory|createFile)\b|(\.write\((?:to|toFile|atomically):)"
+)
+# Un `extension` al principio de una línea, y un miembro estático de un tipo (los de Preview/: `.preview`, `.sample`…).
+EXTENSION = re.compile(r"^(?:(?:public|package|internal|fileprivate|private)\s+)?extension\s+([A-Za-z_][\w.]*)")
+STATIC_MEMBER = re.compile(
+    r"^\s+(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private|nonisolated)\s+)*"
+    r"(?:static|class)\s+(?:let|var|func)\s+([A-Za-z_]\w*)"
+)
+# Los nombres de los ejemplos: también se buscan sin el tipo (`legal: .sample`).
+PREVIEW_MEMBER = re.compile(r"^(?:preview|sample)\w*$")
 # Un tipo declarado al principio de una línea (no anidado), con sus atributos y modificadores.
 TOP_LEVEL_DECLARATION = re.compile(
     r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private|open|final|nonisolated|indirect)\s+)*"
@@ -164,6 +180,8 @@ class Layout:
     """Dónde está cada cosa. La autoprueba arma el mismo árbol en una carpeta temporal."""
 
     root: pathlib.Path
+    # Los almacenes (`STORES`); la autoprueba nombra los de su árbol.
+    stores: frozenset = frozenset(STORES)
 
     @property
     def sources(self) -> pathlib.Path:
@@ -512,36 +530,85 @@ def is_preview(path: pathlib.Path) -> bool:
 
 
 def check_storage(layout: Layout, problems: list[str]) -> None:
-    """Lo que se guarda en el teléfono vive en sus almacenes, y solo ahí."""
+    """Lo que se guarda en el teléfono vive en sus almacenes, y solo ahí. Cada almacén de la lista existe."""
+    for store in sorted(layout.stores):
+        if not (layout.root / store).is_file():
+            problems.append(f"STORES nombra {store}, que no existe: quítalo de la lista o corrige la ruta")
     for path in production(layout):
-        if layout.name(path) in STORES:
+        if layout.name(path) in layout.stores:
             continue
         for number, line in lines(path):
             for match in STORAGE.finditer(line):
                 problems.append(
-                    f"{layout.name(path)}:{number}: {match.group(1)} fuera de un almacén; lo que se guarda en el "
-                    "teléfono va en un almacén de STORES (scripts/check_architecture.py) y en su tabla del documento"
+                    f"{layout.name(path)}:{number}: {match.group(1) or match.group(2)} fuera de un almacén; lo que se "
+                    "guarda en el teléfono va en un almacén de STORES (scripts/check_architecture.py) y en su tabla del "
+                    "documento"
                 )
+
+
+def preview_blocks(numbered: list[tuple[int, str]]) -> set[int]:
+    """Las líneas dentro de un `#Preview { … }`: ahí sí van los ejemplos de Preview/ (`.preview`, `.samples`)."""
+    inside: set[int] = set()
+    depth = 0
+    for number, line in numbered:
+        if depth == 0 and "#Preview" in line:
+            depth = line.count("{") - line.count("}")
+            inside.add(number)
+            if depth <= 0:
+                depth = 0 if "{" in line else 1
+            continue
+        if depth > 0:
+            inside.add(number)
+            depth += line.count("{") - line.count("}")
+            depth = max(depth, 0)
+    return inside
 
 
 def check_preview_types(layout: Layout, problems: list[str]) -> None:
     """Los falsos y los ejemplos (`Preview/`) no entran al código de producción."""
     declared: dict[str, str] = {}
+    # Los miembros estáticos que Preview/ agrega a un tipo (`AppContainer.preview`, `RemoteConfig.sample`).
+    members: dict[str, str] = {}
     for path in production(layout):
         if is_preview(path):
+            extended = None
             for _, line in lines(path):
                 match = TOP_LEVEL_DECLARATION.match(line)
                 if match:
                     declared.setdefault(match.group(1), layout.name(path))
+                extension = EXTENSION.match(line)
+                if extension:
+                    extended = extension.group(1).split(".")[-1]
+                elif line.startswith("}"):
+                    extended = None
+                member = STATIC_MEMBER.match(line)
+                if extended and member:
+                    members.setdefault(f"{extended}.{member.group(1)}", layout.name(path))
+                    if PREVIEW_MEMBER.match(member.group(1)):
+                        members.setdefault(f".{member.group(1)}", layout.name(path))
+    member_patterns = {
+        name: re.compile(rf"(?<![\w)\]]){re.escape(name)}\b" if name.startswith(".") else rf"\b{re.escape(name)}\b")
+        for name in members
+    }
     for path in production(layout):
         if is_preview(path):
             continue
-        for number, line in lines(path):
+        numbered = lines(path)
+        previews = preview_blocks(numbered)
+        for number, line in numbered:
             for name in sorted(set(IDENTIFIER.findall(line)) & declared.keys()):
                 problems.append(
                     f"{layout.name(path)}:{number}: usa {name}, que es de Preview/ ({declared[name]}); los falsos y los "
                     "ejemplos son solo para vistas previas y pruebas"
                 )
+            if number in previews:
+                continue
+            for name, pattern in member_patterns.items():
+                if pattern.search(line):
+                    problems.append(
+                        f"{layout.name(path)}:{number}: usa {name}, que es de Preview/ ({members[name]}); los falsos y "
+                        "los ejemplos son solo para vistas previas y pruebas"
+                    )
 
 
 def run(layout: Layout) -> tuple[list[str], list[str]]:
@@ -637,7 +704,9 @@ def feature_tree(feature: str, thing: str) -> dict[str, str]:
             "import AmistadCore\n\n"
             f"public actor Fake{thing}sRepository: {thing}sRepository {{\n"
             f"    public func all() async throws -> [{thing}] {{ [] }}\n}}\n\n"
-            f"/// Preview/ puede nombrar tipos de Data/.\ntypealias Live = GraphQL{thing}sRepository\n"
+            f"/// Preview/ puede nombrar tipos de Data/.\ntypealias Live = GraphQL{thing}sRepository\n\n"
+            f"public extension {thing}sViewModel {{\n    static func preview(repository: Any?) -> {thing}sViewModel {{ fatalError() }}\n"
+            f"    static let sample{thing} = 1\n}}\n"
         ),
         f"{TESTS}/{feature}Tests/{thing}sTests.swift": (
             f"@testable import {feature}\nimport Testing\n\n@Test func {thing.lower()}s() {{}}\n"
@@ -697,6 +766,14 @@ def replace(path: str, text: str):
 
 
 PRESENTATION_API = "la presentación importa AmistadAPI"
+APP_PREVIEW = "Apps/Amistad/Sources/Preview/AppContainer+Preview.swift"
+CONTAINER_PREVIEW = "import SwiftUI\n\nextension AppContainer {\n    static var preview: AppContainer { fatalError() }\n}\n"
+# Los almacenes del árbol de la autoprueba.
+SELF_TEST_STORES = frozenset({
+    f"{SOURCES}/AmistadCore/Storage/ProtectedFiles.swift",
+    f"{SOURCES}/AccountFeature/Data/DefaultsUpdateReminders.swift",
+    "Apps/Shared/Sources/AppInfo.swift",
+})
 
 # (qué se prueba, cambio sobre el árbol base, texto que debe aparecer en algún problema; None = ninguno).
 CASES = [
@@ -815,6 +892,16 @@ CASES = [
     ("un falso de Preview/ tampoco", after(
         f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "let files = FileManager.default\n"), "FileManager fuera de un almacén"),
     ("los almacenes de la lista sí", lambda tree: None, None),
+    ("@AppStorage en una vista", after(SCREEN, "struct Flag: View {\n    @AppStorage(\"x\") var x = false\n    var body: some View { EmptyView() }\n}\n"),
+     "AppStorage fuera de un almacén"),
+    ("escribir en Documents", after(VIEW_MODEL, "func save(_ data: Data) { try? data.write(to: URL.documentsDirectory.appending(path: \"x\")) }\n"),
+     "documentsDirectory fuera de un almacén"),
+    ("write(to:) con una carpeta de otro lado", after(VIEW_MODEL, "func save(_ data: Data, at url: URL) { try? data.write(to: url) }\n"),
+     ".write(to: fuera de un almacén"),
+    ("FileHandle en la temporal", after(APP, "let handle = FileHandle(forWritingAtPath: NSTemporaryDirectory() + \"x\")\n"),
+     "FileHandle fuera de un almacén"),
+    ("STORES nombra un archivo que ya no existe", lambda tree: tree.pop(f"{SOURCES}/AccountFeature/Data/DefaultsUpdateReminders.swift"),
+     "STORES nombra Packages/AmistadKit/Sources/AccountFeature/Data/DefaultsUpdateReminders.swift, que no existe"),
     # Lo de Preview/ no entra a producción.
     ("un view model usa un falso por omisión", after(
         VIEW_MODEL, "func make(repository: any ThingsRepository = FakeThingsRepository()) {}\n"),
@@ -825,6 +912,19 @@ CASES = [
     ("un tipo anidado de Preview/ no cuenta", after(
         f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "public enum Samples {\n    public struct Thing2 {}\n}\n"
     ), None),
+    ("el contenedor de vista previa fuera de un #Preview", lambda tree: (
+        tree.__setitem__(APP_PREVIEW, CONTAINER_PREVIEW), after(APP, "let container = AppContainer.preview\n")(tree),
+    ), "usa AppContainer.preview, que es de Preview/"),
+    ("el contenedor de vista previa dentro de un #Preview sí", lambda tree: (
+        tree.__setitem__(APP_PREVIEW, CONTAINER_PREVIEW),
+        after(APP, "#Preview {\n    RootView()\n        .environment(AppContainer.preview)\n}\n")(tree),
+    ), None),
+    ("un ejemplo de Preview/ sin su tipo", after(VIEW_MODEL, "let first = .sampleThing\n"), "usa .sampleThing, que es de Preview/"),
+    ("un ejemplo de Preview/ con su tipo", after(DOMAIN, "let first = ThingsViewModel.sampleThing\n"),
+     "usa ThingsViewModel.sampleThing, que es de Preview/"),
+    ("la fábrica .preview() fuera de un #Preview", after(
+        f"{SOURCES}/DemoFeature/DemoFeature.swift", "let model = ThingsViewModel.preview(repository: nil)\n"),
+     "usa ThingsViewModel.preview, que es de Preview/"),
     ("un tipo de Preview/ declarado al principio sí", lambda tree: (
         after(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "@MainActor public final class CounterBox {}\n")(tree),
         after(DOMAIN, "let box: CounterBox? = nil\n")(tree),
@@ -845,7 +945,7 @@ def self_test() -> None:
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
-            _, problems = run(Layout(root))
+            _, problems = run(Layout(root, stores=SELF_TEST_STORES))
             if expected is None and problems:
                 failures.append(f"«{title}»: no debía haber problemas y hubo:\n    " + "\n    ".join(problems))
             elif expected is not None and not any(expected in problem for problem in problems):

@@ -89,11 +89,17 @@ targetTemplates:
         product: Auth
     scheme:
       gatherCoverageData: false
-    # En Release, antes de compilar: las llaves que la app necesita, la API en https y su GoogleService-Info.plist.
-    # En Debug no revisa nada.
+    # En Release, antes de compilar: las llaves que la app necesita, sus direcciones en https y su
+    # GoogleService-Info.plist. En Debug no revisa nada.
     preBuildScripts:
       - name: Revisar lo de la tienda
         script: python3 "$SRCROOT/scripts/check_release.py" --app "$TARGET_NAME"
+        basedOnDependencyAnalysis: false
+    # En Release, al final: que el GoogleService-Info.plist quedó dentro de la app (XcodeGen solo incluye lo que había
+    # al generar el proyecto; sin él la app no tendría notificaciones y no diría nada).
+    postBuildScripts:
+      - name: Revisar lo que va dentro
+        script: python3 "$SRCROOT/scripts/check_release.py" --app "$TARGET_NAME" --bundle "$TARGET_BUILD_DIR/$WRAPPER_NAME"
         basedOnDependencyAnalysis: false
 
 targets:
@@ -132,6 +138,8 @@ targets:
         CFBundleLocalizations: [es]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Solo iPhone y en vertical: pantalla completa (sin esto, Release para iPhone avisa que faltan orientaciones).
+        UIRequiresFullScreen: true
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
         # El token de APNs se le pasa a Firebase a mano, en PushManager.
@@ -188,6 +196,8 @@ targets:
         CFBundleLocalizations: [es]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Solo iPhone y en vertical: pantalla completa (sin esto, Release para iPhone avisa que faltan orientaciones).
+        UIRequiresFullScreen: true
         UIBackgroundModes: [remote-notification]
         UIUserInterfaceStyle: Dark
         ITSAppUsesNonExemptEncryption: false

@@ -3,19 +3,25 @@
 
 Falla si:
 
-- falta el manifiesto de una app (`Apps/<App>/Resources/PrivacyInfo.xcprivacy`) o no es un plist válido;
+- falta el manifiesto de una app (`Apps/<App>/Resources/PrivacyInfo.xcprivacy`), no es un plist válido o le falta una
+  de las cuatro llaves que pide Apple (`NSPrivacyTracking`, `NSPrivacyTrackingDomains`, `NSPrivacyCollectedDataTypes`,
+  `NSPrivacyAccessedAPITypes`);
 - declara rastreo (`NSPrivacyTracking` verdadero o dominios de rastreo);
+- una categoría, una razón, un tipo de dato o un propósito no está en las listas de Apple, o la razón es de otra
+  categoría;
 - un dato recolectado no está ligado a la identidad, es para rastreo o no dice para qué es;
 - el código que entra a esa app usa una API de «razón obligatoria» que el manifiesto no declara, o el manifiesto
   declara una que el código no usa. El código de la app es `Apps/Shared/Sources`, `Apps/<App>/Sources` y los módulos
-  de `Packages/AmistadKit/Sources` que la app usa según `project.yml`. Lo de Firebase, Supabase y Stripe lo declaran
-  sus propios manifiestos.
+  de `Packages/AmistadKit/Sources`, menos los que según `project.yml` solo usa la otra app (un módulo que no es
+  producto de ninguna cuenta para las dos). Lo de Firebase, Supabase y Stripe lo declaran sus propios manifiestos.
 
 Los comentarios y el texto entre comillas no cuentan.
 
     python3 scripts/check_privacy.py               # revisa el repositorio
     python3 scripts/check_privacy.py --self-test   # prueba el propio script con casos armados
 """
+from __future__ import annotations
+
 import pathlib
 import plistlib
 import re
@@ -35,7 +41,8 @@ REQUIRED_REASON = {
     "NSPrivacyAccessedAPICategoryUserDefaults": re.compile(r"\bUserDefaults\b|\bNSUserDefaults\b"),
     "NSPrivacyAccessedAPICategoryFileTimestamp": re.compile(
         r"\b(?:creationDate|modificationDate|contentModificationDate|contentAccessDate|creationDateKey|"
-        r"contentModificationDateKey|contentAccessDateKey|attributesOfItem|getattrlist|fstat|lstat|fstatat)\b"
+        r"contentModificationDateKey|contentAccessDateKey|attributesOfItem|fileModificationDate|fileCreationDate|"
+        r"getattrlist|fgetattrlist|getattrlistbulk|fstat|lstat|fstatat)\b"
         r"|\bstat\s*\("
     ),
     "NSPrivacyAccessedAPICategorySystemBootTime": re.compile(r"\b(?:systemUptime|mach_absolute_time)\b"),
@@ -46,6 +53,34 @@ REQUIRED_REASON = {
 }
 
 PURPOSE_APP = "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+
+# Las listas de Apple («Describing use of required reason API» y «Describing data use in privacy manifests»).
+REASONS = {
+    "NSPrivacyAccessedAPICategoryFileTimestamp": {"DDA9.1", "C617.1", "3B52.1", "0A2A.1"},
+    "NSPrivacyAccessedAPICategorySystemBootTime": {"35F9.1", "8FFB.1", "3D61.1"},
+    "NSPrivacyAccessedAPICategoryDiskSpace": {"85F4.1", "E174.1", "7D9E.1", "B728.1"},
+    "NSPrivacyAccessedAPICategoryActiveKeyboards": {"3EC4.1", "54BD.1"},
+    "NSPrivacyAccessedAPICategoryUserDefaults": {"CA92.1", "1C8F.1", "C56D.1", "AC6B.1"},
+}
+DATA_TYPES = {"NSPrivacyCollectedDataType" + name for name in (
+    "Name", "EmailAddress", "PhoneNumber", "PhysicalAddress", "OtherUserContactInfo",
+    "Health", "Fitness",
+    "PaymentInfo", "CreditInfo", "OtherFinancialInfo",
+    "PreciseLocation", "CoarseLocation",
+    "SensitiveInfo", "Contacts",
+    "EmailsOrTextMessages", "PhotosorVideos", "AudioData", "GameplayContent", "CustomerSupport", "OtherUserContent",
+    "BrowsingHistory", "SearchHistory",
+    "UserID", "DeviceID",
+    "PurchaseHistory",
+    "ProductInteraction", "AdvertisingData", "OtherUsageData",
+    "CrashData", "PerformanceData", "OtherDiagnosticData",
+    "EnvironmentScanning", "Hands", "Head",
+    "OtherDataTypes",
+)}
+PURPOSES = {"NSPrivacyCollectedDataTypePurpose" + name for name in (
+    "ThirdPartyAdvertising", "DeveloperAdvertising", "Analytics", "ProductPersonalization", "AppFunctionality", "Other",
+)}
+REQUIRED_KEYS = ("NSPrivacyTracking", "NSPrivacyTrackingDomains", "NSPrivacyCollectedDataTypes", "NSPrivacyAccessedAPITypes")
 
 
 def manifest_path(root: pathlib.Path, app: str) -> pathlib.Path:
@@ -76,9 +111,22 @@ def app_products(root: pathlib.Path, app: str) -> set[str]:
     return products
 
 
+def app_modules(root: pathlib.Path, app: str) -> list[str]:
+    """Los módulos del paquete que cuentan para `app`: todos menos los que solo usa otra app según `project.yml` (uno
+    que no es producto de ninguna, o que nadie nombra, cuenta para las dos)."""
+    sources = root / "Packages" / "AmistadKit" / "Sources"
+    modules = sorted(path.name for path in sources.iterdir() if path.is_dir()) if sources.is_dir() else []
+    mine = app_products(root, app) | set(BASE_MODULES)
+    others: set[str] = set()
+    for other in APPS:
+        if other != app:
+            others |= app_products(root, other)
+    return [module for module in modules if module in mine or module not in others]
+
+
 def app_sources(root: pathlib.Path, app: str) -> list[pathlib.Path]:
     folders = [root / "Apps" / "Shared" / "Sources", root / "Apps" / app / "Sources"]
-    for module in sorted(app_products(root, app) | set(BASE_MODULES)):
+    for module in app_modules(root, app):
         folders.append(root / "Packages" / "AmistadKit" / "Sources" / module)
     files: list[pathlib.Path] = []
     for folder in folders:
@@ -112,9 +160,13 @@ def check_app(root: pathlib.Path, app: str, problems: list[str]) -> None:
     if not isinstance(manifest, dict):
         problems.append(f"{name}: no es un diccionario")
         return
+    for key in REQUIRED_KEYS:
+        if key not in manifest:
+            problems.append(f"{name}: falta la llave {key} (Apple pide las cuatro, aunque vayan vacías)")
     if manifest.get("NSPrivacyTracking") is not False:
         problems.append(f"{name}: NSPrivacyTracking tiene que ser falso (la app no rastrea)")
-    if manifest.get("NSPrivacyTrackingDomains"):
+    domains = manifest.get("NSPrivacyTrackingDomains")
+    if domains is not None and domains != []:
         problems.append(f"{name}: no hay dominios de rastreo (NSPrivacyTrackingDomains vacío)")
 
     declared: dict[str, list[str]] = {}
@@ -124,6 +176,12 @@ def check_app(root: pathlib.Path, app: str, problems: list[str]) -> None:
         if not isinstance(category, str) or not isinstance(reasons, list) or not reasons:
             problems.append(f"{name}: cada API declarada lleva su categoría y al menos una razón")
             continue
+        if category not in REASONS:
+            problems.append(f"{name}: {category} no es una categoría de Apple")
+            continue
+        for reason in reasons:
+            if reason not in REASONS[category]:
+                problems.append(f"{name}: {reason} no es una razón de {category} (son {', '.join(sorted(REASONS[category]))})")
         declared[category] = reasons
     used = used_categories(root, app)
     for category, place in sorted(used.items()):
@@ -142,6 +200,11 @@ def check_app(root: pathlib.Path, app: str, problems: list[str]) -> None:
         if not isinstance(kind, str):
             problems.append(f"{name}: un dato recolectado sin NSPrivacyCollectedDataType")
             continue
+        if kind not in DATA_TYPES:
+            problems.append(f"{name}: {kind} no es un tipo de dato de Apple")
+        for purpose in entry.get("NSPrivacyCollectedDataTypePurposes") or []:
+            if purpose not in PURPOSES:
+                problems.append(f"{name}: {purpose} no es un propósito de Apple")
         if entry.get("NSPrivacyCollectedDataTypeLinked") is not True:
             problems.append(f"{name}: {kind} va ligado a la identidad (la cuenta)")
         if entry.get("NSPrivacyCollectedDataTypeTracking") is not False:
@@ -261,6 +324,43 @@ CASES = [
         "NSPrivacyCollectedDataTypeTracking": True,
         "NSPrivacyCollectedDataTypePurposes": [PURPOSE_APP],
     }])), "NSPrivacyCollectedDataTypeEmailAddress no se usa para rastrear"),
+    ("una razón inventada", setting(AMISTAD, plistlib.dumps({
+        "NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": [],
+        "NSPrivacyAccessedAPITypes": [{"NSPrivacyAccessedAPIType": DEFAULTS, "NSPrivacyAccessedAPITypeReasons": ["ZZ99.9"]}],
+    })), "ZZ99.9 no es una razón de NSPrivacyAccessedAPICategoryUserDefaults"),
+    ("la razón de otra categoría", setting(AMISTAD, plistlib.dumps({
+        "NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": [],
+        "NSPrivacyAccessedAPITypes": [{"NSPrivacyAccessedAPIType": DEFAULTS, "NSPrivacyAccessedAPITypeReasons": ["35F9.1"]}],
+    })), "35F9.1 no es una razón de NSPrivacyAccessedAPICategoryUserDefaults"),
+    ("una categoría que no existe", setting(AMISTAD, plistlib.dumps({
+        "NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": [],
+        "NSPrivacyAccessedAPITypes": [{"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefault", "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]}],
+    })), "NSPrivacyAccessedAPICategoryUserDefault no es una categoría de Apple"),
+    ("un tipo de dato mal escrito", setting(AMISTAD, manifest([DEFAULTS], collected=[{
+        "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeEmail",
+        "NSPrivacyCollectedDataTypeLinked": True,
+        "NSPrivacyCollectedDataTypeTracking": False,
+        "NSPrivacyCollectedDataTypePurposes": [PURPOSE_APP, "NSPrivacyCollectedDataTypePurposeAnalitycs"],
+    }])), "NSPrivacyCollectedDataTypeEmail no es un tipo de dato de Apple"),
+    ("un propósito mal escrito", setting(AMISTAD, manifest([DEFAULTS], collected=[{
+        "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypeName",
+        "NSPrivacyCollectedDataTypeLinked": True,
+        "NSPrivacyCollectedDataTypeTracking": False,
+        "NSPrivacyCollectedDataTypePurposes": [PURPOSE_APP, "NSPrivacyCollectedDataTypePurposeAnalitycs"],
+    }])), "NSPrivacyCollectedDataTypePurposeAnalitycs no es un propósito de Apple"),
+    ("sin NSPrivacyTrackingDomains", setting(SERVIDORES, plistlib.dumps({
+        key: item for key, item in plistlib.loads(manifest([DEFAULTS])).items() if key != "NSPrivacyTrackingDomains"
+    })), "falta la llave NSPrivacyTrackingDomains"),
+    ("fileModificationDate() cuenta como fecha de archivo", setting(
+        "Packages/AmistadKit/Sources/HomeFeature/Data/Store.swift",
+        "import Foundation\n\nlet date = (attributes as NSDictionary).fileModificationDate()\n"),
+     "el código de Amistad usa NSPrivacyAccessedAPICategoryFileTimestamp"),
+    ("fgetattrlist cuenta como fecha de archivo", setting(
+        "Packages/AmistadKit/Sources/StaffFeature/Data/Store.swift", "import Darwin\n\nlet result = fgetattrlist(fd, &list, &buffer, size, 0)\n"),
+     "el código de Servidores usa NSPrivacyAccessedAPICategoryFileTimestamp"),
+    ("un módulo que no es producto de ninguna app cuenta para las dos", setting(
+        "Packages/AmistadKit/Sources/NuevaFeature/Data/Uptime.swift", "import Foundation\n\nlet up = ProcessInfo.processInfo.systemUptime\n"),
+     "el código de Servidores usa NSPrivacyAccessedAPICategorySystemBootTime"),
     ("un dato sin ligar ni propósito", setting(AMISTAD, manifest([DEFAULTS], collected=[{
         "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePhoneNumber",
         "NSPrivacyCollectedDataTypeLinked": False,

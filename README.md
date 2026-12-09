@@ -18,7 +18,7 @@ xcodegen generate
 open Amistad.xcodeproj
 ```
 
-Las llaves de compilación viven en `Config/`: `Shared.xcconfig` (las direcciones de la API, del sitio y del aviso de privacidad; se commitea) y `Local.xcconfig` (Supabase, Stripe y tu `DEVELOPMENT_TEAM`; no se commitea, su ejemplo es `Local.example.xcconfig`). En un `.xcconfig`, `//` empieza un comentario: las direcciones se escriben `https:/$()/…`. En Debug todo puede ir vacío (se entra con un token de desarrollo); **Release no compila** sin lo que la tienda necesita, y el error dice qué falta y dónde va. Al generar, XcodeGen copia al proyecto las versiones fijas de los paquetes (`Apps/Package.resolved`).
+Las llaves de compilación viven en `Config/`: `Shared.xcconfig` (las direcciones de la API, del sitio y del aviso de privacidad; se commitea) y `Local.xcconfig` (Supabase, Stripe y tu `DEVELOPMENT_TEAM`; no se commitea, su ejemplo es `Local.example.xcconfig`). En un `.xcconfig`, `//` empieza un comentario: las direcciones se escriben `https:/$()/…`. Un valor del ejemplo sin llenar (`<…>`) cuenta como vacío. En Debug todo puede ir vacío (se entra con un token de desarrollo); **Release no compila** sin lo que la tienda necesita, y el error dice qué falta y dónde va. Los `GoogleService-Info.plist` (no se commitean) entran a la app solo si existían al generar: después de ponerlos, vuelve a correr `xcodegen generate` (Release se detiene si no quedaron dentro). Las versiones directas de los paquetes son exactas (`project.yml`); las transitivas todavía no quedan fijas en el repositorio (si existe `Apps/Package.resolved`, XcodeGen lo copia al proyecto al generar; ver «Antes de publicar», paso 19, en `docs/ARQUITECTURA.md`).
 
 Elige el esquema **Amistad** o **Servidores** y un simulador con iOS 17 o más nuevo. Para instalar en un teléfono, pon tu `DEVELOPMENT_TEAM` en `Config/Local.xcconfig` (o elige tu equipo en *Signing & Capabilities*).
 
@@ -68,8 +68,9 @@ scripts/generate_tokens.py         tokens.json → Tokens.generated.swift
 scripts/trusted_documents.py       Data/Operations/*.graphql → trusted-documents/apps-ios.json
 scripts/check_architecture.py      Revisa las reglas del documento de arquitectura
 scripts/check_privacy.py           Revisa el manifiesto de privacidad de cada app contra su código
-scripts/check_release.py           Lo que una app necesita para compilar en Release (llaves, API https,
-                                   GoogleService-Info.plist); lo llama la compilación
+scripts/check_release.py           Lo que una app necesita para compilar en Release (llaves, direcciones
+                                   https, GoogleService-Info.plist, también dentro de la app); lo llaman
+                                   dos fases de la compilación
 scripts/copy_package_resolved.sh   Apps/Package.resolved → el proyecto generado (lo corre XcodeGen)
 scripts/operations/                Valida las operaciones contra el schema de la API y genera
                                    las respuestas de ejemplo (Node y graphql-js)
@@ -205,11 +206,11 @@ Con su permiso en el evento, Servidores vende en puerta y cobra lo que le falta 
 
 Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 
-- **Reglas y archivos generados** (Linux): `check_architecture.py` y `check_privacy.py` (antes, sus autopruebas), la autoprueba de `check_release.py`, que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
+- **Reglas y archivos generados** (Linux, con Python 3.9, el de una Mac): `check_architecture.py` y `check_privacy.py` (antes, sus autopruebas), la autoprueba de `check_release.py` (que también lo corre como proceso), que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
 - **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI, con las versiones de su `Package.resolved`.
 - **Paquete en el simulador** (macOS, Xcode 27): las mismas pruebas, más las pantallas, en un iPhone del simulador.
-- **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner, con las versiones exactas de `project.yml` (y las de `Apps/Package.resolved`, sin resolver otras, cuando ese archivo exista); imprime y sube las versiones que resolvió, también las transitivas. Servidores se compila aunque Amistad falle, para ver los dos resultados.
-- **Release para iPhone** (macOS, después de «Apps»): las dos apps en Release para `generic/platform=iOS`, sin firmar y con llaves de relleno propias del CI (nunca reales), y revisa que cada una lleve su manifiesto de privacidad.
+- **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner, con las versiones exactas de `project.yml` (y las de `Apps/Package.resolved`, sin resolver otras, cuando ese archivo exista); lista dónde quedó (o no) `Package.resolved`, e imprime y sube las versiones que resolvió, también las transitivas. Servidores se compila aunque Amistad falle, para ver los dos resultados.
+- **Release para iPhone** (macOS, después de «Apps»): primero compila Release **sin** `Config/Local.xcconfig` y espera que falle con el mensaje de la fase; después las dos apps en Release para `generic/platform=iOS`, sin firmar y con llaves de relleno propias del CI (nunca reales), y revisa que cada una lleve su manifiesto de privacidad, su texto de la cámara y su `GoogleService-Info.plist`, e imprime sus direcciones.
 
 Lo mismo a mano:
 

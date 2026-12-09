@@ -20,6 +20,11 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: scripts/operations/package-lock.json
+      # Los scripts corren con el Python más viejo que se usa: el `python3` de una Mac suele ser 3.9 (también lo llama
+      # la fase de Release de Xcode). Con esto, todos los pasos de abajo corren en 3.9.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
       # La autoprueba arma casos que deben fallar (y otros que no) y revisa que el script los vea.
       - name: El script de reglas se prueba a sí mismo
         run: python3 scripts/check_architecture.py --self-test
@@ -175,14 +180,22 @@ jobs:
             ${{ steps.proyecto.outputs.resolucion }} \
             -quiet \
             CODE_SIGNING_ALLOWED=NO
-      # Las versiones con que se compiló, todas (también las transitivas). Si Xcode escribió Package.resolved (en el
-      # proyecto o en DerivedData), se imprime, se compara con Apps/Package.resolved si ya está commiteado y se guarda
-      # para commitearlo. Xcode 27 en el CI no lo escribió en dos corridas (8b): entonces las versiones salen de lo que
-      # resolvió (`workspace-state.json`) y el paso solo avisa.
+      # Las versiones con que se compiló, todas (también las transitivas). Primero, dónde quedó (o no) Package.resolved:
+      # la resolución sin `-quiet`, lo que git ve en el checkout (también lo ignorado) y lo que hay en el proyecto y en
+      # DerivedData. Si Xcode lo escribió, se imprime, se compara con Apps/Package.resolved si ya está commiteado y se
+      # guarda. Si no, las versiones salen de lo que resolvió (`workspace-state.json`) y el paso solo avisa.
       - name: Las versiones de los paquetes
         if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
         run: |
           mkdir -p "$RUNNER_TEMP/versiones"
+          xcodebuild -resolvePackageDependencies -project Amistad.xcodeproj -scheme Amistad \
+            -derivedDataPath "$RUNNER_TEMP/apps" ${{ steps.proyecto.outputs.resolucion }} || true
+          echo "Lo que git ve en el checkout (con lo ignorado):"
+          git status --short --ignored
+          echo "Package.resolved en el checkout:"
+          find . -name Package.resolved -not -path './.git/*' -print
+          echo "Package.resolved en DerivedData:"
+          find "$RUNNER_TEMP/apps" -name Package.resolved -not -path '*/checkouts/*' -print 2>/dev/null || true
           resolved=$(find Amistad.xcodeproj "$RUNNER_TEMP/apps" -name Package.resolved \
             -not -path '*/checkouts/*' -not -path '*/repositories/*' 2>/dev/null | head -n 1)
           if [ -n "$resolved" ]; then
@@ -229,13 +242,8 @@ jobs:
         run: brew install xcodegen
       # Relleno: con forma de llave para pasar «Revisar lo de la tienda», sin ser de nadie. Ni el proyecto de Supabase
       # ni la llave de Stripe existen, y los GoogleService-Info.plist no son de ningún proyecto de Firebase.
-      - name: Llaves y Firebase de relleno
+      - name: Firebase de relleno
         run: |
-          cat > Config/Local.xcconfig <<'XCCONFIG'
-          SUPABASE_URL = https:/$()/relleno-del-ci.invalid
-          SUPABASE_ANON_KEY = relleno-del-ci
-          STRIPE_PUBLISHABLE_KEY = pk_test_relleno_del_ci
-          XCCONFIG
           for pair in Amistad:org.somosamistad.amistad Servidores:org.somosamistad.servidores; do
             app=${pair%%:*}; bundle=${pair#*:}
             printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
@@ -252,7 +260,36 @@ jobs:
         run: |
           xcodegen generate
           grep -q "Revisar lo de la tienda" Amistad.xcodeproj/project.pbxproj || { echo "Falta la fase «Revisar lo de la tienda»."; exit 1; }
+          grep -q "Revisar lo que va dentro" Amistad.xcodeproj/project.pbxproj || { echo "Falta la fase «Revisar lo que va dentro»."; exit 1; }
           if [ -f Apps/Package.resolved ]; then echo "resolucion=-disableAutomaticPackageResolution" >> "$GITHUB_OUTPUT"; fi
+      # Sin Config/Local.xcconfig (sin llaves), Release no compila y dice qué falta: la fase de verdad, no solo su
+      # autoprueba. Se espera el fallo y su mensaje.
+      - name: Release sin llaves no compila
+        run: |
+          set +e
+          xcodebuild build \
+            -project Amistad.xcodeproj \
+            -scheme Servidores \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/release" \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            ${{ steps.proyecto.outputs.resolucion }} \
+            CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sin-llaves.log" 2>&1
+          status=$?
+          set -e
+          grep "error: Servidores en Release" "$RUNNER_TEMP/sin-llaves.log" || true
+          if [ "$status" -eq 0 ]; then echo "::error::Release compiló sin llaves."; exit 1; fi
+          grep -q "error: Servidores en Release: Falta SUPABASE_URL" "$RUNNER_TEMP/sin-llaves.log" \
+            || { echo "::error::Release falló sin llaves, pero no con el mensaje de la fase."; tail -n 60 "$RUNNER_TEMP/sin-llaves.log"; exit 1; }
+      - name: Llaves de relleno
+        run: |
+          cat > Config/Local.xcconfig <<'XCCONFIG'
+          SUPABASE_URL = https:/$()/relleno-del-ci.invalid
+          SUPABASE_ANON_KEY = relleno-del-ci
+          STRIPE_PUBLISHABLE_KEY = pk_test_relleno_del_ci
+          XCCONFIG
       - name: Compilar Amistad en Release
         run: |
           xcodebuild build \
@@ -280,12 +317,17 @@ jobs:
             ${{ steps.proyecto.outputs.resolucion }} \
             -quiet \
             CODE_SIGNING_ALLOWED=NO
-      # Cada app lleva su manifiesto de privacidad y su texto de la cámara.
+      # Cada app lleva su manifiesto de privacidad, su texto de la cámara y su GoogleService-Info.plist, y las
+      # direcciones y llaves con que quedó (de relleno).
       - name: Lo que va dentro de cada app
         if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
         run: |
           products="$RUNNER_TEMP/release/Build/Products/Release-iphoneos"
           for app in Amistad Servidores; do
             plutil -lint "$products/$app.app/PrivacyInfo.xcprivacy"
+            plutil -lint "$products/$app.app/GoogleService-Info.plist"
             plutil -extract NSCameraUsageDescription raw "$products/$app.app/Info.plist"
+            for key in AmistadAPIURL AmistadPrivacyURL SupabaseURL; do
+              echo "$app $key: $(plutil -extract "$key" raw "$products/$app.app/Info.plist")"
+            done
           done
