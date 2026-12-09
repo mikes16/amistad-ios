@@ -9,8 +9,9 @@ import Observation
 ///
 /// Cada cuenta que entra queda anotada con la hora (`AccountPresenceStore`): al arrancar, al cambiar la sesión, al
 /// volver al frente y al irse al fondo. Una cuenta que no estaba anotada (lo de antes de esta versión) empieza a contar
-/// cuando se ve su pendiente. **La hora no va hacia atrás**: es la de la entrada de Servidores, y nunca antes de la más
-/// tarde que ya se anotó; atrasar el reloj no acerca el plazo ni lo reinicia.
+/// cuando se ve su pendiente. **La hora no va hacia atrás**: es la de la entrada de Servidores (o la del servidor, si hay
+/// una medida reciente: `ServerClock`), y nunca antes de la más tarde que ya se anotó; atrasar el reloj no acerca el
+/// plazo ni lo reinicia, y adelantarlo tampoco mientras haya una medida reciente.
 @MainActor
 @Observable
 public final class OthersPendingViewModel {
@@ -33,20 +34,26 @@ public final class OthersPendingViewModel {
     private let charges: PendingCharges
     private let session: any SessionAccount
     private let now: @MainActor () -> Date
+    private let serverClock: ServerClock?
 
-    /// - Parameter now: la hora que no va hacia atrás (la de la entrada de Servidores).
+    /// - Parameters:
+    ///   - now: la hora que no va hacia atrás (la de la entrada de Servidores).
+    ///   - serverClock: con una medida reciente, el plazo cuenta con la hora del servidor (adelantar el reloj del
+    ///     teléfono no lo acerca); sin ella, con `now`.
     public init(
         presence: any AccountPresenceStore,
         scans: ScanQueue,
         charges: PendingCharges,
         session: any SessionAccount,
-        now: @escaping @MainActor () -> Date
+        now: @escaping @MainActor () -> Date,
+        serverClock: ServerClock? = nil
     ) {
         self.presence = presence
         self.scans = scans
         self.charges = charges
         self.session = session
         self.now = now
+        self.serverClock = serverClock
     }
 
     /// Anota que la cuenta con sesión está en este teléfono y vuelve a ver qué se puede descartar.
@@ -54,7 +61,7 @@ public final class OthersPendingViewModel {
         let generation = session.generation
         var seen = await presence.load()
         let before = seen
-        let time = max(now(), seen.values.max() ?? .distantPast)
+        let time = max(serverClock?.serverNow() ?? now(), seen.values.max() ?? .distantPast)
         let mine = session.isSignedIn ? session.accountKey : nil
         if let mine { seen[mine] = time }
         var others = await scans.othersUnsent()

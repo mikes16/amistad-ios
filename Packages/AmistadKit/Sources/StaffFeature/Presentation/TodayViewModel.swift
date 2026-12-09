@@ -48,6 +48,7 @@ public final class TodayViewModel {
     private let permissions: (any NotificationPermissions)?
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (Duration) async throws -> Void
+    private let clock: ServerClock?
 
     /// - Parameters:
     ///   - profile: mis permisos (de la entrada), para saludar y para los eventos de hoy sin red.
@@ -56,6 +57,7 @@ public final class TodayViewModel {
     ///   - refresh: jalar para refrescar también vuelve a pedir mis permisos.
     ///   - permissions: las notificaciones, para ofrecer activarlas.
     ///   - sleep: cómo se espera entre revisiones de la fecha; las pruebas no esperan.
+    ///   - clock: qué tan atrasado o adelantado va el reloj del teléfono contra el del servidor.
     public init(
         repository: any StaffRepository,
         session: any SessionStatus,
@@ -64,7 +66,8 @@ public final class TodayViewModel {
         refresh: @escaping @MainActor () async -> Void = {},
         permissions: (any NotificationPermissions)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        clock: ServerClock? = nil
     ) {
         self.repository = repository
         self.session = session
@@ -74,6 +77,12 @@ public final class TodayViewModel {
         self.permissions = permissions
         self.now = now
         self.sleep = sleep
+        self.clock = clock
+    }
+
+    /// «El reloj de este teléfono va 5 min atrasado: ajústalo.», si pasa de 2 minutos (`ServerClock`).
+    public var clockNotice: String? {
+        clock?.notice
     }
 
     /// Cambia con cada entrada y cada salida, con la fecha de la iglesia y cuando cambia de dónde salieron mis permisos

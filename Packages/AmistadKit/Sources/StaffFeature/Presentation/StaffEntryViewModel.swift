@@ -116,6 +116,8 @@ public final class StaffEntryViewModel {
     private let unconfirmedCharges: @MainActor () -> Int
     /// El servidor contestó mis permisos (y a qué hora): lo retenido por permiso puede volver a subirse.
     private let serverAnswered: @MainActor (StaffProfile, Date) async -> Void
+    /// Qué tan atrasado o adelantado va el reloj del teléfono: cada respuesta de `staffMe` trae la hora del servidor.
+    private let serverClock: ServerClock?
 
     /// Sin respuesta del servidor, las listas de una Entrada vencida hace más de esto (según el teléfono) se borran.
     public static let lapsedListsLast: TimeInterval = 24 * 60 * 60
@@ -126,6 +128,7 @@ public final class StaffEntryViewModel {
     ///   - account: mi cuenta, para decir con cuál entré; sin ella no se dice el correo.
     ///   - rosters: las listas guardadas: se borran las de eventos donde ya no tengo Entrada.
     ///   - savedProfile: mis permisos guardados, para entrar sin red; sin él, sin red se ve el error.
+    ///   - serverClock: donde se anota la hora del servidor de cada respuesta, contra la del teléfono (`now`).
     public init(
         repository: any StaffRepository,
         account: (any StaffAccountRepository)? = nil,
@@ -135,6 +138,7 @@ public final class StaffEntryViewModel {
         unsentScans: @escaping @MainActor () -> Int = { 0 },
         unconfirmedCharges: @escaping @MainActor () -> Int = { 0 },
         serverAnswered: @escaping @MainActor (StaffProfile, Date) async -> Void = { _, _ in },
+        serverClock: ServerClock? = nil,
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.repository = repository
@@ -145,6 +149,7 @@ public final class StaffEntryViewModel {
         self.unsentScans = unsentScans
         self.unconfirmedCharges = unconfirmedCharges
         self.serverAnswered = serverAnswered
+        self.serverClock = serverClock
         self.now = now
     }
 
@@ -326,6 +331,8 @@ public final class StaffEntryViewModel {
         async let email = accountEmail()
         do {
             let answer = try await repository.me()
+            // La hora del teléfono al recibirla, tal cual (no la que no va hacia atrás): es la que se mide.
+            if let serverTime = answer.serverTime { serverClock?.noted(serverTime: serverTime, phoneTime: now()) }
             let mail = await email
             // Una respuesta pedida con otra sesión (otra cuenta, o ninguna) se descarta.
             guard session.isSignedIn, session.generation == generation else { return }
@@ -416,6 +423,13 @@ public final class StaffEntryViewModel {
     }
 
     /// «Revisar de nuevo»: a lo mejor ya me dieron permisos.
+    /// Llegó una notificación de Servidores (permisos dados o quitados, una solicitud aprobada o «No se aprobó tu acceso
+    /// a <evento>.»): mis permisos y el estado de mis solicitudes se vuelven a pedir. Las de otra app no cuentan.
+    public func notificationArrived(_ push: PushDestination) async {
+        guard push.kind == .staff, session.isSignedIn else { return }
+        await load()
+    }
+
     public func recheck() async {
         guard !isRechecking else { return }
         isRechecking = true

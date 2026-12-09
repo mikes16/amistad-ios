@@ -10,6 +10,9 @@ mutation StaffSubmitCheckins($input: StaffSubmitCheckinsInput!) {
       firstScannedBy
       replacedLaterScan
       scannedAtAdjusted
+      sessionId
+      dayId
     }
+    serverTime
   }
 }

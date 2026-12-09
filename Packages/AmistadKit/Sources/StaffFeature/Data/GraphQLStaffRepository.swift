@@ -139,7 +139,7 @@ struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinReposit
         }
     }
 
-    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> [CheckinOutcome] {
+    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> CheckinBatch {
         var input: [String: JSONValue] = [
             "eventId": .string(eventId),
             "checkins": .array(scans.map(Self.checkin)),

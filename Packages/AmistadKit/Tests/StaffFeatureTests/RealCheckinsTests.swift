@@ -21,7 +21,7 @@ struct RealCheckinsTests {
     ]
 
     private func decode(_ name: String) throws -> [CheckinOutcome] {
-        try GraphQLClient.decode(StaffSubmitCheckinsResponse.self, from: real("StaffSubmitCheckins.\(name)"), status: 200).toDomain()
+        try GraphQLClient.decode(StaffSubmitCheckinsResponse.self, from: real("StaffSubmitCheckins.\(name)"), status: 200).toDomain().outcomes
     }
 
     @Test func everyRealAnswerIsUnderstood() throws {

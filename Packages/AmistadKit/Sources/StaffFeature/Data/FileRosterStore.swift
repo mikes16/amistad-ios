@@ -177,6 +177,8 @@ struct StoredRosterDTO: Codable, Sendable {
         let point: String?
         let scannedAt: Int64
         let scannedBy: String
+        /// El modo con que se guardó (9a). Falta en los archivos de antes: `nil`.
+        let mode: String?
     }
 
     struct Credential: Codable, Sendable {
@@ -209,7 +211,10 @@ struct StoredRosterDTO: Codable, Sendable {
                     Ticket(id: $0.id, kind: $0.kind.rawValue, status: $0.status.rawValue, codeHash: $0.codeHash, attendeeId: $0.attendeeId)
                 },
                 checkins: registration.checkins.map {
-                    Checkin(id: $0.id, attendeeId: $0.attendeeId, sessionId: $0.sessionId, dayId: $0.dayId, point: $0.point, scannedAt: $0.scannedAt.millisecondsSince1970, scannedBy: $0.scannedBy)
+                    Checkin(
+                        id: $0.id, attendeeId: $0.attendeeId, sessionId: $0.sessionId, dayId: $0.dayId, point: $0.point,
+                        scannedAt: $0.scannedAt.millisecondsSince1970, scannedBy: $0.scannedBy, mode: $0.mode?.rawValue
+                    )
                 },
                 credentials: registration.credentials.map {
                     Credential(attendeeId: $0.attendeeId, kind: $0.kind.rawValue, deliveredAt: $0.deliveredAt.millisecondsSince1970)
@@ -252,7 +257,8 @@ struct StoredRosterDTO: Codable, Sendable {
                             dayId: $0.dayId,
                             point: $0.point,
                             scannedAt: Date(milliseconds: $0.scannedAt),
-                            scannedBy: $0.scannedBy
+                            scannedBy: $0.scannedBy,
+                            mode: $0.mode.map(CheckinMode.init(apiValue:))
                         )
                     },
                     credentials: registration.credentials.map {

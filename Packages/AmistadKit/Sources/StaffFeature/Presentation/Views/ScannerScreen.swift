@@ -250,6 +250,9 @@ public struct ScannerScreen: View {
                     .buttonStyle(.plain)
                     .accessibilityHint("Abre el historial del turno")
                 }
+                if let clock = model.clockNotice {
+                    Banner(clock, tone: .warning)
+                }
                 if let aside = model.setAsideNotice {
                     Banner(aside, tone: .warning)
                 }

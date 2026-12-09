@@ -81,8 +81,11 @@ func signed(_ hash: String) -> CodeCheck {
     .signed(TicketCode(Vectors.dev)!, codeHash: hash)
 }
 
-func checkin(_ attendeeId: String, session: String? = nil, day: String? = nil, at: Date = doorNow.addingTimeInterval(-3_600), by: String = "Laura Méndez") -> RosterCheckin {
-    RosterCheckin(id: "ci_\(attendeeId)_\(session ?? day ?? "ev")", attendeeId: attendeeId, sessionId: session, dayId: day, point: "Puerta 2", scannedAt: at, scannedBy: by)
+func checkin(
+    _ attendeeId: String, session: String? = nil, day: String? = nil, at: Date = doorNow.addingTimeInterval(-3_600), by: String = "Laura Méndez",
+    mode: CheckinMode? = nil
+) -> RosterCheckin {
+    RosterCheckin(id: "ci_\(attendeeId)_\(session ?? day ?? "ev")", attendeeId: attendeeId, sessionId: session, dayId: day, point: "Puerta 2", scannedAt: at, scannedBy: by, mode: mode)
 }
 
 @Suite("Servidores: la puerta, una sola entrada (single_use)")
@@ -144,9 +147,18 @@ struct DoorSingleUseTests {
     }
 
     @Test func anEntryOfAnotherModeDoesNotCount() {
-        // La API busca con `c.mode = mode`; la lista no trae el modo, pero una de función o de día no es de una sola.
+        // La API busca con `c.mode = mode`; sin el modo en la lista, una de función o de día no es de una sola.
         let registration = doorRegistration(checkins: [checkin("r_1_a0", session: "se_6"), checkin("r_1_a0", day: "d_12")])
         #expect(door([registration]).check(signed("hash-r_1"), at: doorNow).verdict == .admit)
+    }
+
+    @Test func withTheModeOfEachEntryItCountsByThatMode() {
+        // La lista dice con qué modo se guardó cada entrada (`mode`): cuenta la de una sola, traiga lo que traiga.
+        let once = doorRegistration(checkins: [checkin("r_1_a0", day: "d_12", mode: .singleUse)])
+        #expect(door([once]).check(signed("hash-r_1"), at: doorNow).verdict == .alreadyIn)
+        // Y una guardada con otro modo no, aunque no traiga función ni día.
+        let other = doorRegistration(checkins: [checkin("r_1_a0", mode: .perDay)])
+        #expect(door([other]).check(signed("hash-r_1"), at: doorNow).verdict == .admit)
     }
 }
 

@@ -9,11 +9,23 @@ import Testing
 final class GatedCheckins: CheckinRepository, Sendable {
     let batches = Gate<[CheckinOutcome]>()
     let log = BatchLog()
+    /// La hora del servidor que trae cada respuesta.
+    let serverTime: Date?
 
-    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> [CheckinOutcome] {
-        await log.add(BatchLog.Batch(eventId: eventId, key: idempotencyKey, ids: scans.map(\.id), deviceId: deviceId))
-        return try await batches.wait()
+    init(serverTime: Date? = nil) {
+        self.serverTime = serverTime
     }
+
+    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> CheckinBatch {
+        await log.add(BatchLog.Batch(eventId: eventId, key: idempotencyKey, ids: scans.map(\.id), deviceId: deviceId, offline: scans.map(\.offline)))
+        return CheckinBatch(outcomes: try await batches.wait(), serverTime: serverTime)
+    }
+}
+
+/// Las horas del servidor que anotó la cola, con la del teléfono de ese momento.
+@MainActor
+final class ServerTimes {
+    var times: [(Date, Date)] = []
 }
 
 actor BatchLog {
@@ -22,6 +34,8 @@ actor BatchLog {
         let key: UUID
         let ids: [String]
         let deviceId: String?
+        /// Lo que se mandó en `offline` de cada entrada.
+        var offline: [Bool] = []
     }
 
     private(set) var batches: [Batch] = []
@@ -43,11 +57,13 @@ actor ScriptedCheckins: CheckinRepository {
         self.error = error
     }
 
-    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> [CheckinOutcome] {
+    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> CheckinBatch {
         keys.append(idempotencyKey)
         if let error { throw error }
-        if duplicate { return outcomes(scans, .duplicate, first: doorNow.addingTimeInterval(-60), by: "Laura Méndez") }
-        return answer ?? outcomes(scans)
+        if duplicate {
+            return CheckinBatch(outcomes: outcomes(scans, .duplicate, first: doorNow.addingTimeInterval(-60), by: "Laura Méndez"), serverTime: nil)
+        }
+        return CheckinBatch(outcomes: answer ?? outcomes(scans), serverTime: nil)
     }
 }
 
@@ -57,7 +73,7 @@ struct FailingCheckins: CheckinRepository {
 
     init(_ error: any Error & Sendable) { self.error = error }
 
-    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> [CheckinOutcome] {
+    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> CheckinBatch {
         throw error
     }
 }
@@ -355,10 +371,21 @@ struct ScanQueueTests {
         await queue.uploadAll()
         #expect(await repository.log.batches.count == 1)
 
-        // Llega una respuesta de `staffMe` sin Entrada en el evento: tampoco.
+        // Llega una respuesta de `staffMe` sin Entrada en el evento: se manda una vez, en un lote nuevo (la API acepta
+        // lo marcado con un permiso que terminó hace menos de 72 h). Si lo vuelve a rechazar, sigue retenido.
         let without = profile([staffEvent("ev_1", grants: [grant(.totals)])])
+        let once = Task { await queue.permissionsAnswered(without, at: doorNow) }
+        await repository.batches.requested()
+        let graced = try #require(await repository.log.batches.last)
+        #expect(graced.ids == ["scan-1", "scan-2", "scan-3"])
+        #expect(graced.key == KeyMaker.key(2))
+        await repository.batches.fail(AppError(.failed, code: "permission_denied"))
+        await once.value
+        #expect(queue.heldCount(eventId: "ev_1") == 3)
+        #expect(await queue.scans(eventId: "ev_1").allSatisfy(\.retriedWithoutEntry))
+        // Otra respuesta sin Entrada: ya no se martilla.
         await queue.permissionsAnswered(without, at: doorNow)
-        #expect(await repository.log.batches.count == 1)
+        #expect(await repository.log.batches.count == 2)
 
         // Coordinación le devuelve el permiso: `staffMe` lo trae y se sube sola, con otra llave.
         let with = profile([staffEvent("ev_1", grants: [grant(.checkin)])])
@@ -366,7 +393,7 @@ struct ScanQueueTests {
         await repository.batches.requested()
         let retry = try #require(await repository.log.batches.last)
         #expect(retry.ids == ["scan-1", "scan-2", "scan-3"])
-        #expect(retry.key != KeyMaker.key(1))
+        #expect(retry.key == KeyMaker.key(3))
         await repository.batches.answer(outcomes((1 ... 3).map { doorScan($0) }))
         await answered.value
         #expect(queue.pendingCount(eventId: "ev_1") == 0)
@@ -809,16 +836,35 @@ struct ScanQueueTests {
         #expect(try #require(await reopened.scans(eventId: "ev_1").first).heldFingerprint == "g_1")
     }
 
-    @Test func aStaffMeAnswerWithoutEntryInTheEventReleasesNothing() async {
-        let repository = ScriptedCheckins(nil)
-        let held = doorScan(1).answered(.held(.permission, ScanQueue.permissionHeld), at: doorNow)
-        let queue = queue(repository, store: holding([held]))
-        // Sin el evento en mis permisos, o con el evento sin Entrada: nada se suelta ni se manda.
+    @Test func withoutEntryInTheEventWhatWasHeldForPermissionIsSentOnceAndThatIsRemembered() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        #expect(await StaffFeature.scanStore(directory: directory).save(StoredScans(owner: "cuenta-1", eventId: "ev_1", scans: [
+            doorScan(1).answered(.held(.permission, ScanQueue.permissionHeld), at: doorNow),
+            doorScan(2).answered(.held(.rejected, "Fecha inválida."), at: doorNow),
+        ])))
+        // La API lo sigue rechazando por permiso (ya pasaron las 72 h).
+        let repository = ScriptedCheckins(nil, error: AppError(.failed, code: "permission_denied"))
+        let queue = queue(repository, store: StaffFeature.scanStore(directory: directory))
+        // Sin el evento en mis permisos: lo retenido por permiso se manda una vez; lo rechazado por sus datos, no.
         await queue.permissionsAnswered(profile([]), at: doorNow)
+        #expect(await repository.keys.count == 1)
+        var scans = await queue.scans(eventId: "ev_1")
+        #expect(scans.map(\.answer) == [.held(.permission, ScanQueue.permissionHeld), .held(.rejected, "Fecha inválida.")])
+        #expect(scans.map(\.retriedWithoutEntry) == [true, false])
+
+        // Ni con el evento sin Entrada, ni al volver a abrir la app: ya se mandó así.
         await queue.permissionsAnswered(profile([staffEvent("ev_1", grants: [grant(.totals)])]), at: doorNow)
-        #expect(await repository.keys.isEmpty)
-        #expect(queue.heldCount(eventId: "ev_1") == 1)
-        #expect(await queue.scans(eventId: "ev_1").first?.answer == .held(.permission, ScanQueue.permissionHeld))
+        let reopened = self.queue(repository, store: StaffFeature.scanStore(directory: directory))
+        await reopened.permissionsAnswered(profile([]), at: doorNow)
+        #expect(await repository.keys.count == 1)
+        scans = await reopened.scans(eventId: "ev_1")
+        #expect(scans.map(\.retriedWithoutEntry) == [true, false], "Se guarda con la entrada")
+        #expect(reopened.heldCount(eventId: "ev_1") == 2, "Sigue retenida: nunca se borra sola")
+
+        // Con Entrada vigente sí vuelve, como siempre.
+        await reopened.permissionsAnswered(profile([staffEvent("ev_1", grants: [grant(.checkin)])]), at: doorNow)
+        #expect(await repository.keys.count == 2)
     }
 
     @Test func aStaffMeAnswerReleasesWhatWasHeldForPermissionButNotWhatWasRejectedForItsData() async {
@@ -894,6 +940,226 @@ struct ScanQueueTests {
         #expect(await queue.upload(eventId: "ev_1") == .done)
         let saved = try #require(await lists.load(eventId: "ev_1"))
         #expect(saved.registrations.first { $0.id == "r_2" }?.checkins == [byServer])
+    }
+
+    // MARK: - Paso 9a
+
+    /// Un resultado de la API para una persona.
+    static func result(
+        _ scan: Int, _ result: CheckinOutcome.Result, message: String = "No.", sessionId: String? = nil, dayId: String? = nil
+    ) -> CheckinOutcome {
+        CheckinOutcome(
+            clientId: "scan-\(scan)", attendeeId: "a\(scan)", result: result, checkinId: result == .accepted ? "ci_a\(scan)" : nil,
+            message: message, firstScannedAt: nil, firstScannedBy: nil, replacedLaterScan: false, scannedAtAdjusted: false,
+            sessionId: sessionId, dayId: dayId
+        )
+    }
+
+    @Test func noAnswerTheAppDoesNotKnowCountsAsAnswered() async throws {
+        let repository = GatedCheckins()
+        let queue = queue(repository)
+        for n in 1 ... 4 { #expect(await queue.record(doorScan(n))) }
+        let upload = Task { await queue.upload(eventId: "ev_1") }
+        await repository.batches.requested()
+        await repository.batches.answer([
+            Self.result(1, .outOfScope, message: "Tu permiso no cubría esta entrada."),
+            Self.result(2, .invalid, message: ""),
+            Self.result(3, .other, message: "Algo nuevo."),
+            Self.result(4, .accepted, message: "Entrada registrada."),
+        ])
+        #expect(await upload.value == .done)
+        let scans = await queue.scans(eventId: "ev_1")
+        #expect(scans.map(\.answer) == [
+            .held(.outOfScope, "Tu permiso no cubría esta entrada."),
+            .held(.rejected, "Los datos de esta entrada no se aceptaron."),
+            .held(.unrecognized, "Algo nuevo. " + CheckinOutcome.unrecognizedMessage),
+            .answered([Self.result(4, .accepted, message: "Entrada registrada.")]),
+        ])
+        #expect(scans.prefix(3).allSatisfy { $0.ticketCode == Vectors.dev }, "Retenida guarda su código: hace falta para volver a mandarla")
+        #expect(queue.pendingCount(eventId: "ev_1") == 3, "No quedaron guardadas en el servidor: siguen pendientes")
+        #expect(queue.heldCount(eventId: "ev_1") == 3)
+        #expect(await queue.marked(eventId: "ev_1").map(\.attendeeId).sorted() == ["a1", "a2", "a3", "a4"], "Siguen contando en esta puerta")
+
+        // Nada se borra solo: ni al día siguiente.
+        clock.now = doorNow.addingTimeInterval(36 * 3_600)
+        #expect(await self.queue(FakeStaffRepository()).scans(eventId: "ev_1").map(\.id) == ["scan-1", "scan-2", "scan-3"])
+        let row = ScanHistoryViewModel.row(scans[0])
+        #expect(row.state == .held)
+        #expect(row.detail == "Tu permiso no cubría esta entrada.")
+    }
+
+    @Test func outOfScopeWithoutMessageSaysWhy() {
+        let held = CheckinOutcome.hold(for: [Self.result(1, .outOfScope, message: "")])
+        #expect(held?.0 == .outOfScope)
+        #expect(held?.1 == CheckinOutcome.outOfScopeMessage)
+    }
+
+    @Test func outOfScopeIsSentAgainWhenMyEntradaChangesAndOnlyLeavesByDiscarding() async throws {
+        let outside = [Self.result(1, .outOfScope, message: "Tu permiso no cubría esta entrada.")]
+        let repository = ScriptedCheckins(outside)
+        let queue = queue(repository)
+        queue.checkinFingerprint = { _ in "g_1" }
+        #expect(await queue.record(doorScan(1)))
+        _ = await queue.upload(eventId: "ev_1")
+        #expect(try #require(await queue.scans(eventId: "ev_1").first).heldFingerprint == "g_1")
+
+        // La misma Entrada: la misma respuesta. No se reenvía.
+        await queue.permissionsAnswered(profile([staffEvent("ev_1", grants: [grant(.checkin, id: "g_1")])]), at: doorNow)
+        #expect(await repository.keys.count == 1)
+        // Otra Entrada: se reenvía, una vez.
+        queue.checkinFingerprint = { _ in "g_2" }
+        let changed = profile([staffEvent("ev_1", grants: [grant(.checkin, id: "g_2")])])
+        await queue.permissionsAnswered(changed, at: doorNow)
+        await queue.permissionsAnswered(changed, at: doorNow)
+        #expect(await repository.keys.count == 2)
+        // Sin Entrada vigente no: eso es solo para lo retenido por permiso.
+        await queue.permissionsAnswered(profile([]), at: doorNow)
+        #expect(await repository.keys.count == 2)
+        // «Subir ahora» siempre.
+        _ = await queue.upload(eventId: "ev_1", retryingHeld: true)
+        #expect(await repository.keys.count == 3)
+        #expect(queue.heldCount(eventId: "ev_1") == 1)
+        #expect(await queue.discardHeld(eventId: "ev_1") == 1)
+        #expect(await queue.scans(eventId: "ev_1").isEmpty)
+    }
+
+    @Test func busyIsNoAnswerTheSameBatchGoesAgainWithItsKey() async throws {
+        // Las subidas del evento esperaron demasiado su turno: la API no guardó nada.
+        let busy = APIError.server([ServerError(message: "Intenta de nuevo en un momento.", code: "busy")])
+        let queue = queue(FailingCheckins(busy))
+        #expect(await queue.record(doorScan(1)))
+        _ = await queue.upload(eventId: "ev_1")
+        let saved = try #require(await store.contents(owner: "cuenta-1", eventId: "ev_1"))
+        #expect(saved.scans.first?.isPending == true)
+        #expect(saved.scans.first?.isHeld == false)
+        #expect(saved.batch?.key == KeyMaker.key(1))
+        let repository = ScriptedCheckins(nil)
+        #expect(await self.queue(repository).upload(eventId: "ev_1") == .done)
+        #expect(await repository.keys == [KeyMaker.key(1)], "El mismo lote, con su llave")
+    }
+
+    @Test func whereTheEntryWasSavedIsWhatTheAPISays() async throws {
+        let roster = doorRoster([doorRegistration("r_1")])
+        let lists = MemoryRosterStore([roster])
+        let rosters = OfflineRosters(store: lists, session: session, repository: FakeStaffRepository())
+        let scan = doorScan(1, people: ["r_1_a0"])
+        let answer = CheckinOutcome(
+            clientId: "scan-1", attendeeId: "r_1_a0", result: .accepted, checkinId: "ci_1", message: "Entrada registrada.",
+            firstScannedAt: nil, firstScannedBy: nil, replacedLaterScan: false, scannedAtAdjusted: false,
+            sessionId: "se_9", dayId: "d_13"
+        )
+        let queue = queue(ScriptedCheckins([answer]), rosters: rosters)
+        #expect(await queue.record(scan))
+        #expect(await queue.upload(eventId: "ev_1") == .done)
+        let checkin = try #require(await lists.load(eventId: "ev_1")?.registrations.first?.checkins.first)
+        #expect(checkin.sessionId == "se_9")
+        #expect(checkin.dayId == "d_13")
+    }
+
+    @Test func theServerTimeIsTakenOnlyFromAFreshAnswer() async throws {
+        let serverTime = doorNow.addingTimeInterval(-300)
+        let repository = GatedCheckins(serverTime: serverTime)
+        let queue = queue(repository)
+        let noted = ServerTimes()
+        queue.serverTimeAnswered = { noted.times.append(($0, $1)) }
+        #expect(await queue.record(doorScan(1)))
+        let first = Task { await queue.upload(eventId: "ev_1") }
+        await repository.batches.requested()
+        await repository.batches.fail(URLError(.timedOut))
+        #expect(await first.value == .offline)
+
+        // El mismo lote con su llave: la API contesta lo de la primera vez, con la hora de entonces. No sirve para medir.
+        clock.now = doorNow.addingTimeInterval(3_600)
+        let again = Task { await queue.upload(eventId: "ev_1") }
+        await repository.batches.requested()
+        await repository.batches.answer(outcomes([doorScan(1)]))
+        #expect(await again.value == .done)
+        #expect(noted.times.isEmpty)
+
+        // Un lote nuevo sí.
+        #expect(await queue.record(doorScan(2)))
+        let fresh = Task { await queue.upload(eventId: "ev_1") }
+        await repository.batches.requested()
+        await repository.batches.answer(outcomes([doorScan(2)]))
+        #expect(await fresh.value == .done)
+        #expect(noted.times.map(\.0) == [serverTime])
+        #expect(noted.times.map(\.1) == [doorNow.addingTimeInterval(3_600)])
+    }
+
+    @Test func aGroupIsWrittenAtOnce() async {
+        let queue = queue(FakeStaffRepository())
+        #expect(await queue.record([doorScan(1), doorScan(2)]))
+        await store.setFailures(save: true)
+        #expect(await queue.record([doorScan(3), doorScan(4)]) == false)
+        #expect(await queue.scans(eventId: "ev_1").map(\.id) == ["scan-1", "scan-2"], "Ni una ni otra")
+    }
+}
+
+/// Los archivos de entradas como los dejó la versión anterior (8b).
+@MainActor
+@Suite("Servidores: la cola lee los archivos de la versión anterior")
+struct ScanFilesFromTheEarlierVersionTests {
+    let session = FakeStaffSession()
+
+    /// Un archivo escrito por el 8b: sin `retriedWithoutEntry` ni el lugar de cada resultado, y con una entrada dada por
+    /// contestada con un resultado que no conocía (`other`, ya sin su código).
+    static let written = """
+    {"version":1,"owner":"cuenta-1","eventId":"ev_1","scans":[
+    {"id":"scan-1","byHand":false,"people":[{"id":"a1","name":"Persona a1","credentials":[]}],"scannedAt":1797094800000,
+     "point":"Puerta 1","offline":true,"registrationId":"r_1","contactName":"Registro 1","scannedBy":"Daniel Ramírez",
+     "outcomes":[{"attendeeId":"a1","result":"other","message":"Tu permiso no cubría esta entrada.","replacedLaterScan":false,
+     "scannedAtAdjusted":false}],"answeredAt":1797094860000},
+    {"id":"scan-2","byHand":false,"people":[{"id":"a2","name":"Persona a2","credentials":[]}],"scannedAt":1797094800000,
+     "point":"Puerta 1","offline":true,"registrationId":"r_2","contactName":"Registro 2","scannedBy":"Daniel Ramírez",
+     "outcomes":[{"attendeeId":"a2","result":"accepted","checkinId":"ci_a2","message":"Entrada registrada.",
+     "replacedLaterScan":false,"scannedAtAdjusted":false}],"answeredAt":1797094860000},
+    {"id":"scan-3","ticketCode":"AMI1.x","byHand":false,"people":[{"id":"a3","name":"Persona a3","credentials":[]}],
+     "scannedAt":1797094800000,"point":"Puerta 1","offline":true,"registrationId":"r_3","contactName":"Registro 3",
+     "scannedBy":"Daniel Ramírez","held":"permission","heldReason":"Tu permiso venció.","answeredAt":1797094860000},
+    {"id":"scan-4","ticketCode":"AMI1.y","byHand":false,"people":[{"id":"a4","name":"Persona a4","credentials":[]}],
+     "scannedAt":1797094800000,"point":"Puerta 1","offline":false,"registrationId":"r_4","contactName":"Registro 4",
+     "scannedBy":"Daniel Ramírez"}
+    ],"batch":{"key":"00000000-0000-0000-0000-000000000009","scanIds":["scan-4"]}}
+    """
+
+    @Test func whatTheEarlierVersionGaveUpOnIsHeldAndNothingIsLost() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // El nombre del archivo lo pone el almacén: se escribe uno y se pisa con lo del 8b.
+        let files = StaffFeature.scanStore(directory: directory)
+        #expect(await files.save(StoredScans(owner: "cuenta-1", eventId: "ev_1", scans: [])))
+        let name = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.path).first)
+        try Data(Self.written.utf8).write(to: directory.appendingPathComponent(name))
+
+        let clock = Clock(Date(milliseconds: 1_797_094_900_000))
+        let repository = ScriptedCheckins(nil)
+        let queue = ScanQueue(
+            store: StaffFeature.scanStore(directory: directory), session: session, repository: repository, rosters: nil,
+            changes: ScanLog(), deviceId: "telefono-1", now: { clock.now }, newKey: { UUID() }
+        )
+        let scans = await queue.scans(eventId: "ev_1")
+        #expect(scans.map(\.id) == ["scan-1", "scan-2", "scan-3", "scan-4"], "Nada se pierde")
+        #expect(scans[0].answer == .held(.unrecognized, "Tu permiso no cubría esta entrada. " + CheckinOutcome.earlierVersionMessage))
+        #expect(scans[1].answer == .answered([CheckinOutcome(
+            clientId: "scan-2", attendeeId: "a2", result: .accepted, checkinId: "ci_a2", message: "Entrada registrada.",
+            firstScannedAt: nil, firstScannedBy: nil, replacedLaterScan: false, scannedAtAdjusted: false
+        )]))
+        #expect(scans[2].answer == .held(.permission, "Tu permiso venció."))
+        #expect(scans[2].retriedWithoutEntry == false, "Todavía no se manda sin Entrada: le toca su vez")
+        #expect(scans[3].isPending)
+        #expect(scans[3].offline == false, "Lo que se decidió al escanear")
+        #expect(queue.pendingCount(eventId: "ev_1") == 3)
+        #expect(queue.heldCount(eventId: "ev_1") == 2)
+
+        // El lote en camino sale igual, con su llave; luego lo retenido por permiso, una vez, en uno nuevo.
+        _ = await queue.upload(eventId: "ev_1")
+        #expect(await repository.keys == [UUID(uuidString: "00000000-0000-0000-0000-000000000009")!])
+        await queue.permissionsAnswered(profile([]), at: clock.now)
+        #expect(await repository.keys.count == 2)
+        // Lo que esa versión dio por contestado sin entenderlo vuelve con «Subir ahora».
+        _ = await queue.upload(eventId: "ev_1", retryingHeld: true)
+        #expect(await repository.keys.count == 3)
+        #expect(queue.pendingCount(eventId: "ev_1") == 0)
     }
 }
 

@@ -50,7 +50,12 @@ struct RootView: View {
                 eventsPath = []
             }))
             .modifier(NetworkFollow(container: container, isOnline: network.isOnline))
-            .modifier(StaffLinksListener(inbox: container.notifications.inbox, site: container.siteURL, open: open))
+            .modifier(StaffLinksListener(
+                inbox: container.notifications.inbox,
+                site: container.siteURL,
+                arrived: { (push: PushDestination) in Task { await container.entry.notificationArrived(push) } },
+                open: open
+            ))
             .modifier(WhenReady(isReady: isReady, becameReady: showWaiting))
             .accountGate(container.profile)
             // Mantenimiento y versión no tapan lo que funciona sin red (lo decide la entrada): se avisa arriba.
@@ -262,12 +267,15 @@ private struct NetworkFollow: ViewModifier {
 private struct StaffLinksListener: ViewModifier {
     let inbox: NotificationInbox
     let site: URL
+    /// Una notificación de Servidores: mis permisos y mis solicitudes se vuelven a pedir.
+    let arrived: (PushDestination) -> Void
     let open: (StaffLinks.Destination) -> Void
 
     func body(content: Content) -> some View {
         content
             .onAppear {
                 inbox.listen { (push: PushDestination) in
+                    arrived(push)
                     if let destination = StaffLinks.destination(for: push, site: site) {
                         open(destination)
                     }

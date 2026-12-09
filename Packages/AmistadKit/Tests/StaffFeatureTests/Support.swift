@@ -88,8 +88,10 @@ func profile(_ events: [StaffEvent], requests: [StaffAccessRequest] = []) -> Sta
 }
 
 /// Una página de la lista, para una respuesta de la compuerta.
-func page(_ registrations: [RosterRegistration], next: String? = nil, serverTime: Date = Date(timeIntervalSince1970: 1_000)) -> RosterPage {
-    RosterPage(registrations: registrations, endCursor: next, hasNextPage: next != nil, serverTime: serverTime)
+func page(
+    _ registrations: [RosterRegistration], next: String? = nil, serverTime: Date = Date(timeIntervalSince1970: 1_000), total: Int? = nil
+) -> RosterPage {
+    RosterPage(registrations: registrations, endCursor: next, hasNextPage: next != nil, serverTime: serverTime, totalCount: total)
 }
 
 /// La lista por páginas, que contesta cuando la prueba quiere; guarda lo que se le pidió.

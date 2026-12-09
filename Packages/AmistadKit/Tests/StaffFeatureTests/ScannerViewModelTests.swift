@@ -150,13 +150,15 @@ struct ScannerViewModelTests {
         ))
     }
 
-    func repository(_ mode: CheckinMode = .singleUse, reentry: Bool = false) -> FakeStaffRepository {
+    func repository(
+        _ mode: CheckinMode = .singleUse, reentry: Bool = false, registrations: [RosterRegistration] = Self.registrations
+    ) -> FakeStaffRepository {
         FakeStaffRepository(
             assignments: [
                 CalendarDay(year: 2026, month: 12, day: 12): [scannerAssignment(mode, reentry: reentry, day: 12)],
                 CalendarDay(year: 2026, month: 12, day: 13): [scannerAssignment(mode, reentry: reentry, day: 13)],
             ],
-            registrations: Self.registrations
+            registrations: registrations
         )
     }
 
@@ -550,5 +552,56 @@ struct ScannerViewModelTests {
         #expect(model.stage == .choosingShift)
         #expect(await saved()?.shift == nil)
         #expect(await saved()?.pending.count == 1, "Terminar el turno no borra nada")
+    }
+
+    // MARK: - Paso 9a
+
+    @Test func offlineIsWhatWasDecidedWhenScanningNotWhenConfirmingOrUploading() async throws {
+        let repository = repository()
+        let (model, _) = await ready(repository)
+        // Escaneado con señal (se decidió con la lista al día); al elegir quiénes entran ya no hay.
+        online.value = true
+        await model.scanned(Vectors.rotated)
+        #expect(model.result?.kind == .choose)
+        model.selection = ["a_3"]
+        online.value = false
+        await model.confirm()
+        #expect(model.result?.kind == .entered)
+        #expect(try #require(await saved()?.scans.first).offline == false)
+
+        // Al revés: escaneado sin señal y confirmado ya con señal. Se sube enseguida, y va como sin señal.
+        model.dismiss()
+        clock.now = clock.now.addingTimeInterval(11)
+        await model.scanned(Vectors.rotated)
+        #expect(model.selection == ["a_2"])
+        online.value = true
+        await model.confirm()
+        #expect(await repository.batches.first?.scans.map(\.offline) == [false, true], "Cada una con lo que se decidió al escanear")
+    }
+
+    @Test func moreThanFiftyPeopleGoInSeveralEntriesWrittenAtOnce() async throws {
+        let people = (1 ... 120).map { RosterAttendee(id: "g_\($0)", name: "Persona \($0)", isActive: true) }
+        let school = RosterRegistration(
+            id: "r_9", status: .confirmed, sessionId: nil, contactName: "Escuela", phoneLast4: nil, paymentState: .paid,
+            amountDueCents: 0, attendees: people,
+            tickets: [RosterTicket(id: "t_9", kind: .ticket, status: .active, codeHash: Vectors.rotatedHash, attendeeId: nil)],
+            checkins: [], credentials: []
+        )
+        let (model, _) = await ready(repository(registrations: [Self.registrations[0], school]))
+        online.value = false
+        await model.scanned(Vectors.rotated)
+        #expect(model.selection.count == 120)
+        await store.gate(true)
+        let confirming = Task { await model.confirm() }
+        await store.saves.requested()
+        await store.saves.answer(true)
+        await confirming.value
+        #expect(model.result?.kind == .entered)
+        let scans = try #require(await saved()?.scans)
+        #expect(scans.map(\.attendeeIds.count) == [50, 50, 20], "La API acepta hasta 50 personas por escaneo")
+        #expect(scans.flatMap(\.attendeeIds) == people.map(\.id))
+        #expect(Set(scans.map(\.id)).count == 3)
+        #expect(scans.allSatisfy { $0.ticketCode == Vectors.rotated && $0.scannedAt == doorNow && $0.registrationId == "r_9" })
+        #expect(model.arrivals?.entered == 120)
     }
 }
