@@ -428,9 +428,9 @@ Todo lo que la app guarda en el teléfono vive en un **almacén**: los únicos a
 | Pase de Apple Wallet | Wallet | Amistad | el teléfono | — | solo a mano (sobrevive a salir y a borrar la cuenta) |
 | Lista de asistentes | `Application Support/Rosters` (`FileRosterStore`) | Servidores | la cuenta | protegido, fuera del respaldo | al terminar la sesión, al perder el permiso, 24 h vencida, 7 días sin servidor |
 | Mis permisos y las llaves de los boletos | `Application Support/Staff/profile.json` | Servidores | la cuenta | igual | al terminar la sesión, 7 días |
-| Entradas marcadas (con el código del boleto mientras no suben) | `Application Support/Scans` (`FileScanStore`) | Servidores | la cuenta | igual | lo contestado: al terminar la sesión o a las 24 h; lo pendiente y lo retenido, solo a mano: «Descartar» de su cuenta, o «Descartar lo de otra cuenta» pasados 30 días sin que entre (8a) |
+| Entradas marcadas (con el código del boleto mientras no suben) | `Application Support/Scans` (`FileScanStore`) | Servidores | la cuenta | igual | lo contestado: al terminar la sesión o a las 24 h; lo pendiente y lo retenido, solo a mano: «Descartar» de su cuenta, o «Descartar lo de otra cuenta» pasados 30 días sin que esa cuenta entre ni guarde nada (8a, 9b) |
 | Cobros sin confirmar (nombres, celulares, fechas de nacimiento, folio) | `Application Support/Charges` (`FilePendingChargeStore`) | Servidores | la cuenta | igual | al resolverse o con «Descartar»; los de otra cuenta, como las entradas |
-| Cuándo entró cada cuenta (`staff.accounts.seen`) | `UserDefaults` (`DefaultsAccountPresence`) | Servidores | el teléfono (llave de la cuenta, un hash) | — | al descartar lo de esa cuenta |
+| Cuándo entró (o guardó una entrada o un cobro) cada cuenta (`staff.accounts.seen`) | `UserDefaults` (`DefaultsAccountPresence`) | Servidores | el teléfono (llave de la cuenta, un hash) | — | al descartar lo de esa cuenta |
 | Lo de Firebase (token, id de instalación), Stripe y la hoja de Google | de cada SDK | las dos | el teléfono | la de cada SDK | no lo controla la app |
 
 ## Privacidad
@@ -1467,7 +1467,7 @@ El 8b cierra el proyecto: la configuración, las dependencias, el CI y lo que pi
 
 ## Cómo quedó el paso 9a
 
-Las apps adoptan lo que la API ya tenía (sus pasos de permisos y familia, registro, avisos y entradas de Servidores). Todo fue aditivo en la API; en las apps, un caso perdía entradas. Lo de dinero, taquilla y equipo va en el 9b.
+Las apps adoptan lo que la API ya tenía (sus pasos de permisos y familia, registro, avisos y entradas de Servidores). Todo fue aditivo en la API; en las apps, un caso perdía entradas. Lo que cambió con el dinero va en el 9b; taquilla, cobros, equipo y `staffEvent`, en el 9c.
 
 **Servidores: que ninguna entrada se pierda**
 
@@ -1510,7 +1510,7 @@ Las apps adoptan lo que la API ya tenía (sus pasos de permisos y familia, regis
 
 **Lo que no se hizo, y por qué**
 
-- Taquilla, cobros, totales, equipo y `staffEvent`: son del 9b, con el paso de dinero de la API.
+- Taquilla, cobros, totales, equipo y `staffEvent`: son del 9c, cuando la API fusione esos pasos.
 - La regla de 24 h de las listas sigue con la hora del teléfono (abajo, «Límite conocido» del 7a): el 9a usa la del servidor para avisar del reloj y para lo de otra cuenta, como pide el encargo.
 
 ## Cómo quedó el paso 8c
@@ -1523,6 +1523,37 @@ Las versiones de todos los paquetes de las apps quedan fijas, no solo las direct
 - **La guarda**: `scripts/package_versions.py` compara `workspace-state.json` con `Apps/Package.resolved` y pone el CI en rojo si alguna versión o revisión difiere, si falta un paquete o si aparece otro. Así un cambio de versión transitiva es siempre un commit visible aunque Xcode dejara de respetar el archivo. Su autoprueba (en «Reglas») también corre el script de copia como proceso: copia en el CI y en la Mac, y sin `Apps/Package.resolved` no toca nada. En la Mac, antes de archivar: `python3 scripts/package_versions.py --check <DerivedData>/SourcePackages/workspace-state.json`.
 - **Linux no cambia**: `Packages/AmistadKit/Package.resolved` commiteado sigue fijando solo swift-crypto y swift-asn1 (las mismas versiones que en la resolución de las apps).
 - **Cómo se cambia una versión**: README, «Cambiar la versión de un paquete de las apps».
+
+## Cómo quedó el paso 9b
+
+Los pendientes de la revisión del 9a, y lo que cambió para las apps con el paso de dinero de la API (`0e55a27`, «Dinero: cancelaciones, reembolsos y conciliación»). La API no agregó campos para las apps: cambió lo que una misma llamada puede contestar. Ninguna operación del manifiesto cambia.
+
+**Pendientes del 9a**
+
+1. **Una llave por acción de familia** (`FamilyMutations`, ya sin `RetryKey`): cada acción con sus datos tiene la suya, y sin respuesta se repite. Con respuesta se gasta la suya y las de las demás (después de otro cambio, repetir una llave haría que la API contestara lo de antes), salvo dos: **la de una acción que sigue en vuelo**, y **la de la última acción sin respuesta de una pantalla que sigue abierta** (`holder`: la hoja de «Agregar» o «Editar», «Mi familia», «¿Eres tú?»), que todavía puede reintentar con los mismos datos. Deja de contar cuando esa pantalla hace otra cosa o se cierra; cancelar una invitación (que no lleva llave) también es una acción de su pantalla, así que invitar sin respuesta, cancelar esa invitación e invitar otra vez es una invitación nueva. «Invitar» en vuelo mientras «Agregar» pierde su respuesta ya no duplica a la persona. **Decisión que no estaba en el encargo**: la llave de una hoja que se cerró se gasta con la siguiente respuesta de otra acción; esa respuesta recarga «Mi familia», donde ya se ve a la persona si sí se agregó. Mientras no llegue otra respuesta, otra hoja con los mismos datos repite la llave (no duplica).
+2. **«Sí, soy yo» con sesión espera la vista previa de esa sesión** (la que dice cuántos de mis registros se comparten). Si no ha llegado, la confirmación no se abre: el botón se ve cargando y, si no viene en camino (la recarga falló), se vuelve a pedir; si falla, se dice («No pudimos revisar la invitación con tu cuenta…») con «Reintentar». Al llegar, sigue sola a la confirmación. La vista previa pedida con otra sesión (o sin ella) que llega tarde ya no se muestra.
+3. **Lo de otra cuenta cuenta lo que esa cuenta guardó sin señal** (`OthersPendingViewModel`): la marca de su última actividad avanza también con la hora de cada entrada y cada cobro que dejó guardados (la del teléfono al guardarlos), y nunca va hacia atrás; el plazo de 30 días corre desde lo más reciente entre su última respuesta del servidor y su último guardado. Un reloj adelantado solo alarga el plazo; uno atrasado no lo acorta. Descartar sigue igual: solo con una hora del servidor medida en esta sesión de la app, nunca solo.
+4. **Pruebas que faltaban**: en el escáner, una entrada decidida cuando el servidor no contestó a tiempo se guarda y se sube como sin señal (Q16); sin hora del servidor, lo que ya se ofrecía descartar deja de ofrecerse (N03); la cola manda lo que tardó el lote desde que salió y la hora del teléfono al recibirlo (N13).
+5. **Lo que tarda una petición se mide con un reloj que no salta** (`ServerClock`): `staffMe` toma la marca con `mark()` al salir, y la cola mide cada lote con su propio reloj (`ScanQueue(elapsed:)`, `ContinuousClock`, inyectable). La diferencia se mide contra la hora del teléfono al recibir la respuesta menos la mitad de lo que tardó: un cambio de hora a media petición ya no se cuenta como lo que tardó, y la diferencia es la del reloj que se ve ahora.
+
+**Lo que cambió con el dinero**
+
+6. **Un registro que la iglesia canceló al cancelar su función.** Después del barrido del worker queda `cancelled`, con sus boletos anulados, `amountPaid` neto (0 si ya se devolvió todo o el reembolso en efectivo espera a entregarse) y `event.cancelled` en `false`. **El contrato no dice quién canceló un registro ni por qué** (la persona, el panel o la iglesia al cancelar la función; `Refund.reason` es texto libre y no hay reembolso sin pago), así que el detalle dice algo que es verdad en todos los casos: «Este registro se canceló y sus lugares quedaron libres. Si fue porque la iglesia canceló la función, lo que pagaste se te devuelve completo.» (con el evento cancelado: «La iglesia canceló el evento. Si tu registro seguía activo, lo que pagaste se te devuelve completo.»). Un registro cancelado, o de un evento cancelado, ya no muestra sus reglas de cancelación (su 50 %, «el anticipo no se devuelve»: lo que cancela la iglesia se devuelve completo), ni ofrece pagar, cancelar, boletos o Wallet. «Mis eventos» lo dice «Cancelado» sin nada que pagar; Inicio no lo toma como el próximo evento; `tickets` ya no trae su boleto, así que al guardar la lista deja de estar guardado, y abierto (anulado) no ofrece Wallet ni compartir. La notificación trae el texto de la API («Se canceló tu función de…; te devolvemos lo que hayas pagado») y lleva al registro (`registration_update` con su enlace). Lo que falta para decirlo exacto: «Lo que le falta a la API», 57 y 58.
+7. **`payRegistration` contesta `HoldExpired` si la función o el evento se cancelaron** (con un `message` que lo dice), además de cuando venció. El detalle ya no dice «Venció el apartado»: «Ya no se puede pagar» con el `message` de la API, y no vuelve a ofrecer pagar; con el evento cancelado ni lo ofrece. Si el registro ya estaba cancelado, la API contesta «Venció el apartado. Empieza el registro de nuevo.»: el detalle vuelve a leer el registro y, cancelado, dice que se canceló (59). En el registro con un lugar ofrecido, «pasó a la siguiente familia» solo si al volver a leer el evento (`WaitlistEvent`, que omite las funciones canceladas) el evento y la función siguen en pie; si no (o si no se pudo leer), el `message` de la API.
+8. **`cancellationQuote` de lo que la iglesia canceló da el 100 %**, aunque alguien ya haya entrado o el escalón diga otra cosa (respuesta real: 100 %, $250, con la entrada marcada). La app ya mostraba lo que contesta; no calcula ni oculta «Cancelar» por haber entrado. Lo único que suponía una retención eran las reglas del registro junto a uno cancelado (punto 6).
+9. **El cobro en línea es solo con tarjeta** (Apple Pay cuenta como tarjeta): la hoja de Stripe ya tenía `allowsDelayedPaymentMethods = false`; ahora `check_architecture.py` falla si no lo tiene (también si solo está en un comentario) o si un texto entre comillas de las apps menciona OXXO, SPEI, transferencia, depósito o pago en tienda, con sus casos en la autoprueba.
+10. **Servidores: cobrar en puerta lo que la iglesia canceló** contesta `not_payable` con saldo 0: «Se canceló; no debe nada.», y solo queda cerrar. Un cobro sin confirmar guardado para un registro así (también por la versión anterior) se resuelve al revisarlo como no cobrable, sin perder el aviso del intento: «El cobro que estaba sin confirmar no se registró: Se canceló; no debe nada. Si recibiste ese dinero, devuélvelo.». Sin respuesta, se queda guardado.
+
+**Respuestas reales** (el backend local con una obra de dos funciones con tarjeta y efectivo, apartar para pagar después y 50 % hasta 24 h antes; la iglesia cancela la función del jueves, con un apartado de Ana y un registro de Bruno pagado en puerta y con su entrada, y cancela un concierto completo con otro apartado de Ana; antes y después del barrido del worker): `Registration` (antes del barrido, función cancelada con y sin pago, evento cancelado), `MyRegistrations`, `HomeMine`, `Ticket` (anulado) y `Tickets` (ya no lo trae), `PayRegistration` (función cancelada, evento cancelado, ya cancelado), `CancellationQuote` (100 % con la entrada marcada) y `StaffRecordPayment` (`not_payable` con saldo 0, función y evento), como pruebas.
+
+**El manifiesto**: ninguna operación cambia.
+
+**Lo que no se hizo, y por qué**
+
+- Decir cuánto se devuelve y si ya se devolvió: las operaciones de la app no piden `refunds` (existe en el schema). Va con el 9c, si se decide cambiar el texto de `Registration`.
+- Antes del barrido (segundos), y en un boleto guardado sin señal, la app no sabe que la función se canceló: el registro y el boleto no lo dicen (58). Pagar lo dice la API (punto 7), cancelar da el 100 % (punto 8) y el pase de Wallet lo anula la API.
+- Una notificación `registration_update` que llega con la app abierta no recarga «Mis eventos»: al tocarla se abre el registro, que se lee al día.
+- Taquilla, cobros, equipo, `staffEvent`, `staffPaymentByKey`, solicitudes de acceso y borrar la cuenta con Apple: 9c.
 
 ## Plan
 
@@ -1545,15 +1576,18 @@ Las versiones de todos los paquetes de las apps quedan fijas, no solo las direct
    - **8b. El proyecto y la App Store** (hecho; ver «Cómo quedó el paso 8b»): privacidad, llaves por configuración, Release en el CI, versiones fijas y el documento al día.
    - **8c. Versiones fijas de todos los paquetes** (hecho; ver «Cómo quedó el paso 8c»): las 23, también las transitivas, en `Apps/Package.resolved`.
 
-9. **Adoptar lo nuevo de la API**, en dos partes:
+9. **Adoptar lo nuevo de la API**, en tres partes:
    - **9a. Entradas, registro, familia y mensajes** (hecho; ver «Cómo quedó el paso 9a»).
-   - **9b. Dinero, taquilla y equipo**, cuando la API los tenga.
+   - **9b. Los pendientes del 9a y lo que cambió con el dinero** (hecho; ver «Cómo quedó el paso 9b»).
+   - **9c. Taquilla, cobros, equipo, `staffEvent` y borrar la cuenta con Apple**, cuando la API fusione esos pasos.
 
 Los ocho pasos del plan original están cerrados. Lo que le falta a la API está en «Lo que le falta a la API»; lo que queda para publicar, en «Antes de publicar».
 
 ## Lo que le falta a la API
 
 Una sola lista, sin repetidos (paso 8b): lo que cada paso fue encontrando y la auditoría del cierre. Se revisó contra el schema de `main` de `amistad-api` al escribirla; lo ya resuelto salió (la `Idempotency-Key` opcional en la familia, aceptar otra vez una invitación propia, el nombre del perfil al aceptar; y, con el paso de registro de la API, que `EventSession.available` respete el cupo total del evento y que el schema nombre la razón `not_active` de `CancellationNotAllowed`) y lo que cambió está dicho como queda. Cada sección «Cómo quedó el paso N» apunta aquí.
+
+En el 9b se revisó contra el schema con el paso de dinero de la API: salió el antiguo 57 (ninguna mutación de cobro lanza `feature_disabled` ni `not_configured` después de guardar: ahora es regla de la API para toda mutación idempotente, «solo salen antes de guardar nada») y entraron 57 a 59, de lo que cancela la iglesia. Lo demás de pagos, taquilla y equipo sigue (`staffPaymentByKey` y `staffEvent` todavía no están en `main`).
 
 En el 9a se volvió a revisar contra el schema y salió lo que los pasos de la API ya resolvieron y las apps ya usan: que `createRegistration` con un lugar ofrecido compare a los asistentes con los lugares (`PartyTooLarge` de la oferta), la oferta que se perdía al vencer el apartado (ahora vuelve; queda el punto 16), la hora del servidor (`serverTime` en `staffMe` y en el lote), cuántos registros trae la lista (`totalCount`), el aviso de una solicitud de acceso rechazada, el lote entero rechazado por un permiso que venció (ahora `out_of_scope` por escaneo, con 72 h de gracia), el lote entero rechazado por un escaneo inválido (ahora `invalid` por escaneo), el modo de cada entrada de la lista (`mode`) y el `dayId` del teléfono con la hora corregida (ahora el día lo decide el servidor). La numeración cambió: las referencias de este documento ya van con la nueva.
 
@@ -1653,9 +1687,11 @@ Las apps registran 61 operaciones (`trusted-documents/apps-ios.json`). La API ti
 55. `texts.privacyUrl` y `texts.termsUrl` nacen en `null`: desde el 8b la app muestra su propio aviso (`AMISTAD_PRIVACY_URL`) mientras el panel no los llene, así que ya no bloquea; queda llenarlos o confirmar la dirección de la app («Antes de publicar»).
 56. Las reglas de versión sembradas traen `storeUrl` vacío: «Actualiza la app» sale sin botón a la tienda (con el texto de dónde buscarla) hasta que el panel lo llene o la app tenga su llave (`AMISTAD_STORE_URL_*`).
 
-**Antes de ejecutar**
+**Lo que cancela la iglesia**
 
-57. Como regla del backend: ninguna mutación de cobro (`staffBoxOfficeSale`, `staffRecordPayment`) lanza `feature_disabled` ni `not_configured` después de guardar. La app los trata como «no se cobró» en el primer envío (8a); hoy es así, pero es una suposición.
+57. Un registro no dice quién lo canceló ni por qué (la persona, el panel, o la iglesia al cancelar su función o su evento): solo `cancelledAt`, y `Refund.reason` es texto libre que no existe sin pago. La app dice un texto que es verdad en todos los casos.
+58. `Registration` y `Ticket` no dicen que su función se canceló: `EventSummary.cancelled` es del evento entero y lo público de `event.sessions` omite las canceladas. Antes de que el worker cancele los registros, y en un boleto guardado sin señal, la app no lo sabe (solo lo deduce de esa ausencia para decir cómo terminó un lugar ofrecido).
+59. `payRegistration` de un registro ya cancelado contesta `HoldExpired` con «Venció el apartado. Empieza el registro de nuevo.»: no venció, se canceló. La app vuelve a leer el registro para decirlo.
 
 Lo que era de la app y no de la API salió de la lista: `waitlistOfferHours` (la app usa `offerExpiresAt`) y que `update_required` traiga la tienda y el mensaje del panel (la app ya los lee, 8a).
 
