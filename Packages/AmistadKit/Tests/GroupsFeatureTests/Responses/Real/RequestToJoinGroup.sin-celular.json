@@ -1,0 +1,27 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "requestToJoinGroup"
+      ],
+      "message": "Revisa los datos marcados.",
+      "extensions": {
+        "fields": [
+          {
+            "field": "input.phone",
+            "message": "Escribe tu celular."
+          }
+        ],
+        "code": "validation_failed",
+        "requestId": "01a25c10-f26c-712c-a23e-b6a427498f76"
+      }
+    }
+  ],
+  "data": null
+}

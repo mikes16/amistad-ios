@@ -50,9 +50,10 @@ final class AppContainer {
     let cardSheet: any CardPaymentSheet
     /// Mis boletos guardados en el teléfono, para abrirlos sin señal. La raíz avisa cada cambio de sesión.
     let offlineTickets: OfflineTickets
-    /// Las llaves de idempotencia de la familia, una para todas sus pantallas: una mutación que sí recibió respuesta
-    /// gasta las pendientes de las demás (`FamilyMutations`).
-    let familyMutations = FamilyMutations()
+    /// Las llaves de idempotencia de la familia, una para todas sus pantallas y separadas por cuenta (`FamilyMutations`):
+    /// la de «Agregar» solo la gasta su respuesta con datos; las demás, su respuesta o el intento de otra acción sobre
+    /// la misma persona.
+    let familyMutations: FamilyMutations
     /// «Seguir viendo»: lo visto en este teléfono. La raíz avisa cada cambio de sesión (al terminar una, se borra).
     let watchHistory: WatchHistory
     /// «Seguir viendo» de Inicio y de la pestaña Mensajes: uno para los dos.
@@ -103,6 +104,7 @@ final class AppContainer {
         self.cardSheet = cardSheet
         let offlineTickets = OfflineTickets(store: ticketStore, session: session)
         self.offlineTickets = offlineTickets
+        familyMutations = FamilyMutations(account: { [session] in session.accountKey })
         let watchHistory = WatchHistory(store: watchStore, session: session)
         self.watchHistory = watchHistory
         continueWatching = ContinueWatchingViewModel(repository: repositories.messages, history: watchHistory)
@@ -265,7 +267,8 @@ final class AppContainer {
         )
     }
 
-    /// Un boleto a pantalla completa. Apple Wallet solo con `features.wallet` encendido en la configuración remota.
+    /// Un boleto a pantalla completa. Apple Wallet solo con `features.wallet` encendido en la configuración remota. Su
+    /// registro dice si la iglesia ya canceló la función (el boleto no lo dice).
     func makeTicket(_ ticket: Ticket) -> TicketViewModel {
         TicketViewModel(
             ticket: ticket,
@@ -273,7 +276,8 @@ final class AppContainer {
             passes: repositories.walletPasses,
             offline: offlineTickets,
             session: session,
-            isWalletEnabled: { [remoteConfig] in remoteConfig.isWalletEnabled }
+            isWalletEnabled: { [remoteConfig] in remoteConfig.isWalletEnabled },
+            registrations: repositories.myRegistrations
         )
     }
 

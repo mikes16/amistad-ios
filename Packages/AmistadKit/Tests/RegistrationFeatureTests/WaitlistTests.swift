@@ -243,6 +243,24 @@ struct WaitlistJoinTests {
         #expect(changes.version == 1, "Solo «ya estaba» y anotarse avisan el cambio")
     }
 
+    @Test func withoutAFamilyItSaysWhatToDo() async {
+        // `joinWaitlist` de una cuenta sin familia: antes un `not_found` genérico, ahora `WaitlistNotAvailable` con
+        // `no_family` (y el texto de la API, que la app no usa: tiene el suyo).
+        let repository = FakeTicketsRepository()
+        let model = join(repository)
+        await repository.enqueueJoin(.notAvailable(
+            .noFamily,
+            message: "Tu cuenta no tiene familia, y la lista de espera es por familia. Pide ayuda a la iglesia para arreglarla."
+        ))
+
+        await model.join()
+
+        #expect(model.problem == "La lista de espera es por familia y tu cuenta todavía no tiene una. Pide ayuda en la iglesia para darla de alta.")
+        #expect(model.isBlocked, "Reintentar no cambia nada")
+        #expect(!model.canJoin)
+        #expect(changes.version == 0)
+    }
+
     @Test func anEventWithSessionsNeedsOne() async {
         let event = retreat(registration: rules(available: 0), sessions: [
             eventSession("se_1", at: "2026-12-19T00:00:00Z", available: 0),

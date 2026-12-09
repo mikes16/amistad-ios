@@ -3,27 +3,26 @@ import AmistadDesign
 import SwiftUI
 
 /// «Quiero unirme»: qué se le comparte a quien dirige el grupo (mi nombre y mi celular), el celular si mi perfil no
-/// tiene, y mandar. Después, el mensaje de la API y «Listo».
-///
-/// Si el celular de mi perfil no le sirve a la API, lleva a «Mi cuenta» (la pone la app: `account`) y, al volver,
-/// vuelve a pedir el perfil.
-public struct GroupJoinSheet<Account: View>: View {
+/// tiene uno que sirva (o la API lo pidió), y mandar. Después, el mensaje de la API y «Listo». Si la sesión terminó,
+/// «Iniciar sesión» (el detalle abre «Entrar» y después vuelve aquí).
+public struct GroupJoinSheet: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
     @State private var model: GroupJoinViewModel
-    @State private var showsAccount = false
-    private let account: () -> Account
 
-    public init(model: GroupJoinViewModel, @ViewBuilder account: @escaping () -> Account) {
+    public init(model: GroupJoinViewModel) {
         _model = State(initialValue: model)
-        self.account = account
     }
 
     public var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.s14) {
-                    if model.sessionChanged {
+                    if model.needsSignIn {
+                        Banner("Tu sesión terminó. Inicia sesión para mandar tu solicitud.", tone: .warning)
+                        Button("Iniciar sesión") { model.signIn() }
+                            .buttonStyle(.amistad(.primary, height: .medium))
+                    } else if model.sessionChanged {
                         Banner("Tu sesión cambió. Cierra y vuelve a intentarlo.", tone: .warning)
                     }
                     Text(model.groupName)
@@ -46,15 +45,6 @@ public struct GroupJoinSheet<Account: View>: View {
             }
             .safeAreaInset(edge: .bottom) {
                 footer
-            }
-            .navigationDestination(isPresented: $showsAccount) {
-                account()
-            }
-            // Volvió de «Mi cuenta»: el celular pudo cambiar.
-            .onChange(of: showsAccount) { _, shows in
-                if !shows {
-                    Task { await model.load() }
-                }
             }
         }
         .interactiveDismissDisabled(model.isSending)
@@ -87,15 +77,10 @@ public struct GroupJoinSheet<Account: View>: View {
                 }
             }
             .amistadCard(padding: Space.s14)
-            if model.profilePhoneIsIncomplete {
-                Banner("Tu celular en Mi cuenta no está completo. Corrígelo para que quien dirige el grupo pueda contactarte.", tone: .warning)
-                Button("Ir a Mi cuenta") { showsAccount = true }
-                    .buttonStyle(.amistad(.tint, height: .medium))
-            }
             if model.needsPhone {
                 FieldBox(
                     title: "Celular",
-                    help: "Tu perfil no tiene celular. Se manda solo con esta solicitud; no se guarda en tu perfil.",
+                    help: model.phoneHelp,
                     problem: model.phoneProblem
                 ) {
                     TextField("Celular", text: $model.phone, prompt: Text("10 dígitos"))

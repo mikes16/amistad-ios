@@ -3,7 +3,8 @@
     "payRegistration": {
       "__typename": "PriceChanged",
       "code": "PriceChanged.code",
-      "newTotal": 1
+      "newTotal": 1,
+      "newBalanceDue": null
     }
   }
 }

@@ -325,6 +325,7 @@ struct RegistrationDTO: Decodable, Sendable {
     let balanceDue: Int
     let payBy: Date?
     let holdExpiresAt: Date?
+    let sessionCancelled: Bool
     let event: EventSummaryDTO
     let tickets: [TicketDTO]
 
@@ -366,7 +367,8 @@ struct RegistrationDTO: Decodable, Sendable {
                 )
             },
             payBy: payBy,
-            holdExpiresAt: holdExpiresAt
+            holdExpiresAt: holdExpiresAt,
+            sessionCancelled: sessionCancelled
         )
     }
 }

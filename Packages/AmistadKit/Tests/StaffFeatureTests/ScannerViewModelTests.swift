@@ -585,6 +585,40 @@ struct ScannerViewModelTests {
         #expect(!DoorText.Reach.checked.decidedWithoutServer)
     }
 
+    @Test func anEntryDecidedWhenTheServerDidNotAnswerInTimeIsSavedAsWithoutSignal() async throws {
+        // Q16, en el escáner: con red, un código con una llave que el teléfono no tiene se revisa en el servidor (mis
+        // permisos), que no contesta a tiempo. Mientras, la llave llegó por otro lado (la entrada de Servidores volvió a
+        // pedir mis permisos): pasa, y la entrada se guarda como decidida sin señal.
+        let repository = repository()
+        let me = me
+        let events = me.value!.events
+        me.value = StaffProfile(personId: "p_1", name: "Daniel Ramírez", events: events, accessRequests: [], ticketKeys: [Vectors.devKey])
+        let staffMe = Gate<Bool>()
+        let (model, _) = scanner(repository, refreshProfile: { (try? await staffMe.wait()) ?? false })
+        await model.open()
+        model.draftPoint = "Puerta 1"
+        await model.startShift()
+
+        online.value = true
+        let scanning = Task { await model.scanned(Vectors.rotated) }
+        await staffMe.requested()
+        #expect(model.result?.kind == .checking)
+        me.value = StaffProfile(
+            personId: "p_1", name: "Daniel Ramírez", events: events, accessRequests: [], ticketKeys: [Vectors.devKey, Vectors.rotatedKey]
+        )
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await timeout.started == 0, ContinuousClock.now < deadline { await Task.yield() }
+        await timeout.expire()
+        await scanning.value
+        #expect(model.result?.kind == .choose)
+        #expect(online.value, "Siempre con red")
+        await model.confirm()
+        #expect(model.result?.kind == .entered)
+        #expect(try #require(await saved()?.scans.first).offline == true, "No contestó a tiempo: se decidió sin el servidor")
+        #expect(await repository.batches.first?.scans.map(\.offline) == [true], "Y así se sube")
+        await staffMe.answer(false)
+    }
+
     @Test func moreThanFiftyPeopleGoInSeveralEntriesWrittenAtOnce() async throws {
         let people = (1 ... 120).map { RosterAttendee(id: "g_\($0)", name: "Persona \($0)", isActive: true) }
         let school = RosterRegistration(

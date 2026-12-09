@@ -120,8 +120,8 @@ final class AppContainer {
             serverNow: { [serverClock] in serverClock.serverNow() }
         )
         self.others = others
-        scans.serverTimeAnswered = { [serverClock] serverTime, requestedAt, answeredAt in
-            serverClock.noted(serverTime: serverTime, requestedAt: requestedAt, answeredAt: answeredAt)
+        scans.serverTimeAnswered = { [serverClock] serverTime, took, answeredAt in
+            serverClock.noted(serverTime: serverTime, took: took, answeredAt: answeredAt)
         }
         let entry = StaffEntryViewModel(
             repository: staff,

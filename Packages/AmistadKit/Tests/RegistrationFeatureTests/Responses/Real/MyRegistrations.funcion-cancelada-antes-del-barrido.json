@@ -1,0 +1,58 @@
+{
+  "data": {
+    "registrations": [
+      {
+        "id": "01a25c0f-7fe7-77cb-bc97-75f73438a69c",
+        "status": "pending_payment",
+        "balanceDue": 25000,
+        "payBy": "2026-12-11T12:27:29-06:00",
+        "holdExpiresAt": null,
+        "sessionId": "01a25c0f-7f1e-71e8-ad75-392245d1a39e",
+        "sessionCancelled": false,
+        "attendees": [
+          {
+            "personId": "01a25c0f-7f43-7139-8f97-5851a0f3ba67",
+            "active": true
+          }
+        ],
+        "event": {
+          "id": "01a25c0f-7eec-7486-8bc4-26f00cbf7b0a",
+          "startsOn": "2026-12-12",
+          "endsOn": "2026-12-13",
+          "cancelled": true,
+          "title": {
+            "es": "Concierto de prueba",
+            "en": null
+          }
+        },
+        "tickets": []
+      },
+      {
+        "id": "01a25c0f-7f7e-73c6-a303-471303d6d4ae",
+        "status": "pending_payment",
+        "balanceDue": 25000,
+        "payBy": "2026-12-11T12:27:29-06:00",
+        "holdExpiresAt": null,
+        "sessionId": "01a25c0f-7ebb-7414-8782-efcf624fda87",
+        "sessionCancelled": true,
+        "attendees": [
+          {
+            "personId": "01a25c0f-7f43-7139-8f97-5851a0f3ba67",
+            "active": true
+          }
+        ],
+        "event": {
+          "id": "01a25c0f-7e5e-70d4-a1a5-c09fa6c850f9",
+          "startsOn": "2026-12-12",
+          "endsOn": "2026-12-13",
+          "cancelled": false,
+          "title": {
+            "es": "Obra de prueba",
+            "en": null
+          }
+        },
+        "tickets": []
+      }
+    ]
+  }
+}

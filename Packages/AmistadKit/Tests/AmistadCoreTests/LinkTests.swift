@@ -117,6 +117,19 @@ struct LinkTests {
         #expect(LinkTarget(push: push(.eventReminder, nil), site: site, isSignedIn: true) == nil, "Sin enlace no hay nada que abrir")
     }
 
+    @Test func theNoticeOfACancelledSessionLeadsToTheRegistration() throws {
+        // Lo que guardó la API local al cancelar una función (paso 9b): su texto propio («Se canceló tu función de Obra
+        // de prueba; te devolvemos lo que hayas pagado») va en la notificación; `data` lleva al registro.
+        let id = "01a25b6c-48cf-704d-bcae-83d8d13381de"
+        let push = try #require(PushDestination(userInfo: [
+            "type": "registration_update", "id": id, "link": "https://somosamistad.org/registros/\(id)",
+            "title": "Se canceló tu función de Obra de prueba; te devolvemos lo que hayas pagado",
+        ]))
+        #expect(push.kind == .registrationUpdate)
+        #expect(LinkTarget(push: push, site: site, isSignedIn: true) == .registration(id: id))
+        #expect(LinkTarget(push: push, site: site, isSignedIn: true)?.placement == .home)
+    }
+
     @Test func whatServidoresOpens() {
         func target(_ address: String) -> StaffLinkTarget {
             StaffLinkTarget(url: URL(string: address)!, site: site)

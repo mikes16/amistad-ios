@@ -143,6 +143,13 @@ public struct InvitationScreen: View {
         Text([InvitationViewModel.footnote, model.expiry].compactMap { $0 }.joined(separator: " "))
             .textStyle(.caption)
             .foregroundStyle(palette.inkMuted)
+        if let problem = model.previewProblem {
+            VStack(alignment: .leading, spacing: Space.s10) {
+                Banner(problem, tone: .warning)
+                Button("Reintentar") { Task { await model.load() } }
+                    .buttonStyle(.amistad(.tint, height: .medium))
+            }
+        }
         if let problem = model.problem {
             Banner(problem, tone: .warning)
         }
@@ -199,7 +206,7 @@ public struct InvitationScreen: View {
                     Button {
                         model.requestAccept()
                     } label: {
-                        if model.isAccepting {
+                        if model.isAccepting || model.isWaitingForPreview {
                             ProgressView()
                         } else {
                             Text("Sí, soy yo. Unirme")

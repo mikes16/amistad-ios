@@ -5,10 +5,15 @@ import Observation
 /// «Quiero unirme», en una hoja: dice qué se le comparte a quien dirige el grupo (mi nombre y mi celular, de mi
 /// perfil), lo muestra y manda la solicitud.
 ///
-/// - Si mi perfil no tiene celular, se pide aquí: la API acepta la solicitud sin él, pero entonces no lleva cómo
-///   contactarme. Se manda con la solicitud (la API lo usa solo si al perfil le falta) y no se guarda en el perfil.
-/// - Si el celular de mi perfil no le sirve a la API (`ContactPhone`), la API lo rechaza aunque se escriba otro
-///   aquí: con sesión manda el del perfil. Entonces no se ofrece mandar y se lleva a «Mi cuenta» a corregirlo.
+/// - Con sesión la API toma nombre y celular de mi perfil; lo que se manda aquí solo llena lo que al perfil le falta.
+///   Un celular del perfil que no cumple la regla única (`PhoneNumber`: uno guardado antes de la regla) la API no lo
+///   usa. Entonces, o si el perfil no tiene, el celular se pide aquí: se manda con la solicitud y no se guarda en el
+///   perfil.
+/// - Si aun así la API contesta que falta el celular (`validation_failed` en `input.phone`: el perfil cambió
+///   entretanto, o no aceptó el escrito), se pide aquí mismo, con su texto.
+/// - Si la sesión terminó (la API contestó `unauthenticated` y la sesión se cerró), se ofrece entrar (`signIn()`): el
+///   detalle abre «Entrar» y, con la cuenta lista, vuelve a abrir esta hoja. Si la sesión sigue pero no se pudo
+///   comprobar, se dice y se puede reintentar.
 /// - El botón se apaga mientras se manda; si falla la red, se puede reintentar. La API contesta lo mismo si ya
 ///   había una solicitud, así que el teléfono no las recuerda.
 /// - Lo que se muestra del perfil y la respuesta son de la sesión con que se abrió: si cambia, no se muestran.
@@ -40,17 +45,22 @@ public final class GroupJoinViewModel {
     private let generation: Int
     private let sent: @MainActor () -> Void
     private let gone: @MainActor () -> Void
+    private let signInAgain: @MainActor () -> Void
+    /// La API dijo que no tiene un celular que sirva (`input.phone`): se pide aquí aunque el perfil tenga uno.
+    private var phoneAskedByAPI = false
 
     /// - Parameters:
     ///   - sent: se mandó la solicitud (el detalle dice «Solicitud enviada»).
     ///   - gone: la API dijo que el grupo ya no está (el detalle deja de ofrecer unirse).
+    ///   - signIn: la sesión terminó y la persona quiere entrar otra vez (el detalle abre «Entrar» y sigue después).
     public init(
         group: GroupSummary,
         repository: any GroupsRepository,
         profiles: any JoinProfileRepository,
         session: any SessionStatus,
         sent: @escaping @MainActor () -> Void,
-        gone: @escaping @MainActor () -> Void = {}
+        gone: @escaping @MainActor () -> Void = {},
+        signIn: @escaping @MainActor () -> Void = {}
     ) {
         groupId = group.id
         groupName = group.name
@@ -59,6 +69,7 @@ public final class GroupJoinViewModel {
         self.session = session
         self.sent = sent
         self.gone = gone
+        signInAgain = signIn
         generation = session.generation
     }
 
@@ -68,29 +79,54 @@ public final class GroupJoinViewModel {
         session.generation != generation
     }
 
+    /// La sesión terminó desde que se abrió (también porque la API contestó `unauthenticated` al mandar): en lugar de un
+    /// error, se ofrece entrar otra vez (`signIn()`).
+    public var needsSignIn: Bool {
+        sessionChanged && !session.isSignedIn && sentMessage == nil
+    }
+
+    /// «Iniciar sesión», con la sesión terminada: el detalle abre «Entrar» y, con la cuenta lista, vuelve a esta hoja.
+    public func signIn() {
+        guard needsSignIn else { return }
+        signInAgain()
+    }
+
     /// Mi nombre, como lo verá quien dirige el grupo.
     public var name: String? {
         current.map(\.name).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// Mi celular del perfil; `nil` si no tiene (se pide aquí).
+    /// Mi celular del perfil, si cumple la regla de la API (`PhoneNumber`); `nil` si no tiene o si no la cumple: la API
+    /// no lo usaría, y se pide aquí.
     public var profilePhone: String? {
-        current?.phone.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        current?.phone.flatMap { PhoneNumber.isValid($0) ? PhoneNumber.trimmed($0) : nil }
     }
 
-    /// Mi perfil no tiene celular: se escribe aquí.
-    public var needsPhone: Bool { current != nil && profilePhone == nil }
-
-    /// El celular de mi perfil no le sirve a la API (`ContactPhone.hasValidDigits`): hay que corregirlo en «Mi
-    /// cuenta», porque con sesión la API usa el del perfil.
+    /// Mi perfil tiene un celular, pero no cumple la regla de la API (uno guardado antes de la regla): por eso se pide
+    /// aquí.
     public var profilePhoneIsIncomplete: Bool {
-        profilePhone.map { !ContactPhone.hasValidDigits($0) } ?? false
+        guard let phone = current?.phone else { return false }
+        return !PhoneNumber.trimmed(phone).isEmpty && !PhoneNumber.isValid(phone)
     }
 
-    /// Se puede mandar: con el perfil de esta sesión (y un celular que sirva), sin otra petición en camino y sin
-    /// haber mandado ya.
+    /// El celular se escribe aquí: mi perfil no tiene uno que sirva, o la API lo pidió.
+    public var needsPhone: Bool { current != nil && (profilePhone == nil || phoneAskedByAPI) }
+
+    /// Lo que se dice debajo del celular que se escribe aquí: por qué se pide.
+    public var phoneHelp: String {
+        let why = if profilePhoneIsIncomplete {
+            "El celular de tu perfil no está completo."
+        } else if profilePhone == nil {
+            "Tu perfil no tiene celular."
+        } else {
+            "Escribe tu celular."
+        }
+        return "\(why) Se manda solo con esta solicitud; no se guarda en tu perfil."
+    }
+
+    /// Se puede mandar: con el perfil de esta sesión, sin otra petición en camino y sin haber mandado ya.
     public var canSend: Bool {
-        current != nil && !profilePhoneIsIncomplete && !isSending && !isBlocked && sentMessage == nil
+        current != nil && !isSending && !isBlocked && sentMessage == nil
     }
 
     /// Pide mi perfil. Lo que llega se muestra solo mientras la sesión sea la de cuando se abrió (`current`).
@@ -110,22 +146,27 @@ public final class GroupJoinViewModel {
         guard canSend, let me = current else { return }
         var typed: String?
         if needsPhone {
-            let trimmed = ContactPhone.trimmed(phone)
-            guard ContactPhone.isValid(trimmed) else {
-                phoneProblem = "Escribe un celular válido: 10 dígitos, o con la lada del país."
+            guard PhoneNumber.isValid(phone) else {
+                phoneProblem = PhoneNumber.problem
                 return
             }
-            typed = trimmed
+            typed = PhoneNumber.trimmed(phone)
         }
         isSending = true
         problem = nil
         defer { isSending = false }
         do {
-            let message = try await repository.requestToJoin(groupId: groupId, name: me.name.isEmpty ? nil : me.name, phone: typed)
+            let message = try await repository.requestToJoin(groupId: groupId, name: Self.nameToSend(me.name), phone: typed)
             guard !sessionChanged else { return }
             sentMessage = message.isEmpty ? "Recibimos tu solicitud." : message
             sent()
+        } catch let rejected as JoinPhoneRejected {
+            guard !sessionChanged else { return }
+            // No hay un celular que sirva, ni en el perfil ni en lo escrito: se pide aquí mismo.
+            phoneAskedByAPI = true
+            phoneProblem = rejected.message.isEmpty ? PhoneNumber.problem : rejected.message
         } catch {
+            // Si la sesión terminó (la API contestó `unauthenticated`), `needsSignIn` ofrece entrar.
             guard !sessionChanged else { return }
             let appError = AppError(error)
             if appError.code == "not_found" {
@@ -143,12 +184,31 @@ public final class GroupJoinViewModel {
         sessionChanged ? nil : state.value
     }
 
+    /// Lo más largo que acepta la API en el nombre de una solicitud (`MaxLength(120)`, en unidades de JavaScript). El
+    /// perfil acepta hasta 200.
+    static let maxNameLength = 120
+
+    /// El nombre que se manda: el del perfil (con sesión la API usa ese de todos modos), sin pasar de lo que acepta la
+    /// API aquí; si no, contesta `validation_failed` en `input.name` y la solicitud no sale. Se corta entre letras, nunca
+    /// a media letra.
+    static func nameToSend(_ name: String) -> String? {
+        guard !name.isEmpty else { return nil }
+        var kept = ""
+        var length = 0
+        for character in name {
+            length += character.utf16.count
+            guard length <= maxNameLength else { break }
+            kept.append(character)
+        }
+        return kept
+    }
+
     static func text(for error: AppError) -> String {
+        if error.reason == .sessionUnverified {
+            // La sesión sigue, pero la API no pudo comprobarla (`unauthenticated` sin cerrar la sesión): se reintenta.
+            return error.message
+        }
         switch error.code {
-        case "validation_failed":
-            // El celular y el nombre ya se revisaron aquí con las reglas de la API: lo que queda es que la solicitud
-            // salió sin token (la API la toma como sin sesión y le faltan datos).
-            return "No pudimos verificar tu sesión. Inténtalo de nuevo en un momento."
         case "rate_limited":
             // El texto de toda la app (con cuánto esperar, si el servidor lo dijo).
             return error.message

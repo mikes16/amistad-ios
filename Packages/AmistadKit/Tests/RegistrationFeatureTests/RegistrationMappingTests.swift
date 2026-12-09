@@ -180,7 +180,8 @@ struct RegistrationMappingTests {
         #expect(try pay("PaymentFailed.full") == .paymentFailed(declineCode: "PaymentFailed.declineCode", message: "PaymentFailed.message"))
         #expect(try pay("PaymentFailed.minimal") == .paymentFailed(declineCode: nil, message: "PaymentFailed.message"))
         #expect(try pay("PaymentMethodNotAllowed.full") == .paymentMethodNotAllowed)
-        #expect(try pay("PriceChanged.full") == .priceChanged(newTotal: 1))
+        #expect(try pay("PriceChanged.full") == .priceChanged(newTotal: 1, newBalanceDue: 1))
+        #expect(try pay("PriceChanged.minimal") == .priceChanged(newTotal: 1, newBalanceDue: nil), "Donde no aplica, null")
 
         let unknown = #"{"payRegistration":{"__typename":"AlgoNuevo","code":"x"}}"#
         #expect(throws: APIError.self) {

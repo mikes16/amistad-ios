@@ -57,6 +57,8 @@ mutation CreateRegistration($input: CreateRegistrationInput!) {
       sessionId
       createdAt
       cancelledAt
+      cancellationReason
+      sessionCancelled
     }
     ... on AlreadyRegistered {
       code

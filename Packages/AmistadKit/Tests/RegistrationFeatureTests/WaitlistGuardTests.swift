@@ -390,6 +390,7 @@ struct WaitlistJoinGuardTests {
         #expect(WaitlistUnavailable(apiValue: "disabled") == .disabled)
         #expect(WaitlistUnavailable(apiValue: "places_available") == .placesAvailable)
         #expect(WaitlistUnavailable(apiValue: "not_waiting") == .notWaiting)
+        #expect(WaitlistUnavailable(apiValue: "no_family") == .noFamily)
     }
 }
 
@@ -452,11 +453,20 @@ struct WaitlistOfferGuardTests {
         #expect(model.offerPaymentNote == "Termina el pago antes de que venza el apartado: si vence, el lugar pasa a la siguiente familia.")
     }
 
-    @Test func whenTheCardHoldOfAnOfferExpiresItCannotStartOverWithIt() async {
-        let offer = WaitlistOffer(entryId: "w_1", sessionId: nil, partySize: 1, expiresAt: Sample.now.addingTimeInterval(3600))
-        let repository = FakeRegistrationRepository(pricing: .cardOnly, upcoming: [])
-        let model = RegistrationFlowViewModel(
-            event: .retreat,
+    /// El evento del retiro, como lo da la API al volver a leerlo: en pie, o cancelado por la iglesia.
+    private func retreat(cancelled: Bool = false) -> FakeTicketsRepository {
+        let event = Event.retreat
+        return FakeTicketsRepository(events: [
+            RegisteredEvent(id: event.id, title: event.card.title, startsOn: event.card.startsOn, endsOn: event.card.endsOn, cancelled: cancelled),
+        ])
+    }
+
+    private func offerFlow(
+        _ repository: FakeRegistrationRepository, waitlist: FakeTicketsRepository, event: Event = .retreat, sessionId: String? = nil
+    ) -> RegistrationFlowViewModel {
+        let offer = WaitlistOffer(entryId: "w_1", sessionId: sessionId, partySize: 1, expiresAt: Sample.now.addingTimeInterval(3600))
+        return RegistrationFlowViewModel(
+            event: event,
             repository: repository,
             registrations: repository,
             session: session,
@@ -464,9 +474,61 @@ struct WaitlistOfferGuardTests {
             checkout: CardCheckout(registrations: repository, sheet: PreviewCardSheet(results: [.canceled]), session: session,
                                    submitted: SubmittedCardPayments(), sleep: { _ in }, now: { Sample.now }),
             offer: offer,
+            waitlist: waitlist,
             makeKey: { UUID() },
             now: { Sample.now }
         )
+    }
+
+    @Test func whenTheCardHoldOfAnOfferOfACancelledEventIsRefusedItSaysWhatTheAPISays() async {
+        // `HoldExpired` también llega si la iglesia canceló el evento (o la función): no «venció el apartado».
+        let repository = FakeRegistrationRepository(pricing: .cardOnly, upcoming: [])
+        let model = offerFlow(repository, waitlist: retreat(cancelled: true))
+        await model.loadFamily()
+        await model.continueFromPeople()
+        await model.confirm()
+
+        let message = "El evento se canceló: este registro ya no se paga. Lo que hayas pagado se te devuelve completo."
+        await repository.enqueuePay(.holdExpired(message: message))
+        await model.payAgain()
+
+        #expect(model.checkoutState == .ended(message: message))
+        #expect(!model.canPayAgain, "No se ofrece pagar otra vez")
+        #expect(!model.canStartOver)
+    }
+
+    @Test func whenTheCardHoldOfAnOfferOfACancelledSessionIsRefusedItSaysWhatTheAPISays() async {
+        // El evento sigue en pie, pero la iglesia canceló la función del lugar ofrecido: al volver a leerlo, lo público
+        // ya no la trae. No «pasó a la siguiente familia»: se dice lo que dice la API.
+        let event = RegistrationFeatureTests.retreat(sessions: [
+            eventSession("se_1", at: "2026-12-19T00:00:00Z", available: 0),
+            eventSession("se_2", at: "2026-12-19T02:00:00Z"),
+        ])
+        let card = Event.retreat.card
+        let waitlist = FakeTicketsRepository(
+            events: [RegisteredEvent(id: card.id, title: card.title, startsOn: card.startsOn, endsOn: card.endsOn, cancelled: false)],
+            sessionStarts: ["se_2": Sample.date("2026-12-19T02:00:00Z")]
+        )
+        let repository = FakeRegistrationRepository(pricing: .cardOnly, upcoming: [])
+        let model = offerFlow(repository, waitlist: waitlist, event: event, sessionId: "se_1")
+        await model.loadFamily()
+        await model.continueFromPeople()
+        await model.confirm()
+        #expect(model.hold?.sessionId == "se_1")
+
+        let message = "La función se canceló: este registro ya no se paga. Lo que hayas pagado se te devuelve completo."
+        await repository.enqueuePay(.holdExpired(message: message))
+        await model.payAgain()
+
+        #expect(model.checkoutState == .ended(message: message))
+        #expect(await waitlist.eventRequests == [card.id], "Volvió a leer el evento")
+        #expect(!model.canPayAgain)
+        #expect(!model.canStartOver)
+    }
+
+    @Test func whenTheCardHoldOfAnOfferExpiresItCannotStartOverWithIt() async {
+        let repository = FakeRegistrationRepository(pricing: .cardOnly, upcoming: [])
+        let model = offerFlow(repository, waitlist: retreat())
         await model.loadFamily()
         await model.continueFromPeople()
         await model.confirm()

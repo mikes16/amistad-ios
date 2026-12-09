@@ -63,6 +63,9 @@ public final class InvitationViewModel {
     public private(set) var outcome: Outcome?
     /// No se pudo aceptar por la red o la sesión: se puede reintentar.
     public private(set) var problem: String?
+    /// No llegó la vista previa pedida con la sesión de ahora y se ve una anterior (sin cuántos registros se
+    /// comparten): «Sí, soy yo» no sigue hasta que llegue. Se ofrece reintentar (`load()`).
+    public private(set) var previewProblem: String?
 
     private let token: String
     private let repository: any FamilyRepository
@@ -72,8 +75,10 @@ public final class InvitationViewModel {
     private var continuation: Continuation?
     private var isAccountReady = false
     /// La sesión con que llegó la vista previa que se ve (`nil`: sin sesión). Con sesión trae cuántos registros se
-    /// comparten (`registrationsToShare`): la confirmación después de «Entrar» espera a la de la sesión nueva.
+    /// comparten (`registrationsToShare`): la confirmación espera a la de la sesión de ahora.
     private var previewGeneration: Int?
+    /// La sesión con que se está pidiendo la vista previa (`nil`: ninguna en camino con sesión).
+    private var requestedGeneration: Int?
     /// Un intento de aceptar se quedó sin respuesta (sin conexión, o una respuesta que no se entendió): la API pudo
     /// haber unido mi cuenta.
     private var answerLost = false
@@ -85,6 +90,8 @@ public final class InvitationViewModel {
         case waitingForSignIn
         /// Se cerró «Entrar» con esta sesión; falta que la cuenta quede lista con ella.
         case signInClosed(generation: Int)
+        /// Tocó «Sí, soy yo» con esta sesión, pero la vista previa que se ve no es de ella: falta que llegue.
+        case waitingForPreview(generation: Int)
     }
 
     /// - Parameters:
@@ -170,40 +177,72 @@ public final class InvitationViewModel {
         state.value != nil && !isUnavailable && outcome == nil && !isAccepting
     }
 
+    /// Tocó «Sí, soy yo» y la vista previa de esta sesión viene en camino: el botón se ve cargando. Si no llega, se ve
+    /// `previewProblem`.
+    public var isWaitingForPreview: Bool {
+        guard case .waitingForPreview(let generation) = continuation else { return false }
+        return generation == session.generation && previewProblem == nil
+    }
+
     // MARK: - Cargar
 
-    /// La vista previa. Pública: no depende de la sesión.
+    /// La vista previa. Pública: no depende de la sesión, pero con sesión trae cuántos registros se comparten. La de
+    /// una sesión que ya no es la de ahora no se muestra.
     public func load() async {
-        let generation = session.isSignedIn ? session.generation : nil
+        let generation = currentGeneration
+        if let generation { requestedGeneration = generation }
+        defer { if requestedGeneration == generation { requestedGeneration = nil } }
+        previewProblem = nil
         state.startLoading()
         do {
             let preview = try await repository.invitation(token: token)
+            guard currentGeneration == generation else { return }
             if let preview {
                 state = .loaded(preview)
             } else {
                 state = .empty
             }
-            previewGeneration = session.isSignedIn && session.generation == generation ? generation : nil
-            // Si «Sí, soy yo» esperaba la vista previa de la sesión nueva, sigue a la confirmación.
+            previewGeneration = generation
+            // Si «Sí, soy yo» esperaba la vista previa de esta sesión, sigue a la confirmación.
             continueIfReady()
         } catch {
             // Cancelada (se fue de la pantalla): al volver se pide de nuevo.
-            guard !isCancellation(error) else { return }
-            if AppError(error).code == "feature_disabled" {
+            guard !isCancellation(error), currentGeneration == generation else { return }
+            let appError = AppError(error)
+            if appError.code == "feature_disabled" {
                 isUnavailable = true
                 state = .empty
             } else {
                 state.fail(with: error)
+                // Se quedó la de antes (sin sesión, o de otra): sin la de esta sesión, «Sí, soy yo» no sigue.
+                if generation != nil, state.value != nil, previewGeneration != generation {
+                    previewProblem = Sentences.join("No pudimos revisar la invitación con tu cuenta.", appError.message)
+                }
             }
         }
     }
 
+    /// La sesión de ahora, o `nil` sin sesión.
+    private var currentGeneration: Int? {
+        session.isSignedIn ? session.generation : nil
+    }
+
     // MARK: - Aceptar
 
-    /// «Sí, soy yo. Unirme»: con sesión, la confirmación; sin ella, primero «Entrar».
+    /// «Sí, soy yo. Unirme»: con sesión, la confirmación; sin ella, primero «Entrar». La confirmación dice cuántos de
+    /// mis registros se comparten: sin la vista previa pedida con la sesión de ahora no se abre; se espera a que
+    /// llegue (si no viene en camino, se vuelve a pedir) o se ve por qué no llegó, con reintento.
     public func requestAccept() {
         guard canAccept else { return }
         if session.isSignedIn {
+            let generation = session.generation
+            guard previewGeneration == generation else {
+                continuation = .waitingForPreview(generation: generation)
+                if requestedGeneration != generation {
+                    Task { await load() }
+                }
+                return
+            }
             // Lo pidió ella misma: ya no hay nada que seguir después.
             continuation = nil
             isConfirming = true
@@ -222,9 +261,15 @@ public final class InvitationViewModel {
 
     /// Sigue a la confirmación si se cerró «Entrar», la cuenta está lista con la sesión de entonces y ya llegó la vista
     /// previa pedida con ella (la pantalla la vuelve a pedir al entrar: trae cuántos registros se comparten), sin
-    /// importar en qué orden pasa. Si la sesión cambió o ya no se puede aceptar, suelta la marca sin abrir nada.
+    /// importar en qué orden pasa; o si «Sí, soy yo» esperaba esa vista previa. Si la sesión cambió o ya no se puede
+    /// aceptar, suelta la marca sin abrir nada.
     private func continueIfReady() {
-        guard case .signInClosed(let generation) = continuation, isAccountReady else { return }
+        let generation: Int
+        switch continuation {
+        case .signInClosed(let closed) where isAccountReady: generation = closed
+        case .waitingForPreview(let waiting): generation = waiting
+        default: return
+        }
         guard session.generation == generation, session.isSignedIn else {
             continuation = nil
             return

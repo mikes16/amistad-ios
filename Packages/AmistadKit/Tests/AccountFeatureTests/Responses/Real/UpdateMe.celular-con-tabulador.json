@@ -1,0 +1,27 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "updateMe"
+      ],
+      "message": "Revisa los datos marcados.",
+      "extensions": {
+        "fields": [
+          {
+            "field": "input.phone",
+            "message": "Escribe un celular válido (de 10 a 15 dígitos)."
+          }
+        ],
+        "code": "validation_failed",
+        "requestId": "01a25c10-f2ef-7062-a0ee-01bf9948cf68"
+      }
+    }
+  ],
+  "data": null
+}

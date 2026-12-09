@@ -33,6 +33,12 @@ public enum AccountFeature {
         Hashing.sha256Hex("amistad-cuenta:\(accountId)")
     }
 
+    /// Las identidades de una cuenta (sus proveedores y el identificador de su Apple ID), del usuario de la sesión de
+    /// Supabase codificado como lo guarda su SDK (el JSON de GoTrue). Lo usa el `Authenticator` de la app.
+    public static func identities(ofSessionUser json: Data) -> AccountIdentities {
+        SessionIdentities.read(json)
+    }
+
     /// El token de la sesión para el cliente de la API: lo pide antes de cada llamada y, si la API contesta
     /// `unauthenticated`, la sesión decide (ver `UserSession.tokenRejected(_:)`).
     public static func tokenProvider(for session: UserSession) -> any AccessTokenProviding {

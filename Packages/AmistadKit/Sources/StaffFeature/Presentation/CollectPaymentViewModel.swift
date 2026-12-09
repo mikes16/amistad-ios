@@ -138,13 +138,24 @@ public final class CollectPaymentViewModel: Identifiable {
     /// Quedó pagado: ya puede entrar.
     public var isPaid: Bool { recorded?.status == .confirmed }
 
-    /// Después de cobrar: «Pagado · total $700 · pagado $700» o «Quedan $300 por pagar».
+    /// «Pagado», «Pago parcial», o «Cancelado» si el registro se canceló después del cobro.
+    public var resultTitle: String {
+        recorded?.status == .cancelled ? "Cancelado" : isPaid ? "Pagado" : "Pago parcial"
+    }
+
+    /// Después de cobrar: «Pagado · total $700 · pagado $700» o «Quedan $300 por pagar» (o que se canceló después).
     public var summary: String? {
         guard let recorded else { return nil }
         let figures = "Total \(Fmt.money(recorded.totalCents)) · pagado \(Fmt.money(recorded.amountPaidCents))"
-        return recorded.status == .confirmed
-            ? "Pagado. \(figures)."
-            : "Quedan \(Fmt.money(recorded.balanceDueCents)) por pagar. \(figures)."
+        switch recorded.status {
+        case .confirmed:
+            return "Pagado. \(figures)."
+        case .cancelled:
+            // El cobro sí quedó, y el registro se canceló después: no se dice «pagado».
+            return "El cobro sí quedó registrado, pero después se canceló el registro: \(BoxOfficeText.refundedAfterward)"
+        default:
+            return "Quedan \(Fmt.money(recorded.balanceDueCents)) por pagar. \(figures)."
+        }
     }
 
     // MARK: - Cobrar
@@ -201,7 +212,7 @@ public final class CollectPaymentViewModel: Identifiable {
         if case .unknown = outcome, case .unconfirmed(let still) = pending {
             pendingProblem = BoxOfficeText.noAnswerAgain(still.lastSentAt)
         }
-        show(outcome, of: charge.content)
+        show(outcome, of: charge.content, reviewed: true)
     }
 
     /// «Volver a intentar» leer el cobro guardado que no se pudo leer.
@@ -220,8 +231,9 @@ public final class CollectPaymentViewModel: Identifiable {
         await charges.discard(eventId: eventId)
     }
 
-    /// Lo que contestó el servidor a un cobro (el de esta pantalla, o el sin confirmar que se revisó).
-    private func show(_ outcome: PendingCharges.Outcome, of content: PendingCharge.Content) {
+    /// Lo que contestó el servidor a un cobro (el de esta pantalla, o el sin confirmar que se revisó: `reviewed`, y entonces
+    /// se dice que era ese intento).
+    private func show(_ outcome: PendingCharges.Outcome, of content: PendingCharge.Content, reviewed: Bool = false) {
         guard session.generation == generation else { return }
         guard case .payment(let request, _) = content, request.registrationId == registration.id else {
             // Un cobro sin confirmar de otra pantalla (otro registro, o una venta): se dice cómo terminó, y una venta
@@ -258,7 +270,7 @@ public final class CollectPaymentViewModel: Identifiable {
             case .notPayable, .nothingDue, .noRoom, .unknown:
                 break
             }
-            problem = BoxOfficeText.refusal(refusal)
+            problem = reviewed ? BoxOfficeText.unconfirmedRefused(refusal) : BoxOfficeText.refusal(refusal)
         case .rejected(let error):
             if let rejected = error as? StaffRejected {
                 // Junto a su dato si está a la vista (el folio con terminal, el monto al cobrar una parte); si no, arriba.

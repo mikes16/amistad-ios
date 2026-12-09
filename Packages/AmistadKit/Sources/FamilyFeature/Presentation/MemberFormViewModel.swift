@@ -231,7 +231,7 @@ public final class MemberFormViewModel: Identifiable {
                     relationship: relationship,
                     birthDate: birthDate
                 )
-                member = try await mutations.run(.add(new)) { [repository] key in try await repository.add(new, idempotencyKey: key) }
+                member = try await mutations.add(new) { [repository] key in try await repository.add(new, idempotencyKey: key) }
             }
             guard !sessionChanged else { return }
             isDone = true

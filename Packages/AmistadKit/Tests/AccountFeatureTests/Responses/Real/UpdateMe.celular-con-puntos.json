@@ -1,0 +1,11 @@
+{
+  "data": {
+    "updateMe": {
+      "personId": "01a25c10-f049-72e3-87d0-4ff4a0e682b4",
+      "name": "Carla Prueba",
+      "email": null,
+      "phone": "844.123.4567",
+      "birthDate": null
+    }
+  }
+}

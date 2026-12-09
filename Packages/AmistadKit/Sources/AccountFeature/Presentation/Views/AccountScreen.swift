@@ -11,6 +11,8 @@ import SwiftUI
 public struct AccountScreen: View {
     @Environment(\.palette) private var palette
     @Environment(\.dismiss) private var dismiss
+    /// La hoja de «Iniciar sesión con Apple», para confirmar antes de borrar una cuenta con Apple.
+    @Environment(\.authorizationController) private var authorizationController
     @State private var model: AccountViewModel
     @State private var isConfirmingSignOut = false
     @State private var isConfirmingDeletion = false
@@ -41,10 +43,28 @@ public struct AccountScreen: View {
             }
             .confirmationDialog("¿Borrar tu cuenta?", isPresented: $isConfirmingDeletion, titleVisibility: .visible) {
                 Button("Borrar mi cuenta", role: .destructive) {
-                    Task { await model.deleteAccount() }
+                    let apple = AppleIDConfirmation(controller: authorizationController)
+                    Task { await model.deleteAccount(confirmingWith: apple) }
                 }
             } message: {
-                Text("Se borran tu perfil y tus datos de contacto, y sales de tu familia. Tus registros pasados se quedan, sin tu nombre. No se puede deshacer.")
+                Text(model.deletionMessage)
+            }
+            .alert(
+                model.appleProblem?.title ?? "",
+                isPresented: Binding(
+                    get: { model.appleProblem != nil },
+                    set: { isPresented in
+                        if !isPresented { model.appleProblem = nil }
+                    }
+                ),
+                presenting: model.appleProblem
+            ) { _ in
+                Button("Borrar de todos modos", role: .destructive) {
+                    Task { await model.deleteWithoutApple() }
+                }
+                Button("Cancelar", role: .cancel) {}
+            } message: { problem in
+                Text(problem.message)
             }
             .alert(
                 DeletionBlocked.title,
@@ -219,6 +239,12 @@ public struct AccountScreen: View {
 #Preview("Mi cuenta") {
     NavigationStack {
         AccountScreen(model: .preview())
+    }
+}
+
+#Preview("Con Apple") {
+    NavigationStack {
+        AccountScreen(model: .preview(linked: [.apple]))
     }
 }
 

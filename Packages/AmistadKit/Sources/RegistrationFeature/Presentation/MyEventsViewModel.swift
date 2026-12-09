@@ -238,6 +238,11 @@ public struct StatusBadge: Equatable, Sendable {
             self.init(text: "Evento cancelado", tone: .warning)
             return
         }
+        // La iglesia canceló la función y la API todavía no cancela el registro (lo hace segundos después).
+        if registration.sessionCancelled, [.confirmed, .pendingPayment, .waitlisted].contains(registration.status) {
+            self.init(text: "Función cancelada", tone: .warning)
+            return
+        }
         switch registration.status {
         case .confirmed: self.init(text: "Confirmado", tone: .success)
         case .pendingPayment: self.init(text: "Pago pendiente", tone: .warning)

@@ -302,9 +302,12 @@ public final class FamilyViewModel {
         busy.insert(personId)
         defer { busy.remove(personId) }
         do {
-            let result = try await repository.cancelInvitation(id: invitation.id)
-            // Contestó: una llave pendiente (de una invitación sin respuesta) ya no se repite.
-            mutations.answered()
+            // Intentarlo, llegue o no, gasta la llave de una invitación sin respuesta: invitar otra vez es otra
+            // invitación (con la misma llave, la API contestaría la cancelada).
+            let id = invitation.id
+            let result = try await mutations.runWithoutKey(.cancelInvitation(personId: personId)) { [repository] in
+                try await repository.cancelInvitation(id: id)
+            }
             guard session.generation == generation else { return }
             switch result {
             case .cancelled:

@@ -93,8 +93,11 @@ public final class RegistrationFlowViewModel {
 
     // Pago con tarjeta
     public private(set) var checkoutState: CheckoutState?
-    /// El registro apartado que se está pagando.
-    public private(set) var hold: RegistrationDetails?
+    /// El registro apartado que se está pagando. Cada vez que cambia (se leyó otra vez), lo que dijo un `priceChanged`
+    /// anterior ya no cuenta: se manda lo leído.
+    public private(set) var hold: RegistrationDetails? {
+        didSet { repricedBalance = nil }
+    }
 
     // Listo
     public private(set) var result: DoneContent?
@@ -108,7 +111,7 @@ public final class RegistrationFlowViewModel {
     private let register: RegisterForEvent
     private let payRegistration: PayRegistration
     private let cancelRegistration: CancelRegistration
-    /// El saldo que dio la API al cambiar el precio (`priceChanged`): lo que se espera pagar ahora.
+    /// Lo que se debe ahora según la API (`priceChanged`: cambió el precio o entró un pago): lo que se espera pagar.
     private var repricedBalance: Int?
     private let now: @Sendable () -> Date
     /// La sesión con la que se abrió el registro. Lo que llegue con otra se descarta.
@@ -481,6 +484,8 @@ public final class RegistrationFlowViewModel {
     /// (la API deshace el cambio hasta que se confirma, así que el pago abierto todavía trae el monto viejo).
     public var payTitle: String {
         guard let hold else { return "Pagar" }
+        // Ya no falta nada (el precio bajó por debajo de lo pagado): se confirma sin cobrar (`expectedBalanceDue` 0).
+        if repricedBalance == 0 { return RegistrationDetailViewModel.confirmTitle }
         if let repricedBalance, hold.payment?.isDeposit != true {
             return "Pagar \(Fmt.money(repricedBalance))"
         }
@@ -520,24 +525,37 @@ public final class RegistrationFlowViewModel {
             guard !sessionChanged else { return }
             switch outcome {
             case .registration(let registration):
-                repricedBalance = nil
                 self.hold = registration
                 await runCheckout(registration)
             case .holdExpired(let message):
+                // Ya no se paga: venció, o la iglesia canceló su función o su evento. El `message` de la API dice cuál.
                 changes.record()
                 if offer == nil {
                     checkoutState = .ended(message: Fmt.sentence(message))
                 } else {
-                    await endOffer()
+                    await endOffer(refusal: message)
                 }
             case .paymentFailed(_, let message):
                 checkoutState = .notPaid(message: Fmt.sentence(message))
             case .paymentMethodNotAllowed:
                 checkoutState = .notPaid(message: "Este registro ya no se puede pagar con tarjeta. Paga en la iglesia.")
-            case .priceChanged(let newTotal):
-                let balance = max(0, newTotal - hold.amountPaid)
-                repricedBalance = balance
-                checkoutState = .notPaid(message: "El precio cambió: ahora falta pagar \(Fmt.money(balance)). Revisa y paga de nuevo.")
+            case .priceChanged(let newTotal, let newBalanceDue):
+                // Lo que se debe ya no es lo que se vio: cambió el precio, o entró un pago entretanto. Se muestra y se
+                // manda lo que la API dice que se debe; sin eso (una API anterior), se vuelve a leer el registro y es el
+                // total nuevo menos lo pagado de ahora.
+                let due: Int
+                if let newBalanceDue {
+                    due = newBalanceDue
+                } else {
+                    let fresh = try? await registrations.registration(id: hold.id)
+                    guard !sessionChanged else { return }
+                    due = max(0, newTotal - (fresh ?? hold).amountPaid)
+                }
+                repricedBalance = due
+                let what = newTotal == hold.total ? "Lo que debes cambió" : "El precio cambió"
+                checkoutState = .notPaid(message: due > 0
+                    ? "\(what): ahora falta pagar \(Fmt.money(due)). Revisa y paga de nuevo."
+                    : "\(what): ya no falta nada por pagar. Toca «\(RegistrationDetailViewModel.confirmTitle)» para terminar; no se cobra nada.")
             }
         } catch {
             guard !sessionChanged else { return }
@@ -812,14 +830,30 @@ public final class RegistrationFlowViewModel {
 
     /// Venció el apartado de un lugar ofrecido: si la oferta volvió, se dice y se puede empezar de nuevo con ella;
     /// si no, que pasó a la siguiente familia.
-    private func endOffer() async {
+    /// Venció el apartado de un lugar ofrecido (o la API dijo que ya no se paga, con su `refusal`): si la oferta volvió,
+    /// se puede registrar otra vez con ella. Si no, «venció» solo si el evento y la función siguen en pie al volver a
+    /// leerlos: con la función o el evento cancelados la API contesta lo mismo (`HoldExpired`), y entonces (o si no se
+    /// pudieron leer) se dice lo que dice ella.
+    private func endOffer(refusal: String? = nil) async {
         if let back = await offerAfterExpiry() {
             useOffer(back)
             offerIsBack = true
             checkoutState = .ended(message: Self.offerBackText(back))
+        } else if let refusal, await !stillStanding() {
+            checkoutState = .ended(message: Fmt.sentence(refusal))
         } else {
             checkoutState = .ended(message: Self.offerLost)
         }
+    }
+
+    /// El evento y la función del apartado siguen en pie, vueltos a leer: el evento no se canceló y la función sigue en
+    /// sus funciones (lo público omite las canceladas, y una función con registros no se borra). `false` si no se
+    /// pudo leer.
+    private func stillStanding() async -> Bool {
+        guard let waitlist, let found = try? await waitlist.event(id: event.id) else { return false }
+        guard !found.event.cancelled else { return false }
+        guard let sessionId = hold?.sessionId else { return true }
+        return found.sessionStarts[sessionId] != nil
     }
 
     /// La misma oferta, si la API la devolvió y sigue vigente. Se vuelve a pedir la lista de espera.

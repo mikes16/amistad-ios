@@ -32,9 +32,13 @@ de una capa no se permite ahí), y cada funcionalidad tiene la misma forma: `Dom
 - ningún archivo de producción (el paquete y las apps, fuera de una carpeta `Preview/`) nombra un tipo declarado en
   una carpeta `Preview/`: los falsos y los ejemplos son solo para vistas previas y pruebas;
 - `Packages/AmistadKit/Package.resolved` solo fija lo que usa Linux (`LINUX_PINS`): Xcode lo reescribe con todos los
-  paquetes de las apps al resolverlas, y ese cambio no se commitea.
+  paquetes de las apps al resolverlas, y ese cambio no se commitea;
+- el cobro en línea es solo con tarjeta (Apple Pay cuenta como tarjeta): la hoja de pago de Stripe pone
+  `allowsDelayedPaymentMethods = false`, ningún archivo le asigna otra cosa que el literal `false` (tampoco con
+  `toggle()` ni con un valor que sigue en el renglón siguiente; la escritura por key path queda fuera), y ningún texto
+  entre comillas de las apps promete OXXO, SPEI, transferencia, depósito ni pago en tienda.
 
-Los comentarios y el texto entre comillas no cuentan para ninguna regla.
+Los comentarios y el texto entre comillas no cuentan para ninguna regla (salvo la última, que es de los textos).
 
     python3 scripts/check_architecture.py               # revisa el repositorio
     python3 scripts/check_architecture.py --self-test   # prueba el propio script con casos armados
@@ -217,8 +221,21 @@ def code(path: pathlib.Path) -> str:
 
     Conserva los saltos de línea, así que los números de línea siguen valiendo.
     """
-    text = path.read_text(encoding="utf-8")
+    return scan(path.read_text(encoding="utf-8"))[0]
+
+
+def quoted(path: pathlib.Path) -> list[tuple[int, str]]:
+    """El texto entre comillas del archivo (sin las interpolaciones), con la línea donde empieza cada uno."""
+    return scan(path.read_text(encoding="utf-8"))[1]
+
+
+def scan(text: str) -> tuple[str, list[tuple[int, str]]]:
+    """El código sin comentarios ni texto entre comillas, y el texto entre comillas aparte (con su línea)."""
     out: list[str] = []
+    found: list[tuple[int, str]] = []
+    # El texto entre comillas abierto: su línea y lo que lleva.
+    literal: list = []
+    line = 1
     # Pila: una cadena abierta es (cierre, escape); una interpolación es su profundidad de paréntesis.
     stack: list = []
     i, n = 0, len(text)
@@ -230,6 +247,9 @@ def code(path: pathlib.Path) -> str:
                 stack.pop()
                 out.append('"')
                 i += len(closing)
+                if literal and not any(isinstance(item, tuple) for item in stack):
+                    found.append((literal[0], "".join(literal[1:])))
+                    literal = []
             elif text.startswith(escape + "(", i):
                 stack.append(0)
                 out.append("(")
@@ -238,10 +258,16 @@ def code(path: pathlib.Path) -> str:
                 i += len(escape)
                 if i < n and text[i] == "\n":
                     out.append("\n")
+                    line += 1
+                elif i < n and literal:
+                    literal.append(text[i])
                 i += 1
             else:
                 if text[i] == "\n":
                     out.append("\n")
+                    line += 1
+                if literal:
+                    literal.append(text[i])
                 i += 1
             continue
         if text.startswith("//", i):
@@ -258,6 +284,7 @@ def code(path: pathlib.Path) -> str:
                 else:
                     if text[i] == "\n":
                         out.append("\n")
+                        line += 1
                     i += 1
             out.append(" ")
             continue
@@ -267,8 +294,13 @@ def code(path: pathlib.Path) -> str:
             stack.append((quote + hashes, "\\" + hashes))
             out.append('"')
             i = start.end()
+            # Solo el de afuera: el de una interpolación es parte de su texto.
+            if not any(isinstance(item, tuple) for item in stack[:-1]):
+                literal = [line]
             continue
         char = text[i]
+        if char == "\n":
+            line += 1
         if isinstance(top, int):
             if char == "(":
                 stack[-1] += 1
@@ -279,7 +311,7 @@ def code(path: pathlib.Path) -> str:
                     stack[-1] -= 1
         out.append(char)
         i += 1
-    return "".join(out)
+    return "".join(out), found
 
 
 def lines(path: pathlib.Path) -> list[tuple[int, str]]:
@@ -642,6 +674,52 @@ def check_package_resolved(layout: Layout, problems: list[str]) -> None:
         )
 
 
+# El cobro en línea es solo con tarjeta: un medio que confirma horas después no cabe en un apartado de minutos.
+CARD_SHEET_FILE = "Apps/Amistad/Sources/Payments/StripeCardSheet.swift"
+# Cada asignación (no `==`), con lo que se le asigna hasta el fin del renglón; los renglones que siguen la expresión
+# (empiezan con un operador o con un punto: `|| x`) también cuentan. Y `toggle()`. La escritura por key path
+# (`configuration[keyPath: \.allowsDelayedPaymentMethods] = …`) queda fuera de la regla.
+DELAYED_SETTING = re.compile(r"\ballowsDelayedPaymentMethods\s*=(?!=)\s*([^\n;}]*)")
+DELAYED_CONTINUATION = re.compile(r"[ \t]*(?:\n[ \t]*)+([|&.?:+\-*/%<>=!^~][^\n;}]*)")
+DELAYED_TOGGLE = re.compile(r"\ballowsDelayedPaymentMethods\s*\.\s*toggle\s*\(")
+DELAYED_PAYMENTS = re.compile(r"\b(oxxo|spei|transferencias?|dep[oó]sitos?|pago en tienda)\b", re.IGNORECASE)
+
+
+def check_card_only(layout: Layout, problems: list[str]) -> None:
+    """La hoja de pago no ofrece métodos que se pagan después, y ningún texto de las apps los promete."""
+    sheet = layout.root / CARD_SHEET_FILE
+    if sheet.is_file() and not DELAYED_SETTING.search(code(sheet)):
+        problems.append(
+            f"{CARD_SHEET_FILE}: la hoja de pago pone allowsDelayedPaymentMethods = false: el cobro en línea es solo con "
+            "tarjeta (OXXO y similares confirman horas después; el apartado dura minutos)"
+        )
+    for path in production(layout):
+        source = code(path)
+        for match in DELAYED_TOGGLE.finditer(source):
+            number = source.count("\n", 0, match.start()) + 1
+            problems.append(
+                f"{layout.name(path)}:{number}: allowsDelayedPaymentMethods.toggle(): solo se le asigna el literal false "
+                "(el cobro en línea es solo con tarjeta)"
+            )
+        for match in DELAYED_SETTING.finditer(source):
+            value, end = match.group(1).strip(), match.end()
+            while more := DELAYED_CONTINUATION.match(source, end):
+                value, end = f"{value} {more.group(1).strip()}", more.end()
+            if value != "false":
+                number = source.count("\n", 0, match.start()) + 1
+                problems.append(
+                    f"{layout.name(path)}:{number}: allowsDelayedPaymentMethods = {value[:40]}: solo se le asigna el "
+                    "literal false (el cobro en línea es solo con tarjeta)"
+                )
+        for number, text in quoted(path):
+            match = DELAYED_PAYMENTS.search(text)
+            if match:
+                problems.append(
+                    f"{layout.name(path)}:{number}: el texto «{text.strip()[:80]}» menciona «{match.group(1)}»: el cobro en "
+                    "línea es solo con tarjeta (en la iglesia, efectivo o terminal)"
+                )
+
+
 def run(layout: Layout) -> tuple[list[str], list[str]]:
     all_features = features(layout)
     problems: list[str] = []
@@ -659,6 +737,7 @@ def run(layout: Layout) -> tuple[list[str], list[str]]:
     check_storage(layout, problems)
     check_preview_types(layout, problems)
     check_package_resolved(layout, problems)
+    check_card_only(layout, problems)
     return all_features, problems
 
 
@@ -774,7 +853,12 @@ def base_tree() -> dict[str, str]:
         "Apps/Shared/Sources/PushManager.swift": "import FirebaseCore\nimport FirebaseMessaging\nimport UserNotifications\n",
         AUTHENTICATOR: "import Auth\nimport AuthenticationServices\nimport AccountFeature\n",
         SERVIDORES: "import AccountFeature\nimport StaffFeature\nimport SwiftUI\n",
-        CARD_SHEET: "import Observation\nimport DemoFeature\nimport StripePaymentSheet\nimport SwiftUI\n",
+        CARD_SHEET: (
+            "import Observation\nimport DemoFeature\nimport StripePaymentSheet\nimport SwiftUI\n\n"
+            "// Nada que se pague después (OXXO y similares): el comentario no cuenta.\n"
+            "func configure(_ configuration: inout PaymentSheet.Configuration) {\n"
+            "    configuration.allowsDelayedPaymentMethods = false\n}\n"
+        ),
         PLAYER: "import Combine\nimport DemoFeature\nimport SwiftUI\nimport YouTubePlayerKit\n",
         APP: "import DemoFeature\nimport SwiftUI\n",
     }
@@ -983,6 +1067,49 @@ CASES = [
     ("el Package.resolved del paquete reescrito por Xcode", lambda tree: tree.__setitem__(PACKAGE_RESOLVED, RESOLVED_XCODE),
      f"{PACKAGE_RESOLVED} fija firebase-ios-sdk"),
     ("un Package.resolved que no se entiende", lambda tree: tree.__setitem__(PACKAGE_RESOLVED, "{"), "no se puede leer"),
+    # El cobro en línea, solo con tarjeta.
+    ("la hoja de pago sin apagar los métodos diferidos", lambda tree: tree.__setitem__(
+        CARD_SHEET, tree[CARD_SHEET].replace("allowsDelayedPaymentMethods = false", "allowsDelayedPaymentMethods = true")
+    ), "StripeCardSheet.swift:8: allowsDelayedPaymentMethods = true: solo se le asigna el literal false"),
+    ("apagarlo y después encenderlo en la misma hoja", after(
+        CARD_SHEET, "func reopen(_ configuration: inout PaymentSheet.Configuration) {\n"
+        "    configuration.allowsDelayedPaymentMethods = true\n}\n"
+    ), "StripeCardSheet.swift:11: allowsDelayedPaymentMethods = true: solo se le asigna el literal false"),
+    ("asignarle algo que no es el literal false", lambda tree: tree.__setitem__(
+        CARD_SHEET, tree[CARD_SHEET].replace("allowsDelayedPaymentMethods = false", "allowsDelayedPaymentMethods = offersCash")
+    ), "allowsDelayedPaymentMethods = offersCash: solo se le asigna el literal false"),
+    ("encenderlo en otro archivo", after(VIEW_MODEL, "func sheet(_ c: inout Configuration) { c.allowsDelayedPaymentMethods = true }\n"),
+     "allowsDelayedPaymentMethods = true: solo se le asigna el literal false"),
+    ("cambiarlo con toggle()", after(
+        CARD_SHEET, "func flip(_ c: inout PaymentSheet.Configuration) {\n    c.allowsDelayedPaymentMethods.toggle()\n}\n"
+    ), "StripeCardSheet.swift:11: allowsDelayedPaymentMethods.toggle(): solo se le asigna el literal false"),
+    ("un valor que sigue en el renglón siguiente", lambda tree: tree.__setitem__(
+        CARD_SHEET, tree[CARD_SHEET].replace("allowsDelayedPaymentMethods = false\n",
+                                             "allowsDelayedPaymentMethods = false\n        || offersCash\n")
+    ), "allowsDelayedPaymentMethods = false || offersCash: solo se le asigna el literal false"),
+    ("la sentencia del renglón siguiente no es parte del valor", lambda tree: tree.__setitem__(
+        CARD_SHEET, tree[CARD_SHEET].replace("allowsDelayedPaymentMethods = false\n",
+                                             "allowsDelayedPaymentMethods = false\n\n    configuration.returnURL = nil\n")
+    ), None),
+    ("compararlo no es asignarlo", after(
+        CARD_SHEET, "let delayed = PaymentSheet.Configuration().allowsDelayedPaymentMethods == false\n"
+    ), None),
+    ("la hoja de pago que no dice nada de los métodos diferidos", lambda tree: tree.__setitem__(
+        CARD_SHEET, tree[CARD_SHEET].replace("    configuration.allowsDelayedPaymentMethods = false\n", "")
+    ), "allowsDelayedPaymentMethods = false"),
+    ("apagarlo solo en un comentario no cuenta", lambda tree: tree.__setitem__(
+        CARD_SHEET, tree[CARD_SHEET].replace("    configuration.allowsDelayedPaymentMethods = false\n",
+                                             "    // configuration.allowsDelayedPaymentMethods = false\n")
+    ), "allowsDelayedPaymentMethods = false"),
+    ("un texto que promete OXXO", after(VIEW_MODEL, 'let pay = "Paga en OXXO antes de 3 días."\n'), "menciona «OXXO»"),
+    ("un texto que promete transferencia, en una interpolación", after(
+        SCREEN, 'let text = "Total \\(total). También por transferencia."\n'
+    ), "menciona «transferencia»"),
+    ("un texto de varias líneas que promete SPEI", after(APP, 'let note = """\n    Puedes pagar con\n    SPEI.\n    """\n'),
+     "menciona «SPEI»"),
+    ("la palabra en un comentario o en un nombre no cuenta", after(
+        VIEW_MODEL, "// Antes se pagaba en OXXO.\nlet transferencia = 1\nlet text = \"Con tarjeta\"\n"
+    ), None),
     # La anatomía.
     ("falta Preview/", lambda tree: tree.pop(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift"), "falta la carpeta Preview/"),
 ]

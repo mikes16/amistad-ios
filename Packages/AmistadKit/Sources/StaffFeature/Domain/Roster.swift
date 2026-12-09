@@ -144,6 +144,11 @@ public struct RosterRegistration: Identifiable, Hashable, Sendable {
     /// manda los de lista de espera (`staffRoster` los deja fuera, con y sin `since`); si llegara uno, tampoco ocupa
     /// lugar.
     public var isGone: Bool {
+        Self.isGone(status)
+    }
+
+    /// Un registro con este estado ya no tiene lugar.
+    static func isGone(_ status: RegistrationStatus) -> Bool {
         status == .cancelled || status == .expired || status == .waitlisted
     }
 }
@@ -266,10 +271,12 @@ public struct StoredRoster: Hashable, Sendable {
     }
 
     /// La lista con lo que contestó un pago en puerta: el registro queda con su estado nuevo y lo que falta (pagado si
-    /// ya no falta nada). Lo demás queda igual.
+    /// ya no falta nada). Si ya no tiene lugar (se canceló después del cobro: la respuesta repetida trae el estado de
+    /// hoy), se quita, como al aplicar cambios. Lo demás queda igual.
     public func paying(_ payment: PaymentRecorded) -> StoredRoster {
-        let changed = registrations.map { registration -> RosterRegistration in
+        let changed = registrations.compactMap { registration -> RosterRegistration? in
             guard registration.id == payment.registrationId else { return registration }
+            guard !RosterRegistration.isGone(payment.status) else { return nil }
             return RosterRegistration(
                 id: registration.id, status: payment.status, sessionId: registration.sessionId,
                 contactName: registration.contactName, phoneLast4: registration.phoneLast4,

@@ -77,6 +77,7 @@ public final class ScanQueue {
     private let changes: any ScanChanges
     private let deviceId: String?
     private let now: @Sendable () -> Date
+    private let elapsed: @Sendable () -> Duration
     private let newKey: @Sendable () -> UUID
     private let queue = InOrder()
     /// Lo leído de cada archivo en esta sesión. Es la verdad: cada cambio se hace aquí y luego se escribe, en orden.
@@ -101,12 +102,15 @@ public final class ScanQueue {
     /// antes que la entrada).
     public var checkinFingerprint: @MainActor (String) -> String? = { _ in nil }
     /// La hora del servidor que trajo la respuesta de un lote que salió por primera vez (la de un lote reenviado es la
-    /// de su primera respuesta: no sirve para medir el reloj), con las horas del teléfono al mandarlo y al recibirla.
-    public var serverTimeAnswered: @MainActor (_ serverTime: Date, _ requestedAt: Date, _ answeredAt: Date) -> Void = { _, _, _ in }
+    /// de su primera respuesta: no sirve para medir el reloj), con lo que tardó desde que salió (medido con un reloj que
+    /// no salta) y la hora del teléfono al recibirla.
+    public var serverTimeAnswered: @MainActor (_ serverTime: Date, _ took: Duration, _ answeredAt: Date) -> Void = { _, _, _ in }
 
     /// - Parameters:
     ///   - rosters: dónde se anota lo que contesta la API (las listas guardadas).
     ///   - deviceId: este teléfono, como se registró en la API (`installationId`).
+    ///   - elapsed: tiempo transcurrido de un reloj que no cambia con la hora del teléfono (para medir lo que tarda cada
+    ///     lote); las pruebas lo controlan.
     ///   - newKey: la llave de cada lote nuevo; las pruebas la fijan.
     public init(
         store: any ScanStore,
@@ -116,6 +120,7 @@ public final class ScanQueue {
         changes: any ScanChanges,
         deviceId: String?,
         now: @escaping @Sendable () -> Date = { Date() },
+        elapsed: (@Sendable () -> Duration)? = nil,
         newKey: @escaping @Sendable () -> UUID = { UUID() }
     ) {
         self.store = store
@@ -125,6 +130,12 @@ public final class ScanQueue {
         self.changes = changes
         self.deviceId = deviceId
         self.now = now
+        if let elapsed {
+            self.elapsed = elapsed
+        } else {
+            let start = ContinuousClock.now
+            self.elapsed = { ContinuousClock.now - start }
+        }
         self.newKey = newKey
         seen = (session.generation, session.isSignedIn)
     }
@@ -436,11 +447,11 @@ public final class ScanQueue {
             // Justo antes de mandar: escribir la llave pudo tardar, y mientras tanto pudo cambiar la cuenta.
             guard isOwner(key) else { return .sessionEnded }
             do {
-                let requestedAt = now()
+                let sentAt = elapsed()
                 let answer = try await repository.submitCheckins(
                     eventId: key.eventId, deviceId: deviceId, scans: scans, idempotencyKey: batch.key
                 )
-                if isFresh, let serverTime = answer.serverTime { serverTimeAnswered(serverTime, requestedAt, now()) }
+                if isFresh, let serverTime = answer.serverTime { serverTimeAnswered(serverTime, elapsed() - sentAt, now()) }
                 let outcomes = answer.outcomes
                 guard outcomes.contains(where: { outcome in scans.contains { $0.id == outcome.clientId } }) else {
                     // Sin resultados para el lote: no es una respuesta. Se queda con su llave, y se espera más cada vez.
