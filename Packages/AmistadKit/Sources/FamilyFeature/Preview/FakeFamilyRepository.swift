@@ -216,6 +216,11 @@ public actor FakeFamilyRepository: FamilyRepository {
         if let member = current?.members.first(where: { $0.invitation?.id == id }) {
             replace(member.with(invitation: nil))
         }
+        // Sin llave: se cancela, y la respuesta puede perderse igual.
+        if losesNextAnswer {
+            losesNextAnswer = false
+            throw AppError(.offline)
+        }
         return .cancelled
     }
 

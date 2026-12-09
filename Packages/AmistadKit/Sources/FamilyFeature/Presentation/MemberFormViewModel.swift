@@ -221,7 +221,7 @@ public final class MemberFormViewModel: Identifiable {
             if let original {
                 let personId = original.personId
                 let changes = changesToSend
-                member = try await mutations.run(.update(personId: personId, changes: changes), by: self) { [repository] key in
+                member = try await mutations.run(.update(personId: personId, changes: changes)) { [repository] key in
                     try await repository.update(personId, changes: changes, idempotencyKey: key)
                 }
             } else {
@@ -231,7 +231,7 @@ public final class MemberFormViewModel: Identifiable {
                     relationship: relationship,
                     birthDate: birthDate
                 )
-                member = try await mutations.run(.add(new), by: self) { [repository] key in try await repository.add(new, idempotencyKey: key) }
+                member = try await mutations.run(.add(new)) { [repository] key in try await repository.add(new, idempotencyKey: key) }
             }
             guard !sessionChanged else { return }
             isDone = true
@@ -252,7 +252,7 @@ public final class MemberFormViewModel: Identifiable {
         defer { isRemoving = false }
         do {
             let personId = original.personId
-            switch try await mutations.run(.remove(personId: personId), by: self, { [repository] key in try await repository.remove(personId, idempotencyKey: key) }) {
+            switch try await mutations.run(.remove(personId: personId), { [repository] key in try await repository.remove(personId, idempotencyKey: key) }) {
             case .removed:
                 guard !sessionChanged else { return }
                 isDone = true

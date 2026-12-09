@@ -71,22 +71,47 @@ struct FamilyRetriesTests {
         #expect(await repository.keys.last?.key == FamilyKeys.key(2))
     }
 
-    @Test func theSamePersonAddedAgainAfterAnAnswerIsANewAddition() async {
-        let repository = FakeFamilyRepository()
-        for _ in 0 ..< 2 {
-            let model = form(repository: repository)
-            model.name = "Lucía"
-            model.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
-            await model.save()
-            #expect(model.isDone)
-        }
-        #expect(await repository.keys.map(\.key) == [FamilyKeys.key(1), FamilyKeys.key(2)], "Con respuesta, la llave se gasta")
-        #expect(await repository.added.count == 2)
+    // MARK: - Las dos reglas de las llaves (casos 1 a 6 del encargo)
+
+    /// «Agregar» a Lucía con su fecha de nacimiento, desde una hoja nueva.
+    private func addLucia(_ repository: any FamilyRepository) -> MemberFormViewModel {
+        let model = form(repository: repository)
+        model.name = "Lucía"
+        model.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
+        return model
     }
 
-    @Test func aKeyWithoutAnswerIsSpentByAnotherChangeThatGotOne() async throws {
+    @Test func case1AnAdditionLostWhileAnInvitationIsInFlightRepeatsItsKey() async throws {
+        // «Invitar» a Ana va en camino; «Agregar» a Lucía llega a la API y su respuesta se pierde; contesta la
+        // invitación. El reintento de «Agregar» repite su llave: Lucía una sola vez.
+        let base = FakeFamilyRepository()
+        let repository = SlowInvite(base)
+        let screen = family(repository)
+        await screen.load()
+        let inviting = Task { await screen.invite("p_2") }
+        await repository.release.requested()
+
+        let model = addLucia(repository)
+        await base.loseNextAnswer()
+        await model.save()
+        #expect(model.problem != nil, "Sin respuesta: se puede reintentar")
+
+        await repository.release.answer(())
+        await inviting.value
+        #expect(screen.sharing != nil, "La invitación sí contestó")
+
+        await model.save()
+        #expect(model.isDone)
+        let added = await base.keys.filter { $0.operation == "add" }.map(\.key)
+        #expect(added.count == 2)
+        #expect(Set(added).count == 1, "El reintento repite la llave de «Agregar»")
+        #expect(await base.added.count == 1, "La API contestó lo mismo con la misma llave")
+        #expect(try await base.family()?.members.filter { $0.name == "Lucía" }.count == 1)
+    }
+
+    @Test func case2InvitingAgainAfterCancellingIsANewInvitation() async throws {
         // «Invitar» a Ana: la API crea la invitación, pero la respuesta se pierde. La pantalla se recarga, la muestra y se
-        // cancela. Invitar otra vez es otra invitación (con la misma llave, la API contestaría la cancelada).
+        // cancela (contesta). Invitar otra vez es otra invitación (con la misma llave, la API contestaría la cancelada).
         let repository = FakeFamilyRepository()
         let model = family(repository)
         await model.load()
@@ -107,75 +132,37 @@ struct FamilyRetriesTests {
         #expect(model.sharing != nil)
     }
 
-    @Test func anAnswerToAnotherActionDoesNotSpendTheKeyOfAnAdditionStillOpenForRetry() async throws {
-        // «Invitar» a Ana va en camino; «Agregar» a Lucía llega a la API y su respuesta se pierde; contesta la
-        // invitación. El reintento de «Agregar», desde la misma hoja, repite su llave: Lucía una sola vez.
-        let base = FakeFamilyRepository()
-        let repository = SlowInvite(base)
-        let screen = family(repository)
-        await screen.load()
-        let inviting = Task { await screen.invite("p_2") }
-        await repository.release.requested()
-
-        let model = form(repository: repository)
-        model.name = "Lucía"
-        model.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
-        await base.loseNextAnswer()
-        await model.save()
-        #expect(model.problem != nil, "Sin respuesta: se puede reintentar")
-
-        await repository.release.answer(())
-        await inviting.value
-        #expect(screen.sharing != nil, "La invitación sí contestó")
-
-        await model.save()
-        #expect(model.isDone)
-        let added = await base.keys.filter { $0.operation == "add" }.map(\.key)
-        #expect(added.count == 2)
-        #expect(Set(added).count == 1, "El reintento repite la llave de «Agregar»")
-        #expect(await base.added.count == 1, "La API contestó lo mismo con la misma llave")
-        #expect(try await base.family()?.members.filter { $0.name == "Lucía" }.count == 1)
-    }
-
-    @Test func anAnswerDoesNotSpendTheKeyOfAnActionStillInFlight() async throws {
-        // La misma pantalla invita a Ana (va en camino) y cancela la invitación de Pablo, que contesta. La invitación de
-        // Ana llega a la API y su respuesta se pierde: el reintento repite su llave (la API contesta la misma).
-        let pablo = member("p_5", "Pablo Ruiz", invitation: Family.Invitation(id: "inv_pablo", expiresAt: nextWeek))
-        let base = FakeFamilyRepository(family: Family.sample.with(members: Family.sample.members + [pablo]))
-        let repository = SlowInvite(base)
-        let screen = family(repository)
-        await screen.load()
-        let inviting = Task { await screen.invite("p_2") }
-        await repository.release.requested()
-
-        await screen.cancelInvitation("p_5")
-        #expect(await base.cancellations == ["inv_pablo"])
-
-        await base.loseNextAnswer()
-        await repository.release.answer(())
-        await inviting.value
-        #expect(screen.sharing == nil, "Sin respuesta")
-
-        await screen.load()
-        let retrying = Task { await screen.invite("p_2") }
-        await repository.release.requested()
-        await repository.release.answer(())
-        await retrying.value
-        let sent = await base.keys.filter { $0.operation == "invite" }.map(\.key)
-        #expect(sent.count == 2)
-        #expect(Set(sent).count == 1, "La llave de una acción en vuelo no se gasta con otra respuesta")
-        let server = try #require(try await base.family()?.members.first { $0.personId == "p_2" }?.invitation)
-        #expect(server.id == "inv_1", "Una sola invitación")
-        #expect(screen.sharing != nil)
-    }
-
-    @Test func theKeyOfAClosedScreenIsSpentByTheNextAnswer() async throws {
-        // La hoja de «Agregar» se cerró sin respuesta: nadie puede reintentar desde ahí. Otra respuesta gasta su llave
-        // (y la familia se recarga: si llegó, Lucía ya se ve).
+    @Test func case3InvitingAgainAfterLosingTheAnswersOfInvitingAndCancellingIsNeverTheCancelledOne() async throws {
+        // Las dos respuestas se pierden: la de invitar y la de cancelar. Intentar cancelar ya gastó la llave de la
+        // invitación: invitar otra vez es una invitación nueva, nunca la cancelada (un enlace muerto).
         let repository = FakeFamilyRepository()
-        var model: MemberFormViewModel? = form(repository: repository)
-        model?.name = "Lucía"
-        model?.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
+        let model = family(repository)
+        await model.load()
+        await repository.loseNextAnswer()
+        await model.invite("p_2")
+        await model.load()
+        let lost = try #require(model.state.value?.members.first { $0.personId == "p_2" }?.invitation)
+        await repository.loseNextAnswer()
+        await model.cancelInvitation("p_2")
+        #expect(await repository.cancellations == [lost.id], "Se canceló en la API, sin respuesta")
+        #expect(model.notice != nil, "Sin respuesta: se dice")
+
+        await model.invite("p_2")
+        let sent = await repository.keys.filter { $0.operation == "invite" }.map(\.key)
+        #expect(sent.count == 2)
+        #expect(sent[0] != sent[1], "El intento de cancelar gastó la llave de la invitación")
+        let server = try #require(try await repository.family()?.members.first { $0.personId == "p_2" }?.invitation)
+        let shown = try #require(model.state.value?.members.first { $0.personId == "p_2" }?.invitation)
+        #expect(server.id != lost.id, "La API creó otra")
+        #expect(shown.id == server.id, "Lo que se ve y se comparte es la vigente")
+        #expect(model.sharing != nil)
+    }
+
+    @Test func case4AddingAgainFromAnotherSheetAfterAnotherAnswerDoesNotDuplicate() async throws {
+        // «Agregar» sin respuesta, la hoja se cierra, contesta otra mutación, y se agrega otra vez con los mismos datos
+        // desde otra hoja: solo su propia respuesta gasta la llave de «Agregar». Lucía una vez.
+        let repository = FakeFamilyRepository()
+        var model: MemberFormViewModel? = addLucia(repository)
         await repository.loseNextAnswer()
         await model?.save()
         model = nil
@@ -183,35 +170,167 @@ struct FamilyRetriesTests {
         let screen = family(repository)
         await screen.load()
         await screen.invite("p_2")
-        #expect(screen.sharing != nil)
+        #expect(screen.sharing != nil, "Otra mutación contestó")
 
-        let again = form(repository: repository)
-        again.name = "Lucía"
-        again.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
-        await again.save()
-        let added = await repository.keys.filter { $0.operation == "add" }.map(\.key)
-        #expect(added.count == 2)
-        #expect(added[0] != added[1], "Después de otro cambio, otra llave")
-    }
-
-    @Test func untilAnotherAnswerAnotherSheetWithTheSameDataRepeatsTheKey() async throws {
-        // La hoja se cerró sin respuesta y se abre otra con los mismos datos: sin otra respuesta de por medio, la llave
-        // sigue (nunca duplica a la persona).
-        let repository = FakeFamilyRepository()
-        var model: MemberFormViewModel? = form(repository: repository)
-        model?.name = "Lucía"
-        model?.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
-        await repository.loseNextAnswer()
-        await model?.save()
-        model = nil
-
-        let again = form(repository: repository)
-        again.name = "Lucía"
-        again.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
+        let again = addLucia(repository)
         await again.save()
         #expect(again.isDone)
-        #expect(await repository.keys.map(\.key) == [FamilyKeys.key(1), FamilyKeys.key(1)])
+        let added = await repository.keys.filter { $0.operation == "add" }.map(\.key)
+        #expect(added == [FamilyKeys.key(1), FamilyKeys.key(1)], "La misma llave")
         #expect(await repository.added.count == 1)
+        #expect(try await repository.family()?.members.filter { $0.name == "Lucía" }.count == 1)
+    }
+
+    @Test func case4AlsoWhenTheOtherAnswerIsFromAnActionThatWasAlreadyInFlight() async throws {
+        // La invitación ya iba en camino antes de «Agregar»; contesta después de que la hoja se cerró.
+        let base = FakeFamilyRepository()
+        let repository = SlowInvite(base)
+        let screen = family(repository)
+        await screen.load()
+        let inviting = Task { await screen.invite("p_2") }
+        await repository.release.requested()
+
+        var model: MemberFormViewModel? = addLucia(repository)
+        await base.loseNextAnswer()
+        await model?.save()
+        model = nil
+        await repository.release.answer(())
+        await inviting.value
+        #expect(screen.sharing != nil)
+
+        let again = addLucia(repository)
+        await again.save()
+        #expect(again.isDone)
+        #expect(Set(await base.keys.filter { $0.operation == "add" }.map(\.key)).count == 1)
+        #expect(await base.added.count == 1)
+    }
+
+    /// Manda `action` directo a las llaves (sin pantalla): con respuesta, o sin ella (sin conexión). Devuelve la llave.
+    @discardableResult
+    private func send(_ action: FamilyMutations.Action, answered: Bool = true) async -> UUID {
+        var sent: UUID?
+        _ = try? await mutations.run(action) { key -> Void in
+            sent = key
+            if !answered { throw AppError(.offline) }
+        }
+        return sent ?? UUID()
+    }
+
+    @Test func case5LeavingAfterJoiningAgainIsANewIntention() async {
+        // Salir sin respuesta, volver a entrar por invitación y salir otra vez: la segunda salida lleva otra llave
+        // (con la de antes, la API contestaría «saliste» sin sacarme).
+        let first = await send(.leave, answered: false)
+        await send(.accept(token: "tok_1"), answered: false)
+        let second = await send(.leave, answered: false)
+        #expect(first != second)
+    }
+
+    @Test func case5AcceptingAfterLeavingIsANewIntention() async {
+        let first = await send(.accept(token: "tok_1"), answered: false)
+        await send(.leave, answered: false)
+        let second = await send(.accept(token: "tok_1"), answered: false)
+        #expect(first != second)
+    }
+
+    @Test func case5InvitingAfterMakingThePersonAChildAndAnAdultAgainIsANewIntention() async {
+        // Hacerla hijo cancela su invitación: la invitación de después es otra.
+        let first = await send(.invite(personId: "p_2"), answered: false)
+        await send(.update(personId: "p_2", changes: MemberChanges(role: .child)))
+        await send(.update(personId: "p_2", changes: MemberChanges(role: .adult)))
+        let second = await send(.invite(personId: "p_2"), answered: false)
+        #expect(first != second)
+    }
+
+    @Test func case5TheSameActionWithOtherDataOnTheSameSubjectSpendsTheKey() async {
+        // Hijo sin respuesta, adulto, e hijo otra vez: la segunda vez «hijo» es otra intención.
+        let first = await send(.update(personId: "p_2", changes: MemberChanges(role: .child)), answered: false)
+        await send(.update(personId: "p_2", changes: MemberChanges(role: .adult)), answered: false)
+        let second = await send(.update(personId: "p_2", changes: MemberChanges(role: .child)), answered: false)
+        #expect(first != second)
+    }
+
+    @Test func anActionOnAnotherSubjectDoesNotSpendTheKey() async {
+        // Lo de otra persona (o de mi cuenta) no gasta la llave de una invitación sin respuesta.
+        let first = await send(.invite(personId: "p_2"), answered: false)
+        await send(.update(personId: "p_3", changes: MemberChanges(name: "Mateo José")))
+        await send(.leave)
+        await send(.add(NewMember(name: "Lucía", role: .child, relationship: .child, birthDate: nil)))
+        #expect(await send(.invite(personId: "p_2"), answered: false) == first)
+    }
+
+    @Test func case6TheSamePersonAddedAgainAfterAnAnswerIsANewAddition() async {
+        let repository = FakeFamilyRepository()
+        for _ in 0 ..< 2 {
+            let model = addLucia(repository)
+            await model.save()
+            #expect(model.isDone)
+        }
+        #expect(await repository.keys.map(\.key) == [FamilyKeys.key(1), FamilyKeys.key(2)], "Con respuesta, la llave se gasta")
+        #expect(await repository.added.count == 2)
+    }
+
+    @Test func aLateAnswerOnlySpendsItsOwnKey() async throws {
+        // Invitar sale (K1) y tarda; cancelar gasta la entrada; invitar otra vez sale con K2 y pierde su respuesta.
+        // La respuesta tardía de K1 no gasta K2: el reintento repite K2.
+        let gate = Gate<Void>()
+        let slow = Task { @MainActor [mutations] in
+            try await mutations.run(.invite(personId: "p_2")) { _ in try await gate.wait() }
+        }
+        await gate.requested()
+        _ = try? await mutations.runWithoutKey(.cancelInvitation(personId: "p_2")) {}
+        let second = await send(.invite(personId: "p_2"), answered: false)
+        await gate.answer(())
+        try await slow.value
+        #expect(second != FamilyKeys.key(1))
+        #expect(await send(.invite(personId: "p_2"), answered: false) == second, "La respuesta de K1 no gastó K2")
+    }
+
+    @Test func anErrorWithWhichTheAPIAnsweredSpendsTheKeyAndOneWithoutAnswerDoesNot() async {
+        let lucia = NewMember(name: "Lucía", role: .child, relationship: .child, birthDate: nil)
+        let cases: [(any Error, Bool)] = [
+            (AppError(.offline), false),
+            (AppError(.failed), false),
+            (AppError(.failed, code: "idempotency_in_progress"), false),
+            (AppError(.failed, code: "internal_error"), false),
+            (AppError(.sessionUnverified, code: "unauthenticated"), false),
+            (AppError(.failed, code: "codigo_nuevo"), false),
+            (AppError(.failed, code: "feature_disabled"), true),
+            (AppError(.failed, code: "not_found"), true),
+            (AppError(.unauthenticated, code: "unauthenticated"), true),
+            (MemberRejected(fields: [.name: "Escribe su nombre."]), true),
+        ]
+        for (error, answers) in cases {
+            let mutations = FamilyMutations()
+            var sent: [UUID] = []
+            for _ in 0 ..< 2 {
+                _ = try? await mutations.run(.add(lucia)) { key -> Void in
+                    sent.append(key)
+                    throw error
+                }
+            }
+            #expect((sent[0] != sent[1]) == answers, "\(error)")
+        }
+    }
+
+    @Test func knownLimitAddingAgainAfterRemovingTheLostAdditionRepeatsTheKeyOnce() async throws {
+        // Límite aceptado: «Agregar» sin respuesta, quitar a esa persona y agregarla otra vez con los mismos datos
+        // repite la llave una vez (la API contesta lo guardado y no agrega a nadie); el siguiente intento la agrega.
+        let repository = FakeFamilyRepository()
+        let model = addLucia(repository)
+        await repository.loseNextAnswer()
+        await model.save()
+        let lucia = try #require(try await repository.family()?.members.first { $0.name == "Lucía" })
+        let remove = form(lucia, repository: repository)
+        await remove.remove()
+        #expect(remove.isDone)
+
+        let again = addLucia(repository)
+        await again.save()
+        #expect(await repository.added.count == 1, "La misma llave: la API contesta lo guardado")
+        let third = addLucia(repository)
+        await third.save()
+        #expect(await repository.added.count == 2, "Esa respuesta gastó la llave")
+        #expect(try await repository.family()?.members.filter { $0.name == "Lucía" }.count == 1)
     }
 
     @Test func editingRemovingInvitingLeavingAndAcceptingRepeatTheirKeyAfterALostAnswer() async throws {

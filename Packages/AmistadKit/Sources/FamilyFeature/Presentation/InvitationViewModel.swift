@@ -290,7 +290,7 @@ public final class InvitationViewModel {
         defer { isAccepting = false }
         do {
             let token = token
-            let result = try await mutations.run(.accept(token: token), by: self) { [repository] key in
+            let result = try await mutations.run(.accept(token: token)) { [repository] key in
                 try await repository.accept(token: token, idempotencyKey: key)
             }
             // Con otra sesión no se muestra: la nueva ve lo suyo al cargar.
