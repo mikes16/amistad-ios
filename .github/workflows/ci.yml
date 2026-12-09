@@ -194,6 +194,9 @@ jobs:
           git status --short --ignored
           echo "Package.resolved en el checkout:"
           find . -name Package.resolved -not -path './.git/*' -print
+          # Xcode escribe su resolución en el del paquete local (corrida 48270831094): lo que cambió y una copia.
+          git diff -- Packages/AmistadKit/Package.resolved || true
+          cp Packages/AmistadKit/Package.resolved "$RUNNER_TEMP/versiones/AmistadKit-Package.resolved"
           echo "Package.resolved en DerivedData:"
           find "$RUNNER_TEMP/apps" -name Package.resolved -not -path '*/checkouts/*' -print 2>/dev/null || true
           resolved=$(find Amistad.xcodeproj "$RUNNER_TEMP/apps" -name Package.resolved \
