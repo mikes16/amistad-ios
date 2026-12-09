@@ -87,11 +87,16 @@ final class AppContainer {
         self.scans = scans
         self.crypto = crypto
         profile = CompleteProfileViewModel(repository: account, session: session)
-        // Al terminar el mantenimiento (o aceptarse la versión), lo marcado en la puerta se sube sin esperar.
+        // Al terminar el mantenimiento (o aceptarse la versión), lo marcado en la puerta se sube sin esperar y la entrada
+        // vuelve a pedir mis permisos si lo que se ve es lo guardado (lo decide `serviceReopened`).
+        let reopened = Relay()
         gate = ServiceGateViewModel(
             check: { try await serviceStatus.serviceStatus() },
             reminders: updateReminders,
-            reopened: { [scans] in Task { await scans.uploadAll() } },
+            reopened: { [scans] in
+                Task { await scans.uploadAll() }
+                reopened.run()
+            },
             fallbackStoreURL: storeURL,
             appName: "Servidores",
             maintenanceBanner: "En mantenimiento: lo que escanees se sube al terminar.",
@@ -126,6 +131,7 @@ final class AppContainer {
             }
         )
         self.entry = entry
+        reopened.action = { [entry] in Task { await entry.serviceReopened() } }
         permissionTime.entry = entry
         // La huella de mi Entrada en un evento, para no reenviar un desacuerdo que se repetiría igual.
         scans.checkinFingerprint = { [entry] eventId in

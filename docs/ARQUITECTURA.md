@@ -1391,7 +1391,7 @@ El 8a cierra las dos apps en lo que ve la gente: lo que una auditoría de todo e
 4. **Una carga cancelada no es «No hay conexión»** en Inicio, Eventos, Avisos, un aviso, Notificaciones, «Mi cuenta», Boletos y el equipo de Servidores: no cuenta como error ni como hecha y al volver se pide de nuevo (`isCancellation`).
 5. **Idioma**: arriba.
 6. **Avisos.** Un aviso de un evento ofrece «Ver el evento» (en la app, por `LinkTarget`); las direcciones del cuerpo se pueden tocar (`textParts`: `https://`, `http://` y `www.`, sin la puntuación del final) y las que son de una pantalla de la app abren en la app; `link` (la página del aviso en el sitio) es «Compartir». Los atajos de Inicio leen su enlace con `LinkTarget(link:site:isSignedIn:)`: una ruta de la app (`/eventos/<id>`, `eventos/<id>`, `somosamistad.org/eventos/<id>`) abre en la app, una dirección sin esquema abre con `https://`, y uno sin a dónde ir (vacío, con espacios, `javascript:`…) no se pinta. Dos pruebas que faltaban: un refresco que falla no vuelve a marcar leídos los avisos y la página siguiente de otra sesión no se agrega.
-7. **Errores.** `rate_limited` dice «Demasiados intentos. Espera un momento.» (o cuánto esperar, con `Retry-After`) desde `AppError.codeMessage`, igual que `feature_disabled` y `not_configured`; los textos propios de Servidores, Familia, «Mi cuenta» y Grupos lo usan antes del genérico. El título y el icono de un error salen de su tipo (`AppError.title` y `.symbol`; el Wi-Fi, solo sin conexión), también en `ListStatus`. **Taquilla**: lo que la API decide antes de correr la operación, en su orden (`HttpPipelineModule`: compuertas de mantenimiento y versión → token → límite por IP → límite por cuenta; `GraphqlRequestMiddleware`: `unknown_operation` e `invalid_operation`; los guardias), es «no se cobró» en el primer envío y no queda cobro guardado: `unauthenticated`, `update_required`, `rate_limited`, `maintenance`, `unknown_operation`, `invalid_operation`, y `feature_disabled` y `not_configured`. Estos dos cuentan como «antes de correr» porque hoy ninguna mutación de cobro puede lanzarlos después de guardar: **es una suposición sobre el backend**, ya pedida a la API como regla («Lo que le falta a la API», 67). El texto lo dice: «… No se cobró nada.». `auth_unavailable` (503, del paso del token) sigue como sin respuesta (decisión del 7c).
+7. **Errores.** `rate_limited` dice «Demasiados intentos. Espera un momento.» (o cuánto esperar, con `Retry-After`) desde `AppError.codeMessage`, igual que `feature_disabled` y `not_configured`; los textos propios de Servidores, Familia, «Mi cuenta» y Grupos lo usan antes del genérico. El título y el icono de un error salen de su tipo (`AppError.title` y `.symbol`; el Wi-Fi, solo sin conexión), también en `ListStatus`. **Taquilla**: lo que la API decide antes de correr la operación, en su orden (`HttpPipelineModule`: compuertas de mantenimiento y versión → token → límite por IP → límite por cuenta; `GraphqlRequestMiddleware`: `unknown_operation` e `invalid_operation`; los guardias), es «no se cobró» en el primer envío y no queda cobro guardado: `unauthenticated`, `update_required`, `rate_limited`, `maintenance`, `unknown_operation`, `invalid_operation`, y `feature_disabled` y `not_configured`. Estos dos cuentan como «antes de correr» porque hoy ninguna mutación de cobro puede lanzarlos después de guardar: **es una suposición sobre el backend**, ya pedida a la API como regla («Lo que le falta a la API», 65). El texto lo dice: «… No se cobró nada.». `auth_unavailable` (503, del paso del token) sigue como sin respuesta (decisión del 7c).
 8. **Banderas.** Con `giving` apagada no se ofrece el atajo a `/dar` del sitio. Revisadas en enlaces y notificaciones: `registration` (la barra del evento y la lista de espera, también desde un enlace), `groups` (los grupos no tienen enlace ni notificación propia), `wallet` (el botón), `familySharing` (una invitación por enlace la decide la API al aceptar; `feature_disabled` ya tiene su texto), `guestRegistration` (la app no registra invitados).
 9. **La notificación que abre la app** pasa por `NotificationInbox` (`AmistadCore`): lo que llega antes de que la raíz escuche se guarda y se entrega al escuchar (`listen`, en `onAppear`), una sola vez. Antes se perdía si llegaba antes del primer dibujo.
 10. **Accesibilidad.** Los botones ya no se cortan en un renglón: crecen con el texto. El mosaico de fecha y el icono de `IconCircle` escalan con el tamaño de letra (`@ScaledMetric`).
@@ -1440,7 +1440,7 @@ El 8b cierra el proyecto: la configuración, las dependencias, el CI y lo que pi
 **Lo que no se hizo, y por qué**
 
 - **El icono de cada app y las fuentes de la marca**: son del dueño (no hay arte en el repositorio). Sin el icono, la tienda no acepta la app («Antes de publicar», punto 8).
-- **Revocar el token de Apple y borrar una cuenta con registros activos**: es del backend y una decisión del dueño («Lo que le falta a la API», 40 y 41).
+- **Revocar el token de Apple y borrar una cuenta con registros activos**: es del backend y una decisión del dueño («Lo que le falta a la API», 38 y 39).
 
 ## Plan
 
@@ -1466,7 +1466,7 @@ Los ocho pasos están cerrados. Lo que le falta a la API está en «Lo que le fa
 
 ## Lo que le falta a la API
 
-Una sola lista, sin repetidos (paso 8b): lo que cada paso fue encontrando y la auditoría del cierre. Se revisó contra el schema de `main` de `amistad-api` al escribirla; lo ya resuelto salió (la `Idempotency-Key` opcional en la familia, aceptar otra vez una invitación propia, el nombre del perfil al aceptar, el manifiesto con las 60 operaciones) y lo que cambió está dicho como queda. Cada sección «Cómo quedó el paso N» apunta aquí.
+Una sola lista, sin repetidos (paso 8b): lo que cada paso fue encontrando y la auditoría del cierre. Se revisó contra el schema de `main` de `amistad-api` al escribirla; lo ya resuelto salió (la `Idempotency-Key` opcional en la familia, aceptar otra vez una invitación propia, el nombre del perfil al aceptar, el manifiesto con las 60 operaciones; y, con el paso de registro de la API, que `EventSession.available` respete el cupo total del evento y que el schema nombre la razón `not_active` de `CancellationNotAllowed`) y lo que cambió está dicho como queda. Cada sección «Cómo quedó el paso N» apunta aquí.
 
 **Eventos y registro**
 
@@ -1476,103 +1476,101 @@ Una sola lista, sin repetidos (paso 8b): lo que cada paso fue encontrando y la a
 4. `EventNotOpen` junta evento cancelado, función cancelada o empezada, sin precio vigente y fuera de fechas: solo el texto los distingue.
 5. `EventFull` no dice cuántos lugares quedan: la app vuelve a cotizar para saberlo.
 6. `Registration` no trae la hora de la función mientras no tiene boletos.
-7. La razón `not_active` de `CancellationNotAllowed` no está en el schema.
 
 **Pago con tarjeta**
 
-8. La llave publicable de Stripe no viaja en `config`: va en la app, como llave de compilación.
-9. `PriceChanged.newTotal` es el total, no el saldo: la app hace la resta.
-10. `expectedBalanceDue` solo se revisa si el precio cambió.
-11. Una llave repetida contesta el registro como está ahora, no como quedó entonces.
-12. `Payment.status` no distingue un cobro en proceso en Stripe de uno sin intentar (los dos `pending`).
-13. No hay aviso a la app cuando el webhook confirma un pago: la app pregunta.
+7. La llave publicable de Stripe no viaja en `config`: va en la app, como llave de compilación.
+8. `PriceChanged.newTotal` es el total, no el saldo: la app hace la resta.
+9. `expectedBalanceDue` solo se revisa si el precio cambió.
+10. Una llave repetida contesta el registro como está ahora, no como quedó entonces.
+11. `Payment.status` no distingue un cobro en proceso en Stripe de uno sin intentar (los dos `pending`).
+12. No hay aviso a la app cuando el webhook confirma un pago: la app pregunta.
 
 **Boletos y lista de espera**
 
-14. `WaitlistEntry` no trae su evento ni su función, solo `eventId`.
-15. `waitlistEntries` solo trae las vigentes: una oferta vencida desaparece.
-16. `Ticket` no dice si quien lo ve puede compartirlo.
-17. `createRegistration` con `waitlistEntryId` no compara a los asistentes con los lugares ofrecidos.
-18. Aceptar un lugar con tarjeta marca la entrada `accepted` al crear el registro: si el apartado vence se pierde el turno, y `HoldExpired` no distingue oferta vencida de ya aceptada.
-19. `claimSharedTicket` hecho por quien compartió consume el enlace, y `SharedTicket` no dice si ya es mío.
-20. `shareTicket` crea un enlace vivo por llamada, sin forma de listarlos ni cancelarlos.
-21. `EventSession.available` ignora el cupo total del evento.
-22. `joinWaitlist` sin familia contesta un `not_found` genérico.
+13. `WaitlistEntry` no trae su evento ni su función, solo `eventId`.
+14. `waitlistEntries` solo trae las vigentes: una oferta vencida desaparece.
+15. `Ticket` no dice si quien lo ve puede compartirlo.
+16. `createRegistration` con `waitlistEntryId` no compara a los asistentes con los lugares ofrecidos.
+17. Aceptar un lugar con tarjeta marca la entrada `accepted` al crear el registro: si el apartado vence se pierde el turno, y `HoldExpired` no distingue oferta vencida de ya aceptada.
+18. `claimSharedTicket` hecho por quien compartió consume el enlace, y `SharedTicket` no dice si ya es mío.
+19. `shareTicket` crea un enlace vivo por llamada, sin forma de listarlos ni cancelarlos.
+20. `joinWaitlist` sin familia contesta un `not_found` genérico.
 
 **Mensajes**
 
-23. El avance de reproducción no se guarda en la cuenta: «Seguir viendo» es solo de este teléfono.
-24. `Message` no dice a qué serie pertenece.
-25. No hay enlaces públicos (`PublicLinksService`) a mensajes, series ni grupos.
-26. `views` llega como `Float`.
-27. `live.youtubeVideoId` es manual e `isLive` va por horario: no dice si el id es el de la transmisión actual.
-28. No hay `messages(ids:)`: «Seguir viendo» pide los videos de uno en uno.
+21. El avance de reproducción no se guarda en la cuenta: «Seguir viendo» es solo de este teléfono.
+22. `Message` no dice a qué serie pertenece.
+23. No hay enlaces públicos (`PublicLinksService`) a mensajes, series ni grupos.
+24. `views` llega como `Float`.
+25. `live.youtubeVideoId` es manual e `isLive` va por horario: no dice si el id es el de la transmisión actual.
+26. No hay `messages(ids:)`: «Seguir viendo» pide los videos de uno en uno.
 
 **Grupos**
 
-29. Una lista de zonas: hoy salen de los grupos que ya llegaron.
-30. «Mis grupos» y el estado de mis solicitudes.
-31. `requestToJoinGroup` acepta la solicitud sin celular.
-32. `updateMe` acepta un celular (de 7 a 25 caracteres) que `requestToJoinGroup` rechaza (de 10 a 15 dígitos).
-33. Sin token, `requestToJoinGroup` contesta `validation_failed` en vez de `unauthenticated`.
-34. El teléfono o contacto de quien dirige un grupo, y cada cuánto se reúne.
+27. Una lista de zonas: hoy salen de los grupos que ya llegaron.
+28. «Mis grupos» y el estado de mis solicitudes.
+29. `requestToJoinGroup` acepta la solicitud sin celular.
+30. `updateMe` acepta un celular (de 7 a 25 caracteres) que `requestToJoinGroup` rechaza (de 10 a 15 dígitos).
+31. Sin token, `requestToJoinGroup` contesta `validation_failed` en vez de `unauthenticated`.
+32. El teléfono o contacto de quien dirige un grupo, y cada cuánto se reúne.
 
 **Familia**
 
-35. `familyInvitation` no distingue vencida, cancelada o usada (`null` para todo).
-36. `HasActiveRegistrations` solo da ids: para nombrar los eventos la app pide mis registros próximos.
-37. `AlreadyRegistered` al aceptar da un registro que puede ser de cualquiera de las dos familias.
-38. Las mutaciones que devuelven `FamilyMember` o `Family` no dicen cuál soy yo (`isMe`).
-39. Al salir, se van conmigo solo los registros donde la única persona con lugar soy yo: uno con más personas se queda en la familia aunque yo tenga lugar, y no se puede mover ni dividir.
+33. `familyInvitation` no distingue vencida, cancelada o usada (`null` para todo).
+34. `HasActiveRegistrations` solo da ids: para nombrar los eventos la app pide mis registros próximos.
+35. `AlreadyRegistered` al aceptar da un registro que puede ser de cualquiera de las dos familias.
+36. Las mutaciones que devuelven `FamilyMember` o `Family` no dicen cuál soy yo (`isMe`).
+37. Al salir, se van conmigo solo los registros donde la única persona con lugar soy yo: uno con más personas se queda en la familia aunque yo tenga lugar, y no se puede mover ni dividir.
 
 **Cuenta**
 
-40. `deleteMe` no revoca el token de «Iniciar sesión con Apple» (la app tampoco manda el `authorizationCode`): la App Store pide revocarlo al borrar la cuenta.
-41. `deleteMe` se niega con registros activos: si las reglas del evento no dejan cancelar, la persona no puede borrar su cuenta desde la app (decisión del dueño, en «Antes de publicar»).
+38. `deleteMe` no revoca el token de «Iniciar sesión con Apple» (la app tampoco manda el `authorizationCode`): la App Store pide revocarlo al borrar la cuenta.
+39. `deleteMe` se niega con registros activos: si las reglas del evento no dejan cancelar, la persona no puede borrar su cuenta desde la app (decisión del dueño, en «Antes de publicar»).
 
 **Servidores: permisos y lista**
 
-42. Lo que sale de mi alcance no llega como cambio en `staffRoster(since:)`.
-43. `staffEvent(eventId:)` con todos los días, funciones y reglas de entrada (hoy salen de `staffAssignments`, por fecha y dentro de mi alcance).
-44. `staffMe.events` no dice si el evento se canceló.
-45. La hora del servidor, en `staffMe` y en la respuesta del lote de entradas (también para «Descartar lo de otra cuenta»: con el reloj adelantado 31 días ya se ofrece).
-46. `staffRoster` no dice cuántos registros son en total.
-47. Rechazar una solicitud de acceso no avisa.
+40. Lo que sale de mi alcance no llega como cambio en `staffRoster(since:)`.
+41. `staffEvent(eventId:)` con todos los días, funciones y reglas de entrada (hoy salen de `staffAssignments`, por fecha y dentro de mi alcance).
+42. `staffMe.events` no dice si el evento se canceló.
+43. La hora del servidor, en `staffMe` y en la respuesta del lote de entradas (también para «Descartar lo de otra cuenta»: con el reloj adelantado 31 días ya se ofrece).
+44. `staffRoster` no dice cuántos registros son en total.
+45. Rechazar una solicitud de acceso no avisa.
 
 **Servidores: escanear**
 
-48. La API cree la hora del teléfono dentro de su rango.
-49. Un permiso vencido o quitado antes de subir rechaza el lote entero.
-50. Un escaneo con datos inválidos (`validation_failed`) rechaza el lote entero.
-51. La lista no dice con qué modo se guardó cada entrada.
-52. Un resultado propio para «fuera de tu alcance» en vez de `wrong_session` (también en la taquilla).
-53. Al corregir la hora (`scannedAtAdjusted`) la API se cree el `dayId` del teléfono.
+46. La API cree la hora del teléfono dentro de su rango.
+47. Un permiso vencido o quitado antes de subir rechaza el lote entero.
+48. Un escaneo con datos inválidos (`validation_failed`) rechaza el lote entero.
+49. La lista no dice con qué modo se guardó cada entrada.
+50. Un resultado propio para «fuera de tu alcance» en vez de `wrong_session` (también en la taquilla).
+51. Al corregir la hora (`scannedAtAdjusted`) la API se cree el `dayId` del teléfono.
 
 **Servidores: taquilla y equipo**
 
-54. Buscar registros con Taquilla, sin Entrada (`staffSearch` y `staffRoster` son de Entrada).
-55. El `personId` de cada persona en la lista.
-56. Total, pagado y fecha límite de pago en la lista, o una consulta del registro.
-57. `staffRecordPayment` no regresa los boletos ni el registro.
-58. `staffBoxOfficeSale` acepta terminal sin folio.
-59. Una Coordinación con vencimiento no puede conservar el permiso sin vencimiento de otra persona.
-60. `DateTime` se responde sin milisegundos y `staffSetPermissions` compara el vencimiento exacto.
-61. Preguntar por una llave de idempotencia sin ejecutar nada.
-62. Precio de niño y formas de pago en puerta antes de cotizar, en `staffAssignments`.
-63. Buscar personas y ver las solicitudes de acceso desde Servidores.
+52. Buscar registros con Taquilla, sin Entrada (`staffSearch` y `staffRoster` son de Entrada).
+53. El `personId` de cada persona en la lista.
+54. Total, pagado y fecha límite de pago en la lista, o una consulta del registro.
+55. `staffRecordPayment` no regresa los boletos ni el registro.
+56. `staffBoxOfficeSale` acepta terminal sin folio.
+57. Una Coordinación con vencimiento no puede conservar el permiso sin vencimiento de otra persona.
+58. `DateTime` se responde sin milisegundos y `staffSetPermissions` compara el vencimiento exacto.
+59. Preguntar por una llave de idempotencia sin ejecutar nada.
+60. Precio de niño y formas de pago en puerta antes de cotizar, en `staffAssignments`.
+61. Buscar personas y ver las solicitudes de acceso desde Servidores.
 
 **Inicio**
 
-64. Tipos de grupo con color, «Invita», las tarjetas de «Conoce Amistad» y la serie actual (lo que pide el Inicio nuevo).
+62. Tipos de grupo con color, «Invita», las tarjetas de «Conoce Amistad» y la serie actual (lo que pide el Inicio nuevo).
 
 **Configuración**
 
-65. `texts.privacyUrl` y `texts.termsUrl` nacen en `null`: desde el 8b la app muestra su propio aviso (`AMISTAD_PRIVACY_URL`) mientras el panel no los llene, así que ya no bloquea; queda llenarlos o confirmar la dirección de la app («Antes de publicar»).
-66. Las reglas de versión sembradas traen `storeUrl` vacío: «Actualiza la app» sale sin botón a la tienda (con el texto de dónde buscarla) hasta que el panel lo llene o la app tenga su llave (`AMISTAD_STORE_URL_*`).
+63. `texts.privacyUrl` y `texts.termsUrl` nacen en `null`: desde el 8b la app muestra su propio aviso (`AMISTAD_PRIVACY_URL`) mientras el panel no los llene, así que ya no bloquea; queda llenarlos o confirmar la dirección de la app («Antes de publicar»).
+64. Las reglas de versión sembradas traen `storeUrl` vacío: «Actualiza la app» sale sin botón a la tienda (con el texto de dónde buscarla) hasta que el panel lo llene o la app tenga su llave (`AMISTAD_STORE_URL_*`).
 
 **Antes de ejecutar**
 
-67. Como regla del backend: ninguna mutación de cobro (`staffBoxOfficeSale`, `staffRecordPayment`) lanza `feature_disabled` ni `not_configured` después de guardar. La app los trata como «no se cobró» en el primer envío (8a); hoy es así, pero es una suposición.
+65. Como regla del backend: ninguna mutación de cobro (`staffBoxOfficeSale`, `staffRecordPayment`) lanza `feature_disabled` ni `not_configured` después de guardar. La app los trata como «no se cobró» en el primer envío (8a); hoy es así, pero es una suposición.
 
 Lo que era de la app y no de la API salió de la lista: `waitlistOfferHours` (la app usa `offerExpiresAt`) y que `update_required` traiga la tienda y el mensaje del panel (la app ya los lee, 8a).
 
@@ -1596,7 +1594,7 @@ Una lista que se puede seguir sin leer el resto. Nada de esto va al repositorio 
 9. **El aviso de privacidad, publicado.** Las dos apps lo muestran al entrar y en «Más» (Amistad) o «Mi cuenta» (Servidores): el del panel (`texts.privacyUrl`) si lo llena, si no `https://somosamistad.org/privacidad` (`AMISTAD_PRIVACY_URL` en `Config/Shared.xcconfig`). **Confirmar esa dirección** (o cambiarla) y que la página exista y diga lo de la tabla de «Privacidad». Términos: si hay, `AMISTAD_TERMS_URL` o el panel; vacío, no se pintan.
 10. **El cuestionario de privacidad** de App Store Connect, en las dos apps: la tabla de «Privacidad», más **la decisión de si se declara «creencias religiosas»** (información sensible).
 11. **Servidores en la tienda.** Es para el equipo de la iglesia: distribución **no listada** (*Unlisted App Distribution*, se pide a Apple) o solo **TestFlight**. Para la revisión de Apple: una **cuenta de demostración** con permisos (Entrada, Taquilla) en un evento de prueba con registros y boletos, y notas para la revisión (cómo entrar, dónde está la lista, que la cámara lee los QR de los boletos y que sin permisos la app pide acceso).
-12. **Borrar la cuenta.** La tienda pide que se pueda borrar desde la app y que se revoque el token de «Iniciar sesión con Apple». Hoy la API se niega mientras haya registros activos y no revoca el token («Lo que le falta a la API», puntos 40 y 41): **pendiente del backend; qué hacer con los registros activos lo decide el dueño.**
+12. **Borrar la cuenta.** La tienda pide que se pueda borrar desde la app y que se revoque el token de «Iniciar sesión con Apple». Hoy la API se niega mientras haya registros activos y no revoca el token («Lo que le falta a la API», puntos 38 y 39): **pendiente del backend; qué hacer con los registros activos lo decide el dueño.**
 13. **`aps-environment`.** Los permisos dicen `development`; al exportar para la tienda (*Archive → Distribute*), el perfil de distribución lo pasa a `production`. Revisar que ese perfil tenga *Push Notifications*.
 14. **Versión y tienda.** `MARKETING_VERSION` y `CURRENT_PROJECT_VERSION` en `project.yml`; la mínima y la recomendada de cada app, en el panel (las usa «Actualiza la app»). Cuando cada app tenga su ficha, su página en el `storeUrl` de cada regla de versión del panel (las sembradas lo traen vacío) o en `AMISTAD_STORE_URL_AMISTAD` y `AMISTAD_STORE_URL_SERVIDORES` (`Config/Shared.xcconfig`); sin ninguna, «Actualiza la app» dice dónde buscarla, sin botón.
 15. **El panel y la API.** Para la taquilla, cada evento que venda en puerta necesita un precio de taquilla vigente (canal `box_office`) y efectivo o terminal entre sus formas de pago; los permisos de Servidores se dan desde el panel (Coordinación, solo desde ahí). Apple Wallet: el certificado del Pass Type ID en la API (`APPLE_WALLET_*`). La API acepta tokens `dev:<uuid>` solo con `AUTH_DEV_TOKENS=true`, para desarrollo; en producción, nunca. Antes de publicar una versión con operaciones nuevas, el manifiesto (`trusted-documents/apps-ios.json`) va desplegado en la API.

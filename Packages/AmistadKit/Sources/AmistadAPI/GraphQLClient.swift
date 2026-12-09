@@ -110,7 +110,20 @@ public final class GraphQLClient: @unchecked Sendable {
                 return request
             },
             send: { try await send($0, as: Response.self) }
+        ).result
+    }
+
+    /// Como `perform`, y además el orden en que salió la petición: el mismo que lleva su `GateSignal`. Para quien
+    /// compara lo que la respuesta dice con lo que avisaron las compuertas (la configuración de `ServiceStatus`).
+    public func performOrdered<Response: Decodable>(
+        _ operation: GraphQLOperation<Response>,
+        variables: [String: JSONValue] = [:]
+    ) async throws -> (response: Response, sent: UInt64) {
+        let answer = try await withSession(
+            makeRequest: { try makeRequest(operation, variables: variables, idempotencyKey: nil, token: $0) },
+            send: { try await send($0, as: Response.self) }
         )
+        return (answer.result, answer.sent)
     }
 
     /// Baja un archivo de la API (las rutas de `/files`, p. ej. el pase de Apple Wallet de un boleto) con el
@@ -127,7 +140,7 @@ public final class GraphQLClient: @unchecked Sendable {
         try await withSession(
             makeRequest: { try makeFileRequest(path: path, token: $0) },
             send: { try await sendFile($0) }
-        )
+        ).result
     }
 
     /// Pide el token, arma la petición y la manda. Si la API contesta `unauthenticated` a una llamada que llevó
@@ -136,12 +149,12 @@ public final class GraphQLClient: @unchecked Sendable {
     private func withSession<Result>(
         makeRequest: (AccessToken) throws -> URLRequest,
         send: (URLRequest) async throws -> Result
-    ) async throws -> Result {
+    ) async throws -> (result: Result, sent: UInt64) {
         let sent = sequence.next()
         do {
             let result = try await withToken(makeRequest: makeRequest, send: send)
             gateObserver?(GateSignal(error: nil, sent: sent))
-            return result
+            return (result, sent)
         } catch let error as APIError {
             if error.isMaintenance || error.isUpdateRequired {
                 gateObserver?(GateSignal(error: error.appError, sent: sent))

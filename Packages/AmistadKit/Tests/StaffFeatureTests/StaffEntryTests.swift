@@ -492,6 +492,38 @@ struct StaffEntryOfflineTests {
         #expect(withoutSignal.offlineNotice?.hasPrefix("Sin conexión") == true)
     }
 
+    /// Al destaparse la compuerta, la entrada que se veía con lo guardado (o con un error) vuelve a pedir mis permisos;
+    /// la que ya tiene la respuesta del servidor no.
+    @Test func whenTheGateReopensWhatIsSavedIsAskedAgain() async {
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: .sample, savedAt: december12))
+        let repository = FakeStaffRepository()
+        await repository.setFailure(AppError(.maintenance, code: "maintenance"))
+        let model = entry(repository)
+        await model.load()
+        #expect(model.offlineNotice?.hasPrefix("Permisos guardados de") == true)
+        await repository.setFailure(nil)
+        let asked = await repository.meRequests
+        await model.serviceReopened()
+        #expect(await repository.meRequests == asked + 1)
+        #expect(model.source == .server)
+        #expect(model.offlineNotice == nil)
+
+        await model.serviceReopened()
+        #expect(await repository.meRequests == asked + 1, "Ya es la respuesta del servidor")
+
+        let failing = FakeStaffRepository()
+        await failing.setFailure(AppError(.maintenance, code: "maintenance"))
+        let withoutSaved = StaffEntryViewModel(
+            repository: failing, session: session,
+            rosters: OfflineRosters(store: lists, session: session, repository: FakeStaffRepository())
+        )
+        await withoutSaved.load()
+        #expect(withoutSaved.stage == .failed(AppError(.maintenance, code: "maintenance")))
+        await failing.setFailure(nil)
+        await withoutSaved.serviceReopened()
+        #expect(withoutSaved.stage == .ready, "El error se va")
+    }
+
     @Test func withNothingSavedThereIsNothingToWorkWith() async {
         let repository = FakeStaffRepository()
         await repository.setFailure(AppError(.maintenance, code: "maintenance"))

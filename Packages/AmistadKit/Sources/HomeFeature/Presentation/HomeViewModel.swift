@@ -81,6 +81,12 @@ public final class HomeViewModel {
         state.value.map { HomeContent(feed: $0, mine: mine, now: now(), site: inviteURL, isSignedIn: session.isSignedIn) }
     }
 
+    /// Terminó el mantenimiento o se aceptó la versión (la compuerta se destapó): Inicio vuelve a cargar, para que no
+    /// se quede el error ni lo de antes del bloqueo.
+    public func serviceReopened() async {
+        await load()
+    }
+
     public func load() async {
         let signedIn = session.isSignedIn
         let generation = session.generation

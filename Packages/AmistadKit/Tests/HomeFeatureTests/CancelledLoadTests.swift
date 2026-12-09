@@ -24,6 +24,25 @@ struct HomeCancelledLoadTests {
     }
 }
 
+/// Al destaparse la compuerta (terminó el mantenimiento), Inicio vuelve a cargar: no se queda el error.
+@MainActor
+@Suite("Inicio: al destaparse la compuerta")
+struct HomeReopenTests {
+    @Test func whenTheGateReopensHomeLoadsAgain() async {
+        let repository = FakeHomeRepository()
+        let model = HomeViewModel(
+            repository: repository, session: FixedSession(isSignedIn: true), registrationChanges: RegistrationChangeCounter(),
+            inviteURL: URL(string: "https://somosamistad.org")!, now: { Sample.now }
+        )
+        await repository.setFailure(AppError(.maintenance, code: "maintenance"))
+        await model.load()
+        #expect(model.state.error?.reason == .maintenance)
+        await repository.setFailure(nil)
+        await model.serviceReopened()
+        #expect(model.state == .loaded(.sample))
+    }
+}
+
 /// Sin red en la puerta, Inicio solo pinta su error: si hay boletos guardados en el teléfono, desde ahí se llega a ellos.
 @MainActor
 @Suite("Inicio: los boletos guardados desde el error")

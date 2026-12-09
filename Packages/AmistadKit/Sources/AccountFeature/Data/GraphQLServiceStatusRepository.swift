@@ -6,8 +6,10 @@ import Foundation
 struct GraphQLServiceStatusRepository: ServiceStatusRepository {
     let api: GraphQLClient
 
+    /// Con el orden en que salió la petición: la compuerta lo compara con lo que avisaron las respuestas.
     func serviceStatus() async throws -> ServiceStatus {
-        try await api.perform(Operations.serviceStatus).config.toDomain()
+        let answer = try await api.performOrdered(Operations.serviceStatus)
+        return answer.response.config.toDomain(requestOrder: answer.sent)
     }
 }
 
@@ -42,7 +44,7 @@ struct ServiceStatusDTO: Decodable, Sendable {
         let message: LocalizedTextDTO?
     }
 
-    func toDomain() -> ServiceStatus {
+    func toDomain(requestOrder: UInt64? = nil) -> ServiceStatus {
         ServiceStatus(
             maintenance: Maintenance(active: maintenance.active, message: maintenance.message?.toDomain()),
             update: update.map {
@@ -57,7 +59,8 @@ struct ServiceStatusDTO: Decodable, Sendable {
                     message: $0.message?.toDomain()
                 )
             },
-            texts: LegalTexts(privacyUrl: texts.privacyUrl, termsUrl: texts.termsUrl)
+            texts: LegalTexts(privacyUrl: texts.privacyUrl, termsUrl: texts.termsUrl),
+            requestOrder: requestOrder
         )
     }
 }

@@ -115,15 +115,17 @@ final class AppContainer {
         appLegal = legal
         profile = CompleteProfileViewModel(repository: repositories.account, session: session)
         let serviceStatus = repositories.serviceStatus
+        // Al destaparse, Inicio vuelve a cargar (lo decide `HomeViewModel.serviceReopened`).
+        let reopened = Relay()
         let gate = ServiceGateViewModel(
             check: { try await serviceStatus.serviceStatus() },
             reminders: updateReminders,
+            reopened: { reopened.run() },
             fallbackStoreURL: storeURL,
             appName: "Amistad",
-            // En la puerta, sin servidor: los boletos guardados de la cuenta con sesión se ofrecen desde la compuerta.
-            savedTickets: { await offlineTickets.saved()?.tickets.isEmpty == false },
-            maintenanceBanner: "En mantenimiento: tus boletos guardados abren sin conexión.",
-            updateBanner: "Actualiza la app para seguir: tus boletos guardados abren sin conexión."
+            // En la puerta, sin servidor: los boletos guardados de la cuenta con sesión se ofrecen desde la compuerta,
+            // encima de ella.
+            savedTickets: { await offlineTickets.saved()?.tickets.isEmpty == false }
         )
         self.gate = gate
         home = HomeViewModel(
@@ -131,13 +133,12 @@ final class AppContainer {
             session: session,
             registrationChanges: registrationChanges,
             inviteURL: siteURL,
-            onConfig: { config in
-                remoteConfig.received(config)
-                gate.received(config.serviceStatus)
-            },
+            // La compuerta no la toma de aquí: la suya (`ServiceStatus`) trae el orden de su petición.
+            onConfig: { config in remoteConfig.received(config) },
             // Sin red en la puerta: desde el error de Inicio se llega a los boletos guardados.
             hasSavedTickets: { await offlineTickets.saved()?.tickets.isEmpty == false }
         )
+        reopened.action = { [home] in Task { await home.serviceReopened() } }
     }
 
     /// La app de verdad: la API, Supabase Auth y Firebase.

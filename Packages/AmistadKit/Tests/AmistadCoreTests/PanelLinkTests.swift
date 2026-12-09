@@ -95,7 +95,7 @@ struct PanelLinkTests {
         #expect(AppUpdate.storeLink("https://apps.apple.com/mx/app/id1") != nil)
         #expect(AppUpdate.storeLink("itms-apps://itunes.apple.com/app/id1") != nil)
         #expect(AppUpdate.storeLink("  https://testflight.apple.com/join/abc ") != nil)
-        for text in ["https://", "https:///app", "https://evil.example/app", "https://apple.com.evil.example/app", "javascript:alert(1)"] {
+        for text in ["https://", "https:///app", "https://evil.example/app", "https://apple.com.evil.example/app", "https://evilapple.com/app", "javascript:alert(1)"] {
             #expect(AppUpdate.storeLink(text) == nil, "\(text)")
         }
     }

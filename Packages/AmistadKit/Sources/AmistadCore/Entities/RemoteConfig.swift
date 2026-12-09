@@ -49,16 +49,17 @@ public struct ServiceStatus: Hashable, Sendable {
     public let update: AppUpdate?
     /// El aviso de privacidad y los términos que fijó el panel (en Servidores, la única configuración que llega).
     public let texts: LegalTexts?
+    /// El orden en que salió la petición que la trajo (el de su `GateSignal`), para que la compuerta sepa si es más
+    /// nueva o más vieja que lo que avisaron las respuestas. `nil` sin él (vistas previas y pruebas): cuenta como lo
+    /// más nuevo que se había visto al llegar.
+    public let requestOrder: UInt64?
 
-    public init(maintenance: Maintenance, update: AppUpdate?, texts: LegalTexts? = nil) {
+    public init(maintenance: Maintenance, update: AppUpdate?, texts: LegalTexts? = nil, requestOrder: UInt64? = nil) {
         self.maintenance = maintenance
         self.update = update
         self.texts = texts
+        self.requestOrder = requestOrder
     }
-}
-
-public extension RemoteConfig {
-    var serviceStatus: ServiceStatus { ServiceStatus(maintenance: maintenance, update: update, texts: texts) }
 }
 
 public struct AppUpdate: Hashable, Sendable {
