@@ -132,13 +132,16 @@ struct DoorChargeProtocolTests {
         #expect(door.questions.isEmpty, "El primer envío no tiene un anterior del que dudar")
     }
 
-    @Test(arguments: ["permission_denied", "not_found", "validation_failed"])
+    @Test(arguments: ["permission_denied", "not_found", "validation_failed", "validation_failed sin fields"])
     func onAResendARefusalIsConfirmedByAskingTheKey(code: String) async throws {
-        // La API pudo cambiar entre los dos envíos (una regla de los datos más estricta): se pregunta antes de descartar.
+        // Un reenvío exacto que dice que no cobró: aun así se pregunta antes de descartar. `validation_failed` sin
+        // `fields` de la entrada ni siquiera dice eso.
         let store = MemoryPendingChargeStore([Self.unconfirmed()])
-        let error: any Error = code == "validation_failed"
-            ? StaffRejected(message: "Revisa los datos.", fields: ["input.amount": "Revisa el monto."])
-            : AppError(.failed, code: code)
+        let error: any Error = switch code {
+        case "validation_failed": StaffRejected(message: "Revisa los datos.", fields: ["input.amount": "Revisa el monto."])
+        case "validation_failed sin fields": AppError(.failed, code: "validation_failed")
+        default: AppError(.failed, code: code)
+        }
         let door = ScriptedDoor(sends: [.failure(error)], lookups: [.success(Self.found())])
         let outcome = await charges(store, door).review(eventId: "ev_1")
         guard case .recorded(let recorded) = outcome else {
