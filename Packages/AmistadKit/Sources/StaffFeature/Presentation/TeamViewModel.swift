@@ -6,8 +6,10 @@ import Observation
 /// cambiar los de una persona como conjunto (`TeamMemberEditor`).
 ///
 /// Yo aparezco sin poder editarme. Coordinación se ve pero no se da ni se quita (la da la iglesia desde el panel). Lo
-/// que está fuera de mi alcance se ve y no se cambia. La API no da cómo buscar a alguien que todavía no está en el
-/// equipo: solo se cambian los permisos de quien ya tiene alguno en el evento.
+/// que está fuera de mi alcance se ve y no se cambia. A alguien que todavía no está en el equipo se le suma por su
+/// **solicitud de acceso** (`staffAccessRequests`, la más vieja primero): aprobarla con los permisos que elijo (el mismo
+/// editor) o rechazarla. Sin llave de idempotencia: si al decidir ya no estaba pendiente, se dice y se vuelven a leer el
+/// equipo y las solicitudes; después de aprobar, también (aprobar puede cerrar otras de la misma persona).
 ///
 /// Solo con red. Sin el permiso (se quitó o venció a medio uso) la pantalla se cierra con el aviso; lo que llega con
 /// otra sesión no se muestra.
@@ -40,8 +42,14 @@ public final class TeamViewModel {
     public private(set) var problem: String?
     /// Los días y funciones que se conocen (de ayer a hoy + 12), para nombrar y elegir alcances.
     public private(set) var calendar = TeamCalendar()
-    /// Los permisos de una persona que se están cambiando.
+    /// Los permisos de una persona que se están cambiando (o los de una solicitud que se aprueba).
     public var editing: TeamMemberEditor?
+    /// Las solicitudes de acceso pendientes, la más vieja primero.
+    public private(set) var requests: [TeamAccessRequest] = []
+    /// Se está rechazando esta solicitud.
+    public private(set) var rejecting: String?
+    /// Lo que se dice de las solicitudes (una que ya no estaba pendiente, un error).
+    public private(set) var requestsNotice: String?
 
     private var members: [TeamMember] = []
     private var loadedGeneration: Int?
@@ -131,9 +139,116 @@ public final class TeamViewModel {
 
     // MARK: - Cargar
 
-    /// Al abrir: los días y funciones que se conocen y el equipo.
+    /// Al abrir: los días y funciones que se conocen, el equipo y las solicitudes.
     public func open() async {
         await loadCalendar()
+        await load()
+    }
+
+    /// Una solicitud pendiente, como se muestra.
+    public struct RequestRow: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        /// «Pide Entrada · 9 de diciembre, 10:30 a.m.».
+        public let detail: String
+        /// Quien pidió ya no tiene cuenta: solo se puede rechazar.
+        public let note: String?
+        public let canApprove: Bool
+    }
+
+    public var requestRows: [RequestRow] {
+        guard hasPermission, loadedGeneration == session.generation else { return [] }
+        return requests.map { request in
+            RequestRow(
+                id: request.id,
+                name: request.name.isEmpty ? "Sin nombre" : request.name,
+                detail: "\(TeamText.asked(request.permission)) · \(StaffText.momentInSentence(request.createdAt))",
+                note: request.hasAccount ? nil : TeamText.noAccount,
+                canApprove: request.hasAccount
+            )
+        }
+    }
+
+    /// Las solicitudes pendientes (al abrir, al jalar y después de decidir una).
+    public func loadRequests() async {
+        guard hasPermission else { return }
+        let generation = session.generation
+        do {
+            let pending = try await repository.accessRequests(eventId: eventId)
+            guard session.generation == generation else { return }
+            requests = pending
+        } catch {
+            guard session.generation == generation, !isCancellation(error) else { return }
+            requestsNotice = StaffText.failure(AppError(error), doing: "traer las solicitudes")
+        }
+    }
+
+    /// «Aprobar»: abre el editor con lo que pidió, para elegir qué se le da.
+    public func approve(_ requestId: String) {
+        guard hasPermission, let request = requests.first(where: { $0.id == requestId }), request.hasAccount else { return }
+        let generation = session.generation
+        requestsNotice = nil
+        editing = TeamMemberEditor(
+            eventId: eventId,
+            member: TeamMember(personId: request.personId, name: request.name, isMe: false, grants: []),
+            coordination: coordination,
+            calendar: calendar,
+            repository: repository,
+            session: session,
+            isOnline: isOnline,
+            now: now,
+            approving: request,
+            onStale: { [weak self] notice in
+                guard let self, self.session.generation == generation else { return }
+                self.editing = nil
+                self.requestsNotice = notice
+                Task { await self.reloadAll() }
+            }
+        ) { [weak self] _ in
+            guard let self, self.session.generation == generation else { return }
+            self.editing = nil
+            Task { await self.reloadAll() }
+        }
+    }
+
+    /// «Rechazar», ya confirmado.
+    public func reject(_ requestId: String) async {
+        guard hasPermission, rejecting == nil, requests.contains(where: { $0.id == requestId }) else { return }
+        guard isOnline() else {
+            requestsNotice = "Sin conexión. Las solicitudes se deciden con red."
+            return
+        }
+        let generation = session.generation
+        rejecting = requestId
+        requestsNotice = nil
+        defer { rejecting = nil }
+        do {
+            let decision = try await repository.reject(requestId: requestId)
+            guard session.generation == generation else { return }
+            switch decision {
+            case .rejected:
+                requests.removeAll { $0.id == requestId }
+            case .approved:
+                requestsNotice = TeamText.notPending(.approved)
+                await reloadAll()
+            case .notPending(let status, _):
+                requestsNotice = TeamText.notPending(status)
+                await reloadAll()
+            }
+        } catch {
+            guard session.generation == generation else { return }
+            let appError = AppError(error)
+            if let stale = TeamText.decisionFailure(appError) {
+                requestsNotice = stale
+                await reloadAll()
+            } else {
+                requestsNotice = StaffText.failure(appError, doing: "rechazar la solicitud")
+            }
+        }
+    }
+
+    /// El equipo y las solicitudes, otra vez (después de decidir una).
+    private func reloadAll() async {
         await load()
     }
 
@@ -149,6 +264,7 @@ public final class TeamViewModel {
             members = team
             loadedGeneration = generation
             problem = nil
+            await loadRequests()
         } catch {
             // De otra sesión, o cancelada (no es un error).
             guard session.generation == generation, !isCancellation(error) else { return }
@@ -159,20 +275,13 @@ public final class TeamViewModel {
         }
     }
 
-    /// Los días y funciones de `staffAssignments` de ayer a hoy + 12 (como el escáner), para nombrarlos y elegirlos.
-    /// Si alguno no llega, se nombran «Un día del evento».
+    /// Los días y funciones del evento dentro de mi alcance (`staffEvent`, en una consulta), para nombrarlos y
+    /// elegirlos. Si no llega, se nombran «Un día del evento».
     func loadCalendar() async {
-        guard let event, session.isSignedIn else { return }
+        guard event != nil, session.isSignedIn else { return }
         let generation = session.generation
-        var calendar = TeamCalendar()
-        for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: CalendarDay(now())) {
-            guard let assignments = try? await repository.assignments(on: day) else { break }
-            guard session.generation == generation else { return }
-            guard let assignment = assignments.first(where: { $0.id == eventId }) else { continue }
-            calendar.days += assignment.days.filter { day in !calendar.days.contains { $0.id == day.id } }
-            calendar.sessions += assignment.sessions.filter { session in !calendar.sessions.contains { $0.id == session.id } }
-        }
-        self.calendar = calendar
+        guard let assignment = try? await repository.event(id: eventId), session.generation == generation else { return }
+        calendar = TeamCalendar(days: assignment.days, sessions: assignment.sessions)
     }
 
     // MARK: - Cambiar

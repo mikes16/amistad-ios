@@ -86,6 +86,33 @@ public struct StaffGrant: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Un precio de taquilla vigente (`doorPrices`).
+public struct DoorPrice: Hashable, Sendable {
+    /// El tipo de la etapa (`PriceTierKind`).
+    public enum Kind: String, Hashable, Sendable {
+        case regular, presale, advance, door, child, unknown
+
+        public init(apiValue: String) {
+            self = Kind(rawValue: apiValue) ?? .unknown
+        }
+    }
+
+    public let kind: Kind
+    public let label: LocalizedText
+    public let amountCents: Int
+    /// Edades; `nil` sin mínimo o sin máximo.
+    public let ageMin: Int?
+    public let ageMax: Int?
+
+    public init(kind: Kind, label: LocalizedText, amountCents: Int, ageMin: Int?, ageMax: Int?) {
+        self.kind = kind
+        self.label = label
+        self.amountCents = amountCents
+        self.ageMin = ageMin
+        self.ageMax = ageMax
+    }
+}
+
 /// Un evento donde tengo permisos (`staffMe.events`).
 public struct StaffEvent: Identifiable, Hashable, Sendable {
     public let id: String
@@ -93,13 +120,16 @@ public struct StaffEvent: Identifiable, Hashable, Sendable {
     public let startsOn: CalendarDay
     public let endsOn: CalendarDay
     public let grants: [StaffGrant]
+    /// La iglesia canceló el evento: los permisos siguen hasta que los quite, pero no hay a quién dejar pasar ni cobrar.
+    public let cancelled: Bool
 
-    public init(id: String, title: LocalizedText, startsOn: CalendarDay, endsOn: CalendarDay, grants: [StaffGrant]) {
+    public init(id: String, title: LocalizedText, startsOn: CalendarDay, endsOn: CalendarDay, grants: [StaffGrant], cancelled: Bool = false) {
         self.id = id
         self.title = title
         self.startsOn = startsOn
         self.endsOn = endsOn
         self.grants = grants
+        self.cancelled = cancelled
     }
 
     /// Mis permisos vigentes de un tipo.
@@ -134,8 +164,9 @@ public struct StaffEvent: Identifiable, Hashable, Sendable {
     }
 
     /// Puedo cobrarle a un registro (Taquilla): uno para todo el evento está en cualquier alcance; uno de una función,
-    /// en el de esa función o el de su día (`seesRegistration` en la API).
+    /// en el de esa función o el de su día (`seesRegistration` en la API). En un evento cancelado, no.
     public func canCollect(sessionId: String?, sessionDayId: String?, at date: Date) -> Bool {
+        guard !cancelled else { return false }
         guard sessionId != nil else { return !grants(.boxOffice, at: date).isEmpty }
         return allows(.boxOffice, sessionId: sessionId, dayId: sessionDayId, at: date)
     }
@@ -277,6 +308,12 @@ public struct StaffProfile: Hashable, Sendable {
     /// evento que no está, o con otra huella, ya no es la que me toca.
     public func checkinScopes(at date: Date) -> [String: String] {
         Dictionary(uniqueKeysWithValues: events.filter { $0.canCheckIn(at: date) }.map { ($0.id, $0.checkinScope(at: date)) })
+    }
+
+    /// La huella de mis permisos de Entrada en cada evento donde la tengo (`StaffEvent.checkinFingerprint`): si cambia, la
+    /// lista guardada se baja completa otra vez.
+    public func checkinFingerprints(at date: Date) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: events.filter { $0.canCheckIn(at: date) }.map { ($0.id, $0.checkinFingerprint(at: date)) })
     }
 
     /// Los eventos cuya Entrada venció, según el reloj del teléfono, hace más de `interval`: sin respuesta del
@@ -426,8 +463,13 @@ public struct StaffAssignment: Identifiable, Hashable, Sendable {
     public let grants: [StaffGrant]
     /// Los días de esa fecha dentro de mi alcance.
     public let days: [StaffDay]
-    /// Las funciones de esa fecha dentro de mi alcance.
+    /// Las funciones de esa fecha dentro de mi alcance (también las canceladas). Con `staffEvent`, las de todo el evento.
     public let sessions: [StaffSession]
+    /// Las formas de pago que acepta en puerta (efectivo, terminal); vacío si no cobra en puerta.
+    public let doorMethods: [PaymentMethod]
+    /// Los precios de taquilla vigentes ahora (de adulto y por edad), para saber antes de cotizar si hay precio de niño.
+    /// La cotización decide.
+    public let doorPrices: [DoorPrice]
 
     public init(
         id: String,
@@ -442,13 +484,17 @@ public struct StaffAssignment: Identifiable, Hashable, Sendable {
         points: [String],
         grants: [StaffGrant],
         days: [StaffDay],
-        sessions: [StaffSession]
+        sessions: [StaffSession],
+        doorMethods: [PaymentMethod] = [],
+        doorPrices: [DoorPrice] = []
     ) {
         self.id = id
         self.title = title
         self.startsOn = startsOn
         self.endsOn = endsOn
         self.cancelled = cancelled
+        self.doorMethods = doorMethods
+        self.doorPrices = doorPrices
         self.ticketing = ticketing
         self.checkinMode = checkinMode
         self.reentryAllowed = reentryAllowed

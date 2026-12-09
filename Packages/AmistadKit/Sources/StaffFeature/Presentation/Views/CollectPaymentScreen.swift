@@ -87,6 +87,12 @@ public struct CollectPaymentScreen: View {
             Spacer()
             Text(Fmt.money(model.balanceDueCents)).textStyle(.display).foregroundStyle(palette.ink)
         }
+        if let figures = model.figures {
+            Text(figures).textStyle(.callout).foregroundStyle(palette.inkMuted)
+        }
+        if model.noDoorMethods {
+            Banner(BoxOfficeText.noDoorMethods, tone: .warning)
+        }
         if model.offersPartial {
             Toggle("Cobrar solo una parte", isOn: $model.partial)
                 .amistadSwitch()
@@ -101,12 +107,15 @@ public struct CollectPaymentScreen: View {
                 }
             }
         }
-        Picker("Forma de pago", selection: $model.method) {
-            Text(BoxOfficeText.method(.cash)).tag(PaymentMethod.cash)
-            Text(BoxOfficeText.method(.terminal)).tag(PaymentMethod.terminal)
+        if !model.methods.isEmpty {
+            Picker("Forma de pago", selection: $model.method) {
+                ForEach(model.methods, id: \.self) { method in
+                    Text(BoxOfficeText.method(method)).tag(method)
+                }
+            }
+            .pickerStyle(.segmented)
         }
-        .pickerStyle(.segmented)
-        if model.method == .terminal {
+        if model.method == .terminal, model.methods.contains(.terminal) {
             FieldBox(title: "Folio de la terminal", problem: model.fieldErrors["reference"]) {
                 TextField("Folio", text: $model.reference, prompt: Text("El del ticket de la terminal"))
                     .autocorrectionDisabled()
@@ -129,7 +138,7 @@ public struct CollectPaymentScreen: View {
 
     private func result(_ summary: String) -> some View {
         VStack(alignment: .leading, spacing: Space.s16) {
-            StatusTag(model.resultTitle, tone: model.isPaid ? .success : .warning)
+            StatusTag(model.resultTitle, tone: model.resultIsGood ? .success : .warning)
             Text(summary)
                 .textStyle(.body)
                 .foregroundStyle(palette.ink)

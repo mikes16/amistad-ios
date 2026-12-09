@@ -4,10 +4,12 @@ import SwiftUI
 
 /// El equipo de un evento: cada persona con sus permisos, de qué alcance y hasta cuándo. Yo aparezco sin poder
 /// editarme; Coordinación se ve pero no se cambia; lo de fuera de mi alcance, tampoco. Tocar a alguien abre sus
-/// permisos para cambiarlos (`TeamMemberSheet`).
+/// permisos para cambiarlos (`TeamMemberSheet`). Arriba, las solicitudes de acceso pendientes: aprobar (con el mismo
+/// editor) o rechazar (confirmado).
 public struct TeamScreen: View {
     @Environment(\.palette) private var palette
     @State private var model: TeamViewModel
+    @State private var confirmingReject: TeamViewModel.RequestRow?
 
     public init(model: TeamViewModel) {
         _model = State(initialValue: model)
@@ -34,10 +36,21 @@ public struct TeamScreen: View {
                     if model.rows.isEmpty, model.isLoading {
                         ProgressView().frame(maxWidth: .infinity)
                     }
+                    if let notice = model.requestsNotice {
+                        Banner(notice, tone: .warning)
+                    }
+                    if !model.requestRows.isEmpty {
+                        Text("Solicitudes de acceso")
+                            .overlineStyle()
+                            .foregroundStyle(palette.inkMuted)
+                        ForEach(model.requestRows) { row in
+                            request(row)
+                        }
+                    }
                     ForEach(model.rows) { row in
                         member(row)
                     }
-                    Text("Para sumar a alguien que todavía no está en el equipo, que pida acceso desde la app; la iglesia lo aprueba desde el panel.")
+                    Text("Para sumar a alguien que todavía no está en el equipo, que pida acceso desde la app: su solicitud aparece aquí.")
                         .textStyle(.caption)
                         .foregroundStyle(palette.inkMuted)
                 }
@@ -53,6 +66,43 @@ public struct TeamScreen: View {
         .sheet(item: $model.editing) { editor in
             TeamMemberSheet(model: editor)
         }
+        .confirmationDialog(
+            "¿Rechazar la solicitud?",
+            isPresented: Binding(get: { confirmingReject != nil }, set: { if !$0 { confirmingReject = nil } }),
+            titleVisibility: .visible,
+            presenting: confirmingReject
+        ) { row in
+            Button("Rechazar", role: .destructive) { Task { await model.reject(row.id) } }
+        } message: { row in
+            Text("\(row.name) no recibe permisos en este evento. Puede volver a pedirlos.")
+        }
+    }
+
+    private func request(_ row: TeamViewModel.RequestRow) -> some View {
+        VStack(alignment: .leading, spacing: Space.s10) {
+            HStack {
+                Avatar(name: row.name)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.name).textStyle(.heading).foregroundStyle(palette.ink)
+                    Text(row.detail).textStyle(.caption).foregroundStyle(palette.inkMuted)
+                }
+                Spacer()
+            }
+            if let note = row.note {
+                Text(note).textStyle(.caption).foregroundStyle(palette.warningText)
+            }
+            HStack(spacing: Space.s10) {
+                if row.canApprove {
+                    Button("Aprobar") { model.approve(row.id) }
+                        .buttonStyle(.amistad(.primary, height: .medium, fullWidth: true))
+                }
+                Button("Rechazar") { confirmingReject = row }
+                    .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
+                    .disabled(model.rejecting != nil)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .amistadCard(padding: Space.s14)
     }
 
     private func member(_ row: TeamViewModel.MemberRow) -> some View {
@@ -141,7 +191,7 @@ struct TeamMemberSheet: View {
                     Button {
                         Task { await model.save() }
                     } label: {
-                        if model.isSaving { ProgressView() } else { Text("Guardar") }
+                        if model.isSaving { ProgressView() } else { Text(model.saveTitle) }
                     }
                     .disabled(model.isSaving || model.needsUpdate)
                 }
@@ -172,7 +222,13 @@ struct TeamMemberSheet: View {
             Toggle("Vence", isOn: draft.expires)
                 .amistadSwitch()
             if draft.wrappedValue.expires {
-                DatePicker("Vence el", selection: draft.expiresAt, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+                // Uno que no se tocó se queda como llegó (también si ya venció): el selector no lo mueve.
+                DatePicker(
+                    "Vence el",
+                    selection: draft.expiresAt,
+                    in: (TeamMemberEditor.isUntouched(draft.wrappedValue) ? Date.distantPast : Date())...,
+                    displayedComponents: [.date, .hourAndMinute]
+                )
                     .environment(\.locale, Fmt.locale)
             }
             if let hint = model.expiryHint(for: draft.wrappedValue.scope) {

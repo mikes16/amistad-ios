@@ -1,0 +1,17 @@
+{
+  "data": {
+    "staffRejectAccessRequest": {
+      "__typename": "StaffTeamAccessRequest",
+      "id": "01a25c22-040e-771d-a575-577225fd0287",
+      "person": {
+        "id": "01a25c20-da15-75e1-89ea-bd7243f3cee3",
+        "name": "Saúl Pide"
+      },
+      "hasAccount": true,
+      "permission": null,
+      "status": "rejected",
+      "createdAt": "2026-12-09T12:47:42-06:00",
+      "decidedAt": "2026-12-09T12:47:42-06:00"
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "data": {
+    "staffRejectAccessRequest": {
+      "__typename": "StaffTeamAccessRequest",
+      "id": "staffteamaccessrequest_1",
+      "person": {
+        "id": "staffpersonref_1",
+        "name": "StaffPersonRef.name"
+      },
+      "hasAccount": true,
+      "permission": null,
+      "status": "approved",
+      "createdAt": "2026-12-13T11:00:00-06:00",
+      "decidedAt": null
+    }
+  }
+}

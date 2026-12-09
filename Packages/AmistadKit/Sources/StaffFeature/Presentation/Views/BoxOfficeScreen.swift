@@ -135,6 +135,16 @@ public struct BoxOfficeScreen: View {
                 Label("Agregar otra persona", systemImage: "plus")
             }
             .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
+            if let prices = model.pricesNote {
+                Text("Precios en puerta: \(prices). El total lo da el servidor al ver el precio.")
+                    .textStyle(.caption)
+                    .foregroundStyle(palette.inkMuted)
+            }
+            if !model.methodOptions.isEmpty {
+                Text("Acepta: " + model.methodOptions.map(BoxOfficeText.method).joined(separator: " o "))
+                    .textStyle(.caption)
+                    .foregroundStyle(palette.inkMuted)
+            }
             Text("¿Ya tiene registro? Búscalo en la lista: si le falta pagar, se le cobra desde su registro.")
                 .textStyle(.caption)
                 .foregroundStyle(palette.inkMuted)
@@ -326,7 +336,13 @@ public struct BoxOfficeScreen: View {
         if let sale = model.sale {
             VStack(alignment: .leading, spacing: Space.s16) {
                 SoldSaleView(sale: sale)
-                if canCheckIn {
+                ForEach(model.soldNotices, id: \.self) { notice in
+                    Banner(notice, tone: .warning)
+                }
+                if let owner = model.similarSaleOwner {
+                    Text(owner).textStyle(.callout).foregroundStyle(palette.inkMuted)
+                }
+                if canCheckIn, model.canAdmitSale {
                     Button("Marcar entrada ahora") { admit(sale.registration) }
                         .buttonStyle(.amistad(.primary, fullWidth: true))
                 }

@@ -1,0 +1,41 @@
+{
+  "data": {
+    "staffApproveAccessRequest": {
+      "__typename": "StaffAccessRequestApproved",
+      "request": {
+        "id": "01a25c22-076c-7269-bc9a-75dac1d469e2",
+        "person": {
+          "id": "01a25c22-072d-71c3-bdbc-dfef6cd2da4e",
+          "name": "Rita Pide"
+        },
+        "hasAccount": true,
+        "permission": "checkin",
+        "status": "approved",
+        "createdAt": "2026-12-09T12:47:43-06:00",
+        "decidedAt": "2026-12-09T12:47:43-06:00"
+      },
+      "member": {
+        "person": {
+          "id": "01a25c22-072d-71c3-bdbc-dfef6cd2da4e",
+          "name": "Rita Pide"
+        },
+        "isMe": false,
+        "grants": [
+          {
+            "id": "01a25c22-07b8-7310-a6ec-7fa5d3f55baf",
+            "permission": "checkin",
+            "dayId": null,
+            "sessionId": "01a25c22-06cf-73fc-9fcf-6a1193732395",
+            "expiresAt": "2026-12-11T12:47:43-06:00",
+            "expired": false,
+            "editable": true,
+            "grantedBy": {
+              "id": "01a25c22-070f-70c3-9ac0-27317bed9810",
+              "name": "Coco Vence"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

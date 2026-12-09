@@ -1,0 +1,63 @@
+{
+  "data": {
+    "staffBoxOfficeSale": {
+      "__typename": "StaffBoxOfficeSold",
+      "limited": false,
+      "totalCents": 25000,
+      "payment": {
+        "id": "01a25c22-0265-77cf-bf95-dbb43046c3f4",
+        "method": "cash",
+        "amountCents": 25000,
+        "currency": "MXN",
+        "reference": null,
+        "createdAt": "2026-12-09T12:47:42-06:00"
+      },
+      "registration": {
+        "id": "01a25c22-0263-7452-be0c-857b0c46466d",
+        "status": "confirmed",
+        "sessionId": "01a25c20-d8af-7230-bcac-83603bd098c4",
+        "contactName": "Karla Puerta",
+        "phoneLast4": "5678",
+        "paymentState": "paid",
+        "amountDueCents": 0,
+        "totalCents": 25000,
+        "paidCents": 25000,
+        "payBy": null,
+        "attendees": [
+          {
+            "id": "01a25c22-0264-76f3-b42d-8c63140cc379",
+            "name": "Karla Puerta",
+            "active": true,
+            "personId": null
+          }
+        ],
+        "tickets": [
+          {
+            "id": "01a25c22-0268-7541-a1e9-2a4d8c8a882a",
+            "kind": "ticket",
+            "status": "active",
+            "codeHash": "RT5veAU0wa4KypqQHdjuUhv1GajovU3U2ewcZZHzM9U",
+            "attendeeId": null
+          }
+        ],
+        "checkins": [],
+        "credentials": []
+      },
+      "tickets": [
+        {
+          "id": "01a25c22-0268-7541-a1e9-2a4d8c8a882a",
+          "kind": "ticket",
+          "status": "active",
+          "attendeeId": null,
+          "codeHash": "RT5veAU0wa4KypqQHdjuUhv1GajovU3U2ewcZZHzM9U",
+          "code": "AMS1.dev.R8hm_iIobPsi0izJeLJ7YA.y8a_gYV5mpDm_wSGkKIQNpPXmRNt1w3FqcrIsnc-oTES2OCwDk-SDF0oKXOIlVzsnhisguTfT8UwPYZXZ-t_Ag"
+        }
+      ],
+      "similarRecentSale": {
+        "registrationId": "01a25c22-022c-768a-9cd5-b357fa1c9d26",
+        "soldAt": "2026-12-09T12:47:42-06:00",
+        "totalCents": 25000
+      }
+    }
+  }
+}

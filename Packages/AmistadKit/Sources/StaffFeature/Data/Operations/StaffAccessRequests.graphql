@@ -1,0 +1,14 @@
+query StaffAccessRequests($eventId: ID!) {
+  staffAccessRequests(eventId: $eventId) {
+    id
+    person {
+      id
+      name
+    }
+    hasAccount
+    permission
+    status
+    createdAt
+    decidedAt
+  }
+}

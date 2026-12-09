@@ -21,11 +21,14 @@ public struct RosterAttendee: Identifiable, Hashable, Sendable {
     public let name: String
     /// Ocupa un lugar (no si se quitó o se canceló).
     public let isActive: Bool
+    /// La persona; `nil` si se registró solo con su nombre (o en una lista guardada antes de que la API lo diera).
+    public let personId: String?
 
-    public init(id: String, name: String, isActive: Bool) {
+    public init(id: String, name: String, isActive: Bool, personId: String? = nil) {
         self.id = id
         self.name = name
         self.isActive = isActive
+        self.personId = personId
     }
 }
 
@@ -113,6 +116,12 @@ public struct RosterRegistration: Identifiable, Hashable, Sendable {
     public let tickets: [RosterTicket]
     public let checkins: [RosterCheckin]
     public let credentials: [RosterCredential]
+    /// El total y lo pagado (lo cobrado menos los reembolsos), en centavos; `nil` en una lista guardada antes de que la
+    /// API los diera.
+    public let totalCents: Int?
+    public let paidCents: Int?
+    /// La fecha límite para pagar el resto (un apartado); antes de ella se aceptan pagos parciales.
+    public let payBy: Date?
 
     public init(
         id: String,
@@ -125,7 +134,10 @@ public struct RosterRegistration: Identifiable, Hashable, Sendable {
         attendees: [RosterAttendee],
         tickets: [RosterTicket],
         checkins: [RosterCheckin],
-        credentials: [RosterCredential]
+        credentials: [RosterCredential],
+        totalCents: Int? = nil,
+        paidCents: Int? = nil,
+        payBy: Date? = nil
     ) {
         self.id = id
         self.status = status
@@ -138,6 +150,9 @@ public struct RosterRegistration: Identifiable, Hashable, Sendable {
         self.tickets = tickets
         self.checkins = checkins
         self.credentials = credentials
+        self.totalCents = totalCents
+        self.paidCents = paidCents
+        self.payBy = payBy?.wholeMilliseconds
     }
 
     /// Ya no tiene lugar: en una actualización, `cancelled` y `expired` quieren decir quitarlo de la lista. La API no
@@ -153,6 +168,36 @@ public struct RosterRegistration: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Un registro que salió de mi lista (`staffRoster.removed`), con las huellas de sus boletos para decir sin red por qué
+/// no pasa quien llegue con uno. Sin nombres ni datos de la persona.
+public struct RosterRemoval: Hashable, Sendable {
+    public enum Reason: String, Hashable, Sendable {
+        case cancelled
+        /// Venció sin pagar.
+        case expired
+        /// Se movió de una función (o día) que cubro a una que no.
+        case outOfScope = "out_of_scope"
+        case unknown
+
+        public init(apiValue: String) {
+            self = Reason(rawValue: apiValue) ?? .unknown
+        }
+    }
+
+    public let registrationId: String
+    public let reason: Reason
+    /// Su función ahora.
+    public let sessionId: String?
+    public let tickets: [RosterTicket]
+
+    public init(registrationId: String, reason: Reason, sessionId: String?, tickets: [RosterTicket]) {
+        self.registrationId = registrationId
+        self.reason = reason
+        self.sessionId = sessionId
+        self.tickets = tickets
+    }
+}
+
 /// Una página de `staffRoster`.
 public struct RosterPage: Sendable {
     public let registrations: [RosterRegistration]
@@ -162,13 +207,28 @@ public struct RosterPage: Sendable {
     public let serverTime: Date
     /// Cuántos registros trae la lista completa (o la actualización), en todas sus páginas: cuánto falta por bajar.
     public let totalCount: Int?
+    /// Con `since`, en la primera página: lo que salió de mi lista desde entonces. Se aplica después de `registrations`.
+    public let removed: [RosterRemoval]
+    /// Con `since`: lo que cambió no se puede dar como diferencias; hay que bajar la lista completa (y no aplicar nada
+    /// de esta respuesta).
+    public let fullSyncRequired: Bool
 
-    public init(registrations: [RosterRegistration], endCursor: String?, hasNextPage: Bool, serverTime: Date, totalCount: Int? = nil) {
+    public init(
+        registrations: [RosterRegistration],
+        endCursor: String?,
+        hasNextPage: Bool,
+        serverTime: Date,
+        totalCount: Int? = nil,
+        removed: [RosterRemoval] = [],
+        fullSyncRequired: Bool = false
+    ) {
         self.registrations = registrations
         self.endCursor = endCursor
         self.hasNextPage = hasNextPage
         self.serverTime = serverTime
         self.totalCount = totalCount
+        self.removed = removed
+        self.fullSyncRequired = fullSyncRequired
     }
 }
 
@@ -187,6 +247,12 @@ public struct StoredRoster: Hashable, Sendable {
     public let syncedAt: Date
     /// Las llaves para revisar firmas sin red (las usa el paso 7b).
     public let ticketKeys: [TicketKey]
+    /// Los registros que salieron de la lista (`staffRoster.removed`) desde la última bajada completa, por id: para
+    /// decir en la puerta por qué no pasa un boleto suyo. Uno que vuelve a la lista deja de estar aquí.
+    public let removed: [RosterRemoval]
+    /// La huella de mis permisos de Entrada con que se bajó completa (`StaffEvent.checkinFingerprint`): si `staffMe`
+    /// contesta otra, se baja completa otra vez. `nil` en una lista guardada antes del 9c.
+    public let fingerprint: String?
 
     public init(
         eventId: String,
@@ -195,7 +261,9 @@ public struct StoredRoster: Hashable, Sendable {
         registrations: [RosterRegistration],
         since: Date,
         syncedAt: Date,
-        ticketKeys: [TicketKey]
+        ticketKeys: [TicketKey],
+        removed: [RosterRemoval] = [],
+        fingerprint: String? = nil
     ) {
         self.eventId = eventId
         self.owner = owner
@@ -204,24 +272,58 @@ public struct StoredRoster: Hashable, Sendable {
         self.since = since.wholeMilliseconds
         self.syncedAt = syncedAt.wholeMilliseconds
         self.ticketKeys = ticketKeys
+        self.removed = removed
+        self.fingerprint = fingerprint
     }
 
-    /// La lista con los cambios que llegaron con `since`: lo que trae se reemplaza, lo cancelado o vencido se quita.
-    /// Aplicar los mismos cambios dos veces da lo mismo.
-    public func applying(_ changes: [RosterRegistration], since: Date, syncedAt: Date, ticketKeys: [TicketKey]) -> StoredRoster {
+    /// La misma lista con otros registros (y, si se dan, otro `since`, otra hora y otras llaves); lo demás igual.
+    func with(
+        registrations: [RosterRegistration],
+        removed: [RosterRemoval]? = nil,
+        since: Date? = nil,
+        syncedAt: Date? = nil,
+        ticketKeys: [TicketKey]? = nil
+    ) -> StoredRoster {
+        StoredRoster(
+            eventId: eventId, owner: owner, scope: scope, registrations: registrations, since: since ?? self.since,
+            syncedAt: syncedAt ?? self.syncedAt, ticketKeys: ticketKeys ?? self.ticketKeys, removed: removed ?? self.removed,
+            fingerprint: fingerprint
+        )
+    }
+
+    /// La lista con los cambios que llegaron con `since`: lo que trae se reemplaza, lo cancelado o vencido se quita, y
+    /// **después** sale lo de `removed` (con su motivo guardado). Un registro que vuelve en `changes` deja de contarse
+    /// como salido. Aplicar los mismos cambios dos veces da lo mismo; un `removed` de un registro que el teléfono no
+    /// tenía solo guarda su motivo.
+    public func applying(
+        _ changes: [RosterRegistration],
+        removed: [RosterRemoval] = [],
+        since: Date,
+        syncedAt: Date,
+        ticketKeys: [TicketKey]
+    ) -> StoredRoster {
         var byId = Dictionary(registrations.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var gone = Dictionary(self.removed.map { ($0.registrationId, $0) }, uniquingKeysWith: { _, last in last })
         for change in changes {
             byId[change.id] = change.isGone ? nil : change
+            if !change.isGone { gone[change.id] = nil }
         }
-        return StoredRoster(
-            eventId: eventId,
-            owner: owner,
-            scope: scope,
+        for removal in removed {
+            byId[removal.registrationId] = nil
+            gone[removal.registrationId] = removal
+        }
+        return with(
             registrations: byId.values.sorted { $0.id < $1.id },
+            removed: gone.values.sorted { $0.registrationId < $1.registrationId },
             since: since,
             syncedAt: syncedAt,
             ticketKeys: ticketKeys
         )
+    }
+
+    /// El registro que salió de la lista y tenía este boleto, si se sabe.
+    public func removal(of codeHash: String) -> RosterRemoval? {
+        removed.first { removal in removal.tickets.contains { $0.codeHash == codeHash } }
     }
 
     /// La lista con entradas y credenciales que la API acaba de contestar (las que subió este teléfono, o las que ya
@@ -254,20 +356,23 @@ public struct StoredRoster: Hashable, Sendable {
                 checkins: entries.sorted { ($0.scannedAt, $0.id) < ($1.scannedAt, $1.id) }, credentials: given
             )
         }
-        return StoredRoster(
-            eventId: eventId, owner: owner, scope: scope, registrations: changed, since: since, syncedAt: syncedAt,
-            ticketKeys: ticketKeys
-        )
+        return with(registrations: changed)
     }
 
     /// La lista con un registro agregado (o en lugar del que tenga su id); uno que ya no tiene lugar se quita.
     public func inserting(_ registration: RosterRegistration) -> StoredRoster {
         var byId = Dictionary(registrations.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
         byId[registration.id] = registration.isGone ? nil : registration
-        return StoredRoster(
-            eventId: eventId, owner: owner, scope: scope, registrations: byId.values.sorted { $0.id < $1.id }, since: since,
-            syncedAt: syncedAt, ticketKeys: ticketKeys
+        return with(
+            registrations: byId.values.sorted { $0.id < $1.id },
+            removed: registration.isGone ? removed : removed.filter { $0.registrationId != registration.id }
         )
+    }
+
+    /// La lista con un registro que ya estaba puesto al día (o fuera, si ya no tiene lugar). Uno que no estaba no entra.
+    public func replacing(_ registration: RosterRegistration) -> StoredRoster {
+        guard registrations.contains(where: { $0.id == registration.id }) else { return self }
+        return inserting(registration)
     }
 
     /// La lista con lo que contestó un pago en puerta: el registro queda con su estado nuevo y lo que falta (pagado si
@@ -282,13 +387,11 @@ public struct StoredRoster: Hashable, Sendable {
                 contactName: registration.contactName, phoneLast4: registration.phoneLast4,
                 paymentState: payment.balanceDueCents == 0 ? .paid : .pending, amountDueCents: payment.balanceDueCents,
                 attendees: registration.attendees, tickets: registration.tickets, checkins: registration.checkins,
-                credentials: registration.credentials
+                credentials: registration.credentials, totalCents: payment.totalCents, paidCents: payment.amountPaidCents,
+                payBy: registration.payBy
             )
         }
-        return StoredRoster(
-            eventId: eventId, owner: owner, scope: scope, registrations: changed, since: since, syncedAt: syncedAt,
-            ticketKeys: ticketKeys
-        )
+        return with(registrations: changed)
     }
 
     /// Cuántas personas con lugar hay.

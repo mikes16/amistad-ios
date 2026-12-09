@@ -151,15 +151,43 @@ public struct BoxOfficeSale: Hashable, Sendable {
     public let totalCents: Int
     /// `nil` si fue sin costo.
     public let payment: DoorPayment?
-    /// El registro nuevo, como viene en la lista: entra a la lista guardada sin bajarla.
+    /// El registro nuevo, como viene en la lista: entra a la lista guardada sin bajarla. Con `limited`, sin nombre,
+    /// personas ni boletos (no se guarda).
     public let registration: RosterRegistration
     public let tickets: [SoldTicket]
+    /// La respuesta es de una llave mía que ya cobró, y mi Taquilla ya no cubre ese registro: solo el cobro y el estado
+    /// de hoy, sin personas ni boletos. No quiere decir que no tenga boletos; nunca se escribe en la lista guardada.
+    public let limited: Bool
+    /// Otra venta en puerta de alguna de las mismas personas hecha hace poco (quizá se cobró dos veces): se avisa.
+    public let similarRecentSale: SimilarSale?
 
-    public init(totalCents: Int, payment: DoorPayment?, registration: RosterRegistration, tickets: [SoldTicket]) {
+    public init(
+        totalCents: Int,
+        payment: DoorPayment?,
+        registration: RosterRegistration,
+        tickets: [SoldTicket],
+        limited: Bool = false,
+        similarRecentSale: SimilarSale? = nil
+    ) {
         self.totalCents = totalCents
         self.payment = payment
         self.registration = registration
         self.tickets = tickets
+        self.limited = limited
+        self.similarRecentSale = similarRecentSale
+    }
+}
+
+/// Otra venta en puerta reciente de las mismas personas, en el mismo evento y función (`similarRecentSale`).
+public struct SimilarSale: Hashable, Sendable {
+    public let registrationId: String
+    public let soldAt: Date
+    public let totalCents: Int
+
+    public init(registrationId: String, soldAt: Date, totalCents: Int) {
+        self.registrationId = registrationId
+        self.soldAt = soldAt
+        self.totalCents = totalCents
     }
 }
 
@@ -193,6 +221,13 @@ public struct PaymentRecorded: Hashable, Sendable {
     public let amountPaidCents: Int
     public let balanceDueCents: Int
     public let payment: DoorPayment
+    /// El registro como en la lista, ya con este pago: la lista guardada se pone al día sin bajarla. `nil` con
+    /// `limited` (y en lo que contestó una versión de la API que no lo daba).
+    public let registration: RosterRegistration?
+    /// Sus boletos, con código (activos si quedó pagado); vacío con `limited`.
+    public let tickets: [SoldTicket]
+    /// Como en la venta: la llave ya había cobrado y mi Taquilla ya no cubre ese registro. Nunca se escribe en la lista.
+    public let limited: Bool
 
     public init(
         registrationId: String,
@@ -200,7 +235,10 @@ public struct PaymentRecorded: Hashable, Sendable {
         totalCents: Int,
         amountPaidCents: Int,
         balanceDueCents: Int,
-        payment: DoorPayment
+        payment: DoorPayment,
+        registration: RosterRegistration? = nil,
+        tickets: [SoldTicket] = [],
+        limited: Bool = false
     ) {
         self.registrationId = registrationId
         self.status = status
@@ -208,6 +246,9 @@ public struct PaymentRecorded: Hashable, Sendable {
         self.amountPaidCents = amountPaidCents
         self.balanceDueCents = balanceDueCents
         self.payment = payment
+        self.registration = registration
+        self.tickets = tickets
+        self.limited = limited
     }
 }
 
@@ -225,6 +266,8 @@ public struct PaymentRefusal: Hashable, Sendable {
         case partialNotAllowed = "partial_not_allowed"
         /// Venció y ya no hay lugar (o la función ya no vende) para reactivarlo.
         case noRoom = "no_room"
+        /// El evento no acepta esa forma de pago en puerta.
+        case methodNotAllowed = "method_not_allowed"
         case unknown
 
         public init(apiValue: String) {
@@ -267,4 +310,70 @@ public protocol BoxOfficeRepository: Sendable {
     ) async throws -> BoxOfficeSaleOutcome
     /// Cobrar lo que falta (todo, o una parte si el registro tiene fecha límite de pago por delante).
     func recordPayment(_ request: PaymentRequest, idempotencyKey: UUID) async throws -> PaymentOutcome
+    /// Lo que hizo mi llave en el evento, sin cobrar (`staffPaymentByKey`): la venta o el pago, o `nil` si esa llave no ha
+    /// cobrado (definitivo solo si el último envío con ella terminó hace más de `PendingCharges.settle`).
+    func charge(eventId: String, key: UUID) async throws -> DoorCharge?
+    /// El `input` de la mutación de un cobro, tal cual se manda (JSON): se guarda con el cobro antes de mandarlo y cada
+    /// reenvío manda exactamente eso. `nil` si este repositorio no lo arma (los falsos).
+    func sentInput(for content: PendingCharge.Content) -> String?
+    /// Manda un cobro con su llave: con `sentInput`, exactamente ese `input`; sin él (lo que guardó una versión
+    /// anterior), armado con lo guardado.
+    func send(_ content: PendingCharge.Content, sentInput: String?, idempotencyKey: UUID) async throws -> ChargeAnswer
+}
+
+public extension BoxOfficeRepository {
+    func sentInput(for content: PendingCharge.Content) -> String? { nil }
+
+    func send(_ content: PendingCharge.Content, sentInput: String?, idempotencyKey: UUID) async throws -> ChargeAnswer {
+        switch content {
+        case .sale(let request, let total, let payment):
+            return .sale(try await sell(request, expectedTotalCents: total, payment: payment, idempotencyKey: idempotencyKey))
+        case .payment(let request, _):
+            return .payment(try await recordPayment(request, idempotencyKey: idempotencyKey))
+        }
+    }
+}
+
+/// Lo que contestó un cobro: la venta o el pago.
+public enum ChargeAnswer: Hashable, Sendable {
+    case sale(BoxOfficeSaleOutcome)
+    case payment(PaymentOutcome)
+}
+
+/// Lo que hizo una llave mía en el evento (`staffPaymentByKey`): qué operación fue, el registro y el cobro; con mi
+/// Taquilla de hoy sobre ese registro, también lo que contestó la operación, con los datos de hoy.
+public struct DoorCharge: Hashable, Sendable {
+    public enum Operation: String, Hashable, Sendable {
+        case sale, payment, unknown
+
+        public init(apiValue: String) {
+            self = Operation(rawValue: apiValue) ?? .unknown
+        }
+    }
+
+    public let operation: Operation
+    public let registrationId: String
+    /// `nil` en una venta sin costo.
+    public let payment: DoorPayment?
+    public let limited: Bool
+    /// Con `operation == .sale` y sin `limited`.
+    public let sale: BoxOfficeSale?
+    /// Con `operation == .payment` y sin `limited`.
+    public let recorded: PaymentRecorded?
+
+    public init(
+        operation: Operation,
+        registrationId: String,
+        payment: DoorPayment?,
+        limited: Bool,
+        sale: BoxOfficeSale? = nil,
+        recorded: PaymentRecorded? = nil
+    ) {
+        self.operation = operation
+        self.registrationId = registrationId
+        self.payment = payment
+        self.limited = limited
+        self.sale = sale
+        self.recorded = recorded
+    }
 }

@@ -63,3 +63,105 @@ struct StaffPermissionsResponse: Decodable, Sendable {
 struct StaffSetPermissionsResponse: Decodable, Sendable {
     let staffSetPermissions: TeamMemberDTO
 }
+
+/// Una solicitud de acceso, como la dan `StaffAccessRequests` y sus mutaciones.
+struct TeamAccessRequestDTO: Decodable, Sendable {
+    let id: String
+    let person: PersonRefDTO
+    let hasAccount: Bool
+    let permission: String?
+    let status: String
+    let createdAt: Date
+    let decidedAt: Date?
+
+    func toDomain() -> TeamAccessRequest {
+        TeamAccessRequest(
+            id: id, personId: person.id, name: person.name, hasAccount: hasAccount,
+            permission: permission.map(StaffPermission.init(apiValue:)),
+            status: StaffAccessRequest.Status(apiValue: status), createdAt: createdAt, decidedAt: decidedAt
+        )
+    }
+}
+
+/// Respuesta de `StaffAccessRequests`.
+struct StaffAccessRequestsResponse: Decodable, Sendable {
+    let staffAccessRequests: [TeamAccessRequestDTO]
+}
+
+/// `AccessRequestNotPending`, que comparten aprobar y rechazar.
+private struct NotPendingDTO: Decodable, Sendable {
+    let message: String
+    let status: String
+
+    var decision: AccessDecision {
+        .notPending(StaffAccessRequest.Status(apiValue: status), message: message)
+    }
+}
+
+private enum TypenameKey: String, CodingKey {
+    case typename = "__typename"
+}
+
+/// Respuesta de `StaffApproveAccessRequest`: la unión `StaffApproveAccessRequestResult`.
+struct StaffApproveAccessRequestResponse: Decodable, Sendable {
+    let staffApproveAccessRequest: ResultDTO
+
+    struct ApprovedDTO: Decodable, Sendable {
+        let request: TeamAccessRequestDTO
+        let member: TeamMemberDTO
+    }
+
+    enum ResultDTO: Decodable, Sendable {
+        case decided(AccessDecision)
+        case unknown(String)
+
+        init(from decoder: Decoder) throws {
+            let typename = try decoder.container(keyedBy: TypenameKey.self).decode(String.self, forKey: .typename)
+            switch typename {
+            case "StaffAccessRequestApproved":
+                let approved = try ApprovedDTO(from: decoder)
+                self = .decided(.approved(approved.request.toDomain(), member: approved.member.toDomain()))
+            case "AccessRequestNotPending":
+                self = .decided(try NotPendingDTO(from: decoder).decision)
+            default:
+                self = .unknown(typename)
+            }
+        }
+    }
+
+    func toDomain() throws -> AccessDecision {
+        switch staffApproveAccessRequest {
+        case .decided(let decision): return decision
+        case .unknown(let typename): throw APIError.decoding("StaffApproveAccessRequestResult desconocido: \(typename)")
+        }
+    }
+}
+
+/// Respuesta de `StaffRejectAccessRequest`: la unión `StaffRejectAccessRequestResult`.
+struct StaffRejectAccessRequestResponse: Decodable, Sendable {
+    let staffRejectAccessRequest: ResultDTO
+
+    enum ResultDTO: Decodable, Sendable {
+        case decided(AccessDecision)
+        case unknown(String)
+
+        init(from decoder: Decoder) throws {
+            let typename = try decoder.container(keyedBy: TypenameKey.self).decode(String.self, forKey: .typename)
+            switch typename {
+            case "StaffTeamAccessRequest":
+                self = .decided(.rejected(try TeamAccessRequestDTO(from: decoder).toDomain()))
+            case "AccessRequestNotPending":
+                self = .decided(try NotPendingDTO(from: decoder).decision)
+            default:
+                self = .unknown(typename)
+            }
+        }
+    }
+
+    func toDomain() throws -> AccessDecision {
+        switch staffRejectAccessRequest {
+        case .decided(let decision): return decision
+        case .unknown(let typename): throw APIError.decoding("StaffRejectAccessRequestResult desconocido: \(typename)")
+        }
+    }
+}

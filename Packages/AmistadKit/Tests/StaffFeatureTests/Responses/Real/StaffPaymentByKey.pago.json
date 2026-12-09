@@ -1,0 +1,75 @@
+{
+  "data": {
+    "staffPaymentByKey": {
+      "operation": "payment",
+      "registrationId": "01a25c20-db54-712c-b99e-4209494c316d",
+      "limited": false,
+      "payment": {
+        "id": "01a25c22-02b6-70b3-ac35-b98dc5eb2b31",
+        "method": "terminal",
+        "amountCents": 25000,
+        "currency": "MXN",
+        "reference": "T-500",
+        "createdAt": "2026-12-09T12:47:42-06:00"
+      },
+      "sale": null,
+      "paymentRecorded": {
+        "limited": false,
+        "registrationId": "01a25c20-db54-712c-b99e-4209494c316d",
+        "registrationStatus": "confirmed",
+        "totalCents": 25000,
+        "amountPaidCents": 25000,
+        "balanceDueCents": 0,
+        "payment": {
+          "id": "01a25c22-02b6-70b3-ac35-b98dc5eb2b31",
+          "method": "terminal",
+          "amountCents": 25000,
+          "currency": "MXN",
+          "reference": "T-500",
+          "createdAt": "2026-12-09T12:47:42-06:00"
+        },
+        "registration": {
+          "id": "01a25c20-db54-712c-b99e-4209494c316d",
+          "status": "confirmed",
+          "sessionId": "01a25c20-d8af-7230-bcac-83603bd098c4",
+          "contactName": "Bruno Prueba",
+          "phoneLast4": null,
+          "paymentState": "paid",
+          "amountDueCents": 0,
+          "totalCents": 25000,
+          "paidCents": 25000,
+          "payBy": "2026-12-11T12:46:26-06:00",
+          "attendees": [
+            {
+              "id": "01a25c20-db56-762a-a6bb-24d202d442ab",
+              "name": "Bruno Prueba",
+              "active": true,
+              "personId": "01a25c20-d989-71f8-a406-5ea72b10534a"
+            }
+          ],
+          "tickets": [
+            {
+              "id": "01a25c22-02bf-7296-be97-59dcb20f7062",
+              "kind": "ticket",
+              "status": "active",
+              "codeHash": "nexEFQnc85nISWsfDgG1adeauKPUrRYu51eHDJ6RAzw",
+              "attendeeId": null
+            }
+          ],
+          "checkins": [],
+          "credentials": []
+        },
+        "tickets": [
+          {
+            "id": "01a25c22-02bf-7296-be97-59dcb20f7062",
+            "kind": "ticket",
+            "status": "active",
+            "attendeeId": null,
+            "codeHash": "nexEFQnc85nISWsfDgG1adeauKPUrRYu51eHDJ6RAzw",
+            "code": "AMS1.dev.hO9zTTt0Qi2i_JYxrnBS_Q.G7gxZJWFV4iX6YkHRH2OSQs6rL3Q9VypLVB8WRoCpou_OpGUYONMcWYr8BzODXIEKLL8CDmlvkHhB2Z8SGRrCw"
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1639,6 +1639,62 @@ Las apps adoptan lo que la API estrenó con su paso de cuenta (`d2b76b1`, «Cuen
 - Decir cuánto se devuelve de un registro cancelado (`refunds`): no se pidió; los textos dicen «se te devuelve completo» solo cuando lo canceló la iglesia.
 - Lo que solo se comprueba en un teléfono (la hoja real de Apple, la revocación en Apple, la hoja de «Entrar» que reemplaza a «Quiero unirme»): en «Antes de publicar».
 
+## Cómo quedó el paso 9c, parte Servidores
+
+Servidores adopta lo que la API estrenó en sus dos pasos de Servidores (#13, el dinero en la puerta, y #14, el equipo y lo que la app baja; en `main` de `amistad-api` desde `a75cd71`, con el cierre del protocolo: toda respuesta de éxito a un reenvío trae el estado de hoy). Lo de Amistad del 9c va en su propia sección.
+
+**A. Un cobro en puerta nunca queda en duda** (`PendingCharges`; reemplaza el plazo de 6 h del 7c)
+
+1. **El protocolo del cobro sin confirmar.**
+   - **Se reenvía lo mismo, byte por byte.** Antes de salir se guarda, con la llave, el texto exacto del `input` que se manda (`PendingCharge.sentInput`, JSON con las llaves ordenadas; `GraphQLStaffRepository.sentInput(for:)`). «Revisar» manda ese texto, no lo vuelve a armar: la API compara una huella de las variables tal como llegan, y un `null` contra un campo ausente o un espacio de más son otros datos, también si la app se actualizó entre los dos envíos. Un cobro que guardó la versión anterior (sin ese texto) se manda armado con lo guardado, como lo armaba ella.
+   - **Sin plazo.** La llave queda con su cobro para siempre en el servidor: ya no existe «pasaron más de 6 horas» ni la revisión del reloj del teléfono.
+   - **Lo que dice cada respuesta de un envío:**
+     - éxito (`StaffBoxOfficeSold`, `StaffPaymentRecorded`) → cobró, con el estado de hoy: se borra lo guardado y se pone al día la lista (punto 3);
+     - un rechazo tipado (`PaymentNotAccepted`, `EventFull`, `PriceChanged`…) → esa llave no cobró: se borra;
+     - `permission_denied`, `not_found`, `validation_failed` → en el **primer** envío de la llave, no cobró (se borra: nada cobró antes con esa llave y la API no contesta eso después de guardar); en un **reenvío** siempre se pregunta por la llave antes de borrarlo (cuesta una llamada), también con un `validation_failed` sin `fields` de la entrada, que ni siquiera dice que no cobró;
+     - lo que la API decide antes de correr (`unauthenticated`, `update_required`, `maintenance`, `rate_limited`, `unknown_operation`, `invalid_operation`, `feature_disabled`, `not_configured`) → en el primer envío, no cobró; en un reenvío no dice nada: queda;
+     - `idempotency_conflict` → no dice nada del cobro: queda marcado (`keyConflict`, en disco), ya no se reenvía y se pregunta por la llave;
+     - `busy`, `idempotency_in_progress`, `internal_error`, sin red o sin respuesta → no dice nada: queda, y «Revisar» vuelve a mandar lo mismo con la misma llave.
+   - **Preguntar por la llave** (`staffPaymentByKey`, operación nueva; `ask` en `PendingCharges`):
+     - un cobro con la operación y el registro del pendiente (en una venta, la operación y el monto) → cobró: se resuelve como si hubiera contestado la mutación; sin detalles (`limited`), «Cobrado» (punto 2);
+     - otro cobro, o `idempotency_conflict` (esa llave cobró en el evento y no es de mi cuenta) → no es mi cobro y no dice nada de él: queda, marcado (`mismatch`), como «No se pudo confirmar» con sus datos para el panel, y solo sale con un descarte confirmado;
+     - `null` (o `permission_denied`, que vale lo mismo) → no es definitivo todavía: se espera `PendingCharges.settle` (30 s: los 15 s del tope de la API y un margen) desde que terminó el envío que se acaba de hacer y se pregunta otra vez. Si sigue sin cobro, no cobró: «El cobro que estaba sin confirmar no se registró… Si recibiste el dinero, vuelve a cobrarlo» y se puede cobrar otra vez. La espera es inyectable (las pruebas no esperan);
+     - cualquier otra cosa → queda.
+   - Ningún camino borra un cobro guardado sin una respuesta que lo decida o un descarte confirmado, tampoco lo que guardó la versión anterior (con su marca de conflicto, se pregunta directo). `internal_error`, lo único que la API puede contestar después de guardar, conserva el pendiente también en el primer envío. Un cobro con mi llave que no es este (otra operación, otro registro u otro monto) nunca se da por mío. Los campos nuevos del archivo (`input`, `mismatch`) faltan en los de antes y se leen como `nil` / `false`.
+   - **Desde el primer despliegue.** «La llave queda para siempre» vale desde el primer despliegue de la API (lo mismo dice la API): ni la API se ha desplegado ni la app se ha publicado, así que no existen cobros en puerta hechos con una API que no guardaba la llave (lo que el 9b cubría con el tope de 6 h). Decidido en la revisión del PR #19.
+2. **`limited`.** Una respuesta (de la mutación o de la consulta) con `limited: true` es de una llave mía que cobró sobre un registro que mi Taquilla ya no cubre: se da por cobrado con «Cobrado. Tu permiso de Taquilla ya no cubre este registro, así que no se muestran sus boletos.» y **nunca** se escribe en la lista guardada. Si el registro se canceló después, se dice también: «El cobro sí quedó registrado, pero después se canceló el registro: ese dinero se devuelve.» (igual en una venta revisada cuyo registro se canceló: sin «Marcar entrada ahora» y sin los códigos anulados). En la taquilla, la venta se muestra sin personas ni «Marcar entrada ahora»; si solo se supo por la llave, empieza otra venta con ese aviso. Al cobrar, «Cobrado».
+3. **Lo que regresa el cobro.** `staffRecordPayment` trae el registro como en la lista y sus boletos (sin `limited`): la lista guardada se pone al día con ese registro sin bajarla (`OfflineRosters.paid`), solo si ya estaba en ella (nunca agrega uno que puede ser de fuera de mi Entrada); uno que quedó cancelado o vencido sale (9b). La venta sigue entrando a la lista como en el 7c.
+4. **`similarRecentSale`.** Si la venta trae una igual reciente, junto a lo vendido: «Hace poco se vendió algo igual (el …, por $…). Esta venta ya quedó: revisa que no se haya cobrado dos veces a las mismas personas.». No bloquea ni deshace nada. Como todo aviso de taquilla, sin nombres: a nombre de quién quedó la otra va aparte, como dato, si está en la lista guardada.
+5. **Antes de cobrar.** `staffEvent` trae `doorMethods` y `doorPrices` (`kind` como enum): la taquilla los muestra antes de cotizar («Precios en puerta: General: $250 · Niños, de 3 a 12 años: $150») y ofrece solo efectivo o terminal de entre lo que el evento acepta en puerta; la cotización sigue decidiendo el precio y sus formas de pago. Cobrar a un registro ofrece solo esas formas (sin saberlas, las dos; la API decide); sin ninguna, «Este evento no acepta efectivo ni terminal en puerta: aquí no se le puede cobrar.» y no se cobra. `PaymentNotAccepted` con `method_not_allowed`: «Este evento no acepta esa forma de pago en puerta.».
+6. **El folio de terminal** ya era obligatorio en la app (7c); los errores de la API llegan en `input.payment.reference` / `input.reference` y se muestran en su campo, con el mensaje de la API (único por evento, sin distinguir mayúsculas: «…agrégale una letra»). Una venta sin costo manda efectivo sin folio, aunque se haya elegido terminal.
+7. **Buscar con solo Taquilla.** Sin Entrada no hay lista en el teléfono: la pantalla del evento ofrece «Buscar un registro para cobrar» y la lista busca en el servidor (`staffSearch`), con el aviso de que los resultados no traen boletos ni entradas. Vacío no se dice como «sin boleto». La lista trae `personId`, `totalCents`, `paidCents` y `payBy`: cobrar muestra «Total $500 · pagado $250» y ofrece cobrar solo una parte si la fecha límite de pago está por delante (en una lista guardada antes del 9c, que no lo dice, decide la API como antes).
+8. **El celular en la taquilla**, con la regla única de la API (`PhoneNumber`, `AmistadCore`, de la parte de Amistad): antes de pedir el precio, un celular escrito que no la cumple se dice en su campo (`PhoneNumber.problem`) y no se manda nada; se manda recortado como lo recorta la API (`PhoneNumber.trimmed`). Si aun así la API lo rechaza, su error llega en `input.attendees.<i>.phone` y se muestra en su campo.
+
+**B. Equipo**
+
+9. **`staffSetPermissions` acepta el conjunto como llega.** El editor ya no revisa lo que no se tocó (mismo permiso, alcance y vencimiento): se manda como llegó, también vencido, de una función cancelada o sin vencimiento aunque mi Coordinación venza. Lo que se da o se cambia sigue pidiendo un vencimiento futuro, no después del de mi Coordinación; el error de la API llega en `input.permissions.<i>.expiresAt` y se muestra en su renglón.
+10. **Solicitudes de acceso** (operaciones nuevas `StaffAccessRequests`, `StaffApproveAccessRequest`, `StaffRejectAccessRequest`). En la pantalla del equipo, con Coordinación: las pendientes, la más vieja primero, con qué pidió y cuándo. «Aprobar» abre el mismo editor con lo que pidió (o Entrada) dentro de mi alcance y hasta mi vencimiento, de 1 a 20 permisos; «Rechazar» pide confirmación. Sin llave de idempotencia: si al decidir ya no estaba pendiente (`AccessRequestNotPending`: la decidió otra persona, se canceló o se perdió la respuesta de este mismo intento), se dice cómo quedó y se vuelven a leer el equipo y las solicitudes; también después de aprobar (aprobar puede cerrar otras de la misma persona). `not_found` (no es de un evento que coordino, o mi Coordinación terminó) y `permission_denied` (es la mía) cierran con su texto y vuelven a leer; `validation_failed` en `input.requestId` (quien pidió ya no tiene cuenta) también; con `hasAccount: false` solo se ofrece rechazar. Borrar la cuenta cancela sus solicitudes (respuesta real).
+11. **`staffEvent`** reemplaza los días de `staffAssignments` en la pantalla del evento, la taquilla, el escáner y el equipo: una consulta con todos los días y funciones de mi alcance (también las canceladas). **`staffMe.events[].cancelled`**: «Mis eventos» marca «Cancelado» y la pantalla del evento lo dice antes de que lleguen sus detalles; no se escanea, no se vende ni se cobra (`StaffEvent.canCollect` es `false`; la taquilla y el cobro abiertos se cierran con «La iglesia canceló este evento…»). La lista se puede ver y un cobro sin confirmar se sigue revisando.
+
+**C. La lista de la puerta**
+
+12. **`removed` y `fullSyncRequired`** (`OfflineRosters`, `StoredRoster.applying`).
+    - `fullSyncRequired: true` → de esa respuesta no se aplica nada y `since` no avanza; se baja completa y la nueva **reemplaza** a la guardada al terminar. Mientras tanto la guardada sigue sirviendo (también para escanear sin red): si la bajada falla, se queda entera en el teléfono, la lista dice que está pendiente de renovarse («La lista guardada sigue sirviendo, pero el servidor pidió bajarla completa otra vez…», donde se dice el estado de la sincronización; `OfflineRosters.needsRenewal`) y cada sincronización la vuelve a bajar completa hasta lograrlo. Lo mismo cuando la pide `staffMe` con otros permisos de Entrada. (Corregido en la revisión del PR #19: antes se borraba la guardada antes de bajar la nueva, y si la bajada fallaba la puerta se quedaba sin lista.)
+    - `false` → se aplican los registros y **después** `removed`. Cada salida guarda su motivo y las huellas de sus boletos, y la puerta dice por qué ese boleto ya no pasa, sin red: «Este registro se canceló.», «Este registro venció sin pagarse.», «Este registro se cambió a una función que no te toca.». Un `registrationId` que el teléfono no tenía se guarda solo con su motivo; la misma salida repetida no cambia nada; si vuelve en los registros, vale el registro y su salida se borra.
+    - **El margen de 70 s** (`OfflineRosters.settleAfterFull`): la API sigue diciendo `fullSyncRequired` 60 s después de un cambio de permisos. Durante 70 s después de una bajada completa, ese aviso se ignora (se queda la lista recién bajada, sin aplicar nada de esa respuesta, y el `since` no avanza); una actualización sin el aviso sí se aplica. Pasado el margen, el aviso vuelve a bajarla completa. Así no se baja dos veces seguidas por el mismo cambio y nunca se pierde una actualización.
+    - **Mis permisos de Entrada en `staffMe`**: la lista guarda la huella de los permisos con que se bajó (los ids de mis permisos de Entrada vigentes); si la de `staffMe` es otra, la siguiente sincronización la baja completa. Una lista guardada antes del 9c no tiene huella y no se baja por esto (lo dice la API).
+    - `permission_denied` sigue siendo «ya no tengo Entrada». **Nada de esto toca la cola de escaneos**: la lista guardada y la cola son cosas distintas (prueba: dos entradas pendientes siguen igual después de una salida y una bajada completa).
+13. **Escaneos.** `duplicate` contra una entrada **posterior** (la API ya no reemplaza si mi Entrada se dio después de la hora del escaneo): «Ya tenía otra entrada registrada a las …, con …; se queda esa.». `permission_denied` de quien no tiene ni tuvo Entrada sigue reteniendo las entradas, con «Tu permiso de Entrada ya no está vigente (venció, se quitó o no alcanza este evento). Pide a Coordinación que te lo dé y se suben solas.».
+
+**Respuestas reales** (el backend local en `2914016`, el mismo árbol que `main` en `a75cd71`: una obra con dos funciones, efectivo, terminal y tarjeta, precio de niño y apartar para pagar después; un concierto que se cancela; una obra sin terminal; Servidores con Entrada, Taquilla y Coordinación): `StaffEvent` (con formas de pago y precios, sin terminal, cancelado), `StaffAssignments` (con lo de la puerta), `StaffMe` (un evento cancelado), `StaffRoster` (completa, con `removed` de un cancelado y de uno que se movió de función, y `fullSyncRequired` al ampliar la Entrada), `StaffSearch` (solo Taquilla), `StaffBoxOfficeSale` (vendida, una igual enseguida con `similarRecentSale`, el reenvío sin Taquilla con `limited`, el folio repetido en minúsculas), `StaffRecordPayment` (cobrado con registro y boletos, `limited`, otra vez la llave con otros datos, una forma de pago que no se acepta en puerta, `method_not_allowed`), `StaffPaymentByKey` (venta, pago, los dos con `limited`, ninguno y la llave de otra cuenta), las solicitudes (pendientes, aprobada, aprobada hasta mi vencimiento, sin permisos, después de mi vencimiento, ya decidida, de una cuenta borrada, no encontrada) y `StaffSetPermissions` (el conjunto igual).
+
+**El manifiesto**: cinco operaciones nuevas (`StaffEvent`, `StaffPaymentByKey`, `StaffAccessRequests`, `StaffApproveAccessRequest`, `StaffRejectAccessRequest`) y seis que cambian (`StaffMe`: `cancelled`; `StaffAssignments`: `doorMethods`, `doorPrices`; `StaffRoster`: `removed`, `fullSyncRequired` y lo nuevo del registro; `StaffSearch`: `totalCents`, `paidCents`, `payBy`, `personId`; `StaffBoxOfficeSale`: `limited`, `similarRecentSale` y lo nuevo del registro; `StaffRecordPayment`: `limited`, `registration`, `tickets`). La API se sincroniza al final, con el manifiesto de las dos partes.
+
+**Lo que no se hizo, y por qué**
+
+- Buscar personas que todavía no están en el equipo: la API no lo tiene (53); se suman por su solicitud.
+- La pantalla del registro abierto desde una búsqueda con solo Taquilla no se vuelve a leer después de cobrarle (no hay lista guardada); el cobro dice cómo quedó.
+
 ## Plan
 
 1. **Pasar el código actual a esta estructura** (hecho; ver «Cómo quedó el paso 1»), sin cambiar lo que hace: separar `AmistadCore` de `AmistadAPI`, crear los módulos de Inicio, Avisos, Eventos, Mensajes, Grupos y Cuenta, el `AppContainer`, las rutas y el script de reglas. Compilar con Xcode 27 (hecho).
@@ -1663,7 +1719,7 @@ Las apps adoptan lo que la API estrenó con su paso de cuenta (`d2b76b1`, «Cuen
 9. **Adoptar lo nuevo de la API**, en tres partes:
    - **9a. Entradas, registro, familia y mensajes** (hecho; ver «Cómo quedó el paso 9a»).
    - **9b. Los pendientes del 9a y lo que cambió con el dinero** (hecho; ver «Cómo quedó el paso 9b»).
-   - **9c. Taquilla, cobros, equipo, `staffEvent` y borrar la cuenta con Apple**, cuando la API fusione esos pasos.
+   - **9c. Taquilla, cobros, equipo, `staffEvent` y borrar la cuenta con Apple** (hecho, en dos partes; ver «Cómo quedó el paso 9c, parte Amistad» y «Cómo quedó el paso 9c, parte Servidores»).
 
 Los ocho pasos del plan original están cerrados. Lo que le falta a la API está en «Lo que le falta a la API»; lo que queda para publicar, en «Antes de publicar».
 
@@ -1671,7 +1727,7 @@ Los ocho pasos del plan original están cerrados. Lo que le falta a la API está
 
 Una sola lista, sin repetidos (paso 8b): lo que cada paso fue encontrando y la auditoría del cierre. Se revisó contra el schema de `main` de `amistad-api` al escribirla; lo ya resuelto salió (la `Idempotency-Key` opcional en la familia, aceptar otra vez una invitación propia, el nombre del perfil al aceptar; y, con el paso de registro de la API, que `EventSession.available` respete el cupo total del evento y que el schema nombre la razón `not_active` de `CancellationNotAllowed`) y lo que cambió está dicho como queda. Cada sección «Cómo quedó el paso N» apunta aquí.
 
-En el 9c (parte Amistad) se revisó contra el schema con el paso de cuenta y el motivo de cancelación de la API: quedan resueltos 8, 9, 17, 19, 28, 29, 30, 37, 57 y 59. Quedan escritos como «Resuelto en el 9c», sin quitarlos, para no mover la numeración mientras la parte de Servidores revisa los suyos; se quitan al juntar las dos partes. El 58 se reduce al boleto y entra el 61.
+En el 9c (sus dos partes) se revisó contra el schema de `main` de `amistad-api` (`a75cd71`: el paso de cuenta, el motivo de cancelación, la taquilla y el equipo) y salieron 8, 9, 17, 19, 28 a 30, 37, 39 a 41, 44 a 52, 57, 59 y 60; el 53 se redujo a buscar personas, el 58 al boleto, y entraron 61 a 63. **Desde el 9c los números no se reusan**: lo que sale deja su hueco (el texto fuente lo anota en un comentario), así que las citas de este documento siguen apuntando a lo mismo. Antes del 9c sí se renumeró (en el 9a, con las referencias al día; en el 9b se reusó el 57): una cita de un paso anterior al 9a o al 9b es a la numeración de su momento.
 
 En el 9b se revisó contra el schema con el paso de dinero de la API: salió el antiguo 57 (ninguna mutación de cobro lanza `feature_disabled` ni `not_configured` después de guardar: ahora es regla de la API para toda mutación idempotente, «solo salen antes de guardar nada») y entraron 57 a 60, de lo que cancela la iglesia (el 60, en la revisión del PR #17). Lo demás de pagos, taquilla y equipo sigue (`staffPaymentByKey` y `staffEvent` todavía no están en `main`).
 
@@ -1679,7 +1735,7 @@ En el 9a se volvió a revisar contra el schema y salió lo que los pasos de la A
 
 **El manifiesto**
 
-Las apps registran 62 operaciones (`trusted-documents/apps-ios.json`; la 62, `AccountDeletionCheck`, y lo que cambia del 9c, en «Cómo quedó el paso 9c, parte Amistad»). La API `main` ya tiene las 61 del 9b; le faltan las nueve del 9c (Amistad): `AccountDeletionCheck` (nueva) y los textos nuevos de `DeleteMe`, `PayRegistration`, `SharedTicket`, `Registration`, `CreateRegistration`, `CancelRegistration`, `MyRegistrations` y `HomeMine`. Se sincroniza una sola vez, después de los pasos de las apps, y va desplegado antes de publicar («Antes de publicar», paso 18).
+Las apps registran 67 operaciones (`trusted-documents/apps-ios.json`). La API `main` ya tiene las 61 del 9b; le faltan las del 9c. **Nuevas (6):** `AccountDeletionCheck` (Amistad), `StaffEvent`, `StaffPaymentByKey`, `StaffAccessRequests`, `StaffApproveAccessRequest` y `StaffRejectAccessRequest` (Servidores). **Cambian de texto (14):** `DeleteMe`, `PayRegistration`, `SharedTicket`, `Registration`, `CreateRegistration`, `CancelRegistration`, `MyRegistrations` y `HomeMine` (Amistad); `StaffMe`, `StaffAssignments`, `StaffRoster`, `StaffSearch`, `StaffBoxOfficeSale` y `StaffRecordPayment` (Servidores). Se sincroniza una sola vez, después de los pasos de las apps, y va desplegado antes de publicar («Antes de publicar», paso 18).
 
 **Eventos y registro**
 
@@ -1693,8 +1749,9 @@ Las apps registran 62 operaciones (`trusted-documents/apps-ios.json`; la 62, `Ac
 **Pago con tarjeta**
 
 7. La llave publicable de Stripe no viaja en `config`: va en la app, como llave de compilación.
-8. Resuelto en el 9c: `PriceChanged.newBalanceDue` dice lo que se debe.
-9. Resuelto en el 9c: `expectedBalanceDue` se compara siempre (también con un pago en la puerta).
+
+<!-- 8 y 9: resueltos en el 9c; los números no se reusan. -->
+
 10. Una llave repetida contesta el registro como está ahora, no como quedó entonces.
 11. `Payment.status` no distingue un cobro en proceso en Stripe de uno sin intentar (los dos `pending`).
 12. No hay aviso a la app cuando el webhook confirma un pago: la app pregunta.
@@ -1705,9 +1762,10 @@ Las apps registran 62 operaciones (`trusted-documents/apps-ios.json`; la 62, `Ac
 14. `waitlistEntries` solo trae las vigentes: una oferta vencida desaparece.
 15. `Ticket` no dice si quien lo ve puede compartirlo.
 16. `HoldExpired` no dice si la oferta de la lista de espera volvió (la API la devuelve si el registro que nació de ella vence sin pagarse y seguía vigente): la app vuelve a pedir la lista.
-17. Resuelto en el 9c: `SharedTicket.mine`, y guardar uno mío no gasta el enlace.
+
+<!-- 17: resuelto en el 9c; los números no se reusan. -->
+
 18. `shareTicket` crea un enlace vivo por llamada, sin forma de listarlos ni cancelarlos.
-19. Resuelto en el 9c: `WaitlistNotAvailable` con `no_family`.
 
 **Mensajes**
 
@@ -1722,9 +1780,9 @@ Las apps registran 62 operaciones (`trusted-documents/apps-ios.json`; la 62, `Ac
 
 26. Una lista de zonas: hoy salen de los grupos que ya llegaron.
 27. «Mis grupos» y el estado de mis solicitudes.
-28. Resuelto en el 9c: sin un celular que sirva, `validation_failed` en `input.phone`.
-29. Resuelto en el 9c: una sola regla de celular en toda la API (`PhoneNumber` en la app).
-30. Resuelto en el 9c: desde las apps sin sesión, `unauthenticated`.
+
+<!-- 28, 29 y 30: resueltos en el 9c; los números no se reusan. -->
+
 31. El teléfono o contacto de quien dirige un grupo, y cada cuánto se reúne.
 
 **Familia**
@@ -1737,14 +1795,7 @@ Las apps registran 62 operaciones (`trusted-documents/apps-ios.json`; la 62, `Ac
 
 **Cuenta**
 
-37. Resuelto en el 9c: `deleteMe(appleAuthorizationCode:)` revoca el token; la app manda el código de una confirmación con Apple.
 38. `deleteMe` se niega con registros activos: si las reglas del evento no dejan cancelar, la persona no puede borrar su cuenta desde la app (decisión del dueño, en «Antes de publicar»).
-
-**Servidores: permisos y lista**
-
-39. Lo que sale de mi alcance no llega como cambio en `staffRoster(since:)`.
-40. `staffEvent(eventId:)` con todos los días, funciones y reglas de entrada (hoy salen de `staffAssignments`, por fecha y dentro de mi alcance).
-41. `staffMe.events` no dice si el evento se canceló.
 
 **Servidores: escanear**
 
@@ -1753,16 +1804,7 @@ Las apps registran 62 operaciones (`trusted-documents/apps-ios.json`; la 62, `Ac
 
 **Servidores: taquilla y equipo**
 
-44. Buscar registros con Taquilla, sin Entrada (`staffSearch` y `staffRoster` son de Entrada).
-45. El `personId` de cada persona en la lista.
-46. Total, pagado y fecha límite de pago en la lista, o una consulta del registro.
-47. `staffRecordPayment` no regresa los boletos ni el registro.
-48. `staffBoxOfficeSale` acepta terminal sin folio.
-49. Una Coordinación con vencimiento no puede conservar el permiso sin vencimiento de otra persona.
-50. `DateTime` se responde sin milisegundos y `staffSetPermissions` compara el vencimiento exacto.
-51. Preguntar por una llave de idempotencia sin ejecutar nada.
-52. Precio de niño y formas de pago en puerta antes de cotizar, en `staffAssignments`.
-53. Buscar personas y ver las solicitudes de acceso desde Servidores.
+53. Buscar personas desde Servidores (las solicitudes de acceso, resueltas en el 9c: se suma a quien pidió).
 
 **Inicio**
 
@@ -1775,14 +1817,16 @@ Las apps registran 62 operaciones (`trusted-documents/apps-ios.json`; la 62, `Ac
 
 **Lo que cancela la iglesia**
 
-57. Resuelto en el 9c: `Registration.cancellationReason`.
 58. `Ticket` no dice que su función se canceló (`Registration.sessionCancelled` sí, desde el 9c): un boleto de mi familia lee su registro al abrirse; uno que me compartieron, o uno guardado sin señal, no lo sabe hasta que la API lo anula.
-59. Resuelto en el 9c: `HoldExpired` de un registro ya cancelado dice que se canceló.
-60. Repetir la llave de `staffRecordPayment` contesta el registro como quedó al cobrar (`registrationStatus`, lo pagado y lo que falta se guardan con la respuesta), no como está ahora: un cobro sin confirmar que sí quedó, en un registro que después se canceló, se revisa como «Pagado». Decidido: lo corrige la API (contestará el estado de hoy); la app ya lo dice y quita ese registro de la lista guardada.
 
 **Cuenta (9c)**
 
 61. No hay forma de saber, sin borrar, si `deleteMe` se negaría: la app revisa lo que ve (`AccountDeletionCheck`), y los lugares en lista de espera o un registro de otra familia donde todavía tengo lugar solo los dice `deleteMe` al intentarlo, después de confirmar con Apple.
+
+**Servidores (9c)**
+
+62. `staffSearch` no marca que un resultado vino sin boletos ni entradas por mi permiso (como `limited` en los cobros): la app lo sabe porque no tengo Entrada.
+63. `fullSyncRequired` no dice si es el margen de un cambio que ya bajé o un cambio nuevo: durante los 70 s después de una bajada completa la app lo ignora, así que un cambio de permisos nuevo en esos segundos se baja al pasar el margen (o antes, si `staffMe` ya trae la huella nueva).
 
 Lo que era de la app y no de la API salió de la lista: `waitlistOfferHours` (la app usa `offerExpiresAt`) y que `update_required` traiga la tienda y el mensaje del panel (la app ya los lee, 8a).
 
@@ -1829,6 +1873,7 @@ Una lista que se puede seguir sin leer el resto. Nada de esto va al repositorio 
 - **Servidores, la lista (7a)**: los enlaces `/servidores/eventos/<id>`, la notificación de permisos con la app cerrada, que lo guardado no se lea antes del primer desbloqueo ni quede en un respaldo, «Lista de hace…» que avanza, y la app en modo avión hasta la lista.
 - **Servidores, escanear (7b)**: leer QR reales con y sin linterna, la velocidad de la fila y el antirrebote, la vibración y los sonidos, dos teléfonos sin señal, que la pantalla no se apague y la cámara se pause con un resultado, y lo marcado al cerrar la app a la fuerza.
 - **Servidores, taquilla, totales y equipo (7c)**: una venta real en efectivo y con terminal contra la API (con el folio repetido y el precio que cambió); cortar la red a mitad de un cobro y que «Revisar» no cobre dos veces; **cerrar la app a la fuerza con un cobro en camino y que al volver la taquilla (y el cobro de cualquier registro del evento, y la pantalla del evento) abra en «Hay un cobro sin confirmar»**; atrasar el reloj del teléfono con un cobro sin confirmar y que no se reenvíe; reiniciar el teléfono y abrir la app antes de desbloquearlo con un cobro guardado; «Mi cuenta» con uno pendiente; la taquilla y un cobro abiertos en dos pestañas a la vez; que otro teléfono lea el QR de lo vendido; el teclado del monto y del celular, la hoja de la fecha de nacimiento y quitar a una persona con su campo en uso; «Marcar entrada ahora» hasta el escáner y volver del historial sin que se repita; cobrar desde «Falta pagar» con la hoja encima del resultado (la cámara en pausa) y regresar a marcar tras actualizar la lista; los totales que se refrescan cada minuto y al jalar; la hoja de permisos con el tope de vencimiento; y que la sesión siga cuando la API conteste `auth_unavailable`.
+- **Servidores, lo del 9c**: cortar la red a mitad de un cobro, quitar la Taquilla desde el panel y «Revisar» (sale «Cobrado» sin boletos); «Revisar» un cobro que no llegó (espera unos 30 s y dice que no se registró); dos ventas iguales seguidas (el aviso de la parecida); un evento sin terminal en puerta; aprobar y rechazar solicitudes de acceso desde la app, también una que otra persona ya decidió; cancelar un registro y moverlo de función desde el panel y escanear su boleto sin red después de sincronizar (dice por qué no pasa); ampliar la Entrada desde el panel y ver que la lista se baja completa una sola vez.
 - **El cierre (8a)**: la pantalla de mantenimiento y la de «Actualiza la app» (con una regla del panel y sin `storeUrl`: el texto de dónde buscarla), que vuelva a preguntar sola cada minuto, «Ya actualicé»; «Ver mis boletos guardados» en Amistad con el aviso arriba; que en Servidores, con lo guardado, la compuerta sea un aviso arriba (abrir la app durante un mantenimiento y empezar turno; arranque en frío con versión obligatoria) y que al terminar se suba lo marcado; los veredictos del escáner a un brazo de distancia con la cámara apuntando a algo claro; los interruptores de Servidores; el aviso de versión recomendada y «Ahora no»; tocar una notificación con la app cerrada; los botones, el mosaico de fecha y los iconos con la letra más grande; los colores de Servidores en el tema oscuro; «Descartar lo de otra cuenta» pasados 30 días.
 - **Cuenta y lo que estrenó la API (9c, Amistad)**: la hoja real de Apple al borrar la cuenta (confirmar, cancelar, sin red) y que la app desaparezca de Ajustes → [tu nombre] → Inicio de sesión y seguridad → «Iniciar sesión con Apple», en las dos apps; confirmar con un Apple ID que no es el de la cuenta; «Borrar de todos modos» con Apple fallando; que «Entrar» reemplace a la hoja de «Quiero unirme» cuando la sesión terminó y que vuelva sola a la confirmación; el detalle, «Mis eventos», Inicio y el boleto de una función que la iglesia acaba de cancelar.
 - **El proyecto (8b)**: una compilación de Release con las llaves reales en un teléfono (entrar con Apple y Google, recibir una notificación, cobrar con tarjeta); que el aviso de privacidad y los términos abran desde la entrada, «Más» y «Mi cuenta»; el permiso de la cámara al tocar «Escanear tarjeta» en la hoja de pago; el icono de cada app; y que App Store Connect acepte el manifiesto de privacidad al subir.

@@ -1,0 +1,41 @@
+{
+  "data": {
+    "staffApproveAccessRequest": {
+      "__typename": "StaffAccessRequestApproved",
+      "request": {
+        "id": "01a25c22-03fa-73ab-a193-5500b3043c7d",
+        "person": {
+          "id": "01a25c20-d9fa-7468-8a1a-645ab305a9ac",
+          "name": "Rita Pide"
+        },
+        "hasAccount": true,
+        "permission": "checkin",
+        "status": "approved",
+        "createdAt": "2026-12-09T12:47:42-06:00",
+        "decidedAt": "2026-12-09T12:47:42-06:00"
+      },
+      "member": {
+        "person": {
+          "id": "01a25c20-d9fa-7468-8a1a-645ab305a9ac",
+          "name": "Rita Pide"
+        },
+        "isMe": false,
+        "grants": [
+          {
+            "id": "01a25c22-0440-7329-a0b7-ce77a1d4f990",
+            "permission": "checkin",
+            "dayId": null,
+            "sessionId": "01a25c20-d8ae-73ee-9ff9-57e73a691e6c",
+            "expiresAt": null,
+            "expired": false,
+            "editable": true,
+            "grantedBy": {
+              "id": "01a25c20-d9e9-73be-92c3-3c88d1f10506",
+              "name": "Coco Coordina"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -5,10 +5,11 @@ import Observation
 /// Cobrar lo que le falta a un registro en puerta (permiso Taquilla): desde el registro (la búsqueda) o desde el
 /// resultado «Falta pagar» del escáner.
 ///
-/// Muestra a nombre de quién y cuánto falta; por omisión cobra todo el saldo. Un pago parcial se puede intentar
-/// («Cobrar solo una parte»): la API lo acepta solo si el registro tiene una fecha límite de pago por delante, y si no
-/// (`partial_not_allowed`) se explica y ya no se ofrece. La lista no dice el total ni lo pagado: se dicen con la
-/// respuesta. Efectivo, o terminal con su folio (que no se puede repetir).
+/// Muestra a nombre de quién, el total, lo pagado y cuánto falta (de la lista); por omisión cobra todo el saldo. Un pago
+/// parcial se ofrece («Cobrar solo una parte») si el registro tiene una fecha límite de pago por delante (o la lista no lo
+/// dice); si la API contesta que se paga completo (`partial_not_allowed`), se explica y ya no se ofrece. Solo las formas
+/// de pago que el evento acepta en puerta (`doorMethods`): efectivo, o terminal con su folio (obligatorio, único en el
+/// evento).
 ///
 /// Solo con red, y sin doble cobro, como la venta (`BoxOfficeViewModel`): el pago sale por `PendingCharges`, guardado
 /// con su llave antes de mandarlo. Sin respuesta queda «No supimos si se cobró · Revisar» y, mientras no se confirme,
@@ -45,6 +46,11 @@ public final class CollectPaymentViewModel: Identifiable {
     public private(set) var partialRefused = false
     /// Lo que falta por pagar ahora (de la lista, o de la última respuesta).
     public private(set) var balanceDueCents: Int
+    /// Las formas de pago que el evento acepta en puerta (`doorMethods`), en el orden en que se ofrecen. Hasta saberlas,
+    /// efectivo y terminal (la API decide: `method_not_allowed`).
+    public private(set) var methods: [PaymentMethod] = [.cash, .terminal]
+    /// Al revisar un cobro sin confirmar: cobró, y mi Taquilla ya no cubre ese registro (solo el cobro).
+    public private(set) var limitedCharge = false
 
     private let generation: Int
     private let charges: PendingCharges
@@ -56,11 +62,14 @@ public final class CollectPaymentViewModel: Identifiable {
 
     /// - Parameters:
     ///   - sessionDayId: el día de la función del registro, si se sabe (un permiso de ese día también alcanza).
+    ///   - doorMethods: cómo saber las formas de pago que el evento acepta en puerta (`staffEvent.doorMethods`), al abrir;
+    ///     `nil` si no se pudo.
     ///   - charges: los cobros sin confirmar (compartidos con las demás pantallas que cobran).
     public init(
         eventId: String,
         registration: RosterRegistration,
         sessionDayId: String? = nil,
+        doorMethods: (@MainActor () async -> [PaymentMethod]?)? = nil,
         charges: PendingCharges,
         session: any SessionStatus,
         profile: @escaping @MainActor () -> StaffProfile?,
@@ -78,7 +87,10 @@ public final class CollectPaymentViewModel: Identifiable {
         generation = session.generation
         balanceDueCents = registration.amountDueCents
         amountText = Money.pesosText(registration.amountDueCents)
+        loadDoorMethods = doorMethods
     }
+
+    private let loadDoorMethods: (@MainActor () async -> [PaymentMethod]?)?
 
     // MARK: - Lo que se muestra
 
@@ -97,7 +109,8 @@ public final class CollectPaymentViewModel: Identifiable {
 
     /// Sin permiso, el aviso; `nil` con permiso.
     public var closedNotice: String? {
-        hasPermission ? nil : BoxOfficeText.noPermission
+        guard !hasPermission else { return nil }
+        return session.isSignedIn && profile()?.event(eventId)?.cancelled == true ? BoxOfficeText.eventCancelled : BoxOfficeText.noPermission
     }
 
     /// El cobro sin confirmar de este evento, si hay (de esta pantalla o de cualquier otra).
@@ -112,10 +125,23 @@ public final class CollectPaymentViewModel: Identifiable {
     public var canLeave: Bool { !isCharging }
 
     /// Se puede cambiar lo escrito y cobrar: no con un cobro en camino ni con uno sin confirmar en el evento.
-    public var canEdit: Bool { !isCharging && pending == nil && recorded == nil }
+    public var canEdit: Bool { !isCharging && pending == nil && recorded == nil && !limitedCharge }
 
-    /// Se ofrece cobrar solo una parte: mientras la API no diga que este registro se paga completo.
-    public var offersPartial: Bool { !partialRefused && balanceDueCents > 1 }
+    /// Se ofrece cobrar solo una parte: si el registro tiene una fecha límite de pago por delante (o la lista no lo dice),
+    /// mientras la API no diga que se paga completo.
+    public var offersPartial: Bool {
+        guard !partialRefused, balanceDueCents > 1 else { return false }
+        return registration.payBy.map { $0 > now() } ?? (registration.totalCents == nil)
+    }
+
+    /// «Total $500 · pagado $250», de la lista; `nil` si la lista no lo dice (una guardada antes del 9c).
+    public var figures: String? {
+        guard let total = registration.totalCents, let paid = registration.paidCents else { return nil }
+        return "Total \(Fmt.money(total)) · pagado \(Fmt.money(paid))"
+    }
+
+    /// El evento no cobra en puerta: no se ofrece cobrar.
+    public var noDoorMethods: Bool { methods.isEmpty }
 
     /// Lo que se cobraría: todo el saldo, o lo escrito. `nil` si lo escrito no es un monto.
     public var amountCents: Int? {
@@ -127,32 +153,47 @@ public final class CollectPaymentViewModel: Identifiable {
         amountCents.map { "Cobrar \(Fmt.money($0))" } ?? "Cobrar"
     }
 
-    /// La API dijo que ya no se le puede cobrar: cancelado, ya pagado o vencido sin lugar. Solo queda cerrar.
+    /// La API dijo que ya no se le puede cobrar: cancelado, ya pagado o vencido sin lugar. Solo queda cerrar. Igual si el
+    /// evento no cobra en puerta.
     public var cannotPay: Bool {
         switch refusal?.reason {
         case .notPayable?, .nothingDue?, .noRoom?: true
-        default: false
+        default: noDoorMethods
         }
     }
 
     /// Quedó pagado: ya puede entrar.
     public var isPaid: Bool { recorded?.status == .confirmed }
 
-    /// «Pagado», «Pago parcial», o «Cancelado» si el registro se canceló después del cobro.
+    /// «Pagado», «Pago parcial», «Cancelado» si el registro se canceló después del cobro (también con `limited`), o
+    /// «Cobrado» si mi Taquilla ya no cubre ese registro.
     public var resultTitle: String {
-        recorded?.status == .cancelled ? "Cancelado" : isPaid ? "Pagado" : "Pago parcial"
+        if recorded?.status == .cancelled { return "Cancelado" }
+        if limitedCharge || recorded?.limited == true { return "Cobrado" }
+        return isPaid ? "Pagado" : "Pago parcial"
+    }
+
+    /// El resultado se muestra como bueno: pagado, o cobrado sin que se cancelara después.
+    public var resultIsGood: Bool {
+        guard recorded?.status != .cancelled else { return false }
+        return isPaid || limitedCharge || recorded?.limited == true
     }
 
     /// Después de cobrar: «Pagado · total $700 · pagado $700» o «Quedan $300 por pagar» (o que se canceló después).
     public var summary: String? {
+        if limitedCharge { return BoxOfficeText.limited }
         guard let recorded else { return nil }
+        if recorded.limited {
+            // Sin el registro: solo el cobro y su estado de hoy. Si se canceló después, también se dice.
+            return recorded.status == .cancelled ? "\(BoxOfficeText.limited) \(BoxOfficeText.cancelledAfterward)" : BoxOfficeText.limited
+        }
         let figures = "Total \(Fmt.money(recorded.totalCents)) · pagado \(Fmt.money(recorded.amountPaidCents))"
         switch recorded.status {
         case .confirmed:
             return "Pagado. \(figures)."
         case .cancelled:
             // El cobro sí quedó, y el registro se canceló después: no se dice «pagado».
-            return "El cobro sí quedó registrado, pero después se canceló el registro: \(BoxOfficeText.refundedAfterward)"
+            return BoxOfficeText.cancelledAfterward
         default:
             return "Quedan \(Fmt.money(recorded.balanceDueCents)) por pagar. \(figures)."
         }
@@ -163,11 +204,14 @@ public final class CollectPaymentViewModel: Identifiable {
     /// Al abrir: el cobro sin confirmar del evento, si hay.
     public func open() async {
         await charges.load(eventId: eventId)
+        guard let loadDoorMethods, let accepted = await loadDoorMethods() else { return }
+        methods = [PaymentMethod.cash, .terminal].filter(accepted.contains)
+        if !methods.contains(method), let first = methods.first { method = first }
     }
 
     /// «Cobrar $250»: revisa el monto y el folio, lo guarda con una llave nueva y lo manda.
     public func pay() async {
-        guard canEdit, hasPermission, !cannotPay else { return }
+        guard canEdit, hasPermission, !cannotPay, methods.contains(method) else { return }
         fieldErrors = [:]
         guard let amount = amountCents else {
             fieldErrors["amount"] = "Escribe un monto válido, como 250 o 250.50."
@@ -258,6 +302,12 @@ public final class CollectPaymentViewModel: Identifiable {
             self.recorded = recorded
             balanceDueCents = recorded.balanceDueCents
             refusal = nil
+        case .charged:
+            problem = nil
+            limitedCharge = true
+            refusal = nil
+        case .notCharged:
+            problem = BoxOfficeText.notCharged
         case .paymentRefused(let refusal):
             self.refusal = refusal
             switch refusal.reason {
@@ -267,7 +317,7 @@ public final class CollectPaymentViewModel: Identifiable {
             case .amountTooLarge:
                 balanceDueCents = refusal.balanceDueCents
                 amountText = Money.pesosText(refusal.balanceDueCents)
-            case .notPayable, .nothingDue, .noRoom, .unknown:
+            case .notPayable, .nothingDue, .noRoom, .methodNotAllowed, .unknown:
                 break
             }
             problem = reviewed ? BoxOfficeText.unconfirmedRefused(refusal) : BoxOfficeText.refusal(refusal)

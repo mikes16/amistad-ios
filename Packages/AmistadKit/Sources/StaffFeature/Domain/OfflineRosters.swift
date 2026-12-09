@@ -22,8 +22,21 @@ import Foundation
 /// una lista a medias presentada como completa.
 ///
 /// **Actualizar.** Después, solo lo que cambió: `since` es el `serverTime` de la primera página de la bajada
-/// anterior. Lo que llega reemplaza; lo cancelado o vencido se quita; aplicar lo mismo dos veces da lo mismo. Si se
-/// corta, no se aplica nada y la siguiente vez se pide desde el mismo `since`.
+/// anterior. Lo que llega reemplaza; lo cancelado o vencido se quita; y **después** sale lo de `removed` (cancelado,
+/// vencido o movido fuera de lo que cubro), con su motivo y las huellas de sus boletos guardados para decir en la puerta
+/// por qué no pasa (un registro que vuelve en una actualización deja de contarse como salido). Aplicar lo mismo dos veces
+/// da lo mismo. Si se corta, no se aplica nada y la siguiente vez se pide desde el mismo `since`.
+///
+/// **Bajarla completa otra vez.** Si la API dice `fullSyncRequired` (cambió mi Entrada, se guardaron funciones con
+/// Entrada por día, salieron demasiados o `since` es muy viejo), de esa respuesta no se aplica nada y `since` no avanza:
+/// se baja completa y, al terminar, reemplaza a la guardada, que **sigue sirviendo** mientras tanto (también para
+/// escanear sin red). Si la bajada falla, la lista queda pendiente de renovarse (`needsRenewal`) y cada sincronización la
+/// vuelve a bajar completa hasta lograrlo. También cuando `staffMe` contesta otros permisos de Entrada que los de la
+/// última bajada completa (`permissionsAnswered`). Durante `settleAfterFull` (70 s) después de una bajada completa, un
+/// `fullSyncRequired` no la vuelve a bajar (el aviso sigue en `true` durante el margen de 60 s de la API, también después
+/// de bajarla): se queda la recién bajada, sin aplicar nada, y `since` no avanza, así que pasado ese tiempo la siguiente
+/// actualización vuelve a preguntar. Nada de esto toca la cola de escaneos: la lista guardada y lo escaneado sin subir
+/// son cosas distintas.
 ///
 /// **Una a la vez por evento.** Si se pide otra mientras una va en camino, al terminar esa se pide una vez más (con
 /// lo último que se pidió), y quien la pidió espera a que termine esa última. Las peticiones van en una tarea propia:
@@ -81,6 +94,12 @@ public final class OfflineRosters {
     private struct SessionChanged: Error {}
     /// Se borró lo del evento mientras llegaba.
     private struct Removed: Error {}
+    /// La API pidió bajar la lista completa.
+    private struct FullSyncRequired: Error {}
+
+    /// Cuánto se espera, después de una bajada completa, para pedir otra actualización con `since`: los 60 s del margen
+    /// de la API y 10 más.
+    public static let settleAfterFull: Duration = .seconds(70)
 
     private let store: any RosterStore
     private let changes: any RosterChanges
@@ -100,11 +119,19 @@ public final class OfflineRosters {
     private var requests: [String: Request] = [:]
     /// Se pidió bajar la lista completa (aunque haya una guardada) y todavía no se empieza.
     private var fullRequested: Set<String> = []
+    /// La lista guardada hay que renovarla completa (lo pidió la API con `fullSyncRequired`, o `staffMe` trajo otros
+    /// permisos de Entrada): sigue sirviendo, y cada sincronización la baja completa hasta que una lo logre.
+    private var renewing: Set<String> = []
     private var partials: [String: Partial] = [:]
     /// Cuántas veces se borró lo de cada evento: una sincronización que empezó antes de un borrado se detiene.
     private var removals: [String: Int] = [:]
     /// Lo último leído o guardado de cada evento en esta sesión: volver a leerlo no abre el archivo.
     private var cache: [String: StoredRoster] = [:]
+    /// Cuándo terminó la última bajada completa de cada evento (reloj que no salta).
+    private var fullSyncedAt: [String: ContinuousClock.Instant] = [:]
+    /// La huella de mi Entrada en cada evento, de la última respuesta de `staffMe`.
+    private var fingerprints: [String: String] = [:]
+    private let elapsed: @Sendable () -> ContinuousClock.Instant
 
     /// - Parameters:
     ///   - changes: dónde se anota cada cambio a lo guardado de un evento (la presentación lo observa).
@@ -115,7 +142,8 @@ public final class OfflineRosters {
         repository: any RosterRepository,
         changes: any RosterChanges,
         pageSize: Int = 100,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        elapsed: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
         self.store = store
         self.changes = changes
@@ -123,6 +151,7 @@ public final class OfflineRosters {
         self.repository = repository
         self.pageSize = pageSize
         self.now = now
+        self.elapsed = elapsed
         seen = (session.generation, session.isSignedIn)
     }
 
@@ -168,10 +197,47 @@ public final class OfflineRosters {
         return stored.scope == scope ? stored : nil
     }
 
+    /// Un registro de la lista guardada del evento (de la cuenta con sesión), sea cual sea la huella con que se bajó: para
+    /// nombrar a quién se le vendió algo (`similarRecentSale`). `nil` si no está.
+    public func registration(id: String, eventId: String) async -> RosterRegistration? {
+        await checkSession()
+        guard session.isSignedIn, let owner = session.accountKey else { return nil }
+        let generation = session.generation
+        let stored: StoredRoster?
+        if let cached = cache[eventId] {
+            stored = cached
+        } else {
+            stored = await queue.value { [store] in await store.load(eventId: eventId) }
+        }
+        guard session.generation == generation, let stored, stored.owner == owner else { return nil }
+        return stored.registrations.first { $0.id == id }
+    }
+
     /// El servidor contestó mis permisos: se borran las listas (y las bajadas a medias) de los eventos donde ya no
     /// tengo Entrada.
     public func keep(only eventIds: Set<String>) async {
         await forget(Set(await storedOrStarted()).subtracting(eventIds))
+    }
+
+    /// `staffMe` contestó: la huella de mi Entrada en cada evento (`StaffEvent.checkinFingerprint`). Si la lista guardada
+    /// de un evento se bajó completa con otra, la siguiente sincronización la baja completa otra vez (una actualización
+    /// no trae lo que mis permisos nuevos alcanzan). Una lista guardada sin huella (de antes del 9c) la toma en su
+    /// siguiente bajada completa.
+    public func permissionsAnswered(_ fingerprints: [String: String]) async {
+        self.fingerprints = fingerprints
+        await checkSession()
+        guard session.isSignedIn, let owner = session.accountKey else { return }
+        for (eventId, fingerprint) in fingerprints.sorted(by: { $0.key < $1.key }) {
+            let stored: StoredRoster?
+            if let cached = cache[eventId] {
+                stored = cached
+            } else {
+                stored = await queue.value { [store] in await store.load(eventId: eventId) }
+            }
+            if let stored, stored.owner == owner, let saved = stored.fingerprint, saved != fingerprint {
+                renewing.insert(eventId)
+            }
+        }
     }
 
     /// Se borran las listas (y las bajadas a medias) de estos eventos. Sin respuesta del servidor, para los de una
@@ -227,10 +293,17 @@ public final class OfflineRosters {
         await change(eventId) { $0.inserting(registration) }
     }
 
-    /// Un pago que acaba de cobrar la taquilla: el registro de la lista guardada queda con lo que contestó la API (su
-    /// estado y lo que falta). Mismas reglas que `record`.
+    /// Un pago que acaba de cobrar la taquilla: el registro de la lista guardada queda como lo contestó la API (el
+    /// registro entero, si lo trae; si no, su estado y lo que falta), o sale si ya no tiene lugar. Solo un registro que
+    /// ya está en la lista: uno que no está (fuera de mi Entrada) no entra por cobrarle. Con `limited` no se toca nada.
+    /// Mismas reglas que `record`.
     public func paid(_ payment: PaymentRecorded, eventId: String) async {
-        await change(eventId) { $0.paying(payment) }
+        guard !payment.limited else { return }
+        if let registration = payment.registration {
+            await change(eventId) { $0.replacing(registration) }
+        } else {
+            await change(eventId) { $0.paying(payment) }
+        }
     }
 
     /// Cambia la lista guardada del evento, si es de la cuenta con sesión; no si se borró o cambió la sesión mientras
@@ -277,6 +350,12 @@ public final class OfflineRosters {
         return await sync(eventId: eventId, scope: stored.scope, keys: stored.ticketKeys)
     }
 
+    /// La lista guardada del evento está pendiente de renovarse completa (la API o mis permisos lo pidieron y todavía no
+    /// se logra): sigue sirviendo mientras tanto.
+    public func needsRenewal(eventId: String) -> Bool {
+        renewing.contains(eventId)
+    }
+
     /// Cuántos registros lleva una bajada completa en camino (o cortada), y de cuántos (lo dice la API); `nil` si no hay.
     public func downloading(eventId: String) -> RosterDownload? {
         partials[eventId].map { RosterDownload(count: $0.registrations.count, total: $0.total) }
@@ -296,18 +375,36 @@ public final class OfflineRosters {
         }
         // Después de leer: leer puede borrar la lista de otra cuenta, y eso no detiene esta.
         let removed = removals[eventId, default: 0]
-        let full = fullRequested.remove(eventId) != nil
+        let full = fullRequested.remove(eventId) != nil || renewing.contains(eventId)
+        // Se bajó completa (y la nueva reemplaza a la guardada).
+        var whole = false
         do {
             let roster: StoredRoster
             if let current, !full {
-                roster = try await update(current, eventId: eventId, request: request, generation: generation, removed: removed)
+                do {
+                    roster = try await update(current, eventId: eventId, request: request, generation: generation, removed: removed)
+                } catch is FullSyncRequired {
+                    // Recién bajada completa: el aviso sigue en `true` durante el margen de la API (60 s). La lista
+                    // guardada es de hace un momento; no se vuelve a bajar ni se aplica nada.
+                    if let last = fullSyncedAt[eventId], elapsed() - last < Self.settleAfterFull {
+                        return Result(roster: current, status: .synced)
+                    }
+                    // Hay que bajarla completa: de esta respuesta no se aplica nada y `since` no avanza. La guardada sigue
+                    // sirviendo hasta que la nueva la reemplace; si esta bajada falla, la siguiente sincronización la
+                    // vuelve a intentar.
+                    renewing.insert(eventId)
+                    roster = try await download(eventId: eventId, owner: owner, request: request, generation: generation, removed: removed)
+                    whole = true
+                }
             } else {
                 // Sin lista, con otros permisos o pedida completa: se baja completa.
                 roster = try await download(eventId: eventId, owner: owner, request: request, generation: generation, removed: removed)
+                whole = true
             }
             guard await queue.value({ [store] in await store.save(roster) }) else {
                 return Result(roster: current, status: .notSaved)
             }
+            if whole { renewing.remove(eventId) }
             // Un borrado que llegó mientras se escribía: el archivo ya se quitó (va después en la fila); la lista
             // tampoco se queda en memoria.
             guard removals[eventId, default: 0] == removed else { return Result(roster: nil, status: .noPermission) }
@@ -363,6 +460,7 @@ public final class OfflineRosters {
             if !page.hasNextPage { break }
         }
         partials[eventId] = nil
+        fullSyncedAt[eventId] = elapsed()
         return StoredRoster(
             eventId: eventId,
             owner: owner,
@@ -370,25 +468,30 @@ public final class OfflineRosters {
             registrations: partial.registrations.values.sorted { $0.id < $1.id },
             since: partial.serverTime ?? now(),
             syncedAt: now(),
-            ticketKeys: request.keys
+            ticketKeys: request.keys,
+            fingerprint: fingerprints[eventId]
         )
     }
 
-    /// Solo lo que cambió desde la bajada anterior. Se aplica todo junto al final.
+    /// Solo lo que cambió desde la bajada anterior: `nodes` y, después, `removed`. Se aplica todo junto al final. Si la API
+    /// pide bajarla completa, no se aplica nada.
     private func update(_ base: StoredRoster, eventId: String, request: Request, generation: Int, removed: Int) async throws -> StoredRoster {
         var changes: [RosterRegistration] = []
+        var gone: [RosterRemoval] = []
         var cursor: String?
         var serverTime: Date?
         while true {
             let page = try await repository.roster(eventId: eventId, first: pageSize, after: cursor, since: base.since)
             try check(eventId, generation: generation, removed: removed)
+            if page.fullSyncRequired { throw FullSyncRequired() }
             if page.hasNextPage, page.endCursor == nil { throw IncompletePage() }
             serverTime = serverTime ?? page.serverTime
             changes += page.registrations
+            gone += page.removed
             cursor = page.endCursor
             if !page.hasNextPage { break }
         }
-        return base.applying(changes, since: serverTime ?? base.since, syncedAt: now(), ticketKeys: request.keys)
+        return base.applying(changes, removed: gone, since: serverTime ?? base.since, syncedAt: now(), ticketKeys: request.keys)
     }
 
     /// Los eventos con lista guardada o con una bajada a medias.
@@ -402,6 +505,7 @@ public final class OfflineRosters {
     private func remove(_ eventId: String) async {
         removals[eventId, default: 0] += 1
         partials[eventId] = nil
+        renewing.remove(eventId)
         cache[eventId] = nil
         if !(await queue.value({ [store] in await store.remove(eventId: eventId) })) { needsRetry = true }
         changed(eventId)

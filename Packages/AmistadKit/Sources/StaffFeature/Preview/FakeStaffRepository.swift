@@ -194,6 +194,13 @@ public actor FakeStaffRepository: StaffAPI {
     private var paymentAnswer: PaymentOutcome?
     private var totalsAnswer: StaffTotals?
     private var teamAnswer: [TeamMember] = TeamMember.samples
+    /// Lo que contesta `charge(eventId:key:)` por llave; sin respuesta fijada, lo que se vendió o cobró con ella.
+    private var chargeAnswers: [UUID: DoorCharge?] = [:]
+    public private(set) var chargeRequests: [UUID] = []
+    /// Las solicitudes de acceso pendientes de los eventos que coordino.
+    private var pendingRequests: [TeamAccessRequest] = TeamAccessRequest.samples
+    public private(set) var decisions: [(requestId: String, approved: Bool, permissions: [PermissionInput])] = []
+    public private(set) var eventRequests: [String] = []
 
     public init(
         profile: StaffProfile = .sample,
@@ -214,6 +221,9 @@ public actor FakeStaffRepository: StaffAPI {
     public func setPayment(_ answer: PaymentOutcome?) { paymentAnswer = answer }
     public func setTotals(_ answer: StaffTotals?) { totalsAnswer = answer }
     public func setTeam(_ answer: [TeamMember]) { teamAnswer = answer }
+    /// Lo que contesta preguntar por esa llave (`nil`: que no ha cobrado).
+    public func setCharge(_ answer: DoorCharge?, for key: UUID) { chargeAnswers[key] = .some(answer) }
+    public func setAccessRequests(_ requests: [TeamAccessRequest]) { pendingRequests = requests }
 
     /// Desde ahora todo falla con `error` (`nil`: ya no).
     public func setFailure(_ error: (any Error)?) { self.error = error }
@@ -234,6 +244,26 @@ public actor FakeStaffRepository: StaffAPI {
         assignmentRequests.append(date)
         if let error { throw error }
         return assignmentsByDay[date] ?? []
+    }
+
+    /// El evento con lo de todas sus fechas juntas.
+    public func event(id: String) async throws -> StaffAssignment {
+        eventRequests.append(id)
+        if let error { throw error }
+        let found = assignmentsByDay.keys.sorted().flatMap { assignmentsByDay[$0] ?? [] }.filter { $0.id == id }
+        guard let first = found.first else { throw AppError(.failed, code: "permission_denied") }
+        var days: [StaffDay] = []
+        var sessions: [StaffSession] = []
+        for assignment in found {
+            days += assignment.days.filter { day in !days.contains { $0.id == day.id } }
+            sessions += assignment.sessions.filter { session in !sessions.contains { $0.id == session.id } }
+        }
+        return StaffAssignment(
+            id: first.id, title: first.title, startsOn: first.startsOn, endsOn: first.endsOn, cancelled: found.contains(where: \.cancelled),
+            ticketing: first.ticketing, checkinMode: first.checkinMode, reentryAllowed: first.reentryAllowed,
+            credentials: first.credentials, points: first.points, grants: first.grants, days: days, sessions: sessions,
+            doorMethods: first.doorMethods, doorPrices: first.doorPrices
+        )
     }
 
     public func requestAccess(eventId: String?, permission: StaffPermission?) async throws -> StaffAccessRequest {
@@ -358,6 +388,23 @@ public actor FakeStaffRepository: StaffAPI {
         ))
     }
 
+    public func charge(eventId: String, key: UUID) async throws -> DoorCharge? {
+        chargeRequests.append(key)
+        if let error { throw error }
+        if let answer = chargeAnswers[key] { return answer }
+        if let sale = sales.first(where: { $0.key == key }) {
+            return DoorCharge(
+                operation: .sale, registrationId: "r_door_\((sales.firstIndex { $0.key == key } ?? 0) + 1)", payment: nil,
+                limited: false, sale: nil
+            ).withPayment(sale.expectedTotalCents > 0 ? sale.expectedTotalCents : nil, method: sale.payment, at: serverTime)
+        }
+        if let payment = payments.first(where: { $0.key == key }) {
+            return DoorCharge(operation: .payment, registrationId: payment.request.registrationId, payment: nil, limited: false)
+                .withPayment(payment.request.amountCents, method: payment.request.payment, at: serverTime)
+        }
+        return nil
+    }
+
     public func totals(eventId: String) async throws -> StaffTotals {
         totalsRequests += 1
         if let error { throw error }
@@ -390,6 +437,75 @@ public actor FakeStaffRepository: StaffAPI {
         teamAnswer = teamAnswer.map { $0.personId == personId ? member : $0 }
         return member
     }
+
+    public func accessRequests(eventId: String) async throws -> [TeamAccessRequest] {
+        if let error { throw error }
+        return pendingRequests
+    }
+
+    public func approve(requestId: String, permissions: [PermissionInput]) async throws -> AccessDecision {
+        decisions.append((requestId, true, permissions))
+        if let error { throw error }
+        guard let request = pendingRequests.first(where: { $0.id == requestId }) else {
+            return .notPending(.approved, message: "Esa solicitud ya se decidió.")
+        }
+        pendingRequests.removeAll { $0.personId == request.personId }
+        let member = TeamMember(
+            personId: request.personId, name: request.name, isMe: false,
+            grants: permissions.enumerated().map { index, permission in
+                TeamGrant(
+                    id: "g_ok_\(decisions.count)_\(index)", permission: permission.permission, dayId: permission.dayId,
+                    sessionId: permission.sessionId, expiresAt: permission.expiresAt, expired: false, editable: true,
+                    grantedBy: profile.name
+                )
+            }
+        )
+        teamAnswer = teamAnswer.filter { $0.personId != member.personId } + [member]
+        return .approved(request.deciding(.approved, at: serverTime), member: member)
+    }
+
+    public func reject(requestId: String) async throws -> AccessDecision {
+        decisions.append((requestId, false, []))
+        if let error { throw error }
+        guard let request = pendingRequests.first(where: { $0.id == requestId }) else {
+            return .notPending(.rejected, message: "Esa solicitud ya se decidió.")
+        }
+        pendingRequests.removeAll { $0.id == requestId }
+        return .rejected(request.deciding(.rejected, at: serverTime))
+    }
+}
+
+extension DoorCharge {
+    /// El mismo, con el pago de ese monto (sin pago si es `nil`: una venta sin costo).
+    func withPayment(_ amountCents: Int?, method: DoorPaymentInput, at date: Date) -> DoorCharge {
+        DoorCharge(
+            operation: operation, registrationId: registrationId,
+            payment: amountCents.map { DoorPayment(id: "pay_key", method: method.method, amountCents: $0, reference: method.reference, createdAt: date) },
+            limited: limited, sale: sale, recorded: recorded
+        )
+    }
+}
+
+public extension TeamAccessRequest {
+    /// La misma, ya decidida.
+    func deciding(_ status: StaffAccessRequest.Status, at date: Date) -> TeamAccessRequest {
+        TeamAccessRequest(
+            id: id, personId: personId, name: name, hasAccount: hasAccount, permission: permission, status: status,
+            createdAt: createdAt, decidedAt: date
+        )
+    }
+
+    /// Dos solicitudes de ejemplo: Ernesto pide Entrada; Fernanda, sin cuenta, no dijo qué.
+    static let samples: [TeamAccessRequest] = [
+        TeamAccessRequest(
+            id: "rq_ernesto", personId: "p_ernesto", name: "Ernesto Gil", hasAccount: true, permission: .checkin, status: .pending,
+            createdAt: Date(timeIntervalSince1970: 1_796_900_000), decidedAt: nil
+        ),
+        TeamAccessRequest(
+            id: "rq_fernanda", personId: "p_fernanda", name: "Fernanda Ruiz", hasAccount: false, permission: nil, status: .pending,
+            createdAt: Date(timeIntervalSince1970: 1_796_950_000), decidedAt: nil
+        ),
+    ]
 }
 
 /// Las listas guardadas en memoria, para vistas previas y pruebas. Un borrado que falla deja la lista marcada: no se

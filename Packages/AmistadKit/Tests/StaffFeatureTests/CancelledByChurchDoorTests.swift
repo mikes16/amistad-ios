@@ -177,4 +177,5 @@ private struct ScriptedBoxOffice: BoxOfficeRepository {
         if let outcome { return outcome }
         throw error
     }
+    func charge(eventId: String, key: UUID) async throws -> DoorCharge? { throw error }
 }

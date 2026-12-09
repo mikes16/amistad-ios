@@ -124,7 +124,9 @@ struct StaffEventTests {
                 PaymentRequest(eventId: "ev_1", registrationId: "r_2", amountCents: 100, payment: DoorPaymentInput(method: .cash, reference: nil)),
                 names: ["Laura Méndez"]
             ),
-            sentAt: december12.addingTimeInterval(-7 * 3600)
+            sentAt: december12.addingTimeInterval(-7 * 3600),
+            // Preguntar por su llave dio otro cobro: se revisa en el panel.
+            mismatch: true
         )
         let chargeStore = MemoryPendingChargeStore([charge])
         let charges = PendingCharges(
@@ -241,22 +243,21 @@ struct StaffEventTests {
         let model = screen([event], repository: repository)
         #expect(model.entryRules == nil)
         await model.loadDetails()
-        // Desde ayer (hoy es el 12): el que empezó antes ya no se pide.
-        #expect(await repository.assignmentRequests == [11, 12, 13].map { CalendarDay(year: 2026, month: 12, day: $0) })
+        // El evento entero, en una consulta (`staffEvent`).
+        #expect(await repository.eventRequests == ["ev_1"])
+        #expect(await repository.assignmentRequests.isEmpty)
         #expect(model.details?.days.map(\.id) == ["d_11", "d_13"])
         #expect(model.details?.sessions.map(\.id) == ["se_a", "se_b"])
         #expect(model.isCancelled)
         #expect(model.entryRules == "Una entrada por día · Se permite reingreso · Se entrega: gafete, pulsera")
     }
 
-    @Test func aLongEventAsksForTwoWeeksFromYesterdayAtMostAndAFailureLeavesNoDetails() async {
+    @Test func aLongEventIsAskedOnceAndAFailureLeavesNoDetails() async {
         let long = staffEvent(grants: [grant(.checkin)], startsOn: CalendarDay(year: 2026, month: 11, day: 1), endsOn: CalendarDay(year: 2027, month: 1, day: 31))
         let repository = FakeStaffRepository()
         await screen([long], repository: repository).loadDetails()
-        let asked = await repository.assignmentRequests
-        #expect(asked.count == 14)
-        #expect(asked.first == CalendarDay(year: 2026, month: 12, day: 11), "Desde ayer, no desde que empezó")
-        #expect(asked.last == CalendarDay(year: 2026, month: 12, day: 24), "Hasta hoy + 12")
+        #expect(await repository.eventRequests == ["ev_1"], "Una consulta, sin importar cuánto dure")
+        #expect(await repository.assignmentRequests.isEmpty)
 
         let failing = screen([staffEvent(grants: [grant(.checkin)])], repository: FakeStaffRepository(failing: true))
         await failing.loadDetails()
@@ -485,9 +486,9 @@ struct StaffEventTests {
         let gated = GatedStaff()
         let model = screen([staffEvent(grants: [grant(.boxOffice)])], repository: gated)
         let loading = Task { await model.loadDetails() }
-        await gated.assignments.requested()
+        await gated.event.requested()
         session.switchAccount()
-        await gated.assignments.answer([assignment(cancelled: true)])
+        await gated.event.answer(assignment(cancelled: true))
         await loading.value
         #expect(model.details == nil)
         #expect(!model.isCancelled)

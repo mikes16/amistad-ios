@@ -1,0 +1,10 @@
+{
+  "data": {
+    "staffApproveAccessRequest": {
+      "__typename": "AccessRequestNotPending",
+      "code": "AccessRequestNotPending.code",
+      "message": "AccessRequestNotPending.message",
+      "status": "approved"
+    }
+  }
+}

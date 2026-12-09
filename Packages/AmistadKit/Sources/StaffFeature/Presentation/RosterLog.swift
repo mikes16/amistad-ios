@@ -27,8 +27,11 @@ public extension OfflineRosters {
         session: any SessionAccount,
         repository: any RosterRepository,
         pageSize: Int = 100,
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        elapsed: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) {
-        self.init(store: store, session: session, repository: repository, changes: RosterLog(), pageSize: pageSize, now: now)
+        self.init(
+            store: store, session: session, repository: repository, changes: RosterLog(), pageSize: pageSize, now: now, elapsed: elapsed
+        )
     }
 }

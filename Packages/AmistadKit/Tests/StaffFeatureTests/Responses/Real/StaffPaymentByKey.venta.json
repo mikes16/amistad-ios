@@ -1,0 +1,72 @@
+{
+  "data": {
+    "staffPaymentByKey": {
+      "operation": "sale",
+      "registrationId": "01a25c22-022c-768a-9cd5-b357fa1c9d26",
+      "limited": false,
+      "payment": {
+        "id": "01a25c22-0231-704f-9a43-72d2456c3333",
+        "method": "cash",
+        "amountCents": 25000,
+        "currency": "MXN",
+        "reference": null,
+        "createdAt": "2026-12-09T12:47:42-06:00"
+      },
+      "sale": {
+        "limited": false,
+        "totalCents": 25000,
+        "payment": {
+          "id": "01a25c22-0231-704f-9a43-72d2456c3333",
+          "method": "cash",
+          "amountCents": 25000,
+          "currency": "MXN",
+          "reference": null,
+          "createdAt": "2026-12-09T12:47:42-06:00"
+        },
+        "registration": {
+          "id": "01a25c22-022c-768a-9cd5-b357fa1c9d26",
+          "status": "confirmed",
+          "sessionId": "01a25c20-d8af-7230-bcac-83603bd098c4",
+          "contactName": "Karla Puerta",
+          "phoneLast4": "5678",
+          "paymentState": "paid",
+          "amountDueCents": 0,
+          "totalCents": 25000,
+          "paidCents": 25000,
+          "payBy": null,
+          "attendees": [
+            {
+              "id": "01a25c22-022e-71d1-8a26-413c20b58d15",
+              "name": "Karla Puerta",
+              "active": true,
+              "personId": null
+            }
+          ],
+          "tickets": [
+            {
+              "id": "01a25c22-0239-75de-9bb6-051cd967fa6b",
+              "kind": "ticket",
+              "status": "active",
+              "codeHash": "IfbDxepFvdrWPGAgW9EyWNKS9pAzayOJLcTSapSvkuc",
+              "attendeeId": null
+            }
+          ],
+          "checkins": [],
+          "credentials": []
+        },
+        "tickets": [
+          {
+            "id": "01a25c22-0239-75de-9bb6-051cd967fa6b",
+            "kind": "ticket",
+            "status": "active",
+            "attendeeId": null,
+            "codeHash": "IfbDxepFvdrWPGAgW9EyWNKS9pAzayOJLcTSapSvkuc",
+            "code": "AMS1.dev.djBp5o8AzxicK_6vUy0j8Q.XRrp6yfykJPV0NLx62Z73UPFCbk_bmIl5yVbLrWPXeQwCiR2Ao7zPil-DjVcvXw4gSQqZJ0aeXMc29u9u5DxDg"
+          }
+        ],
+        "similarRecentSale": null
+      },
+      "paymentRecorded": null
+    }
+  }
+}

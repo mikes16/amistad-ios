@@ -352,6 +352,8 @@ public final class StaffEntryViewModel {
             if let mail { loadedEmail = mail }
             await savedProfile?.save(answer, at: date)
             await rosters.keep(only: profile.checkinEventIds(at: date))
+            // Otros permisos de Entrada que los de la última bajada completa: la siguiente la baja completa.
+            await rosters.permissionsAnswered(profile.checkinFingerprints(at: date))
             await serverAnswered(profile, date)
         } catch {
             _ = await email

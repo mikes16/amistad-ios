@@ -1,0 +1,44 @@
+mutation StaffApproveAccessRequest($input: StaffApproveAccessRequestInput!) {
+  staffApproveAccessRequest(input: $input) {
+    __typename
+    ... on StaffAccessRequestApproved {
+      request {
+        id
+        person {
+          id
+          name
+        }
+        hasAccount
+        permission
+        status
+        createdAt
+        decidedAt
+      }
+      member {
+        person {
+          id
+          name
+        }
+        isMe
+        grants {
+          id
+          permission
+          dayId
+          sessionId
+          expiresAt
+          expired
+          editable
+          grantedBy {
+            id
+            name
+          }
+        }
+      }
+    }
+    ... on AccessRequestNotPending {
+      code
+      message
+      status
+    }
+  }
+}

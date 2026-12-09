@@ -1,0 +1,62 @@
+{
+  "data": {
+    "staffRoster": {
+      "nodes": [
+        {
+          "id": "01a25c20-db14-76ad-bf65-b9e7a7974e47",
+          "status": "cancelled",
+          "sessionId": "01a25c20-d8ae-73ee-9ff9-57e73a691e6c",
+          "contactName": "Ana Prueba",
+          "phoneLast4": "4567",
+          "paymentState": "pending",
+          "amountDueCents": 0,
+          "totalCents": 25000,
+          "paidCents": 0,
+          "payBy": "2026-12-11T12:46:26-06:00",
+          "attendees": [
+            {
+              "id": "01a25c20-db16-779c-a857-8e54cb7452c1",
+              "name": "Ana Prueba",
+              "active": false,
+              "personId": "01a25c20-d964-74f2-b6f5-b9aaac950922"
+            }
+          ],
+          "tickets": [],
+          "checkins": [],
+          "credentials": []
+        },
+        {
+          "id": "01a25c20-db54-712c-b99e-4209494c316d",
+          "status": "pending_payment",
+          "sessionId": "01a25c20-d8af-7230-bcac-83603bd098c4",
+          "contactName": "Bruno Prueba",
+          "phoneLast4": null,
+          "paymentState": "pending",
+          "amountDueCents": 25000,
+          "totalCents": 25000,
+          "paidCents": 0,
+          "payBy": "2026-12-11T12:46:26-06:00",
+          "attendees": [
+            {
+              "id": "01a25c20-db56-762a-a6bb-24d202d442ab",
+              "name": "Bruno Prueba",
+              "active": true,
+              "personId": "01a25c20-d989-71f8-a406-5ea72b10534a"
+            }
+          ],
+          "tickets": [],
+          "checkins": [],
+          "credentials": []
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "WyJ2MSIsIjAxYTI1YzIwLWRiNTQtNzEyYy1iOTllLTQyMDk0OTRjMzE2ZCJd",
+        "hasNextPage": false
+      },
+      "removed": [],
+      "fullSyncRequired": true,
+      "serverTime": "2026-12-09T12:46:42-06:00",
+      "totalCount": 2
+    }
+  }
+}

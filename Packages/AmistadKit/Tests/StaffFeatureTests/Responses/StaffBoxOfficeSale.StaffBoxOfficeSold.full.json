@@ -2,6 +2,7 @@
   "data": {
     "staffBoxOfficeSale": {
       "__typename": "StaffBoxOfficeSold",
+      "limited": true,
       "totalCents": 1,
       "payment": {
         "id": "staffdoorpayment_1",
@@ -19,11 +20,15 @@
         "phoneLast4": "StaffRosterRegistration.phoneLast4",
         "paymentState": "free",
         "amountDueCents": 1,
+        "totalCents": 1,
+        "paidCents": 1,
+        "payBy": "2026-12-13T11:00:00-06:00",
         "attendees": [
           {
             "id": "staffrosterattendee_1",
             "name": "StaffRosterAttendee.name",
-            "active": true
+            "active": true,
+            "personId": "staffrosterattendee_1"
           }
         ],
         "tickets": [
@@ -63,7 +68,12 @@
           "codeHash": "StaffSoldTicket.codeHash",
           "code": "StaffSoldTicket.code"
         }
-      ]
+      ],
+      "similarRecentSale": {
+        "registrationId": "staffsimilarsale_1",
+        "soldAt": "2026-12-13T11:00:00-06:00",
+        "totalCents": 1
+      }
     }
   }
 }

@@ -1,0 +1,142 @@
+query StaffPaymentByKey($eventId: ID!, $key: ID!) {
+  staffPaymentByKey(eventId: $eventId, key: $key) {
+    operation
+    registrationId
+    limited
+    payment {
+      id
+      method
+      amountCents
+      currency
+      reference
+      createdAt
+    }
+    sale {
+      limited
+      totalCents
+      payment {
+        id
+        method
+        amountCents
+        currency
+        reference
+        createdAt
+      }
+      registration {
+        id
+        status
+        sessionId
+        contactName
+        phoneLast4
+        paymentState
+        amountDueCents
+        totalCents
+        paidCents
+        payBy
+        attendees {
+          id
+          name
+          active
+          personId
+        }
+        tickets {
+          id
+          kind
+          status
+          codeHash
+          attendeeId
+        }
+        checkins {
+          id
+          attendeeId
+          sessionId
+          dayId
+          point
+          scannedAt
+          scannedBy
+        }
+        credentials {
+          attendeeId
+          kind
+          deliveredAt
+        }
+      }
+      tickets {
+        id
+        kind
+        status
+        attendeeId
+        codeHash
+        code
+      }
+      similarRecentSale {
+        registrationId
+        soldAt
+        totalCents
+      }
+    }
+    paymentRecorded {
+      limited
+      registrationId
+      registrationStatus
+      totalCents
+      amountPaidCents
+      balanceDueCents
+      payment {
+        id
+        method
+        amountCents
+        currency
+        reference
+        createdAt
+      }
+      registration {
+        id
+        status
+        sessionId
+        contactName
+        phoneLast4
+        paymentState
+        amountDueCents
+        totalCents
+        paidCents
+        payBy
+        attendees {
+          id
+          name
+          active
+          personId
+        }
+        tickets {
+          id
+          kind
+          status
+          codeHash
+          attendeeId
+        }
+        checkins {
+          id
+          attendeeId
+          sessionId
+          dayId
+          point
+          scannedAt
+          scannedBy
+        }
+        credentials {
+          attendeeId
+          kind
+          deliveredAt
+        }
+      }
+      tickets {
+        id
+        kind
+        status
+        attendeeId
+        codeHash
+        code
+      }
+    }
+  }
+}

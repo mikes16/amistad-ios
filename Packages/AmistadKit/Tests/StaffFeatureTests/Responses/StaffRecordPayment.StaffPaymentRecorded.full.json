@@ -2,6 +2,7 @@
   "data": {
     "staffRecordPayment": {
       "__typename": "StaffPaymentRecorded",
+      "limited": true,
       "registrationId": "staffpaymentrecorded_1",
       "registrationStatus": "cancelled",
       "totalCents": 1,
@@ -14,7 +15,64 @@
         "currency": "StaffDoorPayment.currency",
         "reference": "StaffDoorPayment.reference",
         "createdAt": "2026-12-13T11:00:00-06:00"
-      }
+      },
+      "registration": {
+        "id": "staffrosterregistration_1",
+        "status": "cancelled",
+        "sessionId": "staffrosterregistration_1",
+        "contactName": "StaffRosterRegistration.contactName",
+        "phoneLast4": "StaffRosterRegistration.phoneLast4",
+        "paymentState": "free",
+        "amountDueCents": 1,
+        "totalCents": 1,
+        "paidCents": 1,
+        "payBy": "2026-12-13T11:00:00-06:00",
+        "attendees": [
+          {
+            "id": "staffrosterattendee_1",
+            "name": "StaffRosterAttendee.name",
+            "active": true,
+            "personId": "staffrosterattendee_1"
+          }
+        ],
+        "tickets": [
+          {
+            "id": "staffrosterticket_1",
+            "kind": "pass",
+            "status": "active",
+            "codeHash": "StaffRosterTicket.codeHash",
+            "attendeeId": "staffrosterticket_1"
+          }
+        ],
+        "checkins": [
+          {
+            "id": "staffrostercheckin_1",
+            "attendeeId": "staffrostercheckin_1",
+            "sessionId": "staffrostercheckin_1",
+            "dayId": "staffrostercheckin_1",
+            "point": "StaffRosterCheckin.point",
+            "scannedAt": "2026-12-13T11:00:00-06:00",
+            "scannedBy": "StaffRosterCheckin.scannedBy"
+          }
+        ],
+        "credentials": [
+          {
+            "attendeeId": "staffrostercredential_1",
+            "kind": "badge",
+            "deliveredAt": "2026-12-13T11:00:00-06:00"
+          }
+        ]
+      },
+      "tickets": [
+        {
+          "id": "staffsoldticket_1",
+          "kind": "pass",
+          "status": "active",
+          "attendeeId": "staffsoldticket_1",
+          "codeHash": "StaffSoldTicket.codeHash",
+          "code": "StaffSoldTicket.code"
+        }
+      ]
     }
   }
 }

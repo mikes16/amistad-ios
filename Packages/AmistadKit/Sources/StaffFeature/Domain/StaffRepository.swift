@@ -7,6 +7,10 @@ public protocol StaffRepository: Sendable {
     func me() async throws -> StaffProfile
     /// Los eventos de esa fecha (de la iglesia) donde tengo un permiso que la alcanza.
     func assignments(on date: CalendarDay) async throws -> [StaffAssignment]
+    /// Un evento donde tengo permiso, entero (`staffEvent`): todos sus días y funciones dentro de mi alcance (también las
+    /// canceladas), las reglas de la entrada, las formas de pago y los precios de taquilla. `permission_denied` sin
+    /// permiso vigente; `not_found` si volvió a borrador.
+    func event(id: String) async throws -> StaffAssignment
     /// Pedir entrar (sin evento) o un permiso en un evento. Si ya hay una pendiente igual, la API regresa esa.
     func requestAccess(eventId: String?, permission: StaffPermission?) async throws -> StaffAccessRequest
     /// Buscar en el servidor por nombre o celular (permiso Entrada), hasta 30.

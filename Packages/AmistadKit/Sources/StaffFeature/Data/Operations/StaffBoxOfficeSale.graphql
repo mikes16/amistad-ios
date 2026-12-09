@@ -2,6 +2,7 @@ mutation StaffBoxOfficeSale($input: StaffBoxOfficeSaleInput!) {
   staffBoxOfficeSale(input: $input) {
     __typename
     ... on StaffBoxOfficeSold {
+      limited
       totalCents
       payment {
         id
@@ -19,10 +20,14 @@ mutation StaffBoxOfficeSale($input: StaffBoxOfficeSaleInput!) {
         phoneLast4
         paymentState
         amountDueCents
+        totalCents
+        paidCents
+        payBy
         attendees {
           id
           name
           active
+          personId
         }
         tickets {
           id
@@ -53,6 +58,11 @@ mutation StaffBoxOfficeSale($input: StaffBoxOfficeSaleInput!) {
         attendeeId
         codeHash
         code
+      }
+      similarRecentSale {
+        registrationId
+        soldAt
+        totalCents
       }
     }
     ... on AlreadyRegistered {

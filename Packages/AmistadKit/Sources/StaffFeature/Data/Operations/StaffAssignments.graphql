@@ -13,6 +13,17 @@ query StaffAssignments($date: Date) {
     reentryAllowed
     credentials
     points
+    doorMethods
+    doorPrices {
+      kind
+      label {
+        es
+        en
+      }
+      amountCents
+      ageMin
+      ageMax
+    }
     grants {
       id
       permission

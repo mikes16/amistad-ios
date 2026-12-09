@@ -1,0 +1,56 @@
+query StaffEvent($eventId: ID!) {
+  staffEvent(eventId: $eventId) {
+    eventId
+    title {
+      es
+      en
+    }
+    startsOn
+    endsOn
+    cancelled
+    ticketing
+    checkinMode
+    reentryAllowed
+    credentials
+    points
+    doorMethods
+    doorPrices {
+      kind
+      label {
+        es
+        en
+      }
+      amountCents
+      ageMin
+      ageMax
+    }
+    grants {
+      id
+      permission
+      dayId
+      sessionId
+      expiresAt
+      grantedBy {
+        id
+        name
+      }
+    }
+    days {
+      id
+      date
+      startTime
+      endTime
+    }
+    sessions {
+      id
+      title {
+        es
+        en
+      }
+      startsAt
+      endsAt
+      dayId
+      cancelled
+    }
+  }
+}

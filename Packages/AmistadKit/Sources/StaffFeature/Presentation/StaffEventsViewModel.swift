@@ -16,6 +16,8 @@ public final class StaffEventsViewModel {
         /// «Entrada · Taquilla».
         public let permissions: String
         public let hasEnded: Bool
+        /// La iglesia canceló el evento (`staffMe.events[].cancelled`): se dice, y no se opera.
+        public let isCancelled: Bool
     }
 
     private let profile: @MainActor () -> StaffProfile?
@@ -44,7 +46,8 @@ public final class StaffEventsViewModel {
                 title: event.title.localized,
                 dates: StaffText.dates(event.startsOn, event.endsOn),
                 permissions: event.permissions(at: date).map(\.title).joined(separator: " · "),
-                hasEnded: event.endsOn < today
+                hasEnded: event.endsOn < today,
+                isCancelled: event.cancelled
             )
         }
     }

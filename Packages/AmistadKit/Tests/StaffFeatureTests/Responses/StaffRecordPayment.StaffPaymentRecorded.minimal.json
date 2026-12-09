@@ -2,6 +2,7 @@
   "data": {
     "staffRecordPayment": {
       "__typename": "StaffPaymentRecorded",
+      "limited": true,
       "registrationId": "staffpaymentrecorded_1",
       "registrationStatus": "cancelled",
       "totalCents": 1,
@@ -14,7 +15,18 @@
         "currency": "StaffDoorPayment.currency",
         "reference": null,
         "createdAt": "2026-12-13T11:00:00-06:00"
-      }
+      },
+      "registration": null,
+      "tickets": [
+        {
+          "id": "staffsoldticket_1",
+          "kind": "pass",
+          "status": "active",
+          "attendeeId": null,
+          "codeHash": "StaffSoldTicket.codeHash",
+          "code": "StaffSoldTicket.code"
+        }
+      ]
     }
   }
 }

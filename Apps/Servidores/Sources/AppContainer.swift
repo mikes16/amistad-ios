@@ -260,17 +260,12 @@ final class AppContainer {
         entry.profile?.event(eventId)?.canCheckIn(at: entry.permissionTime()) ?? false
     }
 
-    /// Vender en puerta (solo con red). Las funciones que ya se conocen (las de la pantalla del evento o, si no, las de
-    /// las reglas guardadas del escáner) no se vuelven a pedir.
+    /// Vender en puerta (solo con red): el evento entero llega en una consulta (`staffEvent`).
     func makeBoxOffice(eventId: String, sessions: [StaffSession]) -> BoxOfficeViewModel {
         BoxOfficeViewModel(
             eventId: eventId,
             repository: staff,
             charges: charges,
-            knownSessions: { [scans] in
-                guard sessions.isEmpty else { return sessions }
-                return await scans.setup(eventId: eventId).rules?.sessions ?? []
-            },
             session: staffSession,
             profile: { [entry] in entry.profile },
             isOnline: { [connectivity] in connectivity.isOnline }
@@ -283,12 +278,13 @@ final class AppContainer {
         return makePayment(eventId: eventId, registration: registration, sessionDayId: day)
     }
 
-    /// Cobrar lo que le falta a un registro (solo con red).
+    /// Cobrar lo que le falta a un registro (solo con red), con las formas de pago que el evento acepta en puerta.
     func makePayment(eventId: String, registration: RosterRegistration, sessionDayId: String?) -> CollectPaymentViewModel {
         CollectPaymentViewModel(
             eventId: eventId,
             registration: registration,
             sessionDayId: sessionDayId,
+            doorMethods: { [staff] in try? await staff.event(id: eventId).doorMethods },
             charges: charges,
             session: staffSession,
             profile: { [entry] in entry.profile },

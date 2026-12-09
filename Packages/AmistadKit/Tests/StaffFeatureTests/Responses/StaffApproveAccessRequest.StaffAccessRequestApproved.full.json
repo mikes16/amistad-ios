@@ -1,0 +1,41 @@
+{
+  "data": {
+    "staffApproveAccessRequest": {
+      "__typename": "StaffAccessRequestApproved",
+      "request": {
+        "id": "staffteamaccessrequest_1",
+        "person": {
+          "id": "staffpersonref_1",
+          "name": "StaffPersonRef.name"
+        },
+        "hasAccount": true,
+        "permission": "box_office",
+        "status": "approved",
+        "createdAt": "2026-12-13T11:00:00-06:00",
+        "decidedAt": "2026-12-13T11:00:00-06:00"
+      },
+      "member": {
+        "person": {
+          "id": "staffpersonref_1",
+          "name": "StaffPersonRef.name"
+        },
+        "isMe": true,
+        "grants": [
+          {
+            "id": "staffteamgrant_1",
+            "permission": "box_office",
+            "dayId": "staffteamgrant_1",
+            "sessionId": "staffteamgrant_1",
+            "expiresAt": "2026-12-13T11:00:00-06:00",
+            "expired": true,
+            "editable": true,
+            "grantedBy": {
+              "id": "staffpersonref_1",
+              "name": "StaffPersonRef.name"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

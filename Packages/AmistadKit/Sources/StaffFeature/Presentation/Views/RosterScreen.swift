@@ -61,7 +61,7 @@ public struct RosterScreen: View {
             if let rows = model.serverRows {
                 Section("En el servidor") {
                     if rows.isEmpty {
-                        Text("Tampoco hay nadie con ese nombre o celular.")
+                        Text(model.canCheckIn ? "Tampoco hay nadie con ese nombre o celular." : "No hay nadie con ese nombre o celular.")
                             .textStyle(.callout)
                             .foregroundStyle(palette.inkMuted)
                     }

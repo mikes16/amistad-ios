@@ -306,6 +306,53 @@ struct ScanQueueTests {
         #expect(saved.since == roster.since, "No cambia desde cuándo pedir cambios")
     }
 
+    @Test func whatLeavesTheListOrAFullDownloadNeverTouchesTheQueue() async throws {
+        let lists = MemoryRosterStore([doorRoster([doorRegistration("r_1"), doorRegistration("r_2")])])
+        let removal = RosterRemoval(registrationId: "r_1", reason: .cancelled, sessionId: nil, tickets: [])
+        let pages = ScriptedRoster([
+            .success(RosterPage(registrations: [], endCursor: nil, hasNextPage: false, serverTime: doorNow, removed: [removal], fullSyncRequired: false)),
+            .success(RosterPage(registrations: [], endCursor: nil, hasNextPage: false, serverTime: doorNow, removed: [], fullSyncRequired: true)),
+            .success(RosterPage(registrations: [doorRegistration("r_2")], endCursor: nil, hasNextPage: false, serverTime: doorNow)),
+        ])
+        let rosters = OfflineRosters(store: lists, session: session, repository: pages, now: { doorNow })
+        let queue = queue(GatedCheckins(), rosters: rosters)
+        #expect(await queue.record(doorScan(1, people: ["r_1_a0"])))
+        #expect(await queue.record(doorScan(2, people: ["r_2_a0"])))
+        // r_1 sale de la lista (se canceló) y luego la API pide bajarla completa: se descarta y se baja.
+        let removed = try #require(await rosters.sync(eventId: "ev_1", scope: "event", keys: []).roster)
+        #expect(removed.registrations.map(\.id) == ["r_2"])
+        let whole = try #require(await rosters.sync(eventId: "ev_1", scope: "event", keys: []).roster)
+        #expect(whole.registrations.map(\.id) == ["r_2"])
+        #expect(pages.sinces == [doorNow, doorNow, nil])
+        // La cola es otra cosa: las dos entradas siguen ahí, pendientes de subir, en el teléfono.
+        let scans = await queue.scans(eventId: "ev_1")
+        #expect(scans.map(\.id) == ["scan-1", "scan-2"])
+        #expect(scans.allSatisfy { $0.answer == nil })
+        #expect(await store.contents(owner: "cuenta-1", eventId: "ev_1")?.scans.count == 2)
+    }
+
+    @Test func aDuplicateAgainstALaterEntryKeepsThatOneAndSaysSo() async throws {
+        // Desde el 9c la API ya no reemplaza una entrada posterior si mi Entrada se dio después de la hora de esta:
+        // contesta `duplicate` con la otra, que es más tarde.
+        let repository = GatedCheckins()
+        let lists = MemoryRosterStore([doorRoster([doorRegistration("r_1")])])
+        let queue = queue(repository, rosters: OfflineRosters(store: lists, session: session, repository: FakeStaffRepository()))
+        #expect(await queue.record(doorScan(1, people: ["r_1_a0"])))
+        let upload = Task { await queue.upload(eventId: "ev_1") }
+        await repository.batches.requested()
+        let later = doorNow.addingTimeInterval(600)
+        await repository.batches.answer([
+            CheckinOutcome(clientId: "scan-1", attendeeId: "r_1_a0", result: .duplicate, checkinId: "ci_other", message: "Ya entró.",
+                           firstScannedAt: later, firstScannedBy: "Laura Méndez", replacedLaterScan: false, scannedAtAdjusted: false),
+        ])
+        #expect(await upload.value == .done)
+        let answered = try #require(await queue.scans(eventId: "ev_1").first)
+        #expect(answered.counted.isEmpty)
+        let row = ScanHistoryViewModel.row(answered)
+        #expect(row.state == .corrected)
+        #expect(row.detail == "Ya tenía otra entrada registrada a las \(Fmt.time(later)), con Laura Méndez; se queda esa.")
+    }
+
     @Test func twoPhonesWithoutSignalTheEarliestWins() async throws {
         // Dos teléfonos marcan a la misma persona sin señal: el de las 6:50 y el de las 7:00.
         let early = doorScan(1, people: ["r_1_a0"], at: doorNow.addingTimeInterval(-600))
@@ -369,7 +416,7 @@ struct ScanQueueTests {
         #expect(await queue.marked(eventId: "ev_1").count == 3, "Ya pasaron: la puerta lo sabe")
         let row = ScanHistoryViewModel.row(scans[0])
         #expect(row.state == .held)
-        #expect(row.detail == "Tu permiso de Entrada venció o se quitó. Pide a Coordinación que te lo devuelva y se suben solas.")
+        #expect(row.detail == "Tu permiso de Entrada ya no está vigente (venció, se quitó o no alcanza este evento). Pide a Coordinación que te lo dé y se suben solas.")
 
         // El ciclo de cada 2 minutos no martilla un rechazo.
         await queue.uploadAll()

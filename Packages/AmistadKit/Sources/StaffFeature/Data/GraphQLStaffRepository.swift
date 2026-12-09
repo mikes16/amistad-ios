@@ -20,6 +20,10 @@ struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinReposit
         try await api.perform(Operations.staffAssignments, variables: ["date": .string(date.iso)]).toDomain()
     }
 
+    func event(id: String) async throws -> StaffAssignment {
+        try await api.perform(Operations.staffEvent, variables: ["eventId": .string(id)]).toDomain()
+    }
+
     func requestAccess(eventId: String?, permission: StaffPermission?) async throws -> StaffAccessRequest {
         var input: [String: JSONValue] = [:]
         if let eventId { input["eventId"] = .string(eventId) }
@@ -66,25 +70,66 @@ struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinReposit
         payment: DoorPaymentInput,
         idempotencyKey: UUID
     ) async throws -> BoxOfficeSaleOutcome {
-        var input = Self.people(request)
-        input["expectedTotal"] = .int(expectedTotalCents)
-        input["payment"] = .object(Self.payment(payment))
-        return try await rejecting(field: "input.payment.reference") {
-            try await api.perform(Operations.staffBoxOfficeSale, variables: ["input": .object(input)], idempotencyKey: idempotencyKey)
-                .toDomain()
-        }
+        try await sell(input: Self.input(.sale(request, expectedTotalCents: expectedTotalCents, payment: payment)), idempotencyKey: idempotencyKey)
     }
 
     func recordPayment(_ request: PaymentRequest, idempotencyKey: UUID) async throws -> PaymentOutcome {
-        var input: [String: JSONValue] = [
-            "eventId": .string(request.eventId),
-            "registrationId": .string(request.registrationId),
-            "amount": .int(request.amountCents),
-        ]
-        input.merge(Self.payment(request.payment)) { _, new in new }
-        return try await rejecting(field: "input.reference") {
-            try await api.perform(Operations.staffRecordPayment, variables: ["input": .object(input)], idempotencyKey: idempotencyKey)
-                .toDomain()
+        try await recordPayment(input: Self.input(.payment(request, names: [])), idempotencyKey: idempotencyKey)
+    }
+
+    private func sell(input: JSONValue, idempotencyKey: UUID) async throws -> BoxOfficeSaleOutcome {
+        try await rejecting(field: "input.payment.reference") {
+            try await api.perform(Operations.staffBoxOfficeSale, variables: ["input": input], idempotencyKey: idempotencyKey).toDomain()
+        }
+    }
+
+    private func recordPayment(input: JSONValue, idempotencyKey: UUID) async throws -> PaymentOutcome {
+        try await rejecting(field: "input.reference") {
+            try await api.perform(Operations.staffRecordPayment, variables: ["input": input], idempotencyKey: idempotencyKey).toDomain()
+        }
+    }
+
+    func charge(eventId: String, key: UUID) async throws -> DoorCharge? {
+        try await api.perform(
+            Operations.staffPaymentByKey,
+            variables: ["eventId": .string(eventId), "key": .string(key.uuidString.lowercased())]
+        ).toDomain()
+    }
+
+    /// El `input` como texto JSON (llaves en orden): lo que se guarda con el cobro y se manda igual cada vez.
+    func sentInput(for content: PendingCharge.Content) -> String? {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(Self.input(content))).flatMap { String(data: $0, encoding: .utf8) }
+    }
+
+    /// Con lo guardado al cobrar (`sentInput`), exactamente eso: la API compara una huella de las variables tal cual
+    /// llegan, y otra versión de la app podría armarlas distinto. Sin él (lo que guardó una versión anterior), se arma con
+    /// lo guardado.
+    func send(_ content: PendingCharge.Content, sentInput: String?, idempotencyKey: UUID) async throws -> ChargeAnswer {
+        let input = sentInput.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) } ?? Self.input(content)
+        switch content {
+        case .sale: return .sale(try await sell(input: input, idempotencyKey: idempotencyKey))
+        case .payment: return .payment(try await recordPayment(input: input, idempotencyKey: idempotencyKey))
+        }
+    }
+
+    /// El `input` de la venta (`StaffBoxOfficeSaleInput`) o del pago (`StaffRecordPaymentInput`).
+    static func input(_ content: PendingCharge.Content) -> JSONValue {
+        switch content {
+        case .sale(let request, let total, let payment):
+            var input = people(request)
+            input["expectedTotal"] = .int(total)
+            input["payment"] = .object(Self.payment(payment))
+            return .object(input)
+        case .payment(let request, _):
+            var input: [String: JSONValue] = [
+                "eventId": .string(request.eventId),
+                "registrationId": .string(request.registrationId),
+                "amount": .int(request.amountCents),
+            ]
+            input.merge(payment(request.payment)) { _, new in new }
+            return .object(input)
         }
     }
 
@@ -125,17 +170,39 @@ struct GraphQLStaffRepository: StaffRepository, RosterRepository, CheckinReposit
         let input: [String: JSONValue] = [
             "eventId": .string(eventId),
             "personId": .string(personId),
-            "permissions": .array(permissions.map { permission in
-                var item: [String: JSONValue] = ["permission": .string(permission.permission.rawValue)]
-                item["dayId"] = permission.dayId.map(JSONValue.string) ?? .null
-                item["sessionId"] = permission.sessionId.map(JSONValue.string) ?? .null
-                // Uno que no se tocó regresa exactamente como llegó.
-                item["expiresAt"] = permission.expiresAt.map { .string(permission.expiresAtText ?? Self.dateTime($0)) } ?? .null
-                return .object(item)
-            }),
+            "permissions": Self.permissions(permissions),
         ]
         return try await rejecting(field: nil) {
             try await api.perform(Operations.staffSetPermissions, variables: ["input": .object(input)]).staffSetPermissions.toDomain()
+        }
+    }
+
+    /// Los permisos como los pide `StaffPermissionInput`.
+    static func permissions(_ permissions: [PermissionInput]) -> JSONValue {
+        .array(permissions.map { permission in
+            var item: [String: JSONValue] = ["permission": .string(permission.permission.rawValue)]
+            item["dayId"] = permission.dayId.map(JSONValue.string) ?? .null
+            item["sessionId"] = permission.sessionId.map(JSONValue.string) ?? .null
+            // Uno que no se tocó regresa exactamente como llegó.
+            item["expiresAt"] = permission.expiresAt.map { .string(permission.expiresAtText ?? Self.dateTime($0)) } ?? .null
+            return .object(item)
+        })
+    }
+
+    func accessRequests(eventId: String) async throws -> [TeamAccessRequest] {
+        try await api.perform(Operations.staffAccessRequests, variables: ["eventId": .string(eventId)]).staffAccessRequests.map { $0.toDomain() }
+    }
+
+    func approve(requestId: String, permissions: [PermissionInput]) async throws -> AccessDecision {
+        let input: [String: JSONValue] = ["requestId": .string(requestId), "permissions": Self.permissions(permissions)]
+        return try await rejecting(field: nil) {
+            try await api.perform(Operations.staffApproveAccessRequest, variables: ["input": .object(input)]).toDomain()
+        }
+    }
+
+    func reject(requestId: String) async throws -> AccessDecision {
+        try await rejecting(field: nil) {
+            try await api.perform(Operations.staffRejectAccessRequest, variables: ["requestId": .string(requestId)]).toDomain()
         }
     }
 
@@ -203,4 +270,9 @@ enum Operations {
     static let staffTotals = GraphQLOperation<StaffTotalsResponse>("StaffTotals", bundle: .module)
     static let staffPermissions = GraphQLOperation<StaffPermissionsResponse>("StaffPermissions", bundle: .module)
     static let staffSetPermissions = GraphQLOperation<StaffSetPermissionsResponse>("StaffSetPermissions", bundle: .module)
+    static let staffEvent = GraphQLOperation<StaffEventResponse>("StaffEvent", bundle: .module)
+    static let staffPaymentByKey = GraphQLOperation<StaffPaymentByKeyResponse>("StaffPaymentByKey", bundle: .module)
+    static let staffAccessRequests = GraphQLOperation<StaffAccessRequestsResponse>("StaffAccessRequests", bundle: .module)
+    static let staffApproveAccessRequest = GraphQLOperation<StaffApproveAccessRequestResponse>("StaffApproveAccessRequest", bundle: .module)
+    static let staffRejectAccessRequest = GraphQLOperation<StaffRejectAccessRequestResponse>("StaffRejectAccessRequest", bundle: .module)
 }

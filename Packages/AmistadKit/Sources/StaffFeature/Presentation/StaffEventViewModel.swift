@@ -127,7 +127,9 @@ public final class StaffEventViewModel {
     /// No tengo ningún permiso vigente en el evento (me lo quitaron, venció, o el enlace era de otro).
     public var hasNoPermissions: Bool { event.map { $0.permissions(at: now()).isEmpty } ?? true }
 
-    public var isCancelled: Bool { details?.cancelled ?? false }
+    /// La iglesia canceló el evento (lo dice `staffMe`, o `staffEvent`): se dice, y no se escanea, vende ni cobra. Un
+    /// cobro sin confirmar se sigue revisando.
+    public var isCancelled: Bool { (event?.cancelled ?? false) || (details?.cancelled ?? false) }
 
     /// El evento ya terminó (en la fecha de la iglesia): no se ofrece pedir permisos.
     public var hasEnded: Bool { event.map { $0.endsOn < CalendarDay(now()) } ?? false }
@@ -135,8 +137,11 @@ public final class StaffEventViewModel {
     /// Tengo Entrada: la lista y buscar.
     public var canCheckIn: Bool { event?.canCheckIn(at: now()) ?? false }
 
-    /// Tengo Taquilla: vender en puerta.
-    public var canSell: Bool { !(event?.grants(.boxOffice, at: now()).isEmpty ?? true) }
+    /// Se ofrece escanear: con Entrada y con el evento en pie.
+    public var canScan: Bool { canCheckIn && !isCancelled }
+
+    /// Tengo Taquilla y el evento sigue en pie: vender en puerta.
+    public var canSell: Bool { !isCancelled && !(event?.grants(.boxOffice, at: now()).isEmpty ?? true) }
 
     /// Tengo Totales: cómo va el evento.
     public var canSeeTotals: Bool { !(event?.grants(.totals, at: now()).isEmpty ?? true) }
@@ -218,7 +223,8 @@ public final class StaffEventViewModel {
     public func rosterNotice(at date: Date) -> RosterNotice? {
         guard canCheckIn else { return nil }
         return RosterText.notice(
-            roster: roster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId), at: date
+            roster: roster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId),
+            renewing: rosters.needsRenewal(eventId: eventId), at: date
         )
     }
 
@@ -231,32 +237,24 @@ public final class StaffEventViewModel {
 
     // MARK: - Cargar
 
-    /// Cómo es la entrada, y los días y funciones del evento: `staffAssignments` de ayer a hoy + 12 (la fecha de la
-    /// iglesia), dentro del evento, como el escáner (`DoorRules.window`). Si no llega, los permisos se describen sin
-    /// nombres de días ni funciones (tampoco los de fuera de esos 14 días).
+    /// Cómo es la entrada, y los días y funciones del evento dentro de mi alcance: el evento entero en una consulta
+    /// (`staffEvent`, también las funciones canceladas). Si no llega, los permisos se describen sin nombres de días ni
+    /// funciones.
     public func loadDetails() async {
-        guard let event, session.isSignedIn else { return }
+        guard event != nil, session.isSignedIn else { return }
         let generation = session.generation
+        guard let assignment = try? await repository.event(id: eventId), session.generation == generation else { return }
         var merged = Details()
-        var found = false
-        for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: CalendarDay(now())) {
-            guard let assignments = try? await repository.assignments(on: day) else { return }
-            guard session.generation == generation else { return }
-            guard let assignment = assignments.first(where: { $0.id == eventId }) else { continue }
-            found = true
-            merged.cancelled = merged.cancelled || assignment.cancelled
-            merged.checkinMode = assignment.checkinMode
-            merged.ticketing = assignment.ticketing
-            merged.reentryAllowed = assignment.reentryAllowed
-            merged.credentials = assignment.credentials
-            merged.points = assignment.points
-            merged.days += assignment.days.filter { day in !merged.days.contains { $0.id == day.id } }
-            merged.sessions += assignment.sessions.filter { session in !merged.sessions.contains { $0.id == session.id } }
-        }
-        if found {
-            loadedDetails = merged
-            detailsGeneration = generation
-        }
+        merged.cancelled = assignment.cancelled
+        merged.checkinMode = assignment.checkinMode
+        merged.ticketing = assignment.ticketing
+        merged.reentryAllowed = assignment.reentryAllowed
+        merged.credentials = assignment.credentials
+        merged.points = assignment.points
+        merged.days = assignment.days
+        merged.sessions = assignment.sessions
+        loadedDetails = merged
+        detailsGeneration = generation
     }
 
     /// Al abrir y cada vez que cambian mis permisos: lo guardado de inmediato, y luego se sincroniza.

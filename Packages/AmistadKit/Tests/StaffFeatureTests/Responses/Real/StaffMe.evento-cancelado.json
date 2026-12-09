@@ -1,0 +1,91 @@
+{
+  "data": {
+    "staffMe": {
+      "person": {
+        "id": "01a25c20-d99d-73d7-8e6b-a3d21e75d849",
+        "name": "Tere Servidora"
+      },
+      "events": [
+        {
+          "eventId": "01a25c20-d805-7213-9e8e-2d9d0f2d159d",
+          "title": {
+            "es": "Obra de prueba",
+            "en": null
+          },
+          "startsOn": "2026-12-12",
+          "endsOn": "2026-12-13",
+          "cancelled": false,
+          "grants": [
+            {
+              "id": "01a25c22-03b3-75c0-8989-2507acbfe94e",
+              "permission": "box_office",
+              "dayId": null,
+              "sessionId": null,
+              "expiresAt": null,
+              "grantedBy": {
+                "id": "01a25c20-d758-70e8-8bdf-b977d39a1cd2",
+                "name": ""
+              }
+            },
+            {
+              "id": "01a25c20-da39-7643-a864-f0f51c00fd3e",
+              "permission": "checkin",
+              "dayId": null,
+              "sessionId": null,
+              "expiresAt": null,
+              "grantedBy": {
+                "id": "01a25c20-d758-70e8-8bdf-b977d39a1cd2",
+                "name": ""
+              }
+            }
+          ]
+        },
+        {
+          "eventId": "01a25c20-d8e4-7294-9f6f-a2913fdcc6f6",
+          "title": {
+            "es": "Concierto de prueba",
+            "en": null
+          },
+          "startsOn": "2026-12-12",
+          "endsOn": "2026-12-13",
+          "cancelled": true,
+          "grants": [
+            {
+              "id": "01a25c20-da47-7757-b8c6-3c9b3706a3f2",
+              "permission": "box_office",
+              "dayId": null,
+              "sessionId": null,
+              "expiresAt": null,
+              "grantedBy": {
+                "id": "01a25c20-d758-70e8-8bdf-b977d39a1cd2",
+                "name": ""
+              }
+            },
+            {
+              "id": "01a25c20-da47-7757-b8c6-3aa464f7c9c5",
+              "permission": "checkin",
+              "dayId": null,
+              "sessionId": null,
+              "expiresAt": null,
+              "grantedBy": {
+                "id": "01a25c20-d758-70e8-8bdf-b977d39a1cd2",
+                "name": ""
+              }
+            }
+          ]
+        }
+      ],
+      "accessRequests": [],
+      "ticketKeys": [
+        {
+          "keyId": "dev",
+          "algorithm": "Ed25519",
+          "publicKey": "SXrOILlAGt3rbeqDjTTtHJ-hNZLiMjPXzJbqH6HTWVw",
+          "pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEASXrOILlAGt3rbeqDjTTtHJ+hNZLiMjPXzJbqH6HTWVw=\n-----END PUBLIC KEY-----\n",
+          "current": true
+        }
+      ],
+      "serverTime": "2026-12-09T12:47:43-06:00"
+    }
+  }
+}

@@ -2,6 +2,7 @@ mutation StaffRecordPayment($input: StaffRecordPaymentInput!) {
   staffRecordPayment(input: $input) {
     __typename
     ... on StaffPaymentRecorded {
+      limited
       registrationId
       registrationStatus
       totalCents
@@ -14,6 +15,53 @@ mutation StaffRecordPayment($input: StaffRecordPaymentInput!) {
         currency
         reference
         createdAt
+      }
+      registration {
+        id
+        status
+        sessionId
+        contactName
+        phoneLast4
+        paymentState
+        amountDueCents
+        totalCents
+        paidCents
+        payBy
+        attendees {
+          id
+          name
+          active
+          personId
+        }
+        tickets {
+          id
+          kind
+          status
+          codeHash
+          attendeeId
+        }
+        checkins {
+          id
+          attendeeId
+          sessionId
+          dayId
+          point
+          scannedAt
+          scannedBy
+        }
+        credentials {
+          attendeeId
+          kind
+          deliveredAt
+        }
+      }
+      tickets {
+        id
+        kind
+        status
+        attendeeId
+        codeHash
+        code
       }
     }
     ... on PaymentNotAccepted {

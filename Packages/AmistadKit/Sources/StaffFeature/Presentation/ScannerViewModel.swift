@@ -361,7 +361,8 @@ public final class ScannerViewModel {
     /// Sin red, que la lista es vieja, que no se pudo actualizar.
     public func rosterNotice(at date: Date) -> RosterNotice? {
         RosterText.notice(
-            roster: currentRoster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId), at: date
+            roster: currentRoster, status: syncStatus, isSyncing: isSyncing, downloading: rosters.downloading(eventId: eventId),
+            renewing: rosters.needsRenewal(eventId: eventId), at: date
         )
     }
 
@@ -400,25 +401,24 @@ public final class ScannerViewModel {
         updateArrivals()
     }
 
-    /// Las reglas del evento: `staffAssignments` de ayer a hoy + 12 (14 días, la fecha de la iglesia), dentro del
-    /// evento, juntas y guardadas para escanear sin red. Con red se vuelven a pedir; un evento largo se puede escanear
-    /// sin red cualquier día hasta 12 días después de la última vez que hubo señal.
+    /// Las reglas del evento: el evento entero dentro de mi alcance (`staffEvent`, todos sus días y funciones), guardadas
+    /// para escanear sin red. Con red se vuelven a pedir.
     public func loadRules() async {
-        guard let event, session.isSignedIn else { return }
+        guard event != nil, session.isSignedIn else { return }
         let generation = session.generation
         var assignments: [StaffAssignment] = []
-        for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: CalendarDay(permissionTime())) {
-            do {
-                assignments += try await repository.assignments(on: day)
-            } catch {
-                guard session.generation == generation else { return }
-                if rules == nil {
-                    rulesProblem = StaffText.failure(AppError(error), doing: "traer las reglas del evento")
-                }
-                return
-            }
+        do {
+            assignments = [try await repository.event(id: eventId)]
+        } catch {
             guard session.generation == generation else { return }
+            if rules == nil {
+                rulesProblem = AppError(error).code == "not_found"
+                    ? "Este evento ya no está publicado."
+                    : StaffText.failure(AppError(error), doing: "traer las reglas del evento")
+            }
+            return
         }
+        guard session.generation == generation else { return }
         guard let loaded = DoorRules(eventId: eventId, assignments: assignments) else {
             if rules == nil { rulesProblem = "Hoy no tienes un permiso que alcance este evento." }
             return
@@ -717,10 +717,11 @@ public final class ScannerViewModel {
         return registration
     }
 
-    /// Terminó el cobro. Si quedó pagado, se regresa a marcar la entrada a mano, por las personas del registro. Antes se
-    /// actualiza la lista (con tope, y se puede dejar de esperar): un registro con pago pendiente no tiene boletos (se
-    /// emiten al confirmarse) y la respuesta del pago no los trae. Mientras tanto se dice «Pagado. Actualizando la
-    /// lista…»; si no llegó a tiempo, «Reintentar». Nunca un «No pasa» a quien acaba de pagar.
+    /// Terminó el cobro. Si quedó pagado, se regresa a marcar la entrada a mano, por las personas del registro. La
+    /// respuesta del pago trae el registro con sus boletos activos y ya dejó al día la lista guardada; si no los trae
+    /// (`limited`, o un registro que la lista no tenía), se actualiza la lista (con tope, y se puede dejar de esperar).
+    /// Mientras tanto se dice «Pagado. Actualizando la lista…»; si no llegó a tiempo, «Reintentar». Nunca un «No pasa» a
+    /// quien acaba de pagar.
     public func finishedCollecting(paid: Bool) async {
         guard let collecting else { return }
         self.collecting = nil
@@ -739,6 +740,15 @@ public final class ScannerViewModel {
     private func admitPaid() async {
         guard let paid = paidRegistration, stage == .scanning, !isBusy else { return }
         let generation = session.generation
+        // La lista guardada ya puede tenerlo pagado (la respuesta del cobro): sin esperar al servidor.
+        await refresh()
+        guard session.generation == generation, paidRegistration?.id == paid.id else { return }
+        if let listed = currentRoster?.registrations.first(where: { $0.id == paid.id }), listed.tickets.contains(where: { $0.status == .active }) {
+            paidRegistration = nil
+            result = nil
+            await manual(listed)
+            return
+        }
         isBusy = true
         result = DoorText.paid(name: paid.name, updating: true)
         let arrived = await waitForServer {

@@ -14,6 +14,7 @@
           },
           "startsOn": "2026-12-13",
           "endsOn": "2026-12-13",
+          "cancelled": true,
           "grants": [
             {
               "id": "staffgrantinfo_1",

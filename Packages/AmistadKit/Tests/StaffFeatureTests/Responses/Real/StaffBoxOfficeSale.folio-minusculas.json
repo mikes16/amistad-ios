@@ -1,0 +1,27 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "staffBoxOfficeSale"
+      ],
+      "message": "Revisa los datos marcados.",
+      "extensions": {
+        "fields": [
+          {
+            "field": "input.payment.reference",
+            "message": "Ese folio ya se registró en otro pago de este evento. Si es otro cobro con el mismo número, agrégale una letra."
+          }
+        ],
+        "code": "validation_failed",
+        "requestId": "01a25c22-5444-75ca-81cb-0db7755e66f1"
+      }
+    }
+  ],
+  "data": null
+}

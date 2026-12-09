@@ -158,19 +158,37 @@ final class GatedTeam: StaffRepository, TeamRepository, Sendable {
     /// Con `gatesTeam`, la lista del equipo también la contesta la prueba.
     let teams = Gate<[TeamMember]>()
     let gatesTeam: Bool
+    /// Con `gatesRequests`, las solicitudes pendientes también las contesta la prueba.
+    let requests = Gate<[TeamAccessRequest]>()
+    let gatesRequests: Bool
+    /// Lo que contesta aprobar o rechazar.
+    let decisions = Gate<AccessDecision>()
     let log = SetLog()
 
-    init(_ fake: FakeStaffRepository, gatesTeam: Bool = false) {
+    init(_ fake: FakeStaffRepository, gatesTeam: Bool = false, gatesRequests: Bool = false) {
         self.fake = fake
         self.gatesTeam = gatesTeam
+        self.gatesRequests = gatesRequests
     }
 
     func me() async throws -> StaffProfile { try await fake.me() }
     func assignments(on date: CalendarDay) async throws -> [StaffAssignment] { try await fake.assignments(on: date) }
+    func event(id: String) async throws -> StaffAssignment { try await fake.event(id: id) }
     func requestAccess(eventId: String?, permission: StaffPermission?) async throws -> StaffAccessRequest {
         try await fake.requestAccess(eventId: eventId, permission: permission)
     }
     func search(eventId: String, query: String) async throws -> [RosterRegistration] { [] }
+    func accessRequests(eventId: String) async throws -> [TeamAccessRequest] {
+        gatesRequests ? try await requests.wait() : try await fake.accessRequests(eventId: eventId)
+    }
+    func approve(requestId: String, permissions: [PermissionInput]) async throws -> AccessDecision {
+        await log.decide(requestId: requestId, approved: true, permissions: permissions)
+        return try await decisions.wait()
+    }
+    func reject(requestId: String) async throws -> AccessDecision {
+        await log.decide(requestId: requestId, approved: false, permissions: [])
+        return try await decisions.wait()
+    }
     func team(eventId: String) async throws -> [TeamMember] {
         gatesTeam ? try await teams.wait() : try await fake.team(eventId: eventId)
     }
@@ -182,8 +200,10 @@ final class GatedTeam: StaffRepository, TeamRepository, Sendable {
 
 actor SetLog {
     private(set) var sets: [(personId: String, permissions: [PermissionInput])] = []
+    private(set) var decided: [(requestId: String, approved: Bool, permissions: [PermissionInput])] = []
 
     func add(personId: String, permissions: [PermissionInput]) { sets.append((personId, permissions)) }
+    func decide(requestId: String, approved: Bool, permissions: [PermissionInput]) { decided.append((requestId, approved, permissions)) }
 }
 
 @MainActor
@@ -317,7 +337,7 @@ struct TeamTests {
         #expect(try #require(model.editing).latestExpiry(for: .event) == nil)
     }
 
-    @Test func aRepeatedOneAndOneAlreadyExpiredAreSaidBeforeSending() async throws {
+    @Test func aRepeatedOneIsSaidBeforeSendingAndAnExpiredOneOnlyIfItIsChanged() async throws {
         let model = await model()
         model.edit("p_luis")
         let editor = try #require(model.editing)
@@ -326,9 +346,29 @@ struct TeamTests {
         editor.drafts[1].permission = .boxOffice
         editor.drafts[1].scope = .event
         await editor.save()
-        #expect(editor.drafts[0].error == "La fecha de vencimiento ya pasó: dale otra o quítalo.")
+        #expect(editor.drafts[0].error == nil, "Uno vencido que no se tocó se manda como llegó: la API no lo revisa")
         #expect(editor.drafts[1].error == "Ese permiso está repetido.")
         #expect(await repository.log.sets.isEmpty)
+
+        // Cambiado (otro alcance) y con su fecha ya pasada: se revisa.
+        editor.remove(editor.drafts[1].id)
+        editor.drafts[0].scope = .session("se_6")
+        await editor.save()
+        #expect(editor.drafts[0].error == "La fecha de vencimiento ya pasó: dale otra o quítalo.")
+        #expect(await repository.log.sets.isEmpty)
+    }
+
+    @Test func theSetIsSentAsItArrivedWithAnExpiredOneAndOneBeyondMyCoordination() async throws {
+        // Lo que no se toca va tal cual llegó (vencido, o sin vencimiento aunque mi Coordinación venza): sin rodeos.
+        let model = await model()
+        model.edit("p_luis")
+        let editor = try #require(model.editing)
+        let saving = Task { await editor.save() }
+        await repository.sets.requested()
+        let sent = try #require(await repository.log.sets.first)
+        #expect(sent.permissions.first?.expiresAt == doorNow.addingTimeInterval(-60), "El vencido, como llegó")
+        await repository.sets.fail(AppError(.offline))
+        await saving.value
     }
 
     @Test func whatTheAPIDoesNotAcceptIsSaidNextToItsPermission() async throws {
