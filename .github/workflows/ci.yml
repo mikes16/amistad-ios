@@ -147,7 +147,7 @@ jobs:
       - name: Instalar XcodeGen
         run: brew install xcodegen
       # Al generar, Apps/Package.resolved pasa a donde Xcode 27 lee la resolución de las apps, el Package.resolved del
-      # paquete local (`postGenCommand`, scripts/copy_package_resolved.sh, solo en el CI): se compila con esas
+      # paquete local (`postGenCommand`, scripts/copy_package_resolved.sh, como en la Mac): se compila con esas
       # versiones, sin resolver otras. Sin el archivo, Xcode las resuelve y el paso de abajo lo imprime.
       - name: Generar el proyecto
         id: proyecto

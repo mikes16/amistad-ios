@@ -18,7 +18,9 @@ xcodegen generate
 open Amistad.xcodeproj
 ```
 
-Las llaves de compilación viven en `Config/`: `Shared.xcconfig` (las direcciones de la API, del sitio y del aviso de privacidad; se commitea) y `Local.xcconfig` (Supabase, Stripe y tu `DEVELOPMENT_TEAM`; no se commitea, su ejemplo es `Local.example.xcconfig`). En un `.xcconfig`, `//` empieza un comentario: las direcciones se escriben `https:/$()/…`. Un valor del ejemplo sin llenar (`<…>`) cuenta como vacío. En Debug todo puede ir vacío (se entra con un token de desarrollo); **Release no compila** sin lo que la tienda necesita, y el error dice qué falta y dónde va. Los `GoogleService-Info.plist` (no se commitean) entran a la app solo si existían al generar: después de ponerlos, vuelve a correr `xcodegen generate` (Release se detiene si no quedaron dentro). Las versiones de los paquetes están fijas: las directas son exactas (`project.yml`) y todas, también las transitivas, están en `Apps/Package.resolved`, con las que compila el CI (abajo, «Cambiar la versión de un paquete de las apps»). Al resolver, Xcode reescribe `Packages/AmistadKit/Package.resolved` con todos los paquetes: no commitees ese cambio (el de Linux solo tiene swift-crypto y swift-asn1).
+Las llaves de compilación viven en `Config/`: `Shared.xcconfig` (las direcciones de la API, del sitio y del aviso de privacidad; se commitea) y `Local.xcconfig` (Supabase, Stripe y tu `DEVELOPMENT_TEAM`; no se commitea, su ejemplo es `Local.example.xcconfig`). En un `.xcconfig`, `//` empieza un comentario: las direcciones se escriben `https:/$()/…`. Un valor del ejemplo sin llenar (`<…>`) cuenta como vacío. En Debug todo puede ir vacío (se entra con un token de desarrollo); **Release no compila** sin lo que la tienda necesita, y el error dice qué falta y dónde va. Los `GoogleService-Info.plist` (no se commitean) entran a la app solo si existían al generar: después de ponerlos, vuelve a correr `xcodegen generate` (Release se detiene si no quedaron dentro). Las versiones de los paquetes están fijas: las directas son exactas (`project.yml`) y todas, también las transitivas, están en `Apps/Package.resolved` (abajo, «Cambiar la versión de un paquete de las apps»).
+
+> **Al generar el proyecto, `Packages/AmistadKit/Package.resolved` queda modificado, y no se commitea.** `xcodegen generate` copia ahí `Apps/Package.resolved` (las 23 versiones: es donde Xcode 27 lee la resolución de las apps), en tu Mac y en el CI, así lo que se compila y se archiva lleva esas versiones. Ese cambio no se commitea: el archivo commiteado del paquete es el de Linux (swift-crypto y swift-asn1); la regla de `scripts/check_architecture.py` que entra con el paso 9a pone el CI en rojo si alguien lo hace. Antes de archivar, comprueba en tu Mac que se compiló con las versiones fijas: `python3 scripts/package_versions.py --check <DerivedData>/SourcePackages/workspace-state.json` (la carpeta de DerivedData del proyecto, en Xcode: *Settings › Locations*).
 
 Elige el esquema **Amistad** o **Servidores** y un simulador con iOS 17 o más nuevo. Para instalar en un teléfono, pon tu `DEVELOPMENT_TEAM` en `Config/Local.xcconfig` (o elige tu equipo en *Signing & Capabilities*).
 
@@ -71,7 +73,7 @@ scripts/check_privacy.py           Revisa el manifiesto de privacidad de cada ap
 scripts/check_release.py           Lo que una app necesita para compilar en Release (llaves, direcciones
                                    https, GoogleService-Info.plist, también dentro de la app); lo llaman
                                    dos fases de la compilación
-scripts/copy_package_resolved.sh   En el CI, Apps/Package.resolved → donde Xcode lo lee (lo corre XcodeGen)
+scripts/copy_package_resolved.sh   Apps/Package.resolved → donde Xcode lo lee, al generar (lo corre XcodeGen)
 scripts/package_versions.py        Compara lo que Xcode resolvió con Apps/Package.resolved
 scripts/operations/                Valida las operaciones contra el schema de la API y genera
                                    las respuestas de ejemplo (Node y graphql-js)
@@ -216,7 +218,7 @@ Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 **Cambiar la versión de un paquete de las apps**:
 
 1. En `project.yml`, la `exactVersion` nueva del paquete directo (las transitivas no se piden: salen de él).
-2. En tu Mac, `xcodegen generate` y en Xcode *File › Packages › Update to Latest Package Versions*: Xcode escribe la resolución nueva en `Packages/AmistadKit/Package.resolved`. (O sube el cambio: el CI falla, y su artefacto «versiones-de-los-paquetes» trae esa resolución en `AmistadKit-Package.resolved`.)
+2. En tu Mac, `xcodegen generate` y en Xcode *File › Packages › Resolve Package Versions*: Xcode resuelve con la versión nueva y escribe la resolución en `Packages/AmistadKit/Package.resolved`. (O sube el cambio: el CI falla, y su artefacto «versiones-de-los-paquetes» trae esa resolución en `AmistadKit-Package.resolved`.)
 3. Copia esa resolución a `Apps/Package.resolved` y deshaz el cambio de `Packages/AmistadKit/Package.resolved` (`git checkout -- Packages/AmistadKit/Package.resolved`: es el de Linux).
 4. Commitea `project.yml` y `Apps/Package.resolved` juntos: el diff dice qué paquetes cambiaron, también los transitivos.
 

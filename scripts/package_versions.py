@@ -9,6 +9,8 @@ tiene que estar resuelto: si no, sale con 1 y dice cuál difiere (`::error::` pa
     python3 scripts/package_versions.py --check <workspace-state.json>   # contra Apps/Package.resolved
     python3 scripts/package_versions.py --check <workspace-state.json> --resolved <otro Package.resolved>
     python3 scripts/package_versions.py --self-test                     # prueba el script (y copy_package_resolved.sh)
+
+En la Mac, antes de archivar: `python3 scripts/package_versions.py --check <DerivedData>/SourcePackages/workspace-state.json`.
 """
 from __future__ import annotations
 
@@ -132,7 +134,7 @@ def run_check(folder: pathlib.Path, dependencies: list[dict]) -> tuple[int, str]
 
 
 def copy_cases(folder: pathlib.Path) -> list[str]:
-    """`copy_package_resolved.sh` como lo corre XcodeGen: en el CI copia; fuera, no toca el archivo de Linux."""
+    """`copy_package_resolved.sh` como lo corre XcodeGen: copia en la Mac y en el CI; sin Apps/Package.resolved, nada."""
     failures = []
     script = ROOT / "scripts" / "copy_package_resolved.sh"
     linux = json.dumps({"pins": [pin("swift-crypto", "3.15.1", "e" * 40)], "version": 2})
@@ -152,7 +154,7 @@ def copy_cases(folder: pathlib.Path) -> list[str]:
 
     for title, name, with_resolved, ci, expected in [
         ("en el CI copia la resolución al paquete", "ci", True, True, json.dumps(RESOLVED_SAMPLE)),
-        ("fuera del CI no toca el archivo de Linux", "mac", True, False, linux),
+        ("en la Mac también la copia", "mac", True, False, json.dumps(RESOLVED_SAMPLE)),
         ("sin Apps/Package.resolved no toca nada", "sin", False, True, linux),
     ]:
         root = tree(name, with_resolved)
