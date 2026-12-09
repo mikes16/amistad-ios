@@ -1,0 +1,11 @@
+{
+  "data": {
+    "staffRecordPayment": {
+      "__typename": "PaymentNotAccepted",
+      "code": "payment_not_accepted",
+      "message": "Este evento no acepta esa forma de pago en puerta.",
+      "reason": "method_not_allowed",
+      "balanceDue": 25000
+    }
+  }
+}

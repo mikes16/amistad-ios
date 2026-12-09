@@ -1,0 +1,52 @@
+{
+  "data": {
+    "staffRoster": {
+      "nodes": [
+        {
+          "id": "01a25c20-db14-76ad-bf65-b9e7a7974e47",
+          "status": "cancelled",
+          "sessionId": "01a25c20-d8ae-73ee-9ff9-57e73a691e6c",
+          "contactName": "Ana Prueba",
+          "phoneLast4": "4567",
+          "paymentState": "pending",
+          "amountDueCents": 0,
+          "totalCents": 25000,
+          "paidCents": 0,
+          "payBy": "2026-12-11T12:46:26-06:00",
+          "attendees": [
+            {
+              "id": "01a25c20-db16-779c-a857-8e54cb7452c1",
+              "name": "Ana Prueba",
+              "active": false,
+              "personId": "01a25c20-d964-74f2-b6f5-b9aaac950922"
+            }
+          ],
+          "tickets": [],
+          "checkins": [],
+          "credentials": []
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "WyJ2MSIsIjAxYTI1YzIwLWRiMTQtNzZhZC1iZjY1LWI5ZTdhNzk3NGU0NyJd",
+        "hasNextPage": false
+      },
+      "removed": [
+        {
+          "registrationId": "01a25c20-db14-76ad-bf65-b9e7a7974e47",
+          "reason": "cancelled",
+          "sessionId": "01a25c20-d8ae-73ee-9ff9-57e73a691e6c",
+          "tickets": []
+        },
+        {
+          "registrationId": "01a25c20-db54-712c-b99e-4209494c316d",
+          "reason": "out_of_scope",
+          "sessionId": "01a25c20-d8af-7230-bcac-83603bd098c4",
+          "tickets": []
+        }
+      ],
+      "fullSyncRequired": false,
+      "serverTime": "2026-12-09T12:46:42-06:00",
+      "totalCount": 1
+    }
+  }
+}

@@ -52,8 +52,12 @@ public extension PendingCharges {
         repository: any BoxOfficeRepository,
         rosters: OfflineRosters,
         now: @escaping @MainActor () -> Date = { Date() },
-        makeKey: @escaping () -> UUID = { UUID() }
+        makeKey: @escaping () -> UUID = { UUID() },
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     ) {
-        self.init(store: store, session: session, repository: repository, rosters: rosters, changes: ChargeLog(), now: now, makeKey: makeKey)
+        self.init(
+            store: store, session: session, repository: repository, rosters: rosters, changes: ChargeLog(), now: now, makeKey: makeKey,
+            sleep: sleep
+        )
     }
 }

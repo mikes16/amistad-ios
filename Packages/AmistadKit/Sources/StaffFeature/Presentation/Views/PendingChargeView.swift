@@ -119,6 +119,11 @@ struct SoldSaleView: View {
     }
 
     private var soldText: String {
+        if sale.limited {
+            // Mi Taquilla ya no cubre ese registro: no llegan sus personas ni sus boletos, solo el cobro.
+            guard let payment = sale.payment else { return "Venta registrada, sin costo." }
+            return "Venta registrada. Se cobró \(Fmt.money(payment.amountCents)) en \(BoxOfficeText.method(payment.method).lowercased())."
+        }
         let count = sale.registration.attendees.count
         let what = count == 1 ? "Registro listo" : "Registro listo: \(count) personas"
         guard let payment = sale.payment else { return "\(what), sin costo." }

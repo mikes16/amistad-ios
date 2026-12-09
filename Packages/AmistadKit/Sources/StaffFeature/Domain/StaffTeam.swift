@@ -93,4 +93,53 @@ public protocol TeamRepository: Sendable {
     /// Fija el conjunto de permisos de una persona dentro de mi alcance: lo que no se manda (de lo que puedo cambiar)
     /// se quita. Lo que no puedo cambiar se queda como está. Regresa cómo quedó.
     func setPermissions(eventId: String, personId: String, permissions: [PermissionInput]) async throws -> TeamMember
+    /// Las solicitudes de acceso pendientes del evento (Coordinación), de la más vieja a la más nueva.
+    func accessRequests(eventId: String) async throws -> [TeamAccessRequest]
+    /// Aprobar una solicitud dando estos permisos (de 1 a 20). Sin llave de idempotencia.
+    func approve(requestId: String, permissions: [PermissionInput]) async throws -> AccessDecision
+    /// Rechazar una solicitud. Sin llave de idempotencia.
+    func reject(requestId: String) async throws -> AccessDecision
+}
+
+/// Una solicitud de acceso a un evento que coordino (`staffAccessRequests`).
+public struct TeamAccessRequest: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let personId: String
+    public let name: String
+    /// Quien pide tiene cuenta: sin cuenta no se le puede dar permiso (solo rechazar).
+    public let hasAccount: Bool
+    /// El permiso que pidió, si dijo cuál.
+    public let permission: StaffPermission?
+    public let status: StaffAccessRequest.Status
+    public let createdAt: Date
+    public let decidedAt: Date?
+
+    public init(
+        id: String,
+        personId: String,
+        name: String,
+        hasAccount: Bool,
+        permission: StaffPermission?,
+        status: StaffAccessRequest.Status,
+        createdAt: Date,
+        decidedAt: Date?
+    ) {
+        self.id = id
+        self.personId = personId
+        self.name = name
+        self.hasAccount = hasAccount
+        self.permission = permission
+        self.status = status
+        self.createdAt = createdAt
+        self.decidedAt = decidedAt
+    }
+}
+
+/// Cómo terminó aprobar o rechazar una solicitud.
+public enum AccessDecision: Hashable, Sendable {
+    /// Aprobada, con cómo quedó la persona en el equipo.
+    case approved(TeamAccessRequest, member: TeamMember)
+    case rejected(TeamAccessRequest)
+    /// Ya no estaba pendiente (la decidió alguien más, o se cerró al aprobar otra de la misma persona), con su estado.
+    case notPending(StaffAccessRequest.Status, message: String)
 }

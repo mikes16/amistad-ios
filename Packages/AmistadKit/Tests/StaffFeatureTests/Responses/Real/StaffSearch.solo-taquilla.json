@@ -1,0 +1,29 @@
+{
+  "data": {
+    "staffSearch": [
+      {
+        "id": "01a25c20-db54-712c-b99e-4209494c316d",
+        "status": "pending_payment",
+        "sessionId": "01a25c20-d8af-7230-bcac-83603bd098c4",
+        "contactName": "Bruno Prueba",
+        "phoneLast4": null,
+        "paymentState": "pending",
+        "amountDueCents": 25000,
+        "totalCents": 25000,
+        "paidCents": 0,
+        "payBy": "2026-12-11T12:46:26-06:00",
+        "attendees": [
+          {
+            "id": "01a25c20-db56-762a-a6bb-24d202d442ab",
+            "name": "Bruno Prueba",
+            "active": true,
+            "personId": "01a25c20-d989-71f8-a406-5ea72b10534a"
+          }
+        ],
+        "tickets": [],
+        "checkins": [],
+        "credentials": []
+      }
+    ]
+  }
+}

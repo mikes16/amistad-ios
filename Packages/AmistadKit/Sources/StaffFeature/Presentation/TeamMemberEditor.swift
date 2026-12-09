@@ -10,11 +10,17 @@ import Observation
 /// Si la persona tiene un permiso que puedo cambiar y que esta versión no conoce, no se edita: mandar el conjunto sin
 /// él lo quitaría. Se pide actualizar la app.
 ///
-/// Las reglas de la API, antes de mandar: nunca Coordinación (no se ofrece), sin repetir uno, y el vencimiento no puede
-/// pasar del de mi Coordinación (si la mía vence, el permiso tiene que vencer, a más tardar ese día). Los alcances que
-/// se ofrecen para uno nuevo son los de mi Coordinación; el alcance de los que ya tiene lo revisa la API. Un permiso que
-/// ya venció se ve marcado: se le da otra fecha o se quita. Lo que la API no acepte se muestra junto al permiso que
-/// marca.
+/// Las reglas de la API, antes de mandar: nunca Coordinación (no se ofrece), sin repetir uno, y **lo que se da o se
+/// cambia** tiene vencimiento futuro que no pasa del de mi Coordinación (si la mía vence, a más tardar ese día). Un
+/// permiso que no se tocó no se revisa: el conjunto se manda como llegó, también con uno ya vencido, de una función
+/// cancelada o sin vencimiento aunque mi Coordinación venza (la API no lo vuelve a revisar). Los alcances que se ofrecen
+/// para uno nuevo son los de mi Coordinación. Lo que la API no acepte (`input.permissions.<i>.<dato>`) se muestra junto
+/// al permiso que marca.
+///
+/// **Aprobar una solicitud** (`approving`): lo mismo para alguien que todavía no tiene permisos aquí, con lo que pidió
+/// (o Entrada) para empezar; al guardar se aprueba con esos permisos (`staffApproveAccessRequest`, de 1 a 20). No lleva
+/// llave de idempotencia: si ya no estaba pendiente (la decidió alguien más, o se perdió la respuesta de este mismo
+/// intento) se dice y la pantalla del equipo vuelve a leer el equipo y las solicitudes.
 @MainActor
 @Observable
 public final class TeamMemberEditor: Identifiable {
@@ -61,6 +67,8 @@ public final class TeamMemberEditor: Identifiable {
     public private(set) var problem: String?
     /// Tiene un permiso que puedo cambiar y que esta versión no conoce: no se edita (se perdería al guardar).
     public let needsUpdate: Bool
+    /// La solicitud que se aprueba al guardar; `nil`: se fijan los permisos de alguien del equipo.
+    public let approving: TeamAccessRequest?
 
     static let needsUpdateNotice = "Esta persona tiene un permiso que esta versión de Servidores no conoce: para no quitárselo al guardar, sus permisos no se cambian aquí. Actualiza la app."
 
@@ -80,10 +88,13 @@ public final class TeamMemberEditor: Identifiable {
     private let isOnline: @MainActor () -> Bool
     private let now: @Sendable () -> Date
     private let onSaved: @MainActor (TeamMember) -> Void
+    private let onStale: @MainActor (String) -> Void
 
     /// - Parameters:
     ///   - coordination: mis permisos de Coordinación vigentes en el evento: mi alcance y hasta cuándo.
-    ///   - onSaved: cómo quedó la persona, cuando se guardó.
+    ///   - approving: la solicitud que se aprueba al guardar (la persona es la que pidió).
+    ///   - onSaved: cómo quedó la persona, cuando se guardó (o se aprobó).
+    ///   - onStale: la solicitud ya no estaba pendiente (o ya no se puede decidir), con qué decir: hay que volver a leer.
     public init(
         eventId: String,
         member: TeamMember,
@@ -93,10 +104,14 @@ public final class TeamMemberEditor: Identifiable {
         session: any SessionStatus,
         isOnline: @escaping @MainActor () -> Bool,
         now: @escaping @Sendable () -> Date,
+        approving: TeamAccessRequest? = nil,
+        onStale: @escaping @MainActor (String) -> Void = { _ in },
         onSaved: @escaping @MainActor (TeamMember) -> Void
     ) {
         self.eventId = eventId
         self.member = member
+        self.approving = approving
+        self.onStale = onStale
         self.coordination = coordination
         self.calendar = calendar
         self.repository = repository
@@ -128,12 +143,22 @@ public final class TeamMemberEditor: Identifiable {
             options.append(ScopeOption(scope: draft.scope, title: calendar.name(sessionId: draft.scope.sessionId, dayId: draft.scope.dayId)))
         }
         scopeOptions = options
+        if let approving, drafts.isEmpty, let scope = options.first?.scope {
+            // Para empezar, lo que pidió (Coordinación no se da desde la app: Entrada).
+            let requested = approving.permission.flatMap { permissionOptions.contains($0) ? $0 : nil } ?? .checkin
+            let cap = latestExpiry(for: scope)
+            drafts = [Draft(id: nextId, permission: requested, scope: scope, expires: cap != nil, expiresAt: cap ?? now(), error: nil, original: nil)]
+            nextId += 1
+        }
     }
 
     // MARK: - Lo que se muestra
 
     /// «Ana Torres».
     public var title: String { member.name.isEmpty ? "Sin nombre" : member.name }
+
+    /// Lo que dice el botón de guardar.
+    public var saveTitle: String { approving == nil ? "Guardar" : "Aprobar" }
 
     /// Lo más tarde que puede vencer un permiso con ese alcance (`nil`: no tiene límite), como la API: el vencimiento
     /// más tardío de mis permisos de Coordinación que lo alcanzan; si alguno no vence, no hay límite.
@@ -163,6 +188,14 @@ public final class TeamMemberEditor: Identifiable {
         drafts.removeAll { $0.id == id }
     }
 
+    /// Uno que ya tenía y no se tocó: mismo permiso, alcance y vencimiento.
+    static func isUntouched(_ draft: Draft) -> Bool {
+        guard let original = draft.original else { return false }
+        let expiresAt = draft.expires ? draft.expiresAt.wholeMilliseconds : nil
+        return original.permission == draft.permission && original.sessionId == draft.scope.sessionId
+            && original.dayId == draft.scope.dayId && original.expiresAt == expiresAt
+    }
+
     /// Un permiso como se manda: si no se tocó, con su vencimiento tal como llegó.
     static func input(_ draft: Draft) -> PermissionInput {
         let expiresAt = draft.expires ? draft.expiresAt : nil
@@ -186,6 +219,10 @@ public final class TeamMemberEditor: Identifiable {
             return
         }
         guard validate() else { return }
+        if approving != nil, drafts.isEmpty || drafts.count > 20 {
+            problem = drafts.isEmpty ? "Dale al menos un permiso para aprobarla." : "Se pueden dar hasta 20 permisos a la vez."
+            return
+        }
         guard isOnline() else {
             problem = "Sin conexión. Los permisos se cambian con red."
             return
@@ -194,11 +231,26 @@ public final class TeamMemberEditor: Identifiable {
         isSaving = true
         defer { isSaving = false }
         do {
+            if let approving {
+                let decision = try await repository.approve(requestId: approving.id, permissions: permissions)
+                guard session.generation == generation else { return }
+                switch decision {
+                case .approved(_, let member): onSaved(member)
+                case .rejected: onStale(TeamText.notPending(.rejected))
+                case .notPending(let status, _): onStale(TeamText.notPending(status))
+                }
+                return
+            }
             let saved = try await repository.setPermissions(eventId: eventId, personId: member.personId, permissions: permissions)
             guard session.generation == generation else { return }
             onSaved(saved)
         } catch let rejected as StaffRejected {
             guard session.generation == generation else { return }
+            if rejected.fields["input.requestId"] != nil {
+                // Quien pidió ya no tiene cuenta: solo se puede rechazar.
+                onStale(rejected.fields["input.requestId"] ?? rejected.message)
+                return
+            }
             var marked = false
             for (field, message) in rejected.fields {
                 let parts = field.split(separator: ".")
@@ -210,7 +262,11 @@ public final class TeamMemberEditor: Identifiable {
             if !marked { problem = rejected.message }
         } catch {
             guard session.generation == generation else { return }
-            problem = StaffText.failure(AppError(error), doing: "guardar los permisos")
+            if approving != nil, let stale = TeamText.decisionFailure(AppError(error)) {
+                onStale(stale)
+                return
+            }
+            problem = StaffText.failure(AppError(error), doing: approving == nil ? "guardar los permisos" : "aprobar la solicitud")
         }
     }
 
@@ -228,6 +284,8 @@ public final class TeamMemberEditor: Identifiable {
                 draft.error = "Ese permiso no se da desde la app."
             } else if seen.contains(key) {
                 draft.error = "Ese permiso está repetido."
+            } else if Self.isUntouched(draft) {
+                // Como llegó: la API no lo revisa.
             } else if draft.expires, draft.expiresAt <= date {
                 draft.error = "La fecha de vencimiento ya pasó: dale otra o quítalo."
             } else if let cap, !draft.expires || draft.expiresAt > cap {

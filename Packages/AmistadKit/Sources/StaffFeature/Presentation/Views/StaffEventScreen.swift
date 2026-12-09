@@ -45,7 +45,7 @@ public struct StaffEventScreen: View {
                     .textStyle(.titleMd)
                     .foregroundStyle(palette.ink)
                 if model.isCancelled {
-                    Banner("Este evento se canceló.", tone: .warning)
+                    Banner("Este evento se canceló: no hay a quién dejar pasar ni cobrar.", tone: .warning)
                 }
                 // Un cobro en puerta sin confirmar de mi cuenta: aquí se revisa, tenga o no Taquilla.
                 if let notice = model.pendingNotice {
@@ -75,12 +75,14 @@ public struct StaffEventScreen: View {
                             .foregroundStyle(palette.inkMuted)
                     }
                     if model.canCheckIn {
-                        Button(action: openScanner) {
-                            Label("Escanear boletos", systemImage: "qrcode.viewfinder")
+                        if model.canScan {
+                            Button(action: openScanner) {
+                                Label("Escanear boletos", systemImage: "qrcode.viewfinder")
+                            }
+                            .buttonStyle(.amistad(.primary, fullWidth: true))
                         }
-                        .buttonStyle(.amistad(.primary, fullWidth: true))
                         rosterCard
-                    } else {
+                    } else if !model.isCancelled {
                         askForCheckin
                     }
                     if let scope = model.scope(of: .boxOffice), model.canSell {
@@ -89,6 +91,11 @@ public struct StaffEventScreen: View {
                                 Label("Vender en puerta", systemImage: "banknote")
                             }
                             .buttonStyle(.amistad(.inverse, fullWidth: true))
+                            if !model.canCheckIn {
+                                // Sin Entrada no hay lista: se busca en el servidor a quien se le va a cobrar.
+                                Button("Buscar un registro para cobrar") { openRoster(model.details?.sessions ?? []) }
+                                    .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
+                            }
                         }
                     }
                     if let scope = model.scope(of: .totals), model.canSeeTotals {

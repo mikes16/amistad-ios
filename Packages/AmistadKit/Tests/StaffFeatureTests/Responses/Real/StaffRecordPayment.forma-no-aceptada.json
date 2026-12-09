@@ -1,0 +1,27 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "staffRecordPayment"
+      ],
+      "message": "Revisa los datos marcados.",
+      "extensions": {
+        "fields": [
+          {
+            "field": "input.method",
+            "message": "En puerta solo efectivo o terminal."
+          }
+        ],
+        "code": "validation_failed",
+        "requestId": "01a25c22-03db-7739-be13-fa8457fdfe48"
+      }
+    }
+  ],
+  "data": null
+}

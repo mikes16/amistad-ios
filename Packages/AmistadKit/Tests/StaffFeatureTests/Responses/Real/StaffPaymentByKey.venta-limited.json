@@ -1,0 +1,19 @@
+{
+  "data": {
+    "staffPaymentByKey": {
+      "operation": "sale",
+      "registrationId": "01a25c22-022c-768a-9cd5-b357fa1c9d26",
+      "limited": true,
+      "payment": {
+        "id": "01a25c22-0231-704f-9a43-72d2456c3333",
+        "method": "cash",
+        "amountCents": 25000,
+        "currency": "MXN",
+        "reference": null,
+        "createdAt": "2026-12-09T12:47:42-06:00"
+      },
+      "sale": null,
+      "paymentRecorded": null
+    }
+  }
+}

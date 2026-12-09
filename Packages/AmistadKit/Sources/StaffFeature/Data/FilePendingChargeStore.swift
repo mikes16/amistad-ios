@@ -114,6 +114,10 @@ struct StoredChargeDTO: Codable, Sendable {
     let seenAt: Int64?
     let attempts: Int
     let keyConflict: Bool
+    /// Preguntar por la llave dio otro cobro (9c). Falta en los archivos de antes: no.
+    let mismatch: Bool?
+    /// El `input` tal cual salió (9c), para reenviarlo igual. Falta en los archivos de antes: se arma con lo guardado.
+    let input: String?
     /// `sale` o `payment`.
     let kind: String
     let sale: SavedSale?
@@ -154,6 +158,8 @@ struct StoredChargeDTO: Codable, Sendable {
         seenAt = charge.seenAt.millisecondsSince1970
         attempts = charge.attempts
         keyConflict = charge.keyConflict
+        mismatch = charge.mismatch
+        input = charge.sentInput
         let method = SavedMethod(method: charge.payment.method.rawValue, reference: charge.payment.reference)
         switch charge.content {
         case .sale(let request, let total, _):
@@ -208,9 +214,9 @@ struct StoredChargeDTO: Codable, Sendable {
             return nil
         }
         return PendingCharge(
-            owner: owner, eventId: eventId, key: key, content: content, sentAt: Date(milliseconds: sentAt),
+            owner: owner, eventId: eventId, key: key, content: content, sentInput: input, sentAt: Date(milliseconds: sentAt),
             lastSentAt: lastSentAt.map(Date.init(milliseconds:)), seenAt: seenAt.map(Date.init(milliseconds:)), attempts: attempts,
-            keyConflict: keyConflict
+            keyConflict: keyConflict, mismatch: mismatch ?? false
         )
     }
 }

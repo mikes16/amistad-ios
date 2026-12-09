@@ -1,0 +1,22 @@
+mutation StaffRejectAccessRequest($requestId: ID!) {
+  staffRejectAccessRequest(requestId: $requestId) {
+    __typename
+    ... on StaffTeamAccessRequest {
+      id
+      person {
+        id
+        name
+      }
+      hasAccount
+      permission
+      status
+      createdAt
+      decidedAt
+    }
+    ... on AccessRequestNotPending {
+      code
+      message
+      status
+    }
+  }
+}

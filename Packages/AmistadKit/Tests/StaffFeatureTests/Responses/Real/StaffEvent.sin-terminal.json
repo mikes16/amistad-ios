@@ -1,0 +1,97 @@
+{
+  "data": {
+    "staffEvent": {
+      "eventId": "01a25c25-0e38-73f3-804a-7b69df8e74ee",
+      "title": {
+        "es": "Obra sin terminal",
+        "en": null
+      },
+      "startsOn": "2026-12-12",
+      "endsOn": "2026-12-13",
+      "cancelled": false,
+      "ticketing": "per_registration",
+      "checkinMode": "per_session",
+      "reentryAllowed": false,
+      "credentials": [],
+      "points": [
+        "Puerta 1"
+      ],
+      "doorMethods": [
+        "cash"
+      ],
+      "doorPrices": [
+        {
+          "kind": "regular",
+          "label": {
+            "es": "General",
+            "en": null
+          },
+          "amountCents": 25000,
+          "ageMin": null,
+          "ageMax": null
+        },
+        {
+          "kind": "child",
+          "label": {
+            "es": "Niños",
+            "en": null
+          },
+          "amountCents": 15000,
+          "ageMin": 3,
+          "ageMax": 12
+        }
+      ],
+      "grants": [
+        {
+          "id": "01a25c25-0ef2-706d-b08a-d474153f37f3",
+          "permission": "box_office",
+          "dayId": null,
+          "sessionId": null,
+          "expiresAt": null,
+          "grantedBy": {
+            "id": "01a25c25-0dc1-75cd-a857-5a212e0930d4",
+            "name": ""
+          }
+        }
+      ],
+      "days": [
+        {
+          "id": "01a25c25-0e3a-7263-8e9a-1fc327882833",
+          "date": "2026-12-12",
+          "startTime": null,
+          "endTime": null
+        },
+        {
+          "id": "01a25c25-0e3a-7263-8e9a-2177de294440",
+          "date": "2026-12-13",
+          "startTime": null,
+          "endTime": null
+        }
+      ],
+      "sessions": [
+        {
+          "id": "01a25c25-0e81-710c-bd1e-6d81ffa75542",
+          "title": {
+            "es": "Función del jueves",
+            "en": null
+          },
+          "startsAt": "2026-12-12T18:00:00-06:00",
+          "endsAt": "2026-12-12T20:00:00-06:00",
+          "dayId": "01a25c25-0e3a-7263-8e9a-1fc327882833",
+          "cancelled": false
+        },
+        {
+          "id": "01a25c25-0e81-710c-bd1e-7168c09ca478",
+          "title": {
+            "es": "Función del viernes",
+            "en": null
+          },
+          "startsAt": "2026-12-13T18:00:00-06:00",
+          "endsAt": "2026-12-13T20:00:00-06:00",
+          "dayId": "01a25c25-0e3a-7263-8e9a-2177de294440",
+          "cancelled": false
+        }
+      ]
+    }
+  }
+}

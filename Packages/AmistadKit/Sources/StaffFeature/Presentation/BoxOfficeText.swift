@@ -11,8 +11,14 @@ enum BoxOfficeText {
     static let unknown = "No supimos si se cobró. No cobres otra vez: toca «Revisar» para preguntarlo al servidor (no se cobra dos veces)."
     /// Hay un cobro sin confirmar en el evento (de esta pantalla o de otra, antes de reiniciar…).
     static let pending = "Hay un cobro sin confirmar en este evento. No cobres otra vez: toca «Revisar» para preguntarlo al servidor con la misma llave (no se cobra dos veces). Mientras tanto no se puede vender ni cobrar aquí."
-    /// Ya no se puede preguntar al servidor por él.
-    static let cannotConfirm = "No se pudo confirmar este cobro y ya no se puede volver a preguntar con su llave (pasaron más de 6 horas, el reloj del teléfono no es confiable o el servidor no la reconoce). Revísalo en el panel con estos datos; cuando lo hayas revisado, descártalo para volver a cobrar aquí."
+    /// Preguntar por su llave dio otro cobro (o uno que no es de mi cuenta).
+    static let cannotConfirm = "El servidor tiene con la llave de este cobro otro distinto (otra operación, otro registro, otro monto o de otra cuenta), así que no se puede confirmar desde aquí. Revísalo en el panel con estos datos; cuando lo hayas revisado, descártalo para volver a cobrar aquí."
+    /// Cobró, y mi Taquilla ya no cubre ese registro.
+    static let limited = "Cobrado. Tu permiso de Taquilla ya no cubre este registro, así que no se muestran sus boletos."
+    /// El evento no acepta ninguna forma de pago en puerta (`doorMethods` vacío).
+    static let noDoorMethods = "Este evento no acepta efectivo ni terminal en puerta: aquí no se le puede cobrar."
+    /// Preguntar por la llave, pasado el plazo, no encontró cobro.
+    static let notCharged = "El cobro que estaba sin confirmar no se registró: el servidor no tiene ningún cobro con su llave. Si recibiste el dinero, vuelve a cobrarlo para que quede registrado."
 
     /// «Revisar» tampoco tuvo respuesta.
     static func noAnswerAgain(_ lastSentAt: Date) -> String {
@@ -29,6 +35,8 @@ enum BoxOfficeText {
     /// No se pudo escribir el cobro en el teléfono antes de mandarlo.
     static let notSaved = "No se pudo guardar el cobro en el teléfono antes de mandarlo (¿sin espacio?). No se cobró nada: libera espacio y vuelve a intentarlo."
     static let noPermission = "Ya no tienes el permiso de Taquilla en este evento."
+    /// La iglesia canceló el evento: no se vende ni se cobra (un cobro sin confirmar se sigue revisando).
+    static let eventCancelled = "La iglesia canceló este evento: ya no se vende ni se cobra en puerta."
     static let referenceMissing = "Escribe el folio de la terminal."
 
     /// Lo que se ve de un cobro sin confirmar, para revisarlo en el panel: qué fue, a quiénes, cuánto y cuándo.
@@ -47,9 +55,20 @@ enum BoxOfficeText {
         return lines
     }
 
+    /// Hace poco se vendió algo igual (`similarRecentSale`): se avisa para revisarlo; no bloquea ni deshace nada. Sin
+    /// nombres (a nombre de quién quedó la otra va aparte, como dato).
+    static func similarSale(_ similar: SimilarSale) -> String {
+        "Hace poco se vendió algo igual (el \(StaffText.momentInSentence(similar.soldAt)), por \(Fmt.money(similar.totalCents))). Esta venta ya quedó: revisa que no se haya cobrado dos veces a las mismas personas."
+    }
+
     /// Se resolvió un cobro sin confirmar que no era el de esta pantalla.
     static func resolved(_ outcome: PendingCharges.Outcome) -> String? {
         switch outcome {
+        case .sold(let sale) where sale.limited: "\(limited) Ya puedes cobrar aquí."
+        case .recorded(let recorded) where recorded.limited: "\(limited) Ya puedes cobrar aquí."
+        case .charged: "\(limited) Ya puedes cobrar aquí."
+        case .notCharged:
+            "\(notCharged) Ya puedes cobrar aquí."
         case .sold: "La venta que estaba sin confirmar sí quedó registrada. Ya puedes cobrar aquí."
         case .recorded(let recorded) where recorded.status == .cancelled:
             "El cobro que estaba sin confirmar sí quedó registrado, pero después se canceló el registro: \(refundedAfterward) Ya puedes cobrar aquí."
@@ -115,6 +134,7 @@ enum BoxOfficeText {
         case .amountTooLarge: "El monto pasa de lo que falta por pagar (\(Fmt.money(refusal.balanceDueCents)))."
         case .partialNotAllowed: "Este registro se paga completo: no tiene una fecha límite de pago por delante, así que no acepta pagos parciales."
         case .noRoom: "Este registro venció y ya no hay lugar para reactivarlo."
+        case .methodNotAllowed: "Este evento no acepta esa forma de pago en puerta."
         case .unknown: refusal.message
         }
     }
@@ -141,8 +161,9 @@ enum ChargeError {
     /// y los guardias): mantenimiento y versión, el token (`auth_unavailable` sale de aquí, pero ese se queda como sin
     /// respuesta), el límite por IP, el límite por cuenta, la operación que no está registrada (`unknown_operation`) o que
     /// no es válida (`invalid_operation`: no se entiende, pasa de tamaño o de profundidad), la cuenta que pide la
-    /// operación. `feature_disabled` y `not_configured` cuentan como «antes de correr» porque hoy ninguna mutación de cobro
-    /// puede lanzarlos después de guardar: es una suposición sobre el backend, ya pedida a la API como regla.
+    /// operación. `feature_disabled` y `not_configured` cuentan como «antes de correr»: ninguna mutación idempotente los
+    /// lanza después de guardar (regla de la API). Solo deciden en el **primer** envío de una llave; en un reenvío no
+    /// dicen nada del anterior (`PendingCharges`).
     private static let beforeRunning: Set<String> = [
         "unauthenticated", "update_required", "rate_limited", "maintenance",
         "unknown_operation", "invalid_operation", "feature_disabled", "not_configured",

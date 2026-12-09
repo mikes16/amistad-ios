@@ -1,0 +1,10 @@
+{
+  "data": {
+    "staffApproveAccessRequest": {
+      "__typename": "AccessRequestNotPending",
+      "code": "access_request_not_pending",
+      "message": "Esa solicitud ya se decidió o se canceló. Recarga la lista.",
+      "status": "cancelled"
+    }
+  }
+}

@@ -32,7 +32,9 @@ public struct StaffEventsScreen: View {
                                         .foregroundStyle(palette.inkMuted)
                                         .frame(width: Size.avatar)
                                 } trailing: {
-                                    if row.hasEnded {
+                                    if row.isCancelled {
+                                        StatusTag("Cancelado", tone: .warning)
+                                    } else if row.hasEnded {
                                         StatusTag("Terminó")
                                     } else {
                                         RowChevron()

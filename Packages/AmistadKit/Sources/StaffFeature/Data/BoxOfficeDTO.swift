@@ -118,6 +118,13 @@ struct StaffBoxOfficeSaleResponse: Decodable, Sendable {
         let attendeeId: String?
         let codeHash: String
         let code: String
+
+        func toDomain() -> SoldTicket {
+            SoldTicket(
+                id: id, kind: TicketKind(apiValue: kind), status: TicketStatus(apiValue: status), attendeeId: attendeeId,
+                codeHash: codeHash, code: code
+            )
+        }
     }
 
     struct SoldDTO: Decodable, Sendable {
@@ -125,20 +132,28 @@ struct StaffBoxOfficeSaleResponse: Decodable, Sendable {
         let payment: DoorPaymentDTO?
         let registration: RosterRegistrationDTO
         let tickets: [TicketDTO]
+        /// Opcionales aquí aunque la API siempre los manda (9c): las respuestas guardadas de antes no los traen.
+        let limited: Bool?
+        let similarRecentSale: SimilarSaleDTO?
 
         func toDomain() -> BoxOfficeSale {
             BoxOfficeSale(
                 totalCents: totalCents,
                 payment: payment?.toDomain(),
                 registration: registration.toDomain(),
-                tickets: tickets.map {
-                    SoldTicket(
-                        id: $0.id, kind: TicketKind(apiValue: $0.kind), status: TicketStatus(apiValue: $0.status),
-                        attendeeId: $0.attendeeId, codeHash: $0.codeHash, code: $0.code
-                    )
+                tickets: tickets.map { $0.toDomain() },
+                limited: limited ?? false,
+                similarRecentSale: similarRecentSale.map {
+                    SimilarSale(registrationId: $0.registrationId, soldAt: $0.soldAt, totalCents: $0.totalCents)
                 }
             )
         }
+    }
+
+    struct SimilarSaleDTO: Decodable, Sendable {
+        let registrationId: String
+        let soldAt: Date
+        let totalCents: Int
     }
 
     enum ResultDTO: Decodable, Sendable {
@@ -180,6 +195,24 @@ struct StaffRecordPaymentResponse: Decodable, Sendable {
         let amountPaidCents: Int
         let balanceDueCents: Int
         let payment: DoorPaymentDTO
+        /// Opcionales aquí aunque la API siempre los manda (9c): las respuestas guardadas de antes no los traen.
+        let limited: Bool?
+        let registration: RosterRegistrationDTO?
+        let tickets: [StaffBoxOfficeSaleResponse.TicketDTO]?
+
+        func toDomain() -> PaymentRecorded {
+            PaymentRecorded(
+                registrationId: registrationId,
+                status: RegistrationStatus(apiValue: registrationStatus),
+                totalCents: totalCents,
+                amountPaidCents: amountPaidCents,
+                balanceDueCents: balanceDueCents,
+                payment: payment.toDomain(),
+                registration: registration?.toDomain(),
+                tickets: (tickets ?? []).map { $0.toDomain() },
+                limited: limited ?? false
+            )
+        }
     }
 
     enum ResultDTO: Decodable, Sendable {
@@ -214,18 +247,38 @@ struct StaffRecordPaymentResponse: Decodable, Sendable {
     func toDomain() throws -> PaymentOutcome {
         switch staffRecordPayment {
         case .recorded(let recorded):
-            return .recorded(PaymentRecorded(
-                registrationId: recorded.registrationId,
-                status: RegistrationStatus(apiValue: recorded.registrationStatus),
-                totalCents: recorded.totalCents,
-                amountPaidCents: recorded.amountPaidCents,
-                balanceDueCents: recorded.balanceDueCents,
-                payment: recorded.payment.toDomain()
-            ))
+            return .recorded(recorded.toDomain())
         case .refused(let refusal):
             return .refused(refusal)
         case .unknown(let typename):
             throw APIError.decoding("StaffRecordPaymentResult desconocido: \(typename)")
+        }
+    }
+}
+
+/// Respuesta de `StaffPaymentByKey`: lo que hizo mi llave en el evento, o `null`.
+struct StaffPaymentByKeyResponse: Decodable, Sendable {
+    let staffPaymentByKey: ChargeDTO?
+
+    struct ChargeDTO: Decodable, Sendable {
+        let operation: String
+        let registrationId: String
+        let limited: Bool
+        let payment: DoorPaymentDTO?
+        let sale: StaffBoxOfficeSaleResponse.SoldDTO?
+        let paymentRecorded: StaffRecordPaymentResponse.RecordedDTO?
+    }
+
+    func toDomain() -> DoorCharge? {
+        staffPaymentByKey.map {
+            DoorCharge(
+                operation: DoorCharge.Operation(apiValue: $0.operation),
+                registrationId: $0.registrationId,
+                payment: $0.payment?.toDomain(),
+                limited: $0.limited,
+                sale: $0.sale?.toDomain(),
+                recorded: $0.paymentRecorded?.toDomain()
+            )
         }
     }
 }

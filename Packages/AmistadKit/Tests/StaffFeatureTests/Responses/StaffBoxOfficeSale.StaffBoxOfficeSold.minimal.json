@@ -2,6 +2,7 @@
   "data": {
     "staffBoxOfficeSale": {
       "__typename": "StaffBoxOfficeSold",
+      "limited": true,
       "totalCents": 1,
       "payment": null,
       "registration": {
@@ -12,11 +13,15 @@
         "phoneLast4": null,
         "paymentState": "free",
         "amountDueCents": 1,
+        "totalCents": 1,
+        "paidCents": 1,
+        "payBy": null,
         "attendees": [
           {
             "id": "staffrosterattendee_1",
             "name": "StaffRosterAttendee.name",
-            "active": true
+            "active": true,
+            "personId": null
           }
         ],
         "tickets": [
@@ -56,7 +61,8 @@
           "codeHash": "StaffSoldTicket.codeHash",
           "code": "StaffSoldTicket.code"
         }
-      ]
+      ],
+      "similarRecentSale": null
     }
   }
 }

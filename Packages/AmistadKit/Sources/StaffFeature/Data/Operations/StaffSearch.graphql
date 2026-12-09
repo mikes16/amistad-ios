@@ -7,10 +7,14 @@ query StaffSearch($eventId: ID!, $query: String!) {
     phoneLast4
     paymentState
     amountDueCents
+    totalCents
+    paidCents
+    payBy
     attendees {
       id
       name
       active
+      personId
     }
     tickets {
       id

@@ -132,6 +132,17 @@ struct StoredRosterDTO: Codable, Sendable {
     let syncedAt: Int64
     let ticketKeys: [Key]
     let registrations: [Registration]
+    /// Lo que salió de la lista (9c). Falta en los archivos de antes: ninguno.
+    let removed: [Removal]?
+    /// La huella de mi Entrada con que se bajó completa (9c). Falta en los archivos de antes: `nil`.
+    let fingerprint: String?
+
+    struct Removal: Codable, Sendable {
+        let registrationId: String
+        let reason: String
+        let sessionId: String?
+        let tickets: [Ticket]
+    }
 
     struct Key: Codable, Sendable {
         let keyId: String
@@ -153,12 +164,18 @@ struct StoredRosterDTO: Codable, Sendable {
         let tickets: [Ticket]
         let checkins: [Checkin]
         let credentials: [Credential]
+        /// Total, pagado y fecha límite (9c). Faltan en los archivos de antes: `nil`.
+        let totalCents: Int?
+        let paidCents: Int?
+        let payBy: Int64?
     }
 
     struct Attendee: Codable, Sendable {
         let id: String
         let name: String
         let active: Bool
+        /// 9c. Falta en los archivos de antes: `nil`.
+        let personId: String?
     }
 
     struct Ticket: Codable, Sendable {
@@ -206,10 +223,8 @@ struct StoredRosterDTO: Codable, Sendable {
                 phoneLast4: registration.phoneLast4,
                 paymentState: registration.paymentState.rawValue,
                 amountDueCents: registration.amountDueCents,
-                attendees: registration.attendees.map { Attendee(id: $0.id, name: $0.name, active: $0.isActive) },
-                tickets: registration.tickets.map {
-                    Ticket(id: $0.id, kind: $0.kind.rawValue, status: $0.status.rawValue, codeHash: $0.codeHash, attendeeId: $0.attendeeId)
-                },
+                attendees: registration.attendees.map { Attendee(id: $0.id, name: $0.name, active: $0.isActive, personId: $0.personId) },
+                tickets: registration.tickets.map(Self.ticket),
                 checkins: registration.checkins.map {
                     Checkin(
                         id: $0.id, attendeeId: $0.attendeeId, sessionId: $0.sessionId, dayId: $0.dayId, point: $0.point,
@@ -218,9 +233,30 @@ struct StoredRosterDTO: Codable, Sendable {
                 },
                 credentials: registration.credentials.map {
                     Credential(attendeeId: $0.attendeeId, kind: $0.kind.rawValue, deliveredAt: $0.deliveredAt.millisecondsSince1970)
-                }
+                },
+                totalCents: registration.totalCents,
+                paidCents: registration.paidCents,
+                payBy: registration.payBy?.millisecondsSince1970
             )
         }
+        removed = roster.removed.map {
+            Removal(registrationId: $0.registrationId, reason: $0.reason.rawValue, sessionId: $0.sessionId, tickets: $0.tickets.map(Self.ticket))
+        }
+        fingerprint = roster.fingerprint
+    }
+
+    private static func ticket(_ ticket: RosterTicket) -> Ticket {
+        Ticket(id: ticket.id, kind: ticket.kind.rawValue, status: ticket.status.rawValue, codeHash: ticket.codeHash, attendeeId: ticket.attendeeId)
+    }
+
+    private static func ticket(_ ticket: Ticket) -> RosterTicket {
+        RosterTicket(
+            id: ticket.id,
+            kind: TicketKind(apiValue: ticket.kind),
+            status: TicketStatus(apiValue: ticket.status),
+            codeHash: ticket.codeHash,
+            attendeeId: ticket.attendeeId
+        )
     }
 
     /// `nil` si no tiene dueño.
@@ -239,16 +275,8 @@ struct StoredRosterDTO: Codable, Sendable {
                     phoneLast4: registration.phoneLast4,
                     paymentState: StaffPaymentState(apiValue: registration.paymentState),
                     amountDueCents: registration.amountDueCents,
-                    attendees: registration.attendees.map { RosterAttendee(id: $0.id, name: $0.name, isActive: $0.active) },
-                    tickets: registration.tickets.map {
-                        RosterTicket(
-                            id: $0.id,
-                            kind: TicketKind(apiValue: $0.kind),
-                            status: TicketStatus(apiValue: $0.status),
-                            codeHash: $0.codeHash,
-                            attendeeId: $0.attendeeId
-                        )
-                    },
+                    attendees: registration.attendees.map { RosterAttendee(id: $0.id, name: $0.name, isActive: $0.active, personId: $0.personId) },
+                    tickets: registration.tickets.map(Self.ticket),
                     checkins: registration.checkins.map {
                         RosterCheckin(
                             id: $0.id,
@@ -263,14 +291,24 @@ struct StoredRosterDTO: Codable, Sendable {
                     },
                     credentials: registration.credentials.map {
                         RosterCredential(attendeeId: $0.attendeeId, kind: CredentialKind(apiValue: $0.kind), deliveredAt: Date(milliseconds: $0.deliveredAt))
-                    }
+                    },
+                    totalCents: registration.totalCents,
+                    paidCents: registration.paidCents,
+                    payBy: registration.payBy.map(Date.init(milliseconds:))
                 )
             },
             since: Date(milliseconds: since),
             syncedAt: Date(milliseconds: syncedAt),
             ticketKeys: ticketKeys.map {
                 TicketKey(keyId: $0.keyId, algorithm: $0.algorithm, publicKey: $0.publicKey, pem: $0.pem, isCurrent: $0.current)
-            }
+            },
+            removed: (removed ?? []).map {
+                RosterRemoval(
+                    registrationId: $0.registrationId, reason: RosterRemoval.Reason(apiValue: $0.reason), sessionId: $0.sessionId,
+                    tickets: $0.tickets.map(Self.ticket)
+                )
+            },
+            fingerprint: fingerprint
         )
     }
 }

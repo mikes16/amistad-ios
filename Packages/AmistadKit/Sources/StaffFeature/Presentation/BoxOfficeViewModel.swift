@@ -12,17 +12,21 @@ import Observation
 /// mandarla y se borra con la respuesta. Si sale y no hay respuesta, queda guardada: mientras exista, en este evento
 /// no se vende ni se cobra nada más (desde ninguna pantalla, tampoco después de reiniciar), y la taquilla abre en «Hay
 /// un cobro sin confirmar · Revisar». «Revisar» la manda otra vez igual y con la misma llave; el servidor contesta lo
-/// que pasó la primera vez. Salir de la pantalla no la olvida. Pasado el plazo de la llave queda «No se pudo
-/// confirmar», con los datos para revisarlo en el panel, y solo sale con un descarte confirmado. El botón no se puede
-/// tocar dos veces.
+/// que pasó la primera vez (la llave queda con la venta para siempre). Salir de la pantalla no la olvida. Si el servidor
+/// tiene con esa llave otro cobro, queda «No se pudo confirmar», con los datos para revisarlo en el panel, y solo sale
+/// con un descarte confirmado. El botón no se puede tocar dos veces.
 ///
 /// La venta manda `expectedTotal` = el total cotizado: si cambió, `priceChanged` regresa a la cotización (sin total
 /// hasta que llegue el nuevo). Cada rechazo tiene su texto y su salida; lo que la API no acepta se dice junto a su
 /// dato y, si ese dato no está a la vista, arriba. Al vender, el registro nuevo entra a la lista guardada (sin esperar a
 /// la sincronización) y se ofrece marcar su entrada (por la cola del 7b). Sus códigos solo se ven aquí.
 ///
-/// **Funciones.** Las de hoy que todavía venden y que mi Taquilla alcanza; si hoy no hay ninguna, las próximas que se
-/// conocen (de ayer a hoy + 12: el servidor vende hoy la función de mañana). Si no se pudieron traer, «Reintentar».
+/// **Funciones.** El evento entero en una consulta (`staffEvent`): las funciones de hoy que todavía venden y que mi
+/// Taquilla alcanza; si hoy no hay ninguna, las próximas (el servidor vende hoy la función de mañana). Con él llegan las
+/// formas de pago y los precios en puerta. Si no se pudieron traer, «Reintentar».
+///
+/// **Una venta igual a otra reciente** (`similarRecentSale`) se avisa al venderla, con la hora y el total de la otra:
+/// no bloquea ni deshace nada.
 ///
 /// Sin el permiso (se quitó o venció a medio uso) la sección se cierra con el aviso; un cobro sin confirmar se sigue
 /// viendo y se puede revisar (el servidor contesta lo de la primera vez), y siempre hay salida. Lo que llega con otra
@@ -88,12 +92,17 @@ public final class BoxOfficeViewModel {
     public private(set) var loadFailed = false
     /// «Revisar» tampoco tuvo respuesta: se dice, con la hora del último intento.
     public private(set) var pendingProblem: String?
+    /// Las formas de pago que el evento acepta en puerta (`staffEvent`), antes de cotizar.
+    public private(set) var doorMethods: [PaymentMethod] = []
+    /// Los precios de taquilla vigentes (`staffEvent`), antes de cotizar.
+    public private(set) var doorPrices: [DoorPrice] = []
+    /// A nombre de quién quedó la venta igual que se avisa (de la lista guardada), si se sabe.
+    public private(set) var similarContact: String?
 
     private var loadedGeneration: Int?
     private var nextPersonId = 1
     private let repository: any StaffRepository & BoxOfficeRepository
     private let charges: PendingCharges
-    private let knownSessions: @MainActor () async -> [StaffSession]
     private let session: any SessionStatus
     private let profile: @MainActor () -> StaffProfile?
     private let isOnline: @MainActor () -> Bool
@@ -101,15 +110,12 @@ public final class BoxOfficeViewModel {
 
     /// - Parameters:
     ///   - charges: los cobros sin confirmar (compartidos con las demás pantallas que cobran).
-    ///   - knownSessions: las funciones que ya se conocen del evento (de la pantalla del evento o de las reglas guardadas
-    ///     del escáner), para no pedir otra vez los días que ya se tienen.
     ///   - profile: mis permisos (de la entrada).
     ///   - isOnline: si hay red ahora.
     public init(
         eventId: String,
         repository: any StaffRepository & BoxOfficeRepository,
         charges: PendingCharges,
-        knownSessions: @escaping @MainActor () async -> [StaffSession] = { [] },
         session: any SessionStatus,
         profile: @escaping @MainActor () -> StaffProfile?,
         isOnline: @escaping @MainActor () -> Bool,
@@ -118,7 +124,6 @@ public final class BoxOfficeViewModel {
         self.eventId = eventId
         self.repository = repository
         self.charges = charges
-        self.knownSessions = knownSessions
         self.session = session
         self.profile = profile
         self.isOnline = isOnline
@@ -133,12 +138,12 @@ public final class BoxOfficeViewModel {
     public var title: String { event?.title.localized ?? "Taquilla" }
 
     /// Tengo Taquilla vigente en el evento.
-    public var hasPermission: Bool { !(event?.grants(.boxOffice, at: now()).isEmpty ?? true) }
+    public var hasPermission: Bool { !(event?.cancelled ?? false) && !(event?.grants(.boxOffice, at: now()).isEmpty ?? true) }
 
-    /// Sin permiso (o sin sesión), el aviso; `nil` con permiso.
+    /// Sin permiso (o sin sesión), o con el evento cancelado, el aviso; `nil` con permiso.
     public var closedNotice: String? {
         guard !hasPermission || !session.isSignedIn else { return nil }
-        return BoxOfficeText.noPermission
+        return event?.cancelled == true ? BoxOfficeText.eventCancelled : BoxOfficeText.noPermission
     }
 
     /// El cobro sin confirmar de este evento, si hay (de esta pantalla o de cualquier otra).
@@ -166,10 +171,44 @@ public final class BoxOfficeViewModel {
     /// Se puede cambiar lo escrito y cobrar: no con un cobro en camino ni con uno sin confirmar en el evento.
     public var canEdit: Bool { !isCharging && pending == nil }
 
-    /// Las formas de pago que acepta el evento en puerta (de la cotización).
+    /// Las formas de pago que acepta el evento en puerta (de la cotización; antes, de `staffEvent`).
     public var methodOptions: [PaymentMethod] {
-        (quote?.methods ?? []).filter { $0 == .cash || $0 == .terminal }
+        (quote?.methods ?? doorMethods).filter { $0 == .cash || $0 == .terminal }
     }
+
+    /// Los precios en puerta antes de cotizar: «General $350 · Niños, de 3 a 12 años: $150». `nil` si no se saben.
+    public var pricesNote: String? {
+        guard !doorPrices.isEmpty else { return nil }
+        return doorPrices.map { price in
+            var ages = ""
+            switch (price.ageMin, price.ageMax) {
+            case let (min?, max?): ages = ", de \(min) a \(max) años"
+            case let (nil, max?): ages = ", hasta \(max) años"
+            case let (min?, nil): ages = ", desde \(min) años"
+            case (nil, nil): break
+            }
+            return "\(price.label.localized)\(ages): \(Fmt.money(price.amountCents))"
+        }.joined(separator: " · ")
+    }
+
+    /// Lo que se avisa junto a la venta hecha: sin boletos porque mi Taquilla ya no cubre ese registro (`limited`), o
+    /// que hace poco se vendió algo igual.
+    public var soldNotices: [String] {
+        guard let sale else { return [] }
+        var notices: [String] = []
+        if sale.limited { notices.append(BoxOfficeText.limited) }
+        if let similar = sale.similarRecentSale { notices.append(BoxOfficeText.similarSale(similar)) }
+        return notices
+    }
+
+    /// A nombre de quién quedó la venta igual, como dato junto al aviso: «La otra quedó a nombre de Karla Ibarra».
+    public var similarSaleOwner: String? {
+        guard sale?.similarRecentSale != nil, let similarContact else { return nil }
+        return "La otra quedó a nombre de \(similarContact)."
+    }
+
+    /// Se ofrece marcar la entrada de la venta: no si mi Taquilla ya no cubre ese registro (no llegan sus personas).
+    public var canAdmitSale: Bool { sale.map { !$0.limited } ?? false }
 
     /// Se puede pedir la cotización: cada persona con nombre y, si hace falta, la función.
     public var canQuote: Bool {
@@ -199,25 +238,13 @@ public final class BoxOfficeViewModel {
         let date = now()
         let today = CalendarDay(date)
         do {
-            var known = try await repository.assignments(on: today).first { $0.id == eventId }?.sessions ?? []
+            let loaded = try await repository.event(id: eventId)
             guard session.generation == generation else { return }
-            if sellable(known, at: date).isEmpty {
-                // Hoy no hay función que vender: las próximas. Primero las que ya se conocen (la pantalla del evento,
-                // las reglas guardadas del escáner); lo de hoy, como llegó ahora.
-                let saved = await knownSessions()
-                guard session.generation == generation else { return }
-                known += saved.filter { session in CalendarDay(session.startsAt) != today && !known.contains { $0.id == session.id } }
-            }
-            if sellable(known, at: date).isEmpty, let event {
-                // Solo lo que falta: día por día (de ayer a hoy + 12), hasta el primero con una función que vender.
-                for day in DoorRules.window(startsOn: event.startsOn, endsOn: event.endsOn, today: today) where day != today {
-                    guard let assignments = try? await repository.assignments(on: day) else { break }
-                    guard session.generation == generation else { return }
-                    let more = assignments.first { $0.id == eventId }?.sessions ?? []
-                    known += more.filter { session in !known.contains { $0.id == session.id } }
-                    if !sellable(known, at: date).isEmpty { break }
-                }
-            }
+            doorMethods = loaded.doorMethods
+            doorPrices = loaded.doorPrices
+            // Las de hoy que venden; si hoy no hay, las próximas.
+            let todays = loaded.sessions.filter { CalendarDay($0.startsAt) == today }
+            let known = sellable(todays, at: date).isEmpty ? loaded.sessions : todays
             loadedGeneration = generation
             if loadFailed { problem = nil }
             loadFailed = false
@@ -388,11 +415,16 @@ public final class BoxOfficeViewModel {
     /// «Vender a otra persona».
     public func startOver() {
         guard canEdit else { return }
+        startFresh()
+    }
+
+    private func startFresh() {
         step = .people
         people = [PersonDraft(id: nextPersonId)]
         nextPersonId += 1
         quote = nil
         sale = nil
+        similarContact = nil
         reference = ""
         problem = nil
         notice = nil
@@ -422,9 +454,24 @@ public final class BoxOfficeViewModel {
             pendingProblem = nil
             restore(request, payment)
             self.sale = sale
+            similarContact = nil
             problem = nil
             fieldErrors = [:]
             step = .sold
+            if let similar = sale.similarRecentSale {
+                let contact = await charges.listed(registrationId: similar.registrationId, eventId: eventId)?.contactName
+                if self.sale == sale, let contact, !contact.isEmpty { similarContact = contact }
+            }
+        case .charged:
+            // Cobró, y mi Taquilla ya no cubre ese registro: no hay boletos que mostrar.
+            pendingProblem = nil
+            startFresh()
+            notice = BoxOfficeText.limited
+        case .notCharged:
+            pendingProblem = nil
+            restore(request, payment)
+            fieldErrors = [:]
+            problem = BoxOfficeText.notCharged
         case .saleRefused(.priceChanged(let newTotal)):
             restore(request, payment)
             fieldErrors = [:]

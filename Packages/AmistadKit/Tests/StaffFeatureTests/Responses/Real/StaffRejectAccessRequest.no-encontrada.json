@@ -1,0 +1,21 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "staffRejectAccessRequest"
+      ],
+      "message": "No encontramos esa solicitud.",
+      "extensions": {
+        "code": "not_found",
+        "requestId": "01a25c22-0841-749b-9ef5-de24981e1453"
+      }
+    }
+  ],
+  "data": null
+}

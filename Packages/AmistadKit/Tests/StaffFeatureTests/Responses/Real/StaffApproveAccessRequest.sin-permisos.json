@@ -1,0 +1,27 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "staffApproveAccessRequest"
+      ],
+      "message": "Revisa los datos marcados.",
+      "extensions": {
+        "fields": [
+          {
+            "field": "input.permissions",
+            "message": "Elige al menos un permiso."
+          }
+        ],
+        "code": "validation_failed",
+        "requestId": "01a25c22-07a0-755e-9f55-6ce123c0fc20"
+      }
+    }
+  ],
+  "data": null
+}

@@ -63,7 +63,7 @@ public final class ScanQueue {
     /// Cuánto se queda en el historial una entrada con respuesta, desde la respuesta.
     public static let historyLasts: TimeInterval = 24 * 60 * 60
     /// Lo que se dice de una entrada retenida por permiso.
-    public static let permissionHeld = "Tu permiso de Entrada venció o se quitó. Pide a Coordinación que te lo devuelva y se suben solas."
+    public static let permissionHeld = "Tu permiso de Entrada ya no está vigente (venció, se quitó o no alcanza este evento). Pide a Coordinación que te lo dé y se suben solas."
 
     /// Tras una respuesta sin resultados, cuánto se espera para volver a intentar ese lote: 1, 2, 4… minutos, hasta 30.
     public static func invalidAnswerWait(after attempts: Int) -> TimeInterval {

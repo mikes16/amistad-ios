@@ -91,10 +91,10 @@ struct ScannerDoorTests {
         let repository = repository()
         let (model, _) = await t.ready(repository)
         let downloads = await repository.rosterRequests.count
-        let rules = await repository.assignmentRequests.count
+        let rules = await repository.eventRequests.count
         await model.open() // la pantalla vuelve a aparecer
         #expect(await repository.rosterRequests.count == downloads, "No se baja otra vez la lista completa")
-        #expect(await repository.assignmentRequests.count == rules)
+        #expect(await repository.eventRequests.count == rules)
     }
 
     @Test func aBadNetworkDoesNotStopTheLine() async throws {
@@ -262,7 +262,7 @@ struct ScannerDoorTests {
         )
         let (model, _) = t.scanner(repository)
         await model.open()
-        #expect(await repository.assignmentRequests.first == CalendarDay(year: 2026, month: 12, day: 7), "Desde ayer")
+        #expect(await repository.eventRequests == ["ev_1"], "El evento entero, en una consulta")
         #expect(model.sessionOptions.map(\.id) == ["se_hoy"])
         model.draftSession = "se_hoy"
         await model.startShift()
@@ -327,7 +327,7 @@ struct ScannerDoorTests {
         )
         let repository = repository([yesterdays], mode: .perDay)
         let (model, _) = await t.ready(repository)
-        #expect(await repository.assignmentRequests == [12, 13].map { CalendarDay(year: 2026, month: 12, day: $0) }, "Desde ayer")
+        #expect(await repository.eventRequests == ["ev_1"], "El evento entero, en una consulta")
         t.online.value = false
         await model.scanned(Vectors.dev)
         #expect(model.result?.title == "No pasa")

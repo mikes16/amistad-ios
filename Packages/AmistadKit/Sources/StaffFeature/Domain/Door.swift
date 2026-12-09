@@ -297,6 +297,10 @@ public struct Door: Sendable {
         case .forged: return decision(.forged, at: scannedAt)
         case .signed(let ticketCode, let codeHash):
             guard let (registration, ticket) = find(codeHash) else {
+                // Salió de la lista (`removed`): se sabe por qué.
+                if let removal = roster.removal(of: codeHash), let verdict = Self.verdict(removal.reason) {
+                    return decision(verdict, code: ticketCode.text, at: scannedAt)
+                }
                 return decision(.notInRoster, code: ticketCode.text, at: scannedAt)
             }
             // Como la API: un pase es de su dueño; un boleto por registro, de todas las personas activas.
@@ -334,6 +338,17 @@ public struct Door: Sendable {
     }
 
     // MARK: - Las reglas
+
+    /// Lo que dice la puerta de un boleto cuyo registro salió de la lista, por el motivo que dio la API. `nil` con un
+    /// motivo que esta versión no conoce (se queda «no está en la lista»).
+    static func verdict(_ reason: RosterRemoval.Reason) -> DoorVerdict? {
+        switch reason {
+        case .cancelled: .void("Este registro se canceló.")
+        case .expired: .void("Este registro venció sin pagarse.")
+        case .outOfScope: .wrongPlace("Este registro se cambió a una función que no te toca.")
+        case .unknown: nil
+        }
+    }
 
     /// El boleto con esa huella y su registro.
     private func find(_ codeHash: String) -> (RosterRegistration, RosterTicket)? {

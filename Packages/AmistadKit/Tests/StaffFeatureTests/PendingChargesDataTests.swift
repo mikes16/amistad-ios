@@ -175,61 +175,18 @@ struct PendingChargesTests {
         #expect(await elsewhere.value.isRecorded)
     }
 
-    @Test func theWindowIsSixHoursAndNeverMoreThanHalfTheKeyLife() async {
-        #expect(PendingCharges.window == 6 * 3600)
-        #expect(PendingCharges.window <= 12 * 3600, "Nunca más de la mitad de las 24 h que vive la llave en el servidor")
+    @Test func thereIsNoWindowTheKeyIsReviewableForeverWhateverTheClockSays() async {
+        // La API guarda la llave con el cobro para siempre: ni el tiempo ni un reloj movido dejan de reenviarla.
         let charge = pendingSale()
         let store = MemoryPendingChargeStore([charge])
         let charges = charges(store)
         clock.now = charge.sentAt
         await charges.load(eventId: "ev_1")
         #expect(charges.state(eventId: "ev_1") == .unconfirmed(charge))
-        clock.now = charge.sentAt.addingTimeInterval(5 * 3600 + 59 * 60)
-        #expect(charges.state(eventId: "ev_1") == .unconfirmed(charge))
-        clock.now = charge.sentAt.addingTimeInterval(6 * 3600)
-        #expect(charges.state(eventId: "ev_1") == .cannotConfirm(charge))
-        // Un reloj muy atrás de cuando salió no dice cuánto pasó: tampoco se arriesga.
-        clock.now = charge.sentAt.addingTimeInterval(-3_600)
-        #expect(charges.state(eventId: "ev_1") == .cannotConfirm(charge))
-    }
-
-    @Test func reopeningWithTheClockBackDoesNotMakeItYounger() async throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("charges-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let start = clock.now
-        let repository = GatedBoxOffice(FakeStaffRepository())
-        let charges = charges(StaffFeature.chargeStore(directory: directory), repository: repository)
-        let sending = Task { await charges.start(.payment(payment, names: []), eventId: "ev_1") }
-        await repository.payments.requested()
-        await repository.payments.fail(AppError(.offline))
-        #expect(await sending.value.isUnknown)
-        // 6 h 5 min después la app se va al fondo: la hora queda con el cobro.
-        clock.now = start.addingTimeInterval(6 * 3600 + 5 * 60)
-        await charges.noteTime()
-        guard case .charge(let saved) = await StaffFeature.chargeStore(directory: directory).load(owner: "cuenta-1", eventId: "ev_1") else {
-            Issue.record("Sigue guardado")
-            return
+        for offset: TimeInterval in [6 * 3600, 30 * 24 * 3600, -3600] {
+            clock.now = charge.sentAt.addingTimeInterval(offset)
+            #expect(charges.state(eventId: "ev_1") == .unconfirmed(charge), "\(offset)")
         }
-        #expect(saved.seenAt == start.addingTimeInterval(6 * 3600 + 5 * 60))
-
-        // Se reinicia la app con el reloj 7 min atrás (el teléfono dice 5 h 58 min): no rejuvenece.
-        clock.now = start.addingTimeInterval(5 * 3600 + 58 * 60)
-        let reopened = self.charges(StaffFeature.chargeStore(directory: directory), repository: repository)
-        await reopened.load(eventId: "ev_1")
-        guard case .cannotConfirm? = reopened.state(eventId: "ev_1") else {
-            Issue.record("Ya no se reenvía: \(String(describing: reopened.state(eventId: "ev_1")))")
-            return
-        }
-        #expect(await reopened.review(eventId: "ev_1").isCannotConfirm)
-        // Con el reloj 3 h atrás (dice 3 h 5 min), tampoco.
-        clock.now = start.addingTimeInterval(3 * 3600 + 5 * 60)
-        let again = self.charges(StaffFeature.chargeStore(directory: directory), repository: repository)
-        await again.load(eventId: "ev_1")
-        guard case .cannotConfirm? = again.state(eventId: "ev_1") else {
-            Issue.record("Ya no se reenvía")
-            return
-        }
-        #expect(await repository.log.charges.count == 1, "No volvió a salir")
     }
 
     @Test func whatCannotBeReadNowBlocksAndIsReadAgain() async {

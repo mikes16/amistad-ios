@@ -1,0 +1,182 @@
+{
+  "data": {
+    "staffAssignments": [
+      {
+        "eventId": "01a25c20-d805-7213-9e8e-2d9d0f2d159d",
+        "title": {
+          "es": "Obra de prueba",
+          "en": null
+        },
+        "startsOn": "2026-12-12",
+        "endsOn": "2026-12-13",
+        "cancelled": false,
+        "ticketing": "per_registration",
+        "checkinMode": "per_session",
+        "reentryAllowed": false,
+        "credentials": [],
+        "points": [
+          "Puerta 1"
+        ],
+        "doorMethods": [
+          "cash",
+          "terminal"
+        ],
+        "doorPrices": [
+          {
+            "kind": "regular",
+            "label": {
+              "es": "General",
+              "en": null
+            },
+            "amountCents": 25000,
+            "ageMin": null,
+            "ageMax": null
+          },
+          {
+            "kind": "child",
+            "label": {
+              "es": "Niños",
+              "en": null
+            },
+            "amountCents": 15000,
+            "ageMin": 3,
+            "ageMax": 12
+          }
+        ],
+        "grants": [
+          {
+            "id": "01a25c20-da39-7643-a864-f413d0a3a8c7",
+            "permission": "box_office",
+            "dayId": null,
+            "sessionId": null,
+            "expiresAt": null,
+            "grantedBy": {
+              "id": "01a25c20-d758-70e8-8bdf-b977d39a1cd2",
+              "name": ""
+            }
+          },
+          {
+            "id": "01a25c20-da39-7643-a864-f0f51c00fd3e",
+            "permission": "checkin",
+            "dayId": null,
+            "sessionId": null,
+            "expiresAt": null,
+            "grantedBy": {
+              "id": "01a25c20-d758-70e8-8bdf-b977d39a1cd2",
+              "name": ""
+            }
+          }
+        ],
+        "days": [
+          {
+            "id": "01a25c20-d809-760a-a079-c24e9cdfa7e8",
+            "date": "2026-12-12",
+            "startTime": null,
+            "endTime": null
+          }
+        ],
+        "sessions": [
+          {
+            "id": "01a25c20-d8ae-73ee-9ff9-57e73a691e6c",
+            "title": {
+              "es": "Función del jueves",
+              "en": null
+            },
+            "startsAt": "2026-12-12T18:00:00-06:00",
+            "endsAt": "2026-12-12T20:00:00-06:00",
+            "dayId": "01a25c20-d809-760a-a079-c24e9cdfa7e8",
+            "cancelled": false
+          }
+        ]
+      },
+      {
+        "eventId": "01a25c20-d8e4-7294-9f6f-a2913fdcc6f6",
+        "title": {
+          "es": "Concierto de prueba",
+          "en": null
+        },
+        "startsOn": "2026-12-12",
+        "endsOn": "2026-12-13",
+        "cancelled": false,
+        "ticketing": "per_registration",
+        "checkinMode": "per_session",
+        "reentryAllowed": false,
+        "credentials": [],
+        "points": [
+          "Puerta 1"
+        ],
+        "doorMethods": [
+          "cash",
+          "terminal"
+        ],
+        "doorPrices": [
+          {
+            "kind": "regular",
+            "label": {
+              "es": "General",
+              "en": null
+            },
+            "amountCents": 25000,
+            "ageMin": null,
+            "ageMax": null
+          },
+          {
+            "kind": "child",
+            "label": {
+              "es": "Niños",
+              "en": null
+            },
+            "amountCents": 15000,
+            "ageMin": 3,
+            "ageMax": 12
+          }
+        ],
+        "grants": [
+          {
+            "id": "01a25c20-da47-7757-b8c6-3c9b3706a3f2",
+            "permission": "box_office",
+            "dayId": null,
+            "sessionId": null,
+            "expiresAt": null,
+            "grantedBy": {
+              "id": "01a25c20-d758-70e8-8bdf-b977d39a1cd2",
+              "name": ""
+            }
+          },
+          {
+            "id": "01a25c20-da47-7757-b8c6-3aa464f7c9c5",
+            "permission": "checkin",
+            "dayId": null,
+            "sessionId": null,
+            "expiresAt": null,
+            "grantedBy": {
+              "id": "01a25c20-d758-70e8-8bdf-b977d39a1cd2",
+              "name": ""
+            }
+          }
+        ],
+        "days": [
+          {
+            "id": "01a25c20-d8e6-71ed-b2e5-7d2346b7e9ee",
+            "date": "2026-12-12",
+            "startTime": null,
+            "endTime": null
+          }
+        ],
+        "sessions": [
+          {
+            "id": "01a25c20-d92d-75db-93fd-d278e0563287",
+            "title": {
+              "es": "Función del jueves",
+              "en": null
+            },
+            "startsAt": "2026-12-12T18:00:00-06:00",
+            "endsAt": "2026-12-12T20:00:00-06:00",
+            "dayId": "01a25c20-d8e6-71ed-b2e5-7d2346b7e9ee",
+            "cancelled": false
+          }
+        ]
+      }
+    ]
+  }
+}

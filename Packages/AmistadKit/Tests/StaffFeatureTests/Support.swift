@@ -173,6 +173,7 @@ actor CallLog {
 final class GatedStaff: StaffRepository, Sendable {
     let me = Gate<StaffProfile>()
     let assignments = Gate<[StaffAssignment]>()
+    let event = Gate<StaffAssignment>()
     let request = Gate<StaffAccessRequest>()
     let search = Gate<[RosterRegistration]>()
     let calls = CallLog()
@@ -181,6 +182,10 @@ final class GatedStaff: StaffRepository, Sendable {
     func assignments(on date: CalendarDay) async throws -> [StaffAssignment] {
         await calls.add("assignments")
         return try await assignments.wait()
+    }
+    func event(id: String) async throws -> StaffAssignment {
+        await calls.add("event")
+        return try await event.wait()
     }
     func requestAccess(eventId: String?, permission: StaffPermission?) async throws -> StaffAccessRequest {
         await calls.add("request")

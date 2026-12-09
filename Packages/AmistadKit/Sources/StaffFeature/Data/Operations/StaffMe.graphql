@@ -12,6 +12,7 @@ query StaffMe {
       }
       startsOn
       endsOn
+      cancelled
       grants {
         id
         permission

@@ -9,9 +9,11 @@ final class GatedBoxOffice: StaffRepository, BoxOfficeRepository, Sendable {
     let fake: FakeStaffRepository
     let sales = Gate<BoxOfficeSaleOutcome>()
     let payments = Gate<PaymentOutcome>()
-    /// Con `gatesDays`, los eventos de una fecha también los contesta la prueba.
-    let days = Gate<[StaffAssignment]>()
+    /// Con `gatesDays`, el evento (`staffEvent`) también lo contesta la prueba.
+    let days = Gate<StaffAssignment>()
     let gatesDays: Bool
+    /// Lo que contesta preguntar por una llave (`staffPaymentByKey`).
+    let lookups = Gate<DoorCharge?>()
     let log = ChargeLog()
 
     init(_ fake: FakeStaffRepository, gatesDays: Bool = false) {
@@ -20,8 +22,13 @@ final class GatedBoxOffice: StaffRepository, BoxOfficeRepository, Sendable {
     }
 
     func me() async throws -> StaffProfile { try await fake.me() }
-    func assignments(on date: CalendarDay) async throws -> [StaffAssignment] {
-        gatesDays ? try await days.wait() : try await fake.assignments(on: date)
+    func assignments(on date: CalendarDay) async throws -> [StaffAssignment] { try await fake.assignments(on: date) }
+    func event(id: String) async throws -> StaffAssignment {
+        gatesDays ? try await days.wait() : try await fake.event(id: id)
+    }
+    func charge(eventId: String, key: UUID) async throws -> DoorCharge? {
+        await log.ask(key)
+        return try await lookups.wait()
     }
     func requestAccess(eventId: String?, permission: StaffPermission?) async throws -> StaffAccessRequest {
         try await fake.requestAccess(eventId: eventId, permission: permission)
@@ -53,8 +60,11 @@ actor ChargeLog {
     }
 
     private(set) var charges: [Charge] = []
+    /// Las llaves por las que se preguntó (`staffPaymentByKey`), en orden.
+    private(set) var asked: [UUID] = []
 
     func add(_ charge: Charge) { charges.append(charge) }
+    func ask(_ key: UUID) { asked.append(key) }
 }
 
 /// Una venta hecha, como la contestaría la API.
@@ -111,7 +121,7 @@ struct BoxOfficeTests {
         )
     }
 
-    func model(repository: GatedBoxOffice? = nil, charges: PendingCharges? = nil, known: [StaffSession] = []) -> BoxOfficeViewModel {
+    func model(repository: GatedBoxOffice? = nil, charges: PendingCharges? = nil) -> BoxOfficeViewModel {
         let me = me
         let online = online
         let clock = clock
@@ -119,7 +129,6 @@ struct BoxOfficeTests {
             eventId: "ev_1",
             repository: repository ?? self.repository,
             charges: charges ?? self.charges,
-            knownSessions: { known },
             session: session,
             profile: { me.value },
             isOnline: { online.value },
@@ -162,7 +171,8 @@ struct BoxOfficeTests {
         #expect(model.needsSession)
         #expect(model.sessionOptions.map(\.id) == ["se_8"])
         #expect(model.sessionId == "se_8", "Una sola: ya elegida")
-        #expect(await fake.assignmentRequests == [CalendarDay(year: 2026, month: 12, day: 12)], "Con funciones hoy, solo se pide hoy")
+        #expect(await fake.eventRequests == ["ev_1"], "El evento entero, en una consulta (`staffEvent`)")
+        #expect(await fake.assignmentRequests.isEmpty, "Ya no día por día")
 
         // Pasada la función (sin hora de fin: hasta que acaba su día), ya no.
         #expect(BoxOfficeViewModel.stillSells(model.sessionOptions[0], at: clock.now))
@@ -206,36 +216,31 @@ struct BoxOfficeTests {
         #expect(other.noSessionToSell)
     }
 
-    @Test func theSessionsAlreadyKnownAreNotAskedAgainAndOnlyWhatIsMissingIs() async {
-        // Hoy (12) no hay función que vender; mañana (13), sí.
-        let tomorrow = StaffSession(
-            id: "se_13", title: nil, startsAt: ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: 13, hour: 18))!,
-            endsAt: nil, dayId: "d_13", cancelled: false
+    @Test func theWholeEventArrivesInOneRequestWithItsDoorMethodsAndPrices() async {
+        // Hoy (12) no hay función que vender; el 20, sí: llega con todo el evento, sin pedir día por día.
+        let base = scannerAssignment(.perSession, day: 20)
+        let later = StaffSession(
+            id: "se_20", title: nil, startsAt: ChurchTime.calendar.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 18))!,
+            endsAt: nil, dayId: "d_20", cancelled: false
         )
-        let base = scannerAssignment(.perSession, day: 13)
-        let withTomorrow = StaffAssignment(
+        let whole = StaffAssignment(
             id: base.id, title: base.title, startsOn: base.startsOn, endsOn: base.endsOn, cancelled: false, ticketing: base.ticketing,
             checkinMode: base.checkinMode, reentryAllowed: false, credentials: [], points: base.points, grants: [], days: base.days,
-            sessions: [tomorrow]
+            sessions: [later], doorMethods: [.cash],
+            doorPrices: [
+                DoorPrice(kind: .door, label: LocalizedText(es: "General"), amountCents: 35000, ageMin: nil, ageMax: nil),
+                DoorPrice(kind: .child, label: LocalizedText(es: "Niños"), amountCents: 15000, ageMin: 3, ageMax: 12),
+            ]
         )
         me.value = profile([staffEvent("ev_1", grants: [grant(.boxOffice)], endsOn: CalendarDay(year: 2026, month: 12, day: 25))])
-        let today = CalendarDay(year: 2026, month: 12, day: 12)
-        // Con las que ya conoce la pantalla del evento (o el escáner): solo se pide hoy.
-        let known = FakeStaffRepository(assignments: [today: [scannerAssignment(.perSession, day: 1)]])
-        let model = model(repository: GatedBoxOffice(known), known: [tomorrow])
+        let fake = FakeStaffRepository(assignments: [CalendarDay(year: 2026, month: 12, day: 20): [whole]])
+        let model = model(repository: GatedBoxOffice(fake))
         await model.open()
-        #expect(model.sessionOptions.map(\.id) == ["se_13"])
-        #expect(await known.assignmentRequests == [today], "Lo de hoy, al día; lo demás, lo que ya se tenía")
-
-        // Sin nada guardado: día por día, hasta el primero con una función que vender (no los 13).
-        let fresh = FakeStaffRepository(assignments: [
-            today: [scannerAssignment(.perSession, day: 1)],
-            CalendarDay(year: 2026, month: 12, day: 13): [withTomorrow],
-        ])
-        let other = self.model(repository: GatedBoxOffice(fresh))
-        await other.open()
-        #expect(other.sessionOptions.map(\.id) == ["se_13"])
-        #expect(await fresh.assignmentRequests == [today, CalendarDay(year: 2026, month: 12, day: 13)], "Se detiene en el primer día que sirve")
+        #expect(model.sessionOptions.map(\.id) == ["se_20"])
+        #expect(await fake.eventRequests == ["ev_1"])
+        #expect(await fake.assignmentRequests.isEmpty)
+        #expect(model.methodOptions == [.cash], "Antes de cotizar: lo que el evento acepta en puerta")
+        #expect(model.pricesNote == "General: $350 · Niños, de 3 a 12 años: $150")
     }
 
     @Test func openingWithoutSignalSaysItAndCanBeRetried() async {
@@ -479,35 +484,30 @@ struct BoxOfficeTests {
         #expect(await StaffFeature.chargeStore(directory: directory).load(owner: "cuenta-1", eventId: "ev_1") == .none)
     }
 
-    @Test func afterTheKeyWindowItIsNotSentAgainAndOnlyLeavesWithADiscard() async throws {
+    @Test func daysLaterItIsStillReviewedWithTheSameKeyAndTheSameInput() async throws {
+        // La API guarda la llave con la venta para siempre: ya no hay plazo de 6 h.
         let model = await unanswered()
-        // 6 h después: ya no se vuelve a preguntar con su llave.
-        clock.now = clock.now.addingTimeInterval(6 * 3600)
-        guard case .cannotConfirm(let stuck?) = model.pending else {
-            Issue.record("Ya no se puede confirmar")
+        clock.now = clock.now.addingTimeInterval(30 * 24 * 3600)
+        guard case .unconfirmed(let pending) = model.pending else {
+            Issue.record("Sigue sin confirmar, y se puede revisar")
             return
         }
-        #expect(BoxOfficeText.pendingDetails(stuck) == [
+        #expect(BoxOfficeText.pendingDetails(pending) == [
             "Venta en puerta · 2 personas", "Karla Ibarra, Sofía Ibarra", "$700 en efectivo", "Salió el sábado 12 de diciembre, 5:00 p.m.",
-        ], "Lo necesario para revisarlo en el panel")
-        await model.review()
-        #expect(await repository.log.charges.count == 1, "No se reenvía")
-        #expect(!model.canEdit)
-        // Solo sale con el descarte (la pantalla lo confirma).
-        await model.discardPending()
+        ])
+        let review = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.answer(soldOutcome())
+        await review.value
+        let charges = await repository.log.charges
+        #expect(charges.count == 2, "Se reenvía")
+        #expect(charges[1] == charges[0], "La misma llave y la misma venta")
+        #expect(model.step == .sold)
         #expect(model.pending == nil)
-        #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") == .none)
-        #expect(model.canEdit)
-
-        // Un minuto antes del plazo, todavía se revisa.
+        // Uno que todavía se puede revisar no se descarta.
         let other = await unanswered()
-        clock.now = clock.now.addingTimeInterval(PendingCharges.window - 60)
-        guard case .unconfirmed = other.pending else {
-            Issue.record("Todavía se puede revisar")
-            return
-        }
         await other.discardPending()
-        #expect(other.pending != nil, "Uno que todavía se puede revisar no se descarta")
+        #expect(other.pending != nil)
     }
 
     @Test func anotherAccountOnThePhoneDoesNotSeeItNorSendIt() async throws {
@@ -634,19 +634,27 @@ struct BoxOfficeTests {
         #expect(charges.eventIds.isEmpty, "Resuelto: ya no lleva a ningún lado")
     }
 
-    @Test func aKeyTheServerSaysWasUsedWithOtherContentCannotBeConfirmed() async throws {
+    @Test func aKeyConflictIsAskedByTheKeyAndAnotherChargeIsLeftForThePanel() async throws {
+        // `idempotency_conflict` no dice nada del cobro: se pregunta por la llave. Si es otro cobro, se revisa en el panel.
         let model = await unanswered()
         let review = Task { await model.review() }
         await repository.sales.requested()
         await repository.sales.fail(AppError(.failed, code: "idempotency_conflict"))
+        await repository.lookups.requested()
+        await repository.lookups.answer(DoorCharge(
+            operation: .payment, registrationId: "r_otro",
+            payment: DoorPayment(id: "pay_x", method: .cash, amountCents: 100, reference: nil, createdAt: doorNow), limited: false
+        ))
         await review.value
         guard case .cannotConfirm(let charge?) = model.pending else {
-            Issue.record("Ya no se confirma reenviándolo")
+            Issue.record("Otro cobro con su llave: se revisa en el panel")
             return
         }
         #expect(charge.keyConflict)
+        #expect(charge.mismatch)
         await model.review()
         #expect(await repository.log.charges.count == 2, "No se vuelve a mandar")
+        #expect(await repository.log.asked == [KeyMaker.key(1)], "Ni se vuelve a preguntar")
     }
 
     @Test func aNewSaleCarriesANewKeyEvenWithTheSameData() async throws {
@@ -750,7 +758,7 @@ struct BoxOfficeTests {
 
     @Test func aSessionTheAPIAsksForIsShownEvenIfNoneIsKnown() async {
         // El evento tiene funciones, pero ninguna en lo que se conoce: la API lo dice al cotizar.
-        let fake = FakeStaffRepository(assignments: [:])
+        let fake = FakeStaffRepository(assignments: [CalendarDay(year: 2026, month: 12, day: 12): [scannerAssignment(.perSession, day: 1)]])
         await fake.setFailure(StaffRejected(message: "Elige una función.", fields: ["input.sessionId": "Elige una función."]))
         let gated = GatedBoxOffice(fake)
         let model = model(repository: gated)
@@ -903,7 +911,7 @@ struct BoxOfficeTests {
         let opening = Task { await model.open() }
         await gated.days.requested()
         session.switchAccount()
-        await gated.days.answer([scannerAssignment(.perSession)])
+        await gated.days.answer(scannerAssignment(.perSession))
         await opening.value
         #expect(model.sessionOptions.isEmpty)
         #expect(!model.needsSession)

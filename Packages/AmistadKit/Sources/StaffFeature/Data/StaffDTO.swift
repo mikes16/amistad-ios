@@ -67,6 +67,8 @@ struct StaffMeResponse: Decodable, Sendable {
         let title: LocalizedTextDTO
         let startsOn: DayDTO
         let endsOn: DayDTO
+        /// Opcional aquí aunque la API siempre lo manda (9c): las respuestas guardadas de antes no lo traen.
+        let cancelled: Bool?
         let grants: [GrantDTO]
     }
 
@@ -89,7 +91,8 @@ struct StaffMeResponse: Decodable, Sendable {
                     title: $0.title.toDomain(),
                     startsOn: $0.startsOn.value,
                     endsOn: $0.endsOn.value,
-                    grants: $0.grants.map { $0.toDomain() }
+                    grants: $0.grants.map { $0.toDomain() },
+                    cancelled: $0.cancelled ?? false
                 )
             },
             accessRequests: me.accessRequests.map { $0.toDomain() },
@@ -119,6 +122,41 @@ struct StaffAssignmentsResponse: Decodable, Sendable {
         let grants: [GrantDTO]
         let days: [DayInfoDTO]
         let sessions: [SessionDTO]
+        /// Opcionales aquí aunque la API siempre los manda (9c): las respuestas guardadas de antes no los traen.
+        let doorMethods: [String]?
+        let doorPrices: [DoorPriceDTO]?
+
+        func toDomain() -> StaffAssignment {
+            StaffAssignment(
+                id: eventId,
+                title: title.toDomain(),
+                startsOn: startsOn.value,
+                endsOn: endsOn.value,
+                cancelled: cancelled,
+                ticketing: Ticketing(apiValue: ticketing),
+                checkinMode: CheckinMode(apiValue: checkinMode),
+                reentryAllowed: reentryAllowed,
+                credentials: credentials.map(CredentialKind.init(apiValue:)),
+                points: points,
+                grants: grants.map { $0.toDomain() },
+                days: days.map { StaffDay(id: $0.id, date: $0.date.value, startTime: $0.startTime, endTime: $0.endTime) },
+                sessions: sessions.map {
+                    StaffSession(id: $0.id, title: $0.title?.toDomain(), startsAt: $0.startsAt, endsAt: $0.endsAt, dayId: $0.dayId, cancelled: $0.cancelled)
+                },
+                doorMethods: (doorMethods ?? []).map(PaymentMethod.init(apiValue:)),
+                doorPrices: (doorPrices ?? []).map {
+                    DoorPrice(kind: DoorPrice.Kind(apiValue: $0.kind), label: $0.label.toDomain(), amountCents: $0.amountCents, ageMin: $0.ageMin, ageMax: $0.ageMax)
+                }
+            )
+        }
+    }
+
+    struct DoorPriceDTO: Decodable, Sendable {
+        let kind: String
+        let label: LocalizedTextDTO
+        let amountCents: Int
+        let ageMin: Int?
+        let ageMax: Int?
     }
 
     struct DayInfoDTO: Decodable, Sendable {
@@ -138,25 +176,16 @@ struct StaffAssignmentsResponse: Decodable, Sendable {
     }
 
     func toDomain() -> [StaffAssignment] {
-        staffAssignments.map { item in
-            StaffAssignment(
-                id: item.eventId,
-                title: item.title.toDomain(),
-                startsOn: item.startsOn.value,
-                endsOn: item.endsOn.value,
-                cancelled: item.cancelled,
-                ticketing: Ticketing(apiValue: item.ticketing),
-                checkinMode: CheckinMode(apiValue: item.checkinMode),
-                reentryAllowed: item.reentryAllowed,
-                credentials: item.credentials.map(CredentialKind.init(apiValue:)),
-                points: item.points,
-                grants: item.grants.map { $0.toDomain() },
-                days: item.days.map { StaffDay(id: $0.id, date: $0.date.value, startTime: $0.startTime, endTime: $0.endTime) },
-                sessions: item.sessions.map {
-                    StaffSession(id: $0.id, title: $0.title?.toDomain(), startsAt: $0.startsAt, endsAt: $0.endsAt, dayId: $0.dayId, cancelled: $0.cancelled)
-                }
-            )
-        }
+        staffAssignments.map { $0.toDomain() }
+    }
+}
+
+/// Respuesta de `StaffEvent`: la misma forma que un evento de `StaffAssignments`, con todos sus días y funciones.
+struct StaffEventResponse: Decodable, Sendable {
+    let staffEvent: StaffAssignmentsResponse.AssignmentDTO
+
+    func toDomain() -> StaffAssignment {
+        staffEvent.toDomain()
     }
 }
 
@@ -178,11 +207,16 @@ struct RosterRegistrationDTO: Decodable, Sendable {
     let tickets: [TicketDTO]
     let checkins: [CheckinDTO]
     let credentials: [CredentialDTO]
+    /// Opcionales aquí aunque la API siempre los manda (9c): las respuestas guardadas de antes no los traen.
+    let totalCents: Int?
+    let paidCents: Int?
+    let payBy: Date?
 
     struct AttendeeDTO: Decodable, Sendable {
         let id: String
         let name: String
         let active: Bool
+        let personId: String?
     }
 
     struct TicketDTO: Decodable, Sendable {
@@ -220,16 +254,8 @@ struct RosterRegistrationDTO: Decodable, Sendable {
             phoneLast4: phoneLast4,
             paymentState: StaffPaymentState(apiValue: paymentState),
             amountDueCents: amountDueCents,
-            attendees: attendees.map { RosterAttendee(id: $0.id, name: $0.name, isActive: $0.active) },
-            tickets: tickets.map {
-                RosterTicket(
-                    id: $0.id,
-                    kind: TicketKind(apiValue: $0.kind),
-                    status: TicketStatus(apiValue: $0.status),
-                    codeHash: $0.codeHash,
-                    attendeeId: $0.attendeeId
-                )
-            },
+            attendees: attendees.map { RosterAttendee(id: $0.id, name: $0.name, isActive: $0.active, personId: $0.personId) },
+            tickets: tickets.map { $0.toDomain() },
             checkins: checkins.map {
                 RosterCheckin(
                     id: $0.id,
@@ -244,8 +270,17 @@ struct RosterRegistrationDTO: Decodable, Sendable {
             },
             credentials: credentials.map {
                 RosterCredential(attendeeId: $0.attendeeId, kind: CredentialKind(apiValue: $0.kind), deliveredAt: $0.deliveredAt)
-            }
+            },
+            totalCents: totalCents,
+            paidCents: paidCents,
+            payBy: payBy
         )
+    }
+}
+
+extension RosterRegistrationDTO.TicketDTO {
+    func toDomain() -> RosterTicket {
+        RosterTicket(id: id, kind: TicketKind(apiValue: kind), status: TicketStatus(apiValue: status), codeHash: codeHash, attendeeId: attendeeId)
     }
 }
 
@@ -259,6 +294,16 @@ struct StaffRosterResponse: Decodable, Sendable {
         let serverTime: Date
         /// Opcional aquí aunque la API siempre lo manda (9a): las respuestas guardadas de antes no lo traen.
         let totalCount: Int?
+        /// Opcionales aquí aunque la API siempre los manda (9c): las respuestas guardadas de antes no los traen.
+        let removed: [RemovalDTO]?
+        let fullSyncRequired: Bool?
+    }
+
+    struct RemovalDTO: Decodable, Sendable {
+        let registrationId: String
+        let reason: String
+        let sessionId: String?
+        let tickets: [RosterRegistrationDTO.TicketDTO]
     }
 
     func toDomain() -> RosterPage {
@@ -267,7 +312,14 @@ struct StaffRosterResponse: Decodable, Sendable {
             endCursor: staffRoster.pageInfo.endCursor,
             hasNextPage: staffRoster.pageInfo.hasNextPage,
             serverTime: staffRoster.serverTime,
-            totalCount: staffRoster.totalCount
+            totalCount: staffRoster.totalCount,
+            removed: (staffRoster.removed ?? []).map {
+                RosterRemoval(
+                    registrationId: $0.registrationId, reason: RosterRemoval.Reason(apiValue: $0.reason), sessionId: $0.sessionId,
+                    tickets: $0.tickets.map { $0.toDomain() }
+                )
+            },
+            fullSyncRequired: staffRoster.fullSyncRequired ?? false
         )
     }
 }

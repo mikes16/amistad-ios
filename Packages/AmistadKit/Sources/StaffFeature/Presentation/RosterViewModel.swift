@@ -6,6 +6,9 @@ import Observation
 /// mayúsculas, a nombre de quién, y los últimos 4 dígitos del celular), con y sin red. Con red y sin resultados en
 /// la lista, se ofrece buscar en el servidor (`staffSearch`). Cada resultado abre el registro, solo para ver.
 ///
+/// **Solo con Taquilla** (sin Entrada) no hay lista guardada: se busca en el servidor, para cobrar. Esos resultados
+/// llegan sin boletos, entradas ni credenciales; que no traigan boletos no quiere decir que no los tengan, y no se dice.
+///
 /// La huella de mi Entrada y las llaves se leen de mis permisos de ahora en cada uso: una lista bajada con otros
 /// permisos no se muestra, y si la Entrada vence (también sin red) la lista deja de verse en ese momento. Se pone al
 /// día cuando otra pantalla sincroniza (`reloadKey`), dice de cuándo es y si es vieja, y se sincroniza al jalar, al
@@ -99,6 +102,9 @@ public final class RosterViewModel {
     /// Tengo Entrada en el evento ahora.
     public var canCheckIn: Bool { profile()?.event(eventId)?.canCheckIn(at: now()) ?? false }
 
+    /// Tengo Taquilla en el evento ahora: buscar en el servidor para cobrar, aunque no tenga Entrada.
+    public var canSell: Bool { !(profile()?.event(eventId)?.grants(.boxOffice, at: now()).isEmpty ?? true) }
+
     /// La huella de mi Entrada ahora; `nil` sin Entrada.
     private var scope: String? {
         guard let event = profile()?.event(eventId), event.canCheckIn(at: now()) else { return nil }
@@ -139,6 +145,12 @@ public final class RosterViewModel {
     /// Sin Entrada vigente, sin red, que falló, que no se guardó, que ya no hay permiso o que es vieja.
     public func rosterNotice(at date: Date) -> RosterNotice? {
         guard canCheckIn else {
+            if canSell {
+                return RosterNotice(
+                    text: "Sin el permiso de Entrada no hay lista en el teléfono: busca en el servidor a quien vas a cobrarle. Los resultados no traen sus boletos ni entradas.",
+                    isWarning: false
+                )
+            }
             return RosterNotice(text: "No tienes el permiso de Entrada vigente en este evento.", isWarning: true)
         }
         return RosterText.notice(
@@ -173,9 +185,10 @@ public final class RosterViewModel {
 
     public var serverRows: [Row]? { serverResults?.map(Self.row) }
 
-    /// Se ofrece buscar en el servidor: tengo Entrada, lo escrito se puede buscar y en la lista no hay nada.
+    /// Se ofrece buscar en el servidor: tengo Entrada (o Taquilla, para cobrar), lo escrito se puede buscar y en la
+    /// lista no hay nada.
     public var canSearchServer: Bool {
-        guard canCheckIn, case .success? = RosterQuery.parse(query), !isSearchingServer, serverResults == nil else { return false }
+        guard canCheckIn || canSell, case .success? = RosterQuery.parse(query), !isSearchingServer, serverResults == nil else { return false }
         return localResults.isEmpty
     }
 

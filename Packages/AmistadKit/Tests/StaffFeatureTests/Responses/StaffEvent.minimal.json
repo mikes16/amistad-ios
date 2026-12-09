@@ -1,0 +1,69 @@
+{
+  "data": {
+    "staffEvent": {
+      "eventId": "staffassignment_1",
+      "title": {
+        "es": "LocalizedText.es",
+        "en": null
+      },
+      "startsOn": "2026-12-13",
+      "endsOn": "2026-12-13",
+      "cancelled": true,
+      "ticketing": "none",
+      "checkinMode": "per_day",
+      "reentryAllowed": true,
+      "credentials": [
+        "badge"
+      ],
+      "points": [
+        "StaffAssignment.points"
+      ],
+      "doorMethods": [
+        "card"
+      ],
+      "doorPrices": [
+        {
+          "kind": "advance",
+          "label": {
+            "es": "LocalizedText.es",
+            "en": null
+          },
+          "amountCents": 1,
+          "ageMin": null,
+          "ageMax": null
+        }
+      ],
+      "grants": [
+        {
+          "id": "staffgrantinfo_1",
+          "permission": "box_office",
+          "dayId": null,
+          "sessionId": null,
+          "expiresAt": null,
+          "grantedBy": {
+            "id": "staffpersonref_1",
+            "name": "StaffPersonRef.name"
+          }
+        }
+      ],
+      "days": [
+        {
+          "id": "staffdayinfo_1",
+          "date": "2026-12-13",
+          "startTime": null,
+          "endTime": null
+        }
+      ],
+      "sessions": [
+        {
+          "id": "staffsessioninfo_1",
+          "title": null,
+          "startsAt": "2026-12-13T11:00:00-06:00",
+          "endsAt": null,
+          "dayId": null,
+          "cancelled": true
+        }
+      ]
+    }
+  }
+}

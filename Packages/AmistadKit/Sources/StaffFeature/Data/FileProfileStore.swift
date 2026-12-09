@@ -91,6 +91,8 @@ struct StoredProfileDTO: Codable, Sendable {
         let startsOn: String
         let endsOn: String
         let grants: [Grant]
+        /// Si la iglesia canceló el evento (9c). Falta en los archivos de antes: no cancelado.
+        let cancelled: Bool?
     }
 
     struct Grant: Codable, Sendable {
@@ -142,7 +144,8 @@ struct StoredProfileDTO: Codable, Sendable {
                         id: $0.id, permission: $0.permission.rawValue, dayId: $0.dayId, sessionId: $0.sessionId,
                         expiresAt: $0.expiresAt?.millisecondsSince1970, grantedBy: $0.grantedBy
                     )
-                }
+                },
+                cancelled: event.cancelled
             )
         }
         requests = profile.accessRequests.map {
@@ -173,7 +176,8 @@ struct StoredProfileDTO: Codable, Sendable {
                         id: $0.id, permission: StaffPermission(apiValue: $0.permission), dayId: $0.dayId,
                         sessionId: $0.sessionId, expiresAt: $0.expiresAt.map(Date.init(milliseconds:)), grantedBy: $0.grantedBy
                     )
-                }
+                },
+                cancelled: event.cancelled ?? false
             ))
         }
         let profile = StaffProfile(

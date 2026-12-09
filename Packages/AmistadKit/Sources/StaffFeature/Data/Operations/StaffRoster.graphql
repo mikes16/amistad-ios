@@ -8,10 +8,14 @@ query StaffRoster($eventId: ID!, $first: Int!, $after: String, $since: DateTime)
       phoneLast4
       paymentState
       amountDueCents
+      totalCents
+      paidCents
+      payBy
       attendees {
         id
         name
         active
+        personId
       }
       tickets {
         id
@@ -40,6 +44,19 @@ query StaffRoster($eventId: ID!, $first: Int!, $after: String, $since: DateTime)
       endCursor
       hasNextPage
     }
+    removed {
+      registrationId
+      reason
+      sessionId
+      tickets {
+        id
+        kind
+        status
+        codeHash
+        attendeeId
+      }
+    }
+    fullSyncRequired
     serverTime
     totalCount
   }

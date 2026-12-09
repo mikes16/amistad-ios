@@ -1,0 +1,21 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "staffRecordPayment"
+      ],
+      "message": "La llave de idempotencia ya se usó con otro contenido.",
+      "extensions": {
+        "code": "idempotency_conflict",
+        "requestId": "01a25c22-03a4-73a3-9c0b-9f8d49145db2"
+      }
+    }
+  ],
+  "data": null
+}

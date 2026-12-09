@@ -171,6 +171,10 @@ public final class ScanHistoryViewModel {
                         state = state == .corrected ? state : .warning
                         lines.append(prefix + "este boleto también se escaneó en otro teléfono, más tarde; vale esta entrada.")
                     }
+                case .duplicate where (outcome.firstScannedAt ?? .distantPast) > scan.scannedAt:
+                    // Esta entrada es más temprana, pero mi Entrada se dio después de su hora: se queda la que ya estaba.
+                    state = .corrected
+                    lines.append(prefix + "ya tenía otra entrada registrada" + first(outcome) + "; se queda esa.")
                 case .duplicate:
                     state = .corrected
                     lines.append(prefix + "ya había entrado" + first(outcome) + ".")

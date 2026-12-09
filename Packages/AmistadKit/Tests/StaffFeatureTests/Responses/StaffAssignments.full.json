@@ -19,6 +19,21 @@
         "points": [
           "StaffAssignment.points"
         ],
+        "doorMethods": [
+          "card"
+        ],
+        "doorPrices": [
+          {
+            "kind": "advance",
+            "label": {
+              "es": "LocalizedText.es",
+              "en": "LocalizedText.en"
+            },
+            "amountCents": 1,
+            "ageMin": 1,
+            "ageMax": 1
+          }
+        ],
         "grants": [
           {
             "id": "staffgrantinfo_1",
