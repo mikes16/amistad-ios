@@ -34,8 +34,8 @@ de una capa no se permite ahí), y cada funcionalidad tiene la misma forma: `Dom
 - `Packages/AmistadKit/Package.resolved` solo fija lo que usa Linux (`LINUX_PINS`): Xcode lo reescribe con todos los
   paquetes de las apps al resolverlas, y ese cambio no se commitea;
 - el cobro en línea es solo con tarjeta (Apple Pay cuenta como tarjeta): la hoja de pago de Stripe pone
-  `allowsDelayedPaymentMethods = false`, y ningún texto entre comillas de las apps promete OXXO, SPEI, transferencia,
-  depósito ni pago en tienda.
+  `allowsDelayedPaymentMethods = false`, ningún archivo le asigna otra cosa que el literal `false`, y ningún texto
+  entre comillas de las apps promete OXXO, SPEI, transferencia, depósito ni pago en tienda.
 
 Los comentarios y el texto entre comillas no cuentan para ninguna regla (salvo la última, que es de los textos).
 
@@ -675,19 +675,29 @@ def check_package_resolved(layout: Layout, problems: list[str]) -> None:
 
 # El cobro en línea es solo con tarjeta: un medio que confirma horas después no cabe en un apartado de minutos.
 CARD_SHEET_FILE = "Apps/Amistad/Sources/Payments/StripeCardSheet.swift"
-NO_DELAYED = re.compile(r"\ballowsDelayedPaymentMethods\s*=\s*false\b")
+# Cada asignación (no `==`), con lo que se le asigna hasta el fin de la sentencia.
+DELAYED_SETTING = re.compile(r"\ballowsDelayedPaymentMethods\s*=(?!=)\s*([^\n;}]*)")
 DELAYED_PAYMENTS = re.compile(r"\b(oxxo|spei|transferencias?|dep[oó]sitos?|pago en tienda)\b", re.IGNORECASE)
 
 
 def check_card_only(layout: Layout, problems: list[str]) -> None:
     """La hoja de pago no ofrece métodos que se pagan después, y ningún texto de las apps los promete."""
     sheet = layout.root / CARD_SHEET_FILE
-    if sheet.is_file() and not NO_DELAYED.search(code(sheet)):
+    if sheet.is_file() and not DELAYED_SETTING.search(code(sheet)):
         problems.append(
             f"{CARD_SHEET_FILE}: la hoja de pago pone allowsDelayedPaymentMethods = false: el cobro en línea es solo con "
             "tarjeta (OXXO y similares confirman horas después; el apartado dura minutos)"
         )
     for path in production(layout):
+        source = code(path)
+        for match in DELAYED_SETTING.finditer(source):
+            value = match.group(1).strip()
+            if value != "false":
+                number = source.count("\n", 0, match.start()) + 1
+                problems.append(
+                    f"{layout.name(path)}:{number}: allowsDelayedPaymentMethods = {value[:40]}: solo se le asigna el "
+                    "literal false (el cobro en línea es solo con tarjeta)"
+                )
         for number, text in quoted(path):
             match = DELAYED_PAYMENTS.search(text)
             if match:
@@ -1047,7 +1057,19 @@ CASES = [
     # El cobro en línea, solo con tarjeta.
     ("la hoja de pago sin apagar los métodos diferidos", lambda tree: tree.__setitem__(
         CARD_SHEET, tree[CARD_SHEET].replace("allowsDelayedPaymentMethods = false", "allowsDelayedPaymentMethods = true")
-    ), "allowsDelayedPaymentMethods = false"),
+    ), "StripeCardSheet.swift:8: allowsDelayedPaymentMethods = true: solo se le asigna el literal false"),
+    ("apagarlo y después encenderlo en la misma hoja", after(
+        CARD_SHEET, "func reopen(_ configuration: inout PaymentSheet.Configuration) {\n"
+        "    configuration.allowsDelayedPaymentMethods = true\n}\n"
+    ), "StripeCardSheet.swift:11: allowsDelayedPaymentMethods = true: solo se le asigna el literal false"),
+    ("asignarle algo que no es el literal false", lambda tree: tree.__setitem__(
+        CARD_SHEET, tree[CARD_SHEET].replace("allowsDelayedPaymentMethods = false", "allowsDelayedPaymentMethods = offersCash")
+    ), "allowsDelayedPaymentMethods = offersCash: solo se le asigna el literal false"),
+    ("encenderlo en otro archivo", after(VIEW_MODEL, "func sheet(_ c: inout Configuration) { c.allowsDelayedPaymentMethods = true }\n"),
+     "allowsDelayedPaymentMethods = true: solo se le asigna el literal false"),
+    ("compararlo no es asignarlo", after(
+        CARD_SHEET, "let delayed = PaymentSheet.Configuration().allowsDelayedPaymentMethods == false\n"
+    ), None),
     ("la hoja de pago que no dice nada de los métodos diferidos", lambda tree: tree.__setitem__(
         CARD_SHEET, tree[CARD_SHEET].replace("    configuration.allowsDelayedPaymentMethods = false\n", "")
     ), "allowsDelayedPaymentMethods = false"),

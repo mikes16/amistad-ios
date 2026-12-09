@@ -138,13 +138,24 @@ public final class CollectPaymentViewModel: Identifiable {
     /// Quedó pagado: ya puede entrar.
     public var isPaid: Bool { recorded?.status == .confirmed }
 
-    /// Después de cobrar: «Pagado · total $700 · pagado $700» o «Quedan $300 por pagar».
+    /// «Pagado», «Pago parcial», o «Cancelado» si el registro se canceló después del cobro.
+    public var resultTitle: String {
+        recorded?.status == .cancelled ? "Cancelado" : isPaid ? "Pagado" : "Pago parcial"
+    }
+
+    /// Después de cobrar: «Pagado · total $700 · pagado $700» o «Quedan $300 por pagar» (o que se canceló después).
     public var summary: String? {
         guard let recorded else { return nil }
         let figures = "Total \(Fmt.money(recorded.totalCents)) · pagado \(Fmt.money(recorded.amountPaidCents))"
-        return recorded.status == .confirmed
-            ? "Pagado. \(figures)."
-            : "Quedan \(Fmt.money(recorded.balanceDueCents)) por pagar. \(figures)."
+        switch recorded.status {
+        case .confirmed:
+            return "Pagado. \(figures)."
+        case .cancelled:
+            // El cobro sí quedó, y el registro se canceló después: no se dice «pagado».
+            return "El cobro sí quedó registrado, pero después se canceló el registro: \(BoxOfficeText.refundedAfterward)"
+        default:
+            return "Quedan \(Fmt.money(recorded.balanceDueCents)) por pagar. \(figures)."
+        }
     }
 
     // MARK: - Cobrar

@@ -186,7 +186,8 @@ public struct PaymentRequest: Hashable, Sendable {
 /// El pago quedó registrado: cómo quedó el registro.
 public struct PaymentRecorded: Hashable, Sendable {
     public let registrationId: String
-    /// `confirmed` (pagado completo, boletos activos) o `pendingPayment` (falta).
+    /// `confirmed` (pagado completo, boletos activos) o `pendingPayment` (falta). `cancelled` si se canceló después
+    /// del cobro: hoy la API no lo contesta (al repetir la llave da el estado de cuando se cobró).
     public let status: RegistrationStatus
     public let totalCents: Int
     public let amountPaidCents: Int
@@ -213,7 +214,8 @@ public struct PaymentRecorded: Hashable, Sendable {
 /// Por qué no se aceptó un pago; no se guardó nada.
 public struct PaymentRefusal: Hashable, Sendable {
     public enum Reason: String, Hashable, Sendable {
-        /// Cancelado: ya no recibe pagos.
+        /// Ya no recibe pagos: cancelado, o su función o su evento (saldo 0), u otro estado que no se cobra (en lista de
+        /// espera, con su saldo).
         case notPayable = "not_payable"
         /// Ya está pagado.
         case nothingDue = "nothing_due"

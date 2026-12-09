@@ -133,7 +133,8 @@ struct CollectPaymentTests {
     }
 
     @Test(arguments: [
-        (PaymentRefusal.Reason.notPayable, "Se canceló; no debe nada.", true),
+        // Con saldo, `not_payable` no dice por qué (con saldo 0 es que se canceló: CancelledByChurchDoorTests).
+        (PaymentRefusal.Reason.notPayable, "Este registro no recibe pagos.", true),
         (.nothingDue, "Este registro ya está pagado.", true),
         (.noRoom, "Este registro venció y ya no hay lugar para reactivarlo.", true),
         (.amountTooLarge, "El monto pasa de lo que falta por pagar ($200).", false),

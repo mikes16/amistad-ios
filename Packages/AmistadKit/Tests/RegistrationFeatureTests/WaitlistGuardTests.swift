@@ -460,10 +460,12 @@ struct WaitlistOfferGuardTests {
         ])
     }
 
-    private func offerFlow(_ repository: FakeRegistrationRepository, waitlist: FakeTicketsRepository) -> RegistrationFlowViewModel {
-        let offer = WaitlistOffer(entryId: "w_1", sessionId: nil, partySize: 1, expiresAt: Sample.now.addingTimeInterval(3600))
+    private func offerFlow(
+        _ repository: FakeRegistrationRepository, waitlist: FakeTicketsRepository, event: Event = .retreat, sessionId: String? = nil
+    ) -> RegistrationFlowViewModel {
+        let offer = WaitlistOffer(entryId: "w_1", sessionId: sessionId, partySize: 1, expiresAt: Sample.now.addingTimeInterval(3600))
         return RegistrationFlowViewModel(
-            event: .retreat,
+            event: event,
             repository: repository,
             registrations: repository,
             session: session,
@@ -491,6 +493,35 @@ struct WaitlistOfferGuardTests {
 
         #expect(model.checkoutState == .ended(message: message))
         #expect(!model.canPayAgain, "No se ofrece pagar otra vez")
+        #expect(!model.canStartOver)
+    }
+
+    @Test func whenTheCardHoldOfAnOfferOfACancelledSessionIsRefusedItSaysWhatTheAPISays() async {
+        // El evento sigue en pie, pero la iglesia canceló la función del lugar ofrecido: al volver a leerlo, lo público
+        // ya no la trae. No «pasó a la siguiente familia»: se dice lo que dice la API.
+        let event = RegistrationFeatureTests.retreat(sessions: [
+            eventSession("se_1", at: "2026-12-19T00:00:00Z", available: 0),
+            eventSession("se_2", at: "2026-12-19T02:00:00Z"),
+        ])
+        let card = Event.retreat.card
+        let waitlist = FakeTicketsRepository(
+            events: [RegisteredEvent(id: card.id, title: card.title, startsOn: card.startsOn, endsOn: card.endsOn, cancelled: false)],
+            sessionStarts: ["se_2": Sample.date("2026-12-19T02:00:00Z")]
+        )
+        let repository = FakeRegistrationRepository(pricing: .cardOnly, upcoming: [])
+        let model = offerFlow(repository, waitlist: waitlist, event: event, sessionId: "se_1")
+        await model.loadFamily()
+        await model.continueFromPeople()
+        await model.confirm()
+        #expect(model.hold?.sessionId == "se_1")
+
+        let message = "La función se canceló: este registro ya no se paga. Lo que hayas pagado se te devuelve completo."
+        await repository.enqueuePay(.holdExpired(message: message))
+        await model.payAgain()
+
+        #expect(model.checkoutState == .ended(message: message))
+        #expect(await waitlist.eventRequests == [card.id], "Volvió a leer el evento")
+        #expect(!model.canPayAgain)
         #expect(!model.canStartOver)
     }
 

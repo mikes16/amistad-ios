@@ -51,6 +51,8 @@ enum BoxOfficeText {
     static func resolved(_ outcome: PendingCharges.Outcome) -> String? {
         switch outcome {
         case .sold: "La venta que estaba sin confirmar sí quedó registrada. Ya puedes cobrar aquí."
+        case .recorded(let recorded) where recorded.status == .cancelled:
+            "El cobro que estaba sin confirmar sí quedó registrado, pero después se canceló el registro: \(refundedAfterward) Ya puedes cobrar aquí."
         case .recorded: "El cobro que estaba sin confirmar sí quedó registrado. Ya puedes cobrar aquí."
         case .saleRefused(let refusal): "La venta que estaba sin confirmar no se registró: \(Self.refusal(refusal)) Ya puedes cobrar aquí."
         case .paymentRefused(let refusal): "\(unconfirmedRefused(refusal)) Ya puedes cobrar aquí."
@@ -94,17 +96,21 @@ enum BoxOfficeText {
         }
     }
 
-    /// Un cobro que estaba sin confirmar no se registró: por qué. Si ya no se le puede cobrar (se canceló), lo que se
+    /// Un cobro que sí quedó registrado y cuyo registro se canceló después (lo dice `registrationStatus`).
+    static let refundedAfterward = "ese dinero se devuelve."
+
+    /// Un cobro que estaba sin confirmar no se registró: por qué. Si ya no se le puede cobrar (`not_payable`), lo que se
     /// haya recibido por ese intento se devuelve.
     static func unconfirmedRefused(_ refusal: PaymentRefusal) -> String {
         let text = "El cobro que estaba sin confirmar no se registró: \(Self.refusal(refusal))"
         return refusal.reason == .notPayable ? "\(text) Si recibiste ese dinero, devuélvelo." : text
     }
 
-    /// Por qué no se aceptó un pago. `not_payable`: se canceló (el registro, o su función o su evento) y no debe nada.
+    /// Por qué no se aceptó un pago. `not_payable` con saldo 0: se canceló (el registro, o su función o su evento) y no
+    /// debe nada. Con saldo (la API también lo contesta para un registro en lista de espera) no se dice por qué.
     static func refusal(_ refusal: PaymentRefusal) -> String {
         switch refusal.reason {
-        case .notPayable: "Se canceló; no debe nada."
+        case .notPayable: refusal.balanceDueCents == 0 ? "Se canceló; no debe nada." : "Este registro no recibe pagos."
         case .nothingDue: "Este registro ya está pagado."
         case .amountTooLarge: "El monto pasa de lo que falta por pagar (\(Fmt.money(refusal.balanceDueCents)))."
         case .partialNotAllowed: "Este registro se paga completo: no tiene una fecha límite de pago por delante, así que no acepta pagos parciales."

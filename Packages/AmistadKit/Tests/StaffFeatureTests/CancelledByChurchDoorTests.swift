@@ -87,6 +87,53 @@ struct CancelledByChurchDoorTests {
         #expect(model.canEdit, "Y sigue el cobro de este registro")
     }
 
+    func charges(_ store: MemoryPendingChargeStore, outcome: PaymentOutcome) -> PendingCharges {
+        PendingCharges(
+            store: store, session: session, repository: ScriptedBoxOffice(outcome: outcome),
+            rosters: OfflineRosters(store: MemoryRosterStore([doorRoster([pending])]), session: session, repository: FakeStaffRepository()),
+            now: { doorNow }, makeKey: { KeyMaker.key(9) }
+        )
+    }
+
+    /// `not_payable` con saldo: la API también lo contesta, por ejemplo, para un registro en lista de espera.
+    static let notPayableWithBalance = PaymentOutcome.refused(PaymentRefusal(
+        reason: .notPayable, balanceDueCents: 25000, message: "Este registro ya no recibe pagos (cancelado o cerrado)."
+    ))
+
+    @Test func notPayableWithABalanceDoesNotSayItWasCancelled() async {
+        let model = model(pending, charges: charges(MemoryPendingChargeStore(), outcome: Self.notPayableWithBalance))
+        await model.open()
+        await model.pay()
+        #expect(model.problem == "Este registro no recibe pagos.")
+        #expect(model.cannotPay, "Solo queda cerrar")
+
+        let reviewed = self.model(pending, charges: charges(MemoryPendingChargeStore([Self.unconfirmed]), outcome: Self.notPayableWithBalance))
+        await reviewed.open()
+        await reviewed.review()
+        #expect(reviewed.problem == "El cobro que estaba sin confirmar no se registró: Este registro no recibe pagos. Si recibiste ese dinero, devuélvelo.")
+    }
+
+    /// Lo que contestaría la API si el cobro sí quedó y el registro se canceló después.
+    static let recordedThenCancelled = PaymentOutcome.recorded(PaymentRecorded(
+        registrationId: "r_2", status: .cancelled, totalCents: 25000, amountPaidCents: 25000, balanceDueCents: 0,
+        payment: DoorPayment(id: "pay_1", method: .cash, amountCents: 25000, reference: nil, createdAt: doorNow)
+    ))
+
+    @Test func aChargeThatWasRecordedOnARegistrationCancelledAfterwardSaysSo() async {
+        let model = model(pending, charges: charges(MemoryPendingChargeStore([Self.unconfirmed]), outcome: Self.recordedThenCancelled))
+        await model.open()
+        await model.review()
+        #expect(model.summary == "El cobro sí quedó registrado, pero después se canceló el registro: ese dinero se devuelve.")
+        #expect(model.resultTitle == "Cancelado")
+        #expect(!model.isPaid, "No se ofrece marcar la entrada")
+
+        let other = registration("r_3", "Pedro Páramo", status: .pendingPayment, payment: .pending, due: 10000, sessionId: "se_6")
+        let elsewhere = self.model(other, charges: charges(MemoryPendingChargeStore([Self.unconfirmed]), outcome: Self.recordedThenCancelled))
+        await elsewhere.open()
+        await elsewhere.review()
+        #expect(elsewhere.notice == "El cobro que estaba sin confirmar sí quedó registrado, pero después se canceló el registro: ese dinero se devuelve. Ya puedes cobrar aquí.")
+    }
+
     @Test func withoutAnAnswerTheUnconfirmedChargeStays() async throws {
         // Lo guardado (también por la versión anterior) no se borra sin respuesta del servidor.
         let store = MemoryPendingChargeStore([Self.unconfirmed])
@@ -106,13 +153,17 @@ struct CancelledByChurchDoorTests {
     }
 }
 
-/// Taquilla que siempre falla igual.
+/// Taquilla que siempre contesta igual al cobrar (`outcome`), o falla con `error`.
 private struct ScriptedBoxOffice: BoxOfficeRepository {
-    let error: AppError
+    var error = AppError(.offline)
+    var outcome: PaymentOutcome?
 
     func quote(_ request: BoxOfficeRequest, expectedTotalCents: Int?) async throws -> BoxOfficeQuoteOutcome { throw error }
     func sell(_ request: BoxOfficeRequest, expectedTotalCents: Int, payment: DoorPaymentInput, idempotencyKey: UUID) async throws -> BoxOfficeSaleOutcome {
         throw error
     }
-    func recordPayment(_ request: PaymentRequest, idempotencyKey: UUID) async throws -> PaymentOutcome { throw error }
+    func recordPayment(_ request: PaymentRequest, idempotencyKey: UUID) async throws -> PaymentOutcome {
+        if let outcome { return outcome }
+        throw error
+    }
 }
