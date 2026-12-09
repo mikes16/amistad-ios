@@ -84,12 +84,15 @@ struct RegistrationMappingTests {
         #expect(full.paymentMethods == [.card])
         #expect(full.payLaterAllowed && full.open)
         #expect(full.payBy != nil && full.placesLeft == 1)
+        #expect(full.blockedReason == "RegistrationQuote.blockedReason")
+        #expect(full.maxPartySize == 1)
 
         let minimal = try response("RegistrationQuote.minimal", as: QuoteResponse.self).registrationQuote.toDomain()
         #expect(minimal.total == nil)
         #expect(minimal.payBy == nil && minimal.placesLeft == nil)
         #expect(minimal.lines.first?.personId == nil && minimal.lines.first?.age == nil)
         #expect(minimal.paymentOptions.isEmpty, "Sin precio vigente no se ofrece cómo pagar")
+        #expect(minimal.blockedReason == nil && minimal.maxPartySize == nil)
     }
 
     // MARK: - Registros

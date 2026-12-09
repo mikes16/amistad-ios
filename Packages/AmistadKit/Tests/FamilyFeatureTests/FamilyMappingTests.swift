@@ -109,6 +109,7 @@ struct FamilyMappingTests {
         let preview = try #require(try response("FamilyInvitation.full", as: FamilyInvitationResponse.self).toDomain())
         #expect(preview.inviterName == "FamilyInvitationPreview.inviterName")
         #expect(preview.invitedName == "FamilyInvitationPreview.invitedName")
+        #expect(preview.registrationsToShare == 1)
         #expect(try response("FamilyInvitation.minimal", as: FamilyInvitationResponse.self).toDomain() == nil)
     }
 
