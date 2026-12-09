@@ -172,10 +172,15 @@ struct RosterRemovalsTests {
         let offline = await reopened.sync(eventId: "ev_1", scope: "event", keys: [])
         #expect(offline.roster?.registrations == before)
 
-        // Con red, la siguiente sincronización la vuelve a bajar completa (sin `since`) y la reemplaza.
+        // La siguiente vuelve a intentar la bajada completa (sin `since`); si también falla, sigue pendiente.
+        repository.answer(.failure(AppError(.offline)))
+        let again = await model.sync(eventId: "ev_1", scope: "event", keys: [])
+        #expect(again.roster?.registrations == before)
+        #expect(model.needsRenewal(eventId: "ev_1"))
+        // Con red, la siguiente la baja completa y la reemplaza.
         repository.answer(.success(RosterPage(registrations: [doorRegistration("r_7")], endCursor: nil, hasNextPage: false, serverTime: later)))
         let renewed = try #require(await model.sync(eventId: "ev_1", scope: "event", keys: []).roster)
-        #expect(repository.sinces == [first, nil, nil])
+        #expect(repository.sinces == [first, nil, nil, nil])
         #expect(renewed.registrations.map(\.id) == ["r_7"])
         #expect(await store.load(eventId: "ev_1") == renewed)
         #expect(!model.needsRenewal(eventId: "ev_1"))
