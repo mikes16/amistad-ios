@@ -358,6 +358,7 @@ struct DoorChargeProtocolTests {
         let updated = try #require(await listed("r_2"))
         #expect(updated.status == .confirmed)
         #expect(updated.tickets.map(\.status) == [.active], "Con sus boletos activos: ya puede entrar sin bajar la lista")
+        #expect(updated.tickets.map(\.id) == ["t_r_2"], "Los boletos que trajo el cobro, no los de antes")
         #expect(updated.totalCents == 25000)
     }
 
