@@ -345,6 +345,11 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
     public let sessionId: String?
     public let createdAt: Date
     public let cancelledAt: Date?
+    /// Por qué se canceló; `nil` si no está cancelado, o si se canceló antes de que la API lo guardara.
+    public let cancellationReason: CancellationReason?
+    /// La iglesia ya canceló su función, aunque el registro todavía no esté cancelado (el servicio de la API lo cancela
+    /// segundos después).
+    public let sessionCancelled: Bool
 
     public init(
         id: String,
@@ -362,7 +367,9 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
         event: RegisteredEvent,
         sessionId: String?,
         createdAt: Date,
-        cancelledAt: Date?
+        cancelledAt: Date?,
+        cancellationReason: CancellationReason? = nil,
+        sessionCancelled: Bool = false
     ) {
         self.id = id
         self.status = status
@@ -380,6 +387,26 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
         self.sessionId = sessionId
         self.createdAt = createdAt
         self.cancelledAt = cancelledAt
+        self.cancellationReason = cancellationReason
+        self.sessionCancelled = sessionCancelled
+    }
+
+    /// Por qué se canceló un registro (`RegistrationCancellationReason`).
+    public enum CancellationReason: String, Hashable, Sendable {
+        /// Lo canceló la persona, o alguien de su familia, desde la app.
+        case user
+        /// Lo canceló la iglesia desde el panel.
+        case admin
+        /// La iglesia canceló el evento.
+        case eventCancelled = "event_cancelled"
+        /// La iglesia canceló la función.
+        case sessionCancelled = "session_cancelled"
+        /// Un motivo que esta versión no conoce: se dice el texto general.
+        case unknown
+
+        public init(apiValue: String) {
+            self = CancellationReason(rawValue: apiValue) ?? .unknown
+        }
     }
 
     /// El registro como lo muestran las listas y los boletos.
@@ -393,7 +420,8 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
             payBy: payBy,
             holdExpiresAt: holdExpiresAt,
             sessionId: sessionId,
-            attendees: attendees.map { MyRegistration.Attendee(personId: $0.personId, isActive: $0.isActive) }
+            attendees: attendees.map { MyRegistration.Attendee(personId: $0.personId, isActive: $0.isActive) },
+            sessionCancelled: sessionCancelled
         )
     }
 }
@@ -402,8 +430,8 @@ public struct RegistrationDetails: Identifiable, Hashable, Sendable {
 /// abierto otra vez.
 public struct PayRequest: Hashable, Sendable {
     public let registrationId: MyRegistration.ID
-    /// El saldo que vio la persona, en centavos. Si el evento no conserva el precio y cambió, la API contesta
-    /// `priceChanged`.
+    /// El saldo que vio la persona, en centavos. Si lo que se debe ahora es otro (cambió el precio, o entró un pago
+    /// entretanto), la API contesta `priceChanged` con lo que se debe y no cobra.
     public let expectedBalanceDue: Int
 
     public init(registrationId: MyRegistration.ID, expectedBalanceDue: Int) {
@@ -422,8 +450,10 @@ public enum PayOutcome: Hashable, Sendable {
     case paymentFailed(declineCode: String?, message: String)
     /// Las reglas con que se hizo no aceptan tarjeta.
     case paymentMethodNotAllowed
-    /// El evento no conserva el precio y cambió: el total nuevo, en centavos.
-    case priceChanged(newTotal: Int)
+    /// Lo que se debe ya no es lo que se vio (`expectedBalanceDue`): cambió el precio (el evento no lo conserva), o
+    /// entró un pago entretanto (en la puerta). No se cobró nada. El total de ahora y lo que se debe ahora
+    /// (`newBalanceDue`), en centavos; `newBalanceDue` puede faltar (una API anterior): entonces sale del registro.
+    case priceChanged(newTotal: Int, newBalanceDue: Int?)
 }
 
 /// Lo que pasaría si se cancela ahora.

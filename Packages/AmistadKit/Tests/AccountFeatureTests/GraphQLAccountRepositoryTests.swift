@@ -58,18 +58,43 @@ struct GraphQLAccountRepositoryTests {
         #expect(me.name == "Me.name")
     }
 
-    @Test func deleteMeHasNoVariables() async throws {
+    @Test func deleteMeWithoutAppleHasNoVariables() async throws {
         let blocked = RecordingAPI(responding: try sample("DeleteMe.HasActiveRegistrations.full"))
-        #expect(try await AccountFeature.liveRepository(api: blocked.client).deleteMe() == .blocked(registrations: 1, waitlistEntries: 1))
+        #expect(try await AccountFeature.liveRepository(api: blocked.client).deleteMe(appleAuthorizationCode: nil) == .blocked(registrations: 1, waitlistEntries: 1))
 
         let deleted = RecordingAPI(responding: try sample("DeleteMe.AccountDeleted.full"))
-        #expect(try await AccountFeature.liveRepository(api: deleted.client).deleteMe() == .deleted)
+        #expect(try await AccountFeature.liveRepository(api: deleted.client).deleteMe(appleAuthorizationCode: nil) == .deleted)
 
         let request = try #require(deleted.requests.first)
         #expect(deleted.requests.count == 1)
         #expect(request.operationName == "DeleteMe")
         #expect(request.query == (try Operations.deleteMe.document()))
-        #expect(request.variables == [:])
+        #expect(request.variables == [:], "Una cuenta solo de Google no manda nada de Apple")
         #expect(request.header("Idempotency-Key") == nil)
+    }
+
+    @Test func deleteMeSendsTheAppleCodeOnceInThatRequest() async throws {
+        let api = RecordingAPI(responding: try sample("DeleteMe.AccountDeleted.full"))
+        let repository = AccountFeature.liveRepository(api: api.client)
+
+        #expect(try await repository.deleteMe(appleAuthorizationCode: AppleAuthorizationCode("c0de.de.apple")) == .deleted)
+
+        let request = try #require(api.requests.first)
+        #expect(api.requests.count == 1)
+        #expect(request.variables == ["appleAuthorizationCode": .string("c0de.de.apple")])
+        #expect(request.header("Idempotency-Key") == nil)
+        #expect(!"\(AppleAuthorizationCode("c0de.de.apple"))".contains("c0de"), "Al describirlo no muestra el código")
+    }
+
+    @Test func theDeletionCheckAsksWithoutVariables() async throws {
+        let api = RecordingAPI(responding: try sample("AccountDeletionCheck.full"))
+
+        let check = try await AccountFeature.liveRepository(api: api.client).deletionCheck()
+
+        let request = try #require(api.requests.first)
+        #expect(request.operationName == "AccountDeletionCheck")
+        #expect(request.query == (try Operations.accountDeletionCheck.document()))
+        #expect(request.variables == [:])
+        #expect(check.personId == "me_1")
     }
 }

@@ -1,20 +1,21 @@
 {
   "data": {
     "me": {
-      "personId": "01a25b6c-48ba-75fc-b2b0-d6d29c91381f",
+      "personId": "01a25c0f-7f5d-7733-98c7-e286956f1f12",
       "name": "Bruno Prueba",
       "email": null,
       "phone": "8447654321"
     },
     "registrations": [
       {
-        "id": "01a25b6c-48f6-70c7-9afd-6cfb416b7ef2",
+        "id": "01a25c0f-7fca-7749-b747-a23f746c102b",
         "status": "cancelled",
         "balanceDue": 0,
-        "payBy": "2026-12-11T09:29:12-06:00",
+        "payBy": "2026-12-11T12:27:29-06:00",
         "holdExpiresAt": null,
+        "sessionCancelled": true,
         "event": {
-          "id": "01a25b6c-4825-7768-acf7-592ff621c3b6",
+          "id": "01a25c0f-7e5e-70d4-a1a5-c09fa6c850f9",
           "startsOn": "2026-12-12",
           "endsOn": "2026-12-13",
           "cancelled": false,
@@ -25,10 +26,10 @@
         },
         "tickets": [
           {
-            "id": "01a25b6c-493d-7726-958b-f522181ba220",
+            "id": "01a25c0f-803e-75ee-853d-ac9cf11932d6",
             "kind": "ticket",
             "status": "void",
-            "code": "AMS1.dev.Wrqk5O6a_pqL8VLnq0GnMw.xC3Dda7DbTefzvWeBUPubpubZ3UULPcfdI-PmMomH5LUetfwG2b44sDREeI6Aif1hnoxYy97ym-n4LnjCFztCQ",
+            "code": "AMS1.dev.7H3R_RdakmKOdiz1h2n2Pw.WVEFMavheDkiPG12CNdjKid6cU4YSjlG5Q_6gp89_9XYyLw0sgqWKoxJHES5tHx6GaOwoKolLc3GxRKL7YceDQ",
             "sessionStartsAt": "2026-12-12T18:00:00-06:00"
           }
         ]

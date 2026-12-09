@@ -1,0 +1,10 @@
+{
+  "data": {
+    "payRegistration": {
+      "__typename": "PriceChanged",
+      "code": "price_changed",
+      "newTotal": 100000,
+      "newBalanceDue": 60000
+    }
+  }
+}

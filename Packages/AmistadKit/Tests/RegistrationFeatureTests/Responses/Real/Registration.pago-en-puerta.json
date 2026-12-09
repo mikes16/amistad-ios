@@ -1,0 +1,64 @@
+{
+  "data": {
+    "registration": {
+      "id": "01a25c10-ed84-75ed-b7dc-d065e2c563c6",
+      "status": "pending_payment",
+      "total": 100000,
+      "amountPaid": 40000,
+      "balanceDue": 60000,
+      "payBy": "2026-12-12T12:29:02-06:00",
+      "holdExpiresAt": null,
+      "paymentMethod": "cash",
+      "payment": {
+        "id": "01a25c10-edeb-727d-839a-656a3248ba54",
+        "status": "succeeded",
+        "amount": 40000,
+        "isDeposit": false,
+        "clientSecret": null,
+        "failureReason": null
+      },
+      "attendees": [
+        {
+          "id": "01a25c10-ed86-7055-b717-199130063099",
+          "name": "Ana Prueba",
+          "amount": 100000,
+          "active": true,
+          "personId": "01a25c10-ed59-7251-9cb1-c4f5f3f4462b"
+        }
+      ],
+      "terms": {
+        "cancelByAttendee": true,
+        "cancellationSteps": [
+          {
+            "untilHoursBefore": 24,
+            "refundPercent": 100
+          }
+        ],
+        "paymentMethods": [
+          "card",
+          "cash"
+        ],
+        "payLaterEnabled": true,
+        "payBy": "2026-12-12T12:29:02-06:00",
+        "depositRefundable": false,
+        "keepsPrice": true
+      },
+      "tickets": [],
+      "event": {
+        "id": "01a25c10-ecee-7314-b72a-8ae2be22752f",
+        "startsOn": "2026-12-14",
+        "endsOn": "2026-12-14",
+        "cancelled": false,
+        "title": {
+          "es": "Cena de prueba",
+          "en": null
+        }
+      },
+      "sessionId": "01a25c10-ed33-7684-999f-18c7e57a3467",
+      "createdAt": "2026-12-09T12:29:02-06:00",
+      "cancelledAt": null,
+      "cancellationReason": null,
+      "sessionCancelled": false
+    }
+  }
+}

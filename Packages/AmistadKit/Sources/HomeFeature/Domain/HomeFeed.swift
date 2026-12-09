@@ -40,9 +40,10 @@ public struct HomeMine: Hashable, Sendable {
         self.registrations = registrations
     }
 
-    /// Mi próximo evento: confirmado, con sus boletos, o apartado y por pagar. Un evento cancelado no cuenta.
+    /// Mi próximo evento: confirmado, con sus boletos, o apartado y por pagar. Un evento o una función que la iglesia
+    /// canceló no cuenta, aunque la API todavía no haya cancelado el registro.
     public var nextRegistration: MyRegistration? {
-        registrations.first { ($0.status == .confirmed || $0.status == .pendingPayment) && !$0.event.cancelled }
+        registrations.first { ($0.status == .confirmed || $0.status == .pendingPayment) && !$0.cancelledByChurch }
     }
 }
 

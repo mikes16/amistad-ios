@@ -1,0 +1,30 @@
+{
+  "data": {
+    "me": {
+      "personId": "01a25c10-ed59-7251-9cb1-c4f5f3f4462b",
+      "family": {
+        "members": [
+          {
+            "personId": "01a25c10-ed59-7251-9cb1-c4f5f3f4462b",
+            "hasAccount": true
+          }
+        ]
+      }
+    },
+    "registrations": [
+      {
+        "id": "01a25c10-ed84-75ed-b7dc-d065e2c563c6",
+        "status": "pending_payment",
+        "event": {
+          "cancelled": false
+        },
+        "attendees": [
+          {
+            "personId": "01a25c10-ed59-7251-9cb1-c4f5f3f4462b",
+            "active": true
+          }
+        ]
+      }
+    ]
+  }
+}

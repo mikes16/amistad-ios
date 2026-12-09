@@ -21,6 +21,31 @@ public enum SignInError: Error, Hashable, Sendable {
     case failed
 }
 
+/// Las identidades de una cuenta, como las sabe el servicio de sesión.
+public struct AccountIdentities: Hashable, Sendable {
+    /// Con qué puede entrar: todas las identidades que tiene, no solo con la que entró esta vez.
+    public let providers: Set<SignInProvider>
+    /// El identificador de su Apple ID (el `sub` de su identidad de Apple). Lo que Apple dice al confirmar
+    /// (`credential.user`) tiene que ser uno de estos: si no, quien confirmó es otro Apple ID.
+    public let appleUserIds: Set<String>
+
+    public init(providers: Set<SignInProvider>, appleUserIds: Set<String> = []) {
+        self.providers = providers
+        self.appleUserIds = appleUserIds
+    }
+
+    /// Sin sesión, o sin nada que se entienda.
+    public static let none = AccountIdentities(providers: [])
+
+    /// Apple está entre sus identidades: borrarla pide confirmar con Apple.
+    public var hasApple: Bool { providers.contains(.apple) }
+
+    /// El Apple ID que confirmó es el de esta cuenta. Sin su identificador en la sesión, no se puede saber: no.
+    public func isAppleAccount(_ user: String) -> Bool {
+        !user.isEmpty && appleUserIds.contains(user)
+    }
+}
+
 /// El token de la sesión cuando el cliente de la API lo pide.
 public enum AccessTokenState: Hashable, Sendable {
     /// Vigente: si estaba por vencer, ya se renovó.
@@ -68,6 +93,10 @@ public enum RejectionOutcome: Hashable, Sendable {
 public protocol Authenticator: Sendable {
     /// Con qué se puede entrar en esta compilación. Vacío si falta configurar Supabase.
     var providers: [SignInProvider] { get }
+    /// Las identidades de la cuenta guardada ahora, según lo que el servicio sabe de ella: todas las que tiene (Apple,
+    /// Google), no solo con la que entró esta vez, y el identificador de su Apple ID. Ninguna sin sesión o con un token
+    /// de desarrollo. La app la lee con `AccountFeature.identities(ofSessionUser:)`.
+    var identities: AccountIdentities { get }
     /// Si hay una sesión guardada en el teléfono. Puede estar vencida: se renueva al pedir el token.
     var hasSession: Bool { get }
     /// El token guardado ahora, sin renovarlo. Sirve para saber si un rechazo de la API es del token vigente.

@@ -6,9 +6,11 @@ import Observation
 /// guardar en mis boletos.
 ///
 /// Guardarlo pide cuenta, no el perfil completo: sin sesión, «Guardar en mis boletos» abre «Iniciar sesión»
-/// (`sheet == .signIn`) y, en cuanto se cierra con sesión (`signInClosed()`), se guarda solo. Un enlace se guarda
-/// en una sola cuenta: si ya se guardó (`claimed`), o con sesión el mismo código ya es uno de mis boletos, se dice
-/// de entrada y no se ofrece guardar. Lo guardado queda también en el teléfono, para abrirlo sin señal.
+/// (`sheet == .signIn`) y, en cuanto se cierra con sesión (`signInClosed()`), se pide otra vez el enlace con la sesión
+/// y, si no es mío, se guarda solo. Un enlace se guarda en una sola cuenta: si ya se guardó (`claimed`), se dice de
+/// entrada y no se ofrece guardar. Si ya es mío (la API lo dice con `mine`: de mi familia o mi pase, o lo guardé de
+/// este enlace), se dice «Este boleto ya es tuyo» y se muestra, sin ofrecer guardarlo; abrir el propio enlace no lo
+/// gasta. Lo guardado queda también en el teléfono, para abrirlo sin señal.
 @MainActor
 @Observable
 public final class SharedTicketViewModel {
@@ -25,9 +27,9 @@ public final class SharedTicketViewModel {
         case available
         /// Ya se guardó en una cuenta (no en la mía, que se sepa).
         case claimedElsewhere
-        /// Ya está en mis boletos: lo guardé de un enlace.
+        /// Lo acabo de guardar en mis boletos, aquí.
         case inMyTickets
-        /// Es un boleto de mi familia: quien compartió soy yo.
+        /// Ya es mío, según la API (`mine`): de mi familia o mi pase, o lo guardé de este enlace antes.
         case mine
     }
 
@@ -46,8 +48,8 @@ public final class SharedTicketViewModel {
     private let now: @Sendable () -> Date
     /// La sesión con la que se guardó.
     private var saved: Int?
-    /// Lo que se supo con mis boletos, y con qué sesión.
-    private var known: (standing: Standing, generation: Int)?
+    /// La sesión con la que la API dijo que ya es mío (`mine`). Con otra sesión no cuenta.
+    private var mineWith: Int?
     /// «Guardar» abrió «Iniciar sesión»: al cerrarse con sesión, se guarda.
     private var waitingForSignIn = false
     /// «Iniciar sesión» desde un enlace ya guardado: al cerrarse con sesión, se revisa si es de mi cuenta.
@@ -70,13 +72,16 @@ public final class SharedTicketViewModel {
         self.now = now
     }
 
-    /// Pide el boleto del enlace (es público) y, con sesión, si ya es uno de mis boletos.
+    /// Pide el boleto del enlace (es público); con sesión, la API dice además si ya es mío.
     public func load() async {
         state.startLoading()
+        let generation = session.generation
+        let signedIn = session.isSignedIn
         do {
             let ticket = try await repository.sharedTicket(token: token)
             state = .loaded(SharedTicketContent(ticket))
-            await checkMyTickets()
+            // `mine` es de la sesión con que se pidió (sin sesión la API dice `false`): con otra, no cuenta.
+            mineWith = signedIn && ticket.mine ? generation : nil
         } catch {
             let failure = AppError(error)
             state.fail(with: failure.code == "not_found" ? AppError(.failed, code: "not_found") : failure)
@@ -94,7 +99,7 @@ public final class SharedTicketViewModel {
     /// Qué es este boleto para la cuenta de ahora. Lo que se supo con otra sesión no cuenta.
     public var standing: Standing {
         if let saved, saved == session.generation { return .inMyTickets }
-        if session.isSignedIn, let known, known.generation == session.generation { return known.standing }
+        if session.isSignedIn, let mineWith, mineWith == session.generation { return .mine }
         return state.value?.claimed == true ? .claimedElsewhere : .available
     }
 
@@ -109,7 +114,7 @@ public final class SharedTicketViewModel {
             ? "Este boleto ya se guardó en otra cuenta: solo se puede guardar una vez."
             : "Este pase ya se guardó en una cuenta. Si es la tuya, inicia sesión para verlo en tus boletos."
         case .inMyTickets: "Guardado en tus boletos: abre sin internet."
-        case .mine: "Este pase es tuyo. Manda el enlace a quien lo va a usar."
+        case .mine: "Este boleto ya es tuyo: está en tus boletos."
         }
     }
 
@@ -160,33 +165,20 @@ public final class SharedTicketViewModel {
         sheet = .signIn
     }
 
-    /// Se cerró «Iniciar sesión». Con sesión, se revisa si el boleto ya es mío y, si la hoja se abrió para guardar,
-    /// se guarda ahora (guardar no pide el perfil completo). Si no entró, o salió mientras se revisaba, no se
-    /// guarda ni se vuelve a abrir la hoja.
+    /// Se cerró «Iniciar sesión». Con sesión, se pide otra vez el enlace (la API dice si ya es mío) y, si la hoja se
+    /// abrió para guardar y no es mío, se guarda ahora (guardar no pide el perfil completo). Si no entró, o salió
+    /// mientras se revisaba, no se guarda ni se vuelve a abrir la hoja.
     public func signInClosed() async {
         guard sheet == nil, waitingForSignIn || checkingAfterSignIn else { return }
         let shouldSave = waitingForSignIn
         waitingForSignIn = false
         checkingAfterSignIn = false
-        await checkMyTickets()
-        // Sin sesión (no entró, o salió mientras se revisaba) no se guarda ni se vuelve a abrir la hoja.
+        guard session.isSignedIn else { return }
+        await load()
+        // Sin sesión (salió mientras se revisaba) no se guarda ni se vuelve a abrir la hoja; si ya es mío, `save()` no
+        // lo guarda.
         guard shouldSave, session.isSignedIn else { return }
         await save()
-    }
-
-    /// Con sesión, busca el código entre mis boletos: si ya está (guardado de un enlace, o de mi familia), no se
-    /// ofrece guardar. Si no se pudo saber, queda lo que dice el enlace (`claimed`).
-    private func checkMyTickets() async {
-        guard session.isSignedIn, let code = state.value?.code else { return }
-        // Lo que se sepa queda con la sesión con que se pidió: con otra, `standing` no lo usa.
-        let generation = session.generation
-        guard let mine = try? await repository.tickets(includePast: true) else { return }
-        let found = mine.first { $0.code == code }
-        let standing: Standing = switch found {
-        case .some(let ticket): ticket.shared ? .inMyTickets : .mine
-        case .none: state.value?.claimed == true ? .claimedElsewhere : .available
-        }
-        known = (standing, generation)
     }
 }
 

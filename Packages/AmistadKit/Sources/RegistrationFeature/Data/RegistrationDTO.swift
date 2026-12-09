@@ -172,6 +172,7 @@ struct RegistrationSummaryDTO: Decodable, Sendable {
     let payBy: Date?
     let holdExpiresAt: Date?
     let sessionId: String?
+    let sessionCancelled: Bool
     let attendees: [AttendeeDTO]
     let event: RegisteredEventDTO
     let tickets: [TicketDTO]
@@ -191,7 +192,8 @@ struct RegistrationSummaryDTO: Decodable, Sendable {
             payBy: payBy,
             holdExpiresAt: holdExpiresAt,
             sessionId: sessionId,
-            attendees: attendees.map { MyRegistration.Attendee(personId: $0.personId, isActive: $0.active) }
+            attendees: attendees.map { MyRegistration.Attendee(personId: $0.personId, isActive: $0.active) },
+            sessionCancelled: sessionCancelled
         )
     }
 }
@@ -214,6 +216,8 @@ struct RegistrationDTO: Decodable, Sendable {
     let sessionId: String?
     let createdAt: Date
     let cancelledAt: Date?
+    let cancellationReason: String?
+    let sessionCancelled: Bool
 
     struct AttendeeDTO: Decodable, Sendable {
         let id: String
@@ -287,7 +291,9 @@ struct RegistrationDTO: Decodable, Sendable {
             event: event.toDomain(),
             sessionId: sessionId,
             createdAt: createdAt,
-            cancelledAt: cancelledAt
+            cancelledAt: cancelledAt,
+            cancellationReason: cancellationReason.map(RegistrationDetails.CancellationReason.init(apiValue:)),
+            sessionCancelled: sessionCancelled
         )
     }
 }
@@ -421,13 +427,13 @@ enum PayRegistrationResultDTO: Decodable, Sendable {
     case holdExpired(message: String)
     case paymentFailed(declineCode: String?, message: String)
     case paymentMethodNotAllowed
-    case priceChanged(newTotal: Int)
+    case priceChanged(newTotal: Int, newBalanceDue: Int?)
     /// Un resultado que esta versión de la app no conoce.
     case unknown(String)
 
     private enum CodingKeys: String, CodingKey {
         case typename = "__typename"
-        case message, declineCode, newTotal
+        case message, declineCode, newTotal, newBalanceDue
     }
 
     init(from decoder: Decoder) throws {
@@ -446,7 +452,10 @@ enum PayRegistrationResultDTO: Decodable, Sendable {
         case "PaymentMethodNotAllowed":
             self = .paymentMethodNotAllowed
         case "PriceChanged":
-            self = .priceChanged(newTotal: try container.decode(Int.self, forKey: .newTotal))
+            self = .priceChanged(
+                newTotal: try container.decode(Int.self, forKey: .newTotal),
+                newBalanceDue: try container.decodeIfPresent(Int.self, forKey: .newBalanceDue)
+            )
         default:
             self = .unknown(typename)
         }
@@ -462,8 +471,8 @@ enum PayRegistrationResultDTO: Decodable, Sendable {
             return .paymentFailed(declineCode: declineCode, message: message)
         case .paymentMethodNotAllowed:
             return .paymentMethodNotAllowed
-        case .priceChanged(let newTotal):
-            return .priceChanged(newTotal: newTotal)
+        case .priceChanged(let newTotal, let newBalanceDue):
+            return .priceChanged(newTotal: newTotal, newBalanceDue: newBalanceDue)
         case .unknown(let typename):
             throw APIError.decoding("PayRegistrationResult desconocido: \(typename)")
         }

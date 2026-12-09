@@ -35,3 +35,24 @@ public enum AccountDeletion: Hashable, Sendable {
     /// último adulto con cuenta de mi familia, los de mi familia. Cuántos de cada uno.
     case blocked(registrations: Int, waitlistEntries: Int)
 }
+
+/// Un dato del perfil.
+public enum ProfileField: Hashable, Sendable {
+    case name
+    case phone
+    case birthDate
+}
+
+/// La API no aceptó uno o más datos del perfil al guardar (`validation_failed` con sus campos): el mensaje de cada uno,
+/// para mostrarlo junto a él.
+public struct ProfileRejected: Error, Hashable, Sendable {
+    public let fields: [ProfileField: String]
+
+    public init(fields: [ProfileField: String]) {
+        self.fields = fields
+    }
+}
+
+extension ProfileRejected: AppErrorConvertible {
+    public var appError: AppError { AppError(.failed, code: "validation_failed") }
+}

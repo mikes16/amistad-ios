@@ -1,16 +1,16 @@
 {
   "data": {
     "registration": {
-      "id": "01a25b6c-48f6-70c7-9afd-6cfb416b7ef2",
+      "id": "01a25c0f-7fca-7749-b747-a23f746c102b",
       "status": "cancelled",
       "total": 25000,
       "amountPaid": 0,
       "balanceDue": 0,
-      "payBy": "2026-12-11T09:29:12-06:00",
+      "payBy": "2026-12-11T12:27:29-06:00",
       "holdExpiresAt": null,
       "paymentMethod": "cash",
       "payment": {
-        "id": "01a25b6c-4939-741f-bfa6-275752d4368b",
+        "id": "01a25c0f-8036-73cb-bde5-e157f3e02a04",
         "status": "succeeded",
         "amount": 25000,
         "isDeposit": false,
@@ -19,11 +19,11 @@
       },
       "attendees": [
         {
-          "id": "01a25b6c-48f7-7287-94a7-0c5d7ac47ccf",
+          "id": "01a25c0f-7fcc-74a0-9af7-2aa77c3eba7c",
           "name": "Bruno Prueba",
           "amount": 25000,
           "active": false,
-          "personId": "01a25b6c-48ba-75fc-b2b0-d6d29c91381f"
+          "personId": "01a25c0f-7f5d-7733-98c7-e286956f1f12"
         }
       ],
       "terms": {
@@ -39,21 +39,21 @@
           "cash"
         ],
         "payLaterEnabled": true,
-        "payBy": "2026-12-11T09:29:12-06:00",
+        "payBy": "2026-12-11T12:27:29-06:00",
         "depositRefundable": false,
         "keepsPrice": true
       },
       "tickets": [
         {
-          "id": "01a25b6c-493d-7726-958b-f522181ba220",
+          "id": "01a25c0f-803e-75ee-853d-ac9cf11932d6",
           "kind": "ticket",
           "status": "void",
-          "code": "AMS1.dev.Wrqk5O6a_pqL8VLnq0GnMw.xC3Dda7DbTefzvWeBUPubpubZ3UULPcfdI-PmMomH5LUetfwG2b44sDREeI6Aif1hnoxYy97ym-n4LnjCFztCQ",
+          "code": "AMS1.dev.7H3R_RdakmKOdiz1h2n2Pw.WVEFMavheDkiPG12CNdjKid6cU4YSjlG5Q_6gp89_9XYyLw0sgqWKoxJHES5tHx6GaOwoKolLc3GxRKL7YceDQ",
           "sessionStartsAt": "2026-12-12T18:00:00-06:00"
         }
       ],
       "event": {
-        "id": "01a25b6c-4825-7768-acf7-592ff621c3b6",
+        "id": "01a25c0f-7e5e-70d4-a1a5-c09fa6c850f9",
         "startsOn": "2026-12-12",
         "endsOn": "2026-12-13",
         "cancelled": false,
@@ -62,9 +62,11 @@
           "en": null
         }
       },
-      "sessionId": "01a25b6c-4858-72c1-90aa-492f674122b2",
-      "createdAt": "2026-12-09T09:29:12-06:00",
-      "cancelledAt": "2026-12-09T09:29:19-06:00"
+      "sessionId": "01a25c0f-7ebb-7414-8782-efcf624fda87",
+      "createdAt": "2026-12-09T12:27:29-06:00",
+      "cancelledAt": "2026-12-09T12:27:36-06:00",
+      "cancellationReason": "session_cancelled",
+      "sessionCancelled": true
     }
   }
 }

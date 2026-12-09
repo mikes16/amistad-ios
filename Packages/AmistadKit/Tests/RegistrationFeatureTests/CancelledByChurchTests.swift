@@ -47,10 +47,12 @@ struct CancelledByChurchTests {
     @Test func aRegistrationCancelledWithItsSessionSaysWhatHappensAndOffersNothing() async throws {
         let details = try registration("Registration.funcion-cancelada-pagado")
         #expect(details.status == .cancelled)
-        #expect(!details.event.cancelled, "Solo se canceló la función: el contrato no dice más")
+        #expect(!details.event.cancelled, "Solo se canceló la función")
+        #expect(details.cancellationReason == .sessionCancelled, "Desde el 9c la API dice por qué (`cancellationReason`)")
+        #expect(details.sessionCancelled)
         let content = RegistrationContent(details, now: now)
         #expect(content.badge == StatusBadge(text: "Cancelado", tone: .neutral))
-        #expect(content.statusNote == "Este registro se canceló y sus lugares quedaron libres. Si fue porque la iglesia canceló la función, lo que pagaste se te devuelve completo.")
+        #expect(content.statusNote == "La iglesia canceló la función y con ella este registro. Lo que pagaste se te devuelve completo.")
         #expect(content.terms.isEmpty, "Las reglas para cancelar (su 50 %) ya no aplican")
         #expect(!content.canCancel)
         #expect(content.ticketCount == 0, "Su boleto se anuló")
@@ -62,9 +64,11 @@ struct CancelledByChurchTests {
     }
 
     @Test func aRegistrationOfACancelledEventSaysTheChurchCancelledIt() throws {
-        let content = RegistrationContent(try registration("Registration.evento-cancelado-apartado"), now: now)
+        let details = try registration("Registration.evento-cancelado-apartado")
+        #expect(details.cancellationReason == .eventCancelled)
+        let content = RegistrationContent(details, now: now)
         #expect(content.badge == StatusBadge(text: "Evento cancelado", tone: .warning))
-        #expect(content.statusNote == "La iglesia canceló el evento. Si tu registro seguía activo, lo que pagaste se te devuelve completo.")
+        #expect(content.statusNote == "La iglesia canceló el evento y con él este registro. Lo que pagaste se te devuelve completo.")
         #expect(content.terms.isEmpty)
         #expect(!content.canCancel)
         saysNothingAboutThePerson([content.statusNote, content.badge?.text])
@@ -105,20 +109,31 @@ struct CancelledByChurchTests {
         #expect(await offline.saved()?.tickets.isEmpty == true)
     }
 
-    @Test func payingAHoldOfACancelledSessionSaysWhatTheAPISaysAndIsNotOfferedAgain() async throws {
+    @Test func aHoldOfACancelledSessionIsNotOfferedToPayNorCancelBeforeTheSweep() async throws {
+        // Antes de que el worker lo cancele, el registro ya dice que la iglesia canceló su función (`sessionCancelled`).
+        // Antes del 9c la app ofrecía pagar y la API contestaba `HoldExpired`.
         let before = try registration("Registration.funcion-cancelada-antes-del-barrido")
         #expect(before.status == .pendingPayment, "El worker todavía no lo cancela")
+        #expect(before.sessionCancelled)
+        #expect(before.cancellationReason == nil)
         let refusal = try real("PayRegistration.funcion-cancelada", as: PayRegistrationResponse.self).payRegistration.toDomain()
+        #expect(refusal == .holdExpired(message: "La función se canceló: este registro ya no se paga. Lo que hayas pagado se te devuelve completo."))
         let model = detail(Scripted(details: [before], pays: [refusal]))
         await model.load()
-        #expect(model.payTitle(at: now) == "Pagar $250 con tarjeta")
+        #expect(model.payTitle(at: now) == nil, "No se ofrece pagar")
+        #expect(model.state.value?.canCancel == false, "Ni cancelar")
+        #expect(model.state.value?.badge == StatusBadge(text: "Función cancelada", tone: .warning))
+        #expect(model.state.value?.statusNote == "La iglesia canceló la función de este registro: ya no se usa ni se paga. Lo que pagaste se te devuelve completo.")
+        #expect(model.state.value?.terms.isEmpty == true, "Lo que cancela la iglesia se devuelve completo: las reglas no aplican")
+        // Y no se contradice: ni «Paga antes del…», ni «Por pagar», ni el reloj del apartado.
+        #expect(model.state.value?.payBy == nil)
+        #expect(model.state.value?.balance == nil)
+        #expect(model.state.value?.paid == nil, "No había pagado nada")
         await model.payByCard()
-        #expect(model.dialog == .notice(
-            title: "Ya no se puede pagar",
-            message: "La función se canceló: este registro ya no se paga. Lo que hayas pagado se te devuelve completo."
-        ))
-        #expect(model.payTitle(at: now) == nil, "No se ofrece pagar otra vez")
-        #expect(changes.version == 1)
+        #expect(model.dialog == nil)
+
+        let cardHold = RegistrationContent(before.replacing(holdExpiresAt: now.addingTimeInterval(600)), now: now)
+        #expect(cardHold.holdText(at: now) == nil, "Sin «Termina tu pago: quedan 10 min»")
     }
 
     @Test func payingAHoldOfACancelledEventIsNotOffered() async throws {
@@ -130,39 +145,27 @@ struct CancelledByChurchTests {
         let model = detail(Scripted(details: [pending], pays: [refusal]))
         await model.load()
         #expect(model.payTitle(at: now) == nil)
+        #expect(model.state.value?.payBy == nil, "Con el evento cancelado no se dice hasta cuándo se paga")
+        #expect(model.state.value?.balance == nil)
         #expect(model.state.value?.statusNote == "La iglesia canceló el evento. Si tu registro seguía activo, lo que pagaste se te devuelve completo.")
         #expect(model.state.value?.terms.isEmpty == true, "Lo que cancela la iglesia se devuelve completo: las reglas no aplican")
     }
 
-    @Test func payingWhatTheChurchAlreadyCancelledDoesNotSayTheHoldExpired() async throws {
-        // Ya cancelado, la API contesta «Venció el apartado»: se vuelve a leer el registro y se dice que se canceló.
-        let before = try registration("Registration.funcion-cancelada-antes-del-barrido")
-        let after = try registration("Registration.funcion-cancelada-apartado")
-        let refusal = try real("PayRegistration.funcion-cancelada-ya-cancelado", as: PayRegistrationResponse.self).payRegistration.toDomain()
-        #expect(refusal == .holdExpired(message: "Venció el apartado. Empieza el registro de nuevo."))
-        let model = detail(Scripted(details: [before, after], pays: [refusal]))
-        await model.load()
-        await model.payByCard()
-        #expect(model.dialog == .notice(
-            title: "Este registro se canceló",
-            message: "Este registro se canceló y sus lugares quedaron libres. Si fue porque la iglesia canceló la función, lo que pagaste se te devuelve completo."
-        ))
-        #expect(model.state.value?.badge == StatusBadge(text: "Cancelado", tone: .neutral))
-        #expect(model.payTitle(at: now) == nil)
-    }
-
-    @Test func cancellingWhatTheChurchCancelledShowsTheFullRefundEvenIfSomeoneEntered() async throws {
-        // Bruno ya entró; la iglesia canceló su función: la API dice que se puede cancelar, con el 100 %.
+    @Test func whatTheChurchCancelledIsNotOfferedToCancelEvenIfTheAPIWouldRefundAll() async throws {
+        // Bruno ya entró; la iglesia canceló su función: la API dice que se puede cancelar, con el 100 %. Desde el 9c la
+        // app ya sabe que la función se canceló (`sessionCancelled`) y no ofrece cancelar: la API lo cancela sola.
         let quote = try real("CancellationQuote.funcion-cancelada-ya-entro", as: CancellationQuoteResponse.self).cancellationQuote.toDomain()
         #expect(quote.allowed)
         #expect(quote.refundPercent == 100)
         #expect(quote.refund == 25000)
-        let model = detail(Scripted(details: [try registration("Registration.funcion-cancelada-antes-del-barrido")], quote: quote))
+        let paid = try registration("Registration.funcion-cancelada-pagado-antes-del-barrido")
+        #expect(paid.status == .confirmed && paid.sessionCancelled)
+        let model = detail(Scripted(details: [paid], quote: quote))
         await model.load()
+        #expect(model.state.value?.canCancel == false)
+        #expect(model.state.value?.ticketCount == 0, "Su boleto ya no sirve, aunque la API todavía no lo anula")
         await model.requestCancellation()
-        #expect(model.dialog == .confirmCancellation(
-            message: "Se liberan los lugares de todas las personas del registro. Te devolveremos $250 (100 %)."
-        ))
+        #expect(model.dialog == nil)
     }
 }
 

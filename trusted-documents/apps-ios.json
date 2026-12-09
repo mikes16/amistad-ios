@@ -9,6 +9,12 @@
       "body": "mutation AcceptFamilyInvitation($token: String!) {\n  acceptFamilyInvitation(token: $token) {\n    __typename\n    ... on Family {\n      id\n      members {\n        personId\n        name\n        role\n        relationship\n        birthDate\n        hasAccount\n      }\n    }\n    ... on AlreadyInFamily {\n      code\n      message\n    }\n    ... on AlreadyRegistered {\n      code\n      message\n    }\n    ... on InvitationExpired {\n      code\n      message\n    }\n  }\n}"
     },
     {
+      "id": "4f1760d9aaa81916d4e52ca9251867183339fdb3d6a17f175e4567583dfcd4a8",
+      "name": "AccountDeletionCheck",
+      "type": "query",
+      "body": "query AccountDeletionCheck {\n  me {\n    personId\n    family {\n      members {\n        personId\n        hasAccount\n      }\n    }\n  }\n  registrations(scope: upcoming) {\n    id\n    status\n    event {\n      cancelled\n    }\n    attendees {\n      personId\n      active\n    }\n  }\n}"
+    },
+    {
       "id": "d31860228d8b93ea9f0acb8c456f3a46900a4e4aef10307fa97980c0f7fd4b6f",
       "name": "AddFamilyMember",
       "type": "mutation",
@@ -33,10 +39,10 @@
       "body": "mutation CancelFamilyInvitation($id: ID!) {\n  cancelFamilyInvitation(id: $id) {\n    __typename\n    ... on FamilyInvitation {\n      id\n      cancelledAt\n    }\n    ... on InvitationExpired {\n      code\n      message\n    }\n  }\n}"
     },
     {
-      "id": "ad709df2e8d57246644cd3ccf148b3abc93e53c71f31c20027eb63a6e8f7faad",
+      "id": "d50630f71ef520d4d0b1835a6404ab34bef1f439e532c65902f92ca3bcca979c",
       "name": "CancelRegistration",
       "type": "mutation",
-      "body": "mutation CancelRegistration($registrationId: ID!) {\n  cancelRegistration(registrationId: $registrationId) {\n    __typename\n    ... on RegistrationCancellation {\n      refund\n      registration {\n        id\n        status\n        total\n        amountPaid\n        balanceDue\n        payBy\n        holdExpiresAt\n        paymentMethod\n        payment {\n          id\n          status\n          amount\n          isDeposit\n          clientSecret\n          failureReason\n        }\n        attendees {\n          id\n          name\n          amount\n          active\n          personId\n        }\n        terms {\n          cancelByAttendee\n          cancellationSteps {\n            untilHoursBefore\n            refundPercent\n          }\n          paymentMethods\n          payLaterEnabled\n          payBy\n          depositRefundable\n          keepsPrice\n        }\n        tickets {\n          id\n          kind\n          status\n          code\n          sessionStartsAt\n        }\n        event {\n          id\n          startsOn\n          endsOn\n          cancelled\n          title {\n            es\n            en\n          }\n        }\n        sessionId\n        createdAt\n        cancelledAt\n      }\n    }\n    ... on CancellationNotAllowed {\n      code\n      reason\n    }\n  }\n}"
+      "body": "mutation CancelRegistration($registrationId: ID!) {\n  cancelRegistration(registrationId: $registrationId) {\n    __typename\n    ... on RegistrationCancellation {\n      refund\n      registration {\n        id\n        status\n        total\n        amountPaid\n        balanceDue\n        payBy\n        holdExpiresAt\n        paymentMethod\n        payment {\n          id\n          status\n          amount\n          isDeposit\n          clientSecret\n          failureReason\n        }\n        attendees {\n          id\n          name\n          amount\n          active\n          personId\n        }\n        terms {\n          cancelByAttendee\n          cancellationSteps {\n            untilHoursBefore\n            refundPercent\n          }\n          paymentMethods\n          payLaterEnabled\n          payBy\n          depositRefundable\n          keepsPrice\n        }\n        tickets {\n          id\n          kind\n          status\n          code\n          sessionStartsAt\n        }\n        event {\n          id\n          startsOn\n          endsOn\n          cancelled\n          title {\n            es\n            en\n          }\n        }\n        sessionId\n        createdAt\n        cancelledAt\n        cancellationReason\n        sessionCancelled\n      }\n    }\n    ... on CancellationNotAllowed {\n      code\n      reason\n    }\n  }\n}"
     },
     {
       "id": "0f253249812ace2e1b992fc5ff43055184b356bb9ec2fbe168dbb6eb8db4e362",
@@ -57,16 +63,16 @@
       "body": "mutation CreateFamilyInvitation($personId: ID!) {\n  createFamilyInvitation(personId: $personId) {\n    invitation {\n      id\n      expiresAt\n    }\n    link\n  }\n}"
     },
     {
-      "id": "79994ac54f14a0ee26f0e8f2c0b9dbbadd451b55113e23dfa400b97414480b58",
+      "id": "0d59651e3cb6852b0894b7ba45a869528e9b9dbe607a5b20d67acb45a13be905",
       "name": "CreateRegistration",
       "type": "mutation",
-      "body": "mutation CreateRegistration($input: CreateRegistrationInput!) {\n  createRegistration(input: $input) {\n    __typename\n    ... on Registration {\n      id\n      status\n      total\n      amountPaid\n      balanceDue\n      payBy\n      holdExpiresAt\n      paymentMethod\n      payment {\n        id\n        status\n        amount\n        isDeposit\n        clientSecret\n        failureReason\n      }\n      attendees {\n        id\n        name\n        amount\n        active\n        personId\n      }\n      terms {\n        cancelByAttendee\n        cancellationSteps {\n          untilHoursBefore\n          refundPercent\n        }\n        paymentMethods\n        payLaterEnabled\n        payBy\n        depositRefundable\n        keepsPrice\n      }\n      tickets {\n        id\n        kind\n        status\n        code\n        sessionStartsAt\n      }\n      event {\n        id\n        startsOn\n        endsOn\n        cancelled\n        title {\n          es\n          en\n        }\n      }\n      sessionId\n      createdAt\n      cancelledAt\n    }\n    ... on AlreadyRegistered {\n      code\n      personId\n      registrationId\n    }\n    ... on EventFull {\n      code\n      waitlistAvailable\n    }\n    ... on EventNotOpen {\n      code\n      message\n      opensAt\n      closesAt\n    }\n    ... on HoldExpired {\n      code\n    }\n    ... on PartyTooLarge {\n      code\n      maxPartySize\n    }\n    ... on PaymentMethodNotAllowed {\n      code\n      allowedMethods\n      payLaterAllowed\n    }\n    ... on PriceChanged {\n      code\n      newTotal\n    }\n  }\n}"
+      "body": "mutation CreateRegistration($input: CreateRegistrationInput!) {\n  createRegistration(input: $input) {\n    __typename\n    ... on Registration {\n      id\n      status\n      total\n      amountPaid\n      balanceDue\n      payBy\n      holdExpiresAt\n      paymentMethod\n      payment {\n        id\n        status\n        amount\n        isDeposit\n        clientSecret\n        failureReason\n      }\n      attendees {\n        id\n        name\n        amount\n        active\n        personId\n      }\n      terms {\n        cancelByAttendee\n        cancellationSteps {\n          untilHoursBefore\n          refundPercent\n        }\n        paymentMethods\n        payLaterEnabled\n        payBy\n        depositRefundable\n        keepsPrice\n      }\n      tickets {\n        id\n        kind\n        status\n        code\n        sessionStartsAt\n      }\n      event {\n        id\n        startsOn\n        endsOn\n        cancelled\n        title {\n          es\n          en\n        }\n      }\n      sessionId\n      createdAt\n      cancelledAt\n      cancellationReason\n      sessionCancelled\n    }\n    ... on AlreadyRegistered {\n      code\n      personId\n      registrationId\n    }\n    ... on EventFull {\n      code\n      waitlistAvailable\n    }\n    ... on EventNotOpen {\n      code\n      message\n      opensAt\n      closesAt\n    }\n    ... on HoldExpired {\n      code\n    }\n    ... on PartyTooLarge {\n      code\n      maxPartySize\n    }\n    ... on PaymentMethodNotAllowed {\n      code\n      allowedMethods\n      payLaterAllowed\n    }\n    ... on PriceChanged {\n      code\n      newTotal\n    }\n  }\n}"
     },
     {
-      "id": "bb3b3b2c6cf3f0ad6695524f27077f9bde26d3843a51befc06b2b5cc41099d83",
+      "id": "3edc9ae6e0072b7631bb33ed67f09008fb70021bf907e8a0e6980885a0426194",
       "name": "DeleteMe",
       "type": "mutation",
-      "body": "mutation DeleteMe {\n  deleteMe {\n    __typename\n    ... on AccountDeleted {\n      deletedAt\n    }\n    ... on HasActiveRegistrations {\n      code\n      message\n      registrationIds\n      waitlistEntryIds\n    }\n  }\n}"
+      "body": "mutation DeleteMe($appleAuthorizationCode: String) {\n  deleteMe(appleAuthorizationCode: $appleAuthorizationCode) {\n    __typename\n    ... on AccountDeleted {\n      deletedAt\n    }\n    ... on HasActiveRegistrations {\n      code\n      message\n      registrationIds\n      waitlistEntryIds\n    }\n  }\n}"
     },
     {
       "id": "e93ced5f136c9f8f4022319d6e5078b75e13e04d2d0002415cb755b4663e9544",
@@ -117,10 +123,10 @@
       "body": "query Home($from: Date!) {\n  live {\n    isLive\n    watchUrl\n    youtubeVideoId\n    nextGathering {\n      eventId\n      startsAt\n      title {\n        es\n        en\n      }\n    }\n  }\n  announcements(first: 1) {\n    unreadCount\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      body {\n        es\n        en\n      }\n      categoryId\n      categoryName {\n        es\n        en\n      }\n      eventId\n      link\n      read\n      sentAt\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  messages(first: 6, kind: message) {\n    nodes {\n      id\n      title\n      kind\n      thumbnailUrl\n      durationSeconds\n      publishedAt\n      url\n      youtubeVideoId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  seriesList(first: 1) {\n    nodes {\n      id\n      title\n      coverUrl\n      itemCount\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  events(first: 8, from: $from) {\n    nodes {\n      id\n      title {\n        es\n        en\n      }\n      summary {\n        es\n        en\n      }\n      imageUrl\n      startsOn\n      endsOn\n      status\n      type\n      category {\n        id\n        name {\n          es\n          en\n        }\n      }\n      location {\n        name {\n          es\n          en\n        }\n        room {\n          es\n          en\n        }\n        address\n        mapsUrl\n      }\n      days {\n        id\n        date\n        startTime\n        secondStartTime\n        endTime\n        isGeneralMeeting\n      }\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  groups(first: 100) {\n    nodes {\n      id\n      name\n      type\n      zone\n      weekday\n      time\n      place\n      leaderName\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n  config {\n    version\n    maintenance {\n      active\n      message {\n        es\n        en\n      }\n    }\n    update {\n      required\n      recommended\n      minVersion\n      recommendedVersion\n      latestVersion\n      remindAfterDays\n      storeUrl\n      message {\n        es\n        en\n      }\n    }\n    features {\n      familySharing\n      giving\n      groups\n      guestRegistration\n      registration\n      wallet\n    }\n    home {\n      shortcuts {\n        link\n        label {\n          es\n          en\n        }\n      }\n    }\n    texts {\n      privacyUrl\n      termsUrl\n    }\n  }\n}"
     },
     {
-      "id": "6903c74f8bf7bf6c3a118c11b4cda635c5b1bbfc4a1af02517ebbba48f6798f3",
+      "id": "f334ff7ee534e996fac19ac685f9d1fd51f880692f7ae193f24573212f240737",
       "name": "HomeMine",
       "type": "query",
-      "body": "query HomeMine {\n  me {\n    personId\n    name\n    email\n    phone\n  }\n  registrations(scope: upcoming) {\n    id\n    status\n    balanceDue\n    payBy\n    holdExpiresAt\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n  }\n}"
+      "body": "query HomeMine {\n  me {\n    personId\n    name\n    email\n    phone\n  }\n  registrations(scope: upcoming) {\n    id\n    status\n    balanceDue\n    payBy\n    holdExpiresAt\n    sessionCancelled\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n  }\n}"
     },
     {
       "id": "054792e74eaeda4b4e0458b3b708800d4f74eed0b3993fda310cad20903aa228",
@@ -171,10 +177,10 @@
       "body": "query Messages($first: Int!, $after: String, $kind: MessageKind, $search: String) {\n  messages(first: $first, after: $after, kind: $kind, search: $search) {\n    nodes {\n      id\n      title\n      kind\n      thumbnailUrl\n      durationSeconds\n      publishedAt\n      url\n      youtubeVideoId\n    }\n    pageInfo {\n      endCursor\n      hasNextPage\n    }\n  }\n}"
     },
     {
-      "id": "41c9bd3384497449633bfe12d99ef1124628e7357fc6dbef673f11873e91b629",
+      "id": "7f0b399100dc40e980acda47b0902a02482ee56f96dc1ce18926f3cac490713c",
       "name": "MyRegistrations",
       "type": "query",
-      "body": "query MyRegistrations($scope: RegistrationScope) {\n  registrations(scope: $scope) {\n    id\n    status\n    balanceDue\n    payBy\n    holdExpiresAt\n    sessionId\n    attendees {\n      personId\n      active\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n  }\n}"
+      "body": "query MyRegistrations($scope: RegistrationScope) {\n  registrations(scope: $scope) {\n    id\n    status\n    balanceDue\n    payBy\n    holdExpiresAt\n    sessionId\n    sessionCancelled\n    attendees {\n      personId\n      active\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n  }\n}"
     },
     {
       "id": "1a0b093164188c6b531ee0a8bdd4fd8c0e2b4b5b443d6a866a5d57054e61e9a6",
@@ -183,10 +189,10 @@
       "body": "query NotificationPreferences {\n  notificationPreferences {\n    eventReminders\n    categories {\n      categoryId\n      enabled\n      name {\n        es\n        en\n      }\n    }\n  }\n}"
     },
     {
-      "id": "1dca99574cd477910f46da090f060b0549cfd48e75310e495ff45a1cda3af09a",
+      "id": "c02aba7414a6808cbfef61f4d4fa3599d7488b197cb2f7e9824029fe9a6af8b5",
       "name": "PayRegistration",
       "type": "mutation",
-      "body": "mutation PayRegistration($input: PayRegistrationInput!) {\n  payRegistration(input: $input) {\n    __typename\n    ... on Registration {\n      id\n      status\n      total\n      amountPaid\n      balanceDue\n      payBy\n      holdExpiresAt\n      paymentMethod\n      payment {\n        id\n        status\n        amount\n        isDeposit\n        clientSecret\n        failureReason\n      }\n      attendees {\n        id\n        name\n        amount\n        active\n        personId\n      }\n      terms {\n        cancelByAttendee\n        cancellationSteps {\n          untilHoursBefore\n          refundPercent\n        }\n        paymentMethods\n        payLaterEnabled\n        payBy\n        depositRefundable\n        keepsPrice\n      }\n      tickets {\n        id\n        kind\n        status\n        code\n        sessionStartsAt\n      }\n      event {\n        id\n        startsOn\n        endsOn\n        cancelled\n        title {\n          es\n          en\n        }\n      }\n      sessionId\n      createdAt\n      cancelledAt\n    }\n    ... on HoldExpired {\n      code\n      message\n    }\n    ... on PaymentFailed {\n      code\n      message\n      declineCode\n    }\n    ... on PaymentMethodNotAllowed {\n      code\n      allowedMethods\n      payLaterAllowed\n    }\n    ... on PriceChanged {\n      code\n      newTotal\n    }\n  }\n}"
+      "body": "mutation PayRegistration($input: PayRegistrationInput!) {\n  payRegistration(input: $input) {\n    __typename\n    ... on Registration {\n      id\n      status\n      total\n      amountPaid\n      balanceDue\n      payBy\n      holdExpiresAt\n      paymentMethod\n      payment {\n        id\n        status\n        amount\n        isDeposit\n        clientSecret\n        failureReason\n      }\n      attendees {\n        id\n        name\n        amount\n        active\n        personId\n      }\n      terms {\n        cancelByAttendee\n        cancellationSteps {\n          untilHoursBefore\n          refundPercent\n        }\n        paymentMethods\n        payLaterEnabled\n        payBy\n        depositRefundable\n        keepsPrice\n      }\n      tickets {\n        id\n        kind\n        status\n        code\n        sessionStartsAt\n      }\n      event {\n        id\n        startsOn\n        endsOn\n        cancelled\n        title {\n          es\n          en\n        }\n      }\n      sessionId\n      createdAt\n      cancelledAt\n      cancellationReason\n      sessionCancelled\n    }\n    ... on HoldExpired {\n      code\n      message\n    }\n    ... on PaymentFailed {\n      code\n      message\n      declineCode\n    }\n    ... on PaymentMethodNotAllowed {\n      code\n      allowedMethods\n      payLaterAllowed\n    }\n    ... on PriceChanged {\n      code\n      newTotal\n      newBalanceDue\n    }\n  }\n}"
     },
     {
       "id": "a3c76a8572a8e9d66d40195b0c167de23702028082f127dc0d65dc0455a21f28",
@@ -195,10 +201,10 @@
       "body": "mutation RegisterDevice($input: RegisterDeviceInput!) {\n  registerDevice(input: $input) {\n    id\n    installationId\n    hasPushToken\n  }\n}"
     },
     {
-      "id": "5e8384fa27503edefeb82f244f610743c70f4742ac2d5212ad644d1f02ed6343",
+      "id": "76b0376be45e72726ebe0548d75754e8e6e3dcab7552278dcfeef4bb56f8b193",
       "name": "Registration",
       "type": "query",
-      "body": "query Registration($id: ID!) {\n  registration(id: $id) {\n    id\n    status\n    total\n    amountPaid\n    balanceDue\n    payBy\n    holdExpiresAt\n    paymentMethod\n    payment {\n      id\n      status\n      amount\n      isDeposit\n      clientSecret\n      failureReason\n    }\n    attendees {\n      id\n      name\n      amount\n      active\n      personId\n    }\n    terms {\n      cancelByAttendee\n      cancellationSteps {\n        untilHoursBefore\n        refundPercent\n      }\n      paymentMethods\n      payLaterEnabled\n      payBy\n      depositRefundable\n      keepsPrice\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    sessionId\n    createdAt\n    cancelledAt\n  }\n}"
+      "body": "query Registration($id: ID!) {\n  registration(id: $id) {\n    id\n    status\n    total\n    amountPaid\n    balanceDue\n    payBy\n    holdExpiresAt\n    paymentMethod\n    payment {\n      id\n      status\n      amount\n      isDeposit\n      clientSecret\n      failureReason\n    }\n    attendees {\n      id\n      name\n      amount\n      active\n      personId\n    }\n    terms {\n      cancelByAttendee\n      cancellationSteps {\n        untilHoursBefore\n        refundPercent\n      }\n      paymentMethods\n      payLaterEnabled\n      payBy\n      depositRefundable\n      keepsPrice\n    }\n    tickets {\n      id\n      kind\n      status\n      code\n      sessionStartsAt\n    }\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n    sessionId\n    createdAt\n    cancelledAt\n    cancellationReason\n    sessionCancelled\n  }\n}"
     },
     {
       "id": "8c58f282550b55947027158f7235e4684dbc46c7bc7c4d88b0eade3f4fb0d81e",
@@ -243,10 +249,10 @@
       "body": "mutation ShareTicket($ticketId: ID!) {\n  shareTicket(ticketId: $ticketId) {\n    url\n    expiresAt\n  }\n}"
     },
     {
-      "id": "f5401f6b643c9d1de56d9a8533f7b901f0dc20644e23865a93e46f5a6f3f1972",
+      "id": "7cb0b57921c6de93a057432f05e6577ac377af461ce9ca1865c3d72445e52356",
       "name": "SharedTicket",
       "type": "query",
-      "body": "query SharedTicket($token: String!) {\n  sharedTicket(token: $token) {\n    code\n    kind\n    status\n    holderNames\n    sessionStartsAt\n    expiresAt\n    claimed\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
+      "body": "query SharedTicket($token: String!) {\n  sharedTicket(token: $token) {\n    code\n    kind\n    status\n    holderNames\n    sessionStartsAt\n    expiresAt\n    claimed\n    mine\n    event {\n      id\n      startsOn\n      endsOn\n      cancelled\n      title {\n        es\n        en\n      }\n    }\n  }\n}"
     },
     {
       "id": "cea39a770d8e19305c5e7a51f3dcdc6d2c17e298461fb5cdfb58d880d293c234",

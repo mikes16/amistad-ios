@@ -104,6 +104,9 @@ public struct MyRegistration: Identifiable, Hashable, Sendable {
     public let sessionId: String?
     /// Quiénes van. Vacía si la operación no las pidió (Inicio no las pide).
     public let attendees: [Attendee]
+    /// La iglesia ya canceló su función, aunque el registro todavía no esté cancelado (el servicio de la API lo cancela
+    /// segundos después). Ya no se paga, no se cancela ni se usa.
+    public let sessionCancelled: Bool
 
     public init(
         id: String,
@@ -114,7 +117,8 @@ public struct MyRegistration: Identifiable, Hashable, Sendable {
         payBy: Date? = nil,
         holdExpiresAt: Date? = nil,
         sessionId: String? = nil,
-        attendees: [Attendee] = []
+        attendees: [Attendee] = [],
+        sessionCancelled: Bool = false
     ) {
         self.id = id
         self.status = status
@@ -125,6 +129,13 @@ public struct MyRegistration: Identifiable, Hashable, Sendable {
         self.holdExpiresAt = holdExpiresAt
         self.sessionId = sessionId
         self.attendees = attendees
+        self.sessionCancelled = sessionCancelled
+    }
+
+    /// La iglesia canceló su evento o su función: el registro ya no se usa ni se paga, aunque la API todavía no lo
+    /// marque cancelado.
+    public var cancelledByChurch: Bool {
+        event.cancelled || sessionCancelled
     }
 
     public var activeTickets: [TicketSummary] {
@@ -135,7 +146,7 @@ public struct MyRegistration: Identifiable, Hashable, Sendable {
     /// («Termina tu pago · quedan 12 min», o que venció), un apartado con fecha límite («paga antes del …», o
     /// que venció) o solo que falta pagar. `nil` si no está pendiente de pago.
     public func paymentDue(at now: Date) -> PaymentDue? {
-        guard status == .pendingPayment else { return nil }
+        guard status == .pendingPayment, !cancelledByChurch else { return nil }
         if let holdExpiresAt {
             return holdExpiresAt > now ? .cardHold(until: holdExpiresAt) : .cardHoldExpired
         }

@@ -1,0 +1,21 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "requestToJoinGroup"
+      ],
+      "message": "Tu sesión no es válida. Inicia sesión de nuevo.",
+      "extensions": {
+        "code": "unauthenticated",
+        "requestId": "01a25c10-f25f-707e-a4db-9246daa2fae8"
+      }
+    }
+  ],
+  "data": null
+}

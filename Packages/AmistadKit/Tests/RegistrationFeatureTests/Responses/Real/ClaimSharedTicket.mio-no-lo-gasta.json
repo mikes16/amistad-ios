@@ -1,0 +1,32 @@
+{
+  "data": {
+    "claimSharedTicket": {
+      "id": "01a25c10-efc9-75a3-8d70-c5c87758401f",
+      "code": "AMS1.dev.SKSbmDUKqJXvK-D_Z4ucCg.KmrTRDGpEOY_UgUKlx0euPpfcbYiHx_ESN6wd-TL3a7ZmSE8fUcu7ah3_5j7BJsSFBI1w2HqDnS5ezlMuydwBg",
+      "kind": "ticket",
+      "status": "active",
+      "registrationId": "01a25c10-efc1-74fd-bdfc-d435f9707eaa",
+      "sessionId": "01a25c10-ef24-769f-aee2-819400fdebcb",
+      "sessionStartsAt": "2026-12-14T18:00:00-06:00",
+      "shared": false,
+      "holders": [
+        {
+          "attendeeId": "01a25c10-efc2-7303-8e3f-7ce5aebb47fa",
+          "name": "Beto Prueba",
+          "personId": "01a25c10-ef7f-73b7-9cc2-d11764c08649"
+        }
+      ],
+      "checkins": [],
+      "event": {
+        "id": "01a25c10-ee49-7449-9c50-0f2e72d65651",
+        "startsOn": "2026-12-14",
+        "endsOn": "2026-12-14",
+        "cancelled": false,
+        "title": {
+          "es": "Concierto de prueba",
+          "en": null
+        }
+      }
+    }
+  }
+}

@@ -154,6 +154,9 @@ public struct SharedTicket: Hashable, Sendable {
     public let expiresAt: Date
     /// Ya se guardó en una cuenta.
     public let claimed: Bool
+    /// Ya es mío, según la API (con sesión): de mi familia o mi pase, o lo guardé de este enlace. Sin sesión, `false`.
+    /// Guardar uno que ya es mío no gasta el enlace.
+    public let mine: Bool
 
     public init(
         code: String,
@@ -163,7 +166,8 @@ public struct SharedTicket: Hashable, Sendable {
         sessionStartsAt: Date?,
         event: RegisteredEvent,
         expiresAt: Date,
-        claimed: Bool
+        claimed: Bool,
+        mine: Bool = false
     ) {
         self.code = code
         self.kind = kind
@@ -173,6 +177,7 @@ public struct SharedTicket: Hashable, Sendable {
         self.event = event
         self.expiresAt = expiresAt
         self.claimed = claimed
+        self.mine = mine
     }
 }
 

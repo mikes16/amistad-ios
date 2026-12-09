@@ -338,6 +338,32 @@ struct BoxOffice9cTests {
         #expect(await repository.log.charges.first?.payment == DoorPaymentInput(method: .cash, reference: nil))
     }
 
+    @Test func thePhoneFollowsTheOneRuleOfTheAPIBeforeSendingAndGoesTrimmed() async throws {
+        let me = me
+        let model = BoxOfficeViewModel(
+            eventId: "ev_1", repository: repository, charges: charges, session: session, profile: { me.value }, isOnline: { true },
+            now: { [clock] in clock.now }
+        )
+        await model.open()
+        model.sessionId = "se_6"
+        model.people[0].name = "Karla Ibarra"
+        model.addPerson()
+        model.people[1].name = "Sofía Ibarra"
+        for bad in ["8112", "81-1234-567a", "+52 81 1234 5678 9012 3", "81\n12345678"] {
+            model.people[1].phone = bad
+            await model.requestQuote()
+            #expect(model.fieldErrors == ["phone.1": PhoneNumber.problem], "\(bad)")
+            #expect(model.step == .people)
+        }
+        #expect(await fake.quotes.isEmpty, "No se manda")
+        model.people[0].phone = "  (81) 1234-5678\n"
+        model.people[1].phone = "+52 81 1234 5678"
+        await model.requestQuote()
+        #expect(model.fieldErrors.isEmpty)
+        #expect(model.step == .quote)
+        #expect(await fake.quotes.first?.request.people.map(\.phone) == ["(81) 1234-5678", "+52 81 1234 5678"], "Recortado, como lo recorta la API")
+    }
+
     @Test func inACancelledEventItIsNotSoldAndSaysWhy() async {
         me.value = profile([StaffEvent(
             id: "ev_1", title: LocalizedText(es: "Obra de Navidad"), startsOn: CalendarDay(year: 2026, month: 12, day: 12),

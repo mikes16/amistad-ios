@@ -1564,6 +1564,81 @@ Los pendientes de la revisión del 9a, y lo que cambió para las apps con el pas
 - Una notificación `registration_update` que llega con la app abierta no recarga «Mis eventos»: al tocarla se abre el registro, que se lee al día.
 - Taquilla, cobros, equipo, `staffEvent`, `staffPaymentByKey`, solicitudes de acceso y borrar la cuenta con Apple: 9c.
 
+## Cómo quedó el paso 9c, parte Amistad
+
+Las apps adoptan lo que la API estrenó con su paso de cuenta (`d2b76b1`, «Cuenta: revocar el token de Apple al borrarla, y menores de las apps») y con el motivo de cancelación (`ab4abe8`, «Registro: por qué se canceló»). Nada de esto le pidió cambios a la API. Taquilla, cobros, equipo y `staffEvent` van en la parte de Servidores del 9c.
+
+**1. Borrar la cuenta con Apple** (la App Store pide revocar el token de «Iniciar sesión con Apple» al borrar la cuenta, regla 5.1.1(v))
+
+- **Cuándo se pide.** Si la cuenta tiene Apple entre sus identidades (`AccountSession.linkedProviders`). `SupabaseAuthenticator` las lee de la sesión guardada: `identities` y `app_metadata` (`providers`, y `provider`, con la que se creó), lo mismo que la API lee del token. Cuenta Apple aunque esta vez se haya entrado con Google. Una cuenta solo de Google borra como antes, sin pedir nada a Apple; un token de desarrollo no tiene identidades.
+- **Primero se sabe si se puede borrar.** Con el contrato de hoy solo se sabe intentando: `deleteMe` borra si puede. Antes de pedirle nada a Apple, la app pide `AccountDeletionCheck` (operación nueva, en Cuenta: mi persona, quién de mi familia tiene cuenta, y mis registros próximos con su estado, si su evento se canceló y quién tiene lugar). Con eso aplica una parte de la regla de la API (`activePlacesOfPerson` y `activeOfHousehold`), con sus mismos filtros: registros apartados, confirmados o en lista de espera, de eventos no cancelados que no han terminado (eso ya lo filtra `scope: upcoming` con la fecha de la API). Cuentan los registros donde tengo lugar y, si soy el último adulto con cuenta de una familia con más personas, todos los de la familia (`DeletionCheck.blockingRegistrations`).
+  - Nunca es más estricta que la API: si dice que algo lo impide, la API también lo diría. Entonces se explica como `HasActiveRegistrations` («Tienes 1 registro en eventos que no han terminado…») y no se le pide nada a Apple.
+  - Lo que no alcanza a ver lo dice la API después de Apple, como antes: un registro de otra familia en el que todavía tengo lugar (al salir de una familia, los de varias personas se quedan en ella) y los lugares en lista de espera (`WaitlistEntry` no dice si su evento se canceló o ya terminó). Solo en esos casos se confirma con Apple en balde. («Lo que le falta a la API», 61.)
+  - La revisión es un ahorro, no un requisito: si falla sin conexión, sin sesión (o sin poder comprobarla), o con la app detenida por mantenimiento o por versión, se dice y no se pide nada a Apple (`deleteMe` tampoco podría); si falla por cualquier otra cosa, se sigue a Apple y la API decide (cierre del PR #18).
+- **La confirmación.** `AccountViewModel.deleteAccount(confirmingWith:)` recibe la pieza de Apple detrás de un protocolo del dominio (`AppleReauthorizing`). La pantalla le da `AppleIDConfirmation` (en `Presentation/Views/`): una petición nueva de `ASAuthorizationAppleIDProvider`, sin nombre ni correo, con el `AuthorizationController` del entorno de SwiftUI, que sabe desde dónde presentar la hoja. Las pruebas usan una falsa que confirma, cancela o falla.
+- **El Apple ID que confirma tiene que ser el de la cuenta** (cierre del PR #18): Apple dice cuál confirmó (`credential.user`) y se compara con el identificador de la identidad de Apple de la sesión (`AccountIdentities.isAppleAccount(_:)`). Si no coincide (un iPad de la familia, o alguien que entró con Google en un teléfono ajeno) o la sesión no lo trae, ese código no se manda, porque revocaría la autorización de otra persona y dejaría viva la de la cuenta: es como si Apple fallara («Ese no es el Apple ID de tu cuenta», con «Borrar de todos modos» y el aviso de Ajustes).
+- **De dónde sale «esta cuenta tiene Apple»** (cierre del PR #18): `SupabaseAuthenticator` codifica el usuario de la sesión como lo guarda el SDK y el paquete lo lee (`AccountFeature.identities(ofSessionUser:)`, en `Data/SessionIdentities.swift`): los proveedores de `identities` y de `app_metadata`, y el identificador de Apple (`id` y `identity_data.sub` de su identidad). Las pruebas usan usuarios de GoTrue vueltos a escribir con el codificador de supabase-swift 2.55.8: solo Apple, solo Google, las dos, sin `identities`, otros proveedores y datos que no se entienden (que dan ninguna identidad, como sin sesión).
+- **El código** (`AppleAuthorizationCode`; al describirlo no muestra el valor) va en una sola llamada a `deleteMe(appleAuthorizationCode:)` y vive solo en esa llamada. Ninguna propiedad lo guarda (una prueba lo revisa), no va al disco y la app no escribe bitácoras. Si `deleteMe` falla, el siguiente intento pide otra confirmación. Si la sesión cambia mientras la hoja de Apple está abierta, no se manda.
+- **Cancelar la hoja de Apple** no borra nada ni se dice como error; se puede volver a intentar. **Si Apple falla o no está**: «No pudimos confirmar con Apple», con «Borrar de todos modos» (una vez, con esa sesión). Se borra sin código y el aviso de cuenta borrada agrega «Para quitarle a la app el acceso a tu Apple ID, ve a Ajustes → [tu nombre] → Inicio de sesión y seguridad → Iniciar sesión con Apple.» (`SessionNotice.accountDeletedAppleAccessRemains`; la ruta de iOS 17 en adelante, `AppleSettings.signInWithApple`).
+- «¿Borrar tu cuenta?» agrega «Te pediremos confirmar con Apple.» cuando aplica. Con registros activos la API se sigue negando (`HasActiveRegistrations`) y la app lo dice como antes.
+- Las dos apps: «Mi cuenta» es la misma pantalla (`AccountScreen`), cada app con su `X-App`; la API revoca con el cliente de esa app. Para que una sola llave sirva a las dos, el dueño agrupa los identificadores en Apple («Antes de publicar», paso 17).
+
+**2. Lo que se debe al pagar** (`PriceChanged.newBalanceDue`)
+
+- `payRegistration` compara siempre `expectedBalanceDue` con lo que se debe ahora. Si cambió (el precio, o alguien pagó una parte en la puerta), no cobra y contesta `PriceChanged` con `newTotal` y `newBalanceDue`. La app mostraba `newTotal − amountPaid` con lo pagado que tenía y reintentaba con ese número para siempre.
+- Ahora el detalle y el registro muestran y mandan `newBalanceDue`. Sin él (una API anterior), el total nuevo menos lo pagado del registro recién leído. El detalle vuelve a leer el registro siempre, para mostrar lo pagado de ahora, y dice «El precio cambió» o «Lo que debes cambió» según si cambió el total.
+- Respuesta real: una cena de $1,000 con $400 pagados en la puerta. La app pide $1,000; la API contesta $600, la app dice «Ahora falta pagar $600» y el segundo intento manda $600 (la API abre el pago por $600).
+- Si ya no falta nada (el precio bajó por debajo de lo pagado: `newBalanceDue` en 0), no hay «Pagar $0»: la app dice «Ya no falta nada por pagar…» y ofrece «Confirmar registro», que llama a `payRegistration` con 0 (la API lo confirma sin cobrar). Lo que dijo un `PriceChanged` no sobrevive a otra lectura del registro: se manda lo leído (cierre del PR #18).
+- **Límite conocido**: si el precio cambió y además alguien pagó en la puerta, el aviso y el botón dicen lo que la API contestó (p. ej. $800), pero el detalle releído dice el total de antes y su «Por pagar» ($600): la API no guarda el precio nuevo hasta cobrarlo. Se cobra lo del aviso, que es lo correcto.
+
+**3. Un boleto compartido que ya es mío** (`SharedTicket.mine`)
+
+- Con sesión, la API dice si el boleto ya es mío (de mi familia, mi pase, o lo guardé de ese enlace); guardar uno mío no gasta el enlace. La app dice «Este boleto ya es tuyo: está en tus boletos.», lo muestra con su QR y «Ver mis boletos», y no ofrece guardarlo.
+- Se quitó el rodeo: ya no busca el código entre mis boletos (`tickets(includePast: true)`) para saberlo. Al cerrar «Iniciar sesión» desde el enlace, se pide otra vez el enlace con la sesión.
+
+**4. Lista de espera sin familia.** `joinWaitlist` contesta `WaitlistNotAvailable` con `no_family` (antes, un `not_found` genérico): «La lista de espera es por familia y tu cuenta todavía no tiene una. Pide ayuda en la iglesia para darla de alta.» Volver a intentar no cambia nada.
+
+**5. «Quiero unirme»** (`requestToJoinGroup`)
+
+- Desde las apps sin sesión, la API contesta `unauthenticated` (antes `validation_failed`). Si la sesión terminó con la hoja abierta, la hoja dice «Tu sesión terminó. Inicia sesión para mandar tu solicitud.» con «Iniciar sesión»: el detalle abre «Entrar» y, con la cuenta lista, vuelve a la confirmación (`GroupJoinViewModel.needsSignIn` y `signIn()`). Si la sesión sigue pero no se pudo comprobar, «No pudimos verificar tu sesión…» y se reintenta.
+- El celular del perfil solo cuenta si cumple la regla única: uno guardado antes de la regla, la API ya no lo usa. Sin uno que sirva, se pide en la hoja (se manda con la solicitud y no se guarda en el perfil). Ya no se lleva a «Mi cuenta» a corregirlo: `GroupJoinSheet` ya no recibe esa pantalla.
+- Si la API contesta `validation_failed` en `input.phone` (el perfil cambió entretanto), la capa de datos lo vuelve `JoinPhoneRejected` y el celular se pide ahí mismo, con el texto de la API.
+- El nombre del perfil se manda hasta los 120 caracteres que acepta la API aquí (el perfil acepta 200), cortado entre letras.
+
+**6. Una sola regla de celular:** `PhoneNumber` (`AmistadCore/Values/PhoneNumber.swift`; antes `ContactPhone`), la de la API (`isValidPhone`, en `common/util/phone.ts`).
+
+- Recorta lo de alrededor como JavaScript; luego un `+` opcional solo al principio, dígitos y, como separadores, espacio, guion, punto y paréntesis; hasta 25 caracteres; de 10 a 15 dígitos.
+- `PhoneNumber.isValid(_:)`, `PhoneNumber.trimmed(_:)` (lo que se manda) y `PhoneNumber.problem` (el texto de la API: «Escribe un celular válido (de 10 a 15 dígitos).»).
+- La usan el perfil (`ProfileForm`: ahora acepta puntos; uno guardado que no la cumple, aunque traiga espacios alrededor, no impide guardar lo demás ni cuenta como cambio, igual que la API) y los grupos. Si la API no acepta un dato del perfil, el aviso va junto a su campo (`ProfileRejected`). Vive en `AmistadCore`, que usan las dos apps: la taquilla de Servidores la adopta en su parte.
+- En Amistad no hay celular de invitado de un registro (registrarse desde la app pide cuenta); el único invitado con celular es el de la taquilla.
+
+**8. Por qué se canceló un registro** (`Registration.cancellationReason`, `Registration.sessionCancelled`)
+
+- El detalle dice lo que pasó: «Cancelaste este registro (tú o alguien de tu familia) y sus lugares quedaron libres.», «La iglesia canceló este registro y sus lugares quedaron libres.», «La iglesia canceló el evento y con él este registro. Lo que pagaste se te devuelve completo.» o «La iglesia canceló la función y con ella este registro. Lo que pagaste se te devuelve completo.». Sin motivo (cancelado antes de que la API lo guardara) o con uno que esta versión no conoce, el texto general del 9b.
+- Con la función cancelada y el registro todavía vigente (el servicio de trabajos lo cancela segundos después):
+  - el detalle dice «La iglesia canceló la función de este registro: ya no se usa ni se paga…» y no ofrece pagar, cancelar ni boletos, ni dice «Paga antes del…», «Por pagar» ni el reloj del apartado (lo mismo con el evento cancelado; cierre del PR #18);
+  - «Mis eventos» dice «Función cancelada», sin «Falta pagar»; Inicio no lo toma como «Tu próximo evento»;
+  - el boleto: `Ticket` no lo dice, así que un boleto de mi familia con función lee su registro al abrirse (`TicketViewModel(registrations:)`). Si la función se canceló, lo dice («La iglesia canceló esta función: este boleto ya no sirve para entrar.») y no ofrece Wallet ni compartir. Uno que me compartieron, o uno guardado sin señal, no lo sabe hasta que la API lo anula (58).
+- `payRegistration` de un registro ya cancelado contesta un `message` verdadero («Este registro se canceló: ya no se paga.», o el de la función o el evento). Se quitó el rodeo del 9b (volver a leer el registro para no decir «Venció el apartado»): se muestra el `message` y el registro vuelve a cargar por `RegistrationChanges`.
+
+**Respuestas reales** (la API `main` local, `ab4abe8`, con su servicio de trabajos y un Stripe local de mentira; datos inventados), como pruebas:
+
+- Cuenta: `AccountDeletionCheck` (con un apartado y sin registros), `DeleteMe` con código (borrada, y negada por un apartado), `UpdateMe` (un tabulador por dentro rechazado con el texto de `PhoneNumber.problem`; con puntos, guardado).
+- Saldo: `Registration` antes y después del pago en la puerta, `PayRegistration` con `PriceChanged` ($1,000 → $600) y con lo que se debe (el pago abierto por $600).
+- Boletos y lista: `SharedTicket` (mío de mi familia, sin sesión, de otro, guardado por mí, mío ya guardado por otra cuenta), `ClaimSharedTicket` de uno mío (no gasta el enlace), `JoinWaitlist` sin familia.
+- Grupos: `RequestToJoinGroup` sin sesión (`unauthenticated`), sin celular y con el del perfil de 7 dígitos (`validation_failed` en `input.phone`), con celular.
+- Motivo: `Registration` cancelado por la persona y por el panel, `CancelRegistration`, `PayRegistration` de uno ya cancelado. Las del 9b se volvieron a pedir con las operaciones nuevas (la obra con una función cancelada, antes y después del barrido): `Registration`, `MyRegistrations`, `HomeMine`, `Ticket`, y además lo de antes del barrido (`sessionCancelled` con el registro vigente).
+
+**El manifiesto**: 62 operaciones (antes 61). Nueva: `AccountDeletionCheck`. Cambian: `DeleteMe` (la variable `$appleAuthorizationCode`), `PayRegistration` (`newBalanceDue`, `cancellationReason`, `sessionCancelled`), `SharedTicket` (`mine`), `Registration`, `CreateRegistration` y `CancelRegistration` (`cancellationReason`, `sessionCancelled`), `MyRegistrations` y `HomeMine` (`sessionCancelled`). La API se sincroniza después.
+
+**Pruebas**: cada corrección se quitó una por una (19 en total, de los siete puntos; 18 más en el cierre del PR #18) y con cada una falla alguna prueba.
+
+**Lo que no se hizo, y por qué**
+
+- Saber si se puede borrar sin intentarlo: el contrato no lo da; la revisión cubre lo que la app ve (61).
+- Decir cuánto se devuelve de un registro cancelado (`refunds`): no se pidió; los textos dicen «se te devuelve completo» solo cuando lo canceló la iglesia.
+- Lo que solo se comprueba en un teléfono (la hoja real de Apple, la revocación en Apple, la hoja de «Entrar» que reemplaza a «Quiero unirme»): en «Antes de publicar».
+
 ## Cómo quedó el paso 9c, parte Servidores
 
 Servidores adopta lo que la API estrenó en sus dos pasos de Servidores (#13, el dinero en la puerta, y #14, el equipo y lo que la app baja; en `main` de `amistad-api` desde `a75cd71`, con el cierre del protocolo: toda respuesta de éxito a un reenvío trae el estado de hoy). Lo de Amistad del 9c va en su propia sección.
@@ -1593,7 +1668,7 @@ Servidores adopta lo que la API estrenó en sus dos pasos de Servidores (#13, el
 5. **Antes de cobrar.** `staffEvent` trae `doorMethods` y `doorPrices` (`kind` como enum): la taquilla los muestra antes de cotizar («Precios en puerta: General: $250 · Niños, de 3 a 12 años: $150») y ofrece solo efectivo o terminal de entre lo que el evento acepta en puerta; la cotización sigue decidiendo el precio y sus formas de pago. Cobrar a un registro ofrece solo esas formas (sin saberlas, las dos; la API decide); sin ninguna, «Este evento no acepta efectivo ni terminal en puerta: aquí no se le puede cobrar.» y no se cobra. `PaymentNotAccepted` con `method_not_allowed`: «Este evento no acepta esa forma de pago en puerta.».
 6. **El folio de terminal** ya era obligatorio en la app (7c); los errores de la API llegan en `input.payment.reference` / `input.reference` y se muestran en su campo, con el mensaje de la API (único por evento, sin distinguir mayúsculas: «…agrégale una letra»). Una venta sin costo manda efectivo sin folio, aunque se haya elegido terminal.
 7. **Buscar con solo Taquilla.** Sin Entrada no hay lista en el teléfono: la pantalla del evento ofrece «Buscar un registro para cobrar» y la lista busca en el servidor (`staffSearch`), con el aviso de que los resultados no traen boletos ni entradas. Vacío no se dice como «sin boleto». La lista trae `personId`, `totalCents`, `paidCents` y `payBy`: cobrar muestra «Total $500 · pagado $250» y ofrece cobrar solo una parte si la fecha límite de pago está por delante (en una lista guardada antes del 9c, que no lo dice, decide la API como antes).
-8. **El celular en la taquilla**: la app no lo revisa antes de mandarlo; la API contesta en `input.attendees.<i>.phone` y se muestra en su campo. La regla única de celular (`PhoneNumber`, `AmistadCore`) la escribió la parte de Amistad, en su rama: se usa al juntar las dos.
+8. **El celular en la taquilla**, con la regla única de la API (`PhoneNumber`, `AmistadCore`, de la parte de Amistad): antes de pedir el precio, un celular escrito que no la cumple se dice en su campo (`PhoneNumber.problem`) y no se manda nada; se manda recortado como lo recorta la API (`PhoneNumber.trimmed`). Si aun así la API lo rechaza, su error llega en `input.attendees.<i>.phone` y se muestra en su campo.
 
 **B. Equipo**
 
@@ -1617,7 +1692,6 @@ Servidores adopta lo que la API estrenó en sus dos pasos de Servidores (#13, el
 
 **Lo que no se hizo, y por qué**
 
-- La regla de celular en la taquilla (punto 8): la escribió la parte de Amistad en su rama; se conecta al juntar las dos. Mientras tanto la API decide y el error se muestra en su campo.
 - Buscar personas que todavía no están en el equipo: la API no lo tiene (53); se suman por su solicitud.
 - La pantalla del registro abierto desde una búsqueda con solo Taquilla no se vuelve a leer después de cobrarle (no hay lista guardada); el cobro dice cómo quedó.
 
@@ -1645,7 +1719,7 @@ Servidores adopta lo que la API estrenó en sus dos pasos de Servidores (#13, el
 9. **Adoptar lo nuevo de la API**, en tres partes:
    - **9a. Entradas, registro, familia y mensajes** (hecho; ver «Cómo quedó el paso 9a»).
    - **9b. Los pendientes del 9a y lo que cambió con el dinero** (hecho; ver «Cómo quedó el paso 9b»).
-   - **9c. Taquilla, cobros, equipo, `staffEvent` y borrar la cuenta con Apple**, en dos partes: Servidores (hecho; ver «Cómo quedó el paso 9c, parte Servidores») y Amistad (ver «Cómo quedó el paso 9c, parte Amistad»).
+   - **9c. Taquilla, cobros, equipo, `staffEvent` y borrar la cuenta con Apple** (hecho, en dos partes; ver «Cómo quedó el paso 9c, parte Amistad» y «Cómo quedó el paso 9c, parte Servidores»).
 
 Los ocho pasos del plan original están cerrados. Lo que le falta a la API está en «Lo que le falta a la API»; lo que queda para publicar, en «Antes de publicar».
 
@@ -1653,17 +1727,15 @@ Los ocho pasos del plan original están cerrados. Lo que le falta a la API está
 
 Una sola lista, sin repetidos (paso 8b): lo que cada paso fue encontrando y la auditoría del cierre. Se revisó contra el schema de `main` de `amistad-api` al escribirla; lo ya resuelto salió (la `Idempotency-Key` opcional en la familia, aceptar otra vez una invitación propia, el nombre del perfil al aceptar; y, con el paso de registro de la API, que `EventSession.available` respete el cupo total del evento y que el schema nombre la razón `not_active` de `CancellationNotAllowed`) y lo que cambió está dicho como queda. Cada sección «Cómo quedó el paso N» apunta aquí.
 
+En el 9c (sus dos partes) se revisó contra el schema de `main` de `amistad-api` (`a75cd71`: el paso de cuenta, el motivo de cancelación, la taquilla y el equipo) y salieron 8, 9, 17, 19, 28 a 30, 37, 39 a 41, 44 a 52, 57, 59 y 60; el 53 se redujo a buscar personas, el 58 al boleto, y entraron 61 a 63. **Desde el 9c los números no se reusan**: lo que sale deja su hueco (el texto fuente lo anota en un comentario), así que las citas de este documento siguen apuntando a lo mismo. Antes del 9c sí se renumeró (en el 9a, con las referencias al día; en el 9b se reusó el 57): una cita de un paso anterior al 9a o al 9b es a la numeración de su momento.
+
 En el 9b se revisó contra el schema con el paso de dinero de la API: salió el antiguo 57 (ninguna mutación de cobro lanza `feature_disabled` ni `not_configured` después de guardar: ahora es regla de la API para toda mutación idempotente, «solo salen antes de guardar nada») y entraron 57 a 60, de lo que cancela la iglesia (el 60, en la revisión del PR #17). Lo demás de pagos, taquilla y equipo sigue (`staffPaymentByKey` y `staffEvent` todavía no están en `main`).
 
 En el 9a se volvió a revisar contra el schema y salió lo que los pasos de la API ya resolvieron y las apps ya usan: que `createRegistration` con un lugar ofrecido compare a los asistentes con los lugares (`PartyTooLarge` de la oferta), la oferta que se perdía al vencer el apartado (ahora vuelve; queda el punto 16), la hora del servidor (`serverTime` en `staffMe` y en el lote), cuántos registros trae la lista (`totalCount`), el aviso de una solicitud de acceso rechazada, el lote entero rechazado por un permiso que venció (ahora `out_of_scope` por escaneo, con 72 h de gracia), el lote entero rechazado por un escaneo inválido (ahora `invalid` por escaneo), el modo de cada entrada de la lista (`mode`) y el `dayId` del teléfono con la hora corregida (ahora el día lo decide el servidor). La numeración cambió: las referencias de este documento ya van con la nueva.
 
-En el 9c (parte Servidores) se revisó contra el schema de `main` con taquilla y equipo (`a75cd71`): quedan resueltos 39 a 41, 44 a 52 y 60, y el 53 se reduce a buscar personas. Quedan escritos como «Resuelto en el 9c», como en la parte de Amistad, y se quitan al juntar las dos. Entran 62 y 63.
-
 **El manifiesto**
 
-Las apps registran 61 operaciones (`trusted-documents/apps-ios.json`). La API tiene las 60 de antes del 8a: le faltan `ServiceStatus` (nueva) y los textos nuevos de `Home`, `HomeMine`, `Me` y `UpdateMe` (8a, 8b), y los del 9a: `FamilyInvitation` (`registrationsToShare`), `RegistrationQuote` (`blockedReason`, `maxPartySize`), `StaffMe` (`serverTime`), `StaffRoster` (`mode`, `totalCount`) y `StaffSubmitCheckins` (`sessionId`, `dayId`, `serverTime`). Las seis mutaciones de familia no cambian de texto (solo mandan `Idempotency-Key`). Se sincroniza una sola vez, después de los pasos de las apps, y va desplegado antes de publicar («Antes de publicar», paso 18).
-
-Con el 9c, parte Servidores, esta rama registra 66: cinco nuevas y seis que cambian (la lista, en «Cómo quedó el paso 9c, parte Servidores»), validadas contra el schema de `main` (`a75cd71`). El manifiesto de la API no las tiene todavía.
+Las apps registran 67 operaciones (`trusted-documents/apps-ios.json`). La API `main` ya tiene las 61 del 9b; le faltan las del 9c. **Nuevas (6):** `AccountDeletionCheck` (Amistad), `StaffEvent`, `StaffPaymentByKey`, `StaffAccessRequests`, `StaffApproveAccessRequest` y `StaffRejectAccessRequest` (Servidores). **Cambian de texto (14):** `DeleteMe`, `PayRegistration`, `SharedTicket`, `Registration`, `CreateRegistration`, `CancelRegistration`, `MyRegistrations` y `HomeMine` (Amistad); `StaffMe`, `StaffAssignments`, `StaffRoster`, `StaffSearch`, `StaffBoxOfficeSale` y `StaffRecordPayment` (Servidores). Se sincroniza una sola vez, después de los pasos de las apps, y va desplegado antes de publicar («Antes de publicar», paso 18).
 
 **Eventos y registro**
 
@@ -1677,8 +1749,9 @@ Con el 9c, parte Servidores, esta rama registra 66: cinco nuevas y seis que camb
 **Pago con tarjeta**
 
 7. La llave publicable de Stripe no viaja en `config`: va en la app, como llave de compilación.
-8. `PriceChanged.newTotal` es el total, no el saldo: la app hace la resta.
-9. `expectedBalanceDue` solo se revisa si el precio cambió.
+
+<!-- 8 y 9: resueltos en el 9c; los números no se reusan. -->
+
 10. Una llave repetida contesta el registro como está ahora, no como quedó entonces.
 11. `Payment.status` no distingue un cobro en proceso en Stripe de uno sin intentar (los dos `pending`).
 12. No hay aviso a la app cuando el webhook confirma un pago: la app pregunta.
@@ -1689,9 +1762,10 @@ Con el 9c, parte Servidores, esta rama registra 66: cinco nuevas y seis que camb
 14. `waitlistEntries` solo trae las vigentes: una oferta vencida desaparece.
 15. `Ticket` no dice si quien lo ve puede compartirlo.
 16. `HoldExpired` no dice si la oferta de la lista de espera volvió (la API la devuelve si el registro que nació de ella vence sin pagarse y seguía vigente): la app vuelve a pedir la lista.
-17. `claimSharedTicket` hecho por quien compartió consume el enlace, y `SharedTicket` no dice si ya es mío.
+
+<!-- 17: resuelto en el 9c; los números no se reusan. -->
+
 18. `shareTicket` crea un enlace vivo por llamada, sin forma de listarlos ni cancelarlos.
-19. `joinWaitlist` sin familia contesta un `not_found` genérico.
 
 **Mensajes**
 
@@ -1706,9 +1780,9 @@ Con el 9c, parte Servidores, esta rama registra 66: cinco nuevas y seis que camb
 
 26. Una lista de zonas: hoy salen de los grupos que ya llegaron.
 27. «Mis grupos» y el estado de mis solicitudes.
-28. `requestToJoinGroup` acepta la solicitud sin celular.
-29. `updateMe` acepta un celular (de 7 a 25 caracteres) que `requestToJoinGroup` rechaza (de 10 a 15 dígitos).
-30. Sin token, `requestToJoinGroup` contesta `validation_failed` en vez de `unauthenticated`.
+
+<!-- 28, 29 y 30: resueltos en el 9c; los números no se reusan. -->
+
 31. El teléfono o contacto de quien dirige un grupo, y cada cuánto se reúne.
 
 **Familia**
@@ -1721,14 +1795,7 @@ Con el 9c, parte Servidores, esta rama registra 66: cinco nuevas y seis que camb
 
 **Cuenta**
 
-37. `deleteMe` no revoca el token de «Iniciar sesión con Apple» (la app tampoco manda el `authorizationCode`): la App Store pide revocarlo al borrar la cuenta.
 38. `deleteMe` se niega con registros activos: si las reglas del evento no dejan cancelar, la persona no puede borrar su cuenta desde la app (decisión del dueño, en «Antes de publicar»).
-
-**Servidores: permisos y lista**
-
-39. Resuelto en el 9c: `staffRoster(since:)` trae `removed` (con su motivo) y `fullSyncRequired`.
-40. Resuelto en el 9c: `staffEvent(eventId:)`.
-41. Resuelto en el 9c: `staffMe.events[].cancelled`.
 
 **Servidores: escanear**
 
@@ -1737,15 +1804,6 @@ Con el 9c, parte Servidores, esta rama registra 66: cinco nuevas y seis que camb
 
 **Servidores: taquilla y equipo**
 
-44. Resuelto en el 9c: `staffSearch` con solo Taquilla (sin boletos, entradas ni credenciales).
-45. Resuelto en el 9c: `RosterAttendee.personId`.
-46. Resuelto en el 9c: `totalCents`, `paidCents` y `payBy` en la lista.
-47. Resuelto en el 9c: `StaffPaymentRecorded.registration` y `tickets`.
-48. Resuelto en el 9c: con terminal y algo que pagar, el folio es obligatorio (único por evento, sin distinguir mayúsculas).
-49. Resuelto en el 9c: lo que no se toca no se revisa.
-50. Resuelto en el 9c: `staffSetPermissions` compara el vencimiento al segundo (`DateTime` sigue sin milisegundos).
-51. Resuelto en el 9c: `staffPaymentByKey`, y la llave de un cobro en puerta queda para siempre.
-52. Resuelto en el 9c: `doorMethods` y `doorPrices` en `staffAssignments` y `staffEvent`.
 53. Buscar personas desde Servidores (las solicitudes de acceso, resueltas en el 9c: se suma a quien pidió).
 
 **Inicio**
@@ -1759,10 +1817,11 @@ Con el 9c, parte Servidores, esta rama registra 66: cinco nuevas y seis que camb
 
 **Lo que cancela la iglesia**
 
-57. Un registro no dice quién lo canceló ni por qué (la persona, el panel, o la iglesia al cancelar su función o su evento): solo `cancelledAt`, y `Refund.reason` es texto libre que no existe sin pago. La app dice un texto que es verdad en todos los casos.
-58. `Registration` y `Ticket` no dicen que su función se canceló: `EventSummary.cancelled` es del evento entero y lo público de `event.sessions` omite las canceladas. Antes de que el worker cancele los registros, y en un boleto guardado sin señal, la app no lo sabe (solo lo deduce de esa ausencia para decir cómo terminó un lugar ofrecido).
-59. `payRegistration` de un registro ya cancelado contesta `HoldExpired` con «Venció el apartado. Empieza el registro de nuevo.»: no venció, se canceló. La app vuelve a leer el registro para decirlo.
-60. Resuelto en el 9c: un reenvío contesta el estado de hoy del registro (y `limited` según mi permiso de hoy), antes y después de 24 h.
+58. `Ticket` no dice que su función se canceló (`Registration.sessionCancelled` sí, desde el 9c): un boleto de mi familia lee su registro al abrirse; uno que me compartieron, o uno guardado sin señal, no lo sabe hasta que la API lo anula.
+
+**Cuenta (9c)**
+
+61. No hay forma de saber, sin borrar, si `deleteMe` se negaría: la app revisa lo que ve (`AccountDeletionCheck`), y los lugares en lista de espera o un registro de otra familia donde todavía tengo lugar solo los dice `deleteMe` al intentarlo, después de confirmar con Apple.
 
 **Servidores (9c)**
 
@@ -1796,8 +1855,11 @@ Una lista que se puede seguir sin leer el resto. Nada de esto va al repositorio 
 14. **Compilar, archivar y subir**, desde una Mac: `xcodegen generate`, abrir `Amistad.xcodeproj`, elegir el esquema (Amistad o Servidores) y el destino *Any iOS Device*, *Product → Archive*, y en el organizador *Distribute App → App Store Connect → Upload*. La compilación es Release: si algo de los pasos 2 y 3 falta, se detiene y dice qué. Antes de subir, `python3 scripts/package_versions.py --check <DerivedData>/SourcePackages/workspace-state.json` (paso 19): **si falla, no subas**. Luego, en App Store Connect, probarla en TestFlight y mandarla a revisión.
 15. **Cómo entra quien revisa en Apple.** Las apps solo entran con Apple o con Google: crear **una cuenta de Google para la revisión**, entrar con ella una vez en cada app (para que exista en la API), darle **permisos de Servidores (Entrada y Taquilla) en un evento de demostración** con registros y boletos (desde el panel), y poner el correo y la contraseña de esa cuenta en las notas de revisión de las dos apps, con cómo llegar a lo que se revisa (Amistad: un evento, su registro y los boletos; Servidores: la lista, el escáner que lee los QR de los boletos y que sin permisos la app pide acceso).
 16. **Servidores en la tienda.** Es para el equipo de la iglesia: distribución **no listada** (*Unlisted App Distribution*, se pide a Apple) o solo **TestFlight**.
-17. **Borrar la cuenta.** La tienda pide que se pueda borrar desde la app y que se revoque el token de «Iniciar sesión con Apple». Hoy la API se niega mientras haya registros activos y no revoca el token («Lo que le falta a la API», puntos 37 y 38): **pendiente del backend; qué hacer con los registros activos lo decide el dueño.**
-18. **El panel y la API.** Para la taquilla, cada evento que venda en puerta necesita un precio de taquilla vigente (canal `box_office`) y efectivo o terminal entre sus formas de pago; los permisos de Servidores se dan desde el panel (Coordinación, solo desde ahí). Apple Wallet: el certificado del Pass Type ID en la API (`APPLE_WALLET_*`). La API acepta tokens `dev:<uuid>` solo con `AUTH_DEV_TOKENS=true`, para desarrollo; en producción, nunca. **Antes de publicar, el manifiesto de esta versión (`trusted-documents/apps-ios.json`, 61 operaciones) va desplegado en la API**: hoy a la API le faltan `ServiceStatus` y los textos nuevos de `Home`, `HomeMine`, `Me` y `UpdateMe` («Lo que le falta a la API»).
+17. **Borrar la cuenta.** La tienda pide que se pueda borrar desde la app y que se revoque el token de «Iniciar sesión con Apple». Desde el 9c la app confirma con Apple antes de borrar y la API revoca el token con ese código. Lo que hace el dueño:
+    - **En Apple Developer** (Certificates, Identifiers & Profiles → Identifiers), **agrupar el identificador de Servidores con el de Amistad en «Sign in with Apple»** (Amistad como App ID primario, Servidores agrupado con él) y crear la llave (Keys) de «Sign in with Apple» para ese App ID primario: así **una sola llave sirve a las dos apps** (`APPLE_TEAM_ID`, `APPLE_KEY_ID` y `APPLE_PRIVATE_KEY` en la API y en su servicio de trabajos; README de la API, «Desplegar»). Sin agruparlos, borrar desde Servidores no revoca el token.
+    - **Probar con Apple real**, en las dos apps: entrar con Apple, borrar la cuenta confirmando con Apple y comprobar que la app desaparece de Ajustes → [tu nombre] → Inicio de sesión y seguridad → «Iniciar sesión con Apple» (iOS 17 en adelante). También cancelar la hoja de Apple (no se borra nada), una cuenta que entró con Google pero también tiene Apple, y confirmar con otro Apple ID (no se manda el código: «Ese no es el Apple ID de tu cuenta»).
+    - La API se sigue negando mientras haya registros activos («Lo que le falta a la API», 38): **qué hacer con ellos lo decide el dueño.**
+18. **El panel y la API.** Para la taquilla, cada evento que venda en puerta necesita un precio de taquilla vigente (canal `box_office`) y efectivo o terminal entre sus formas de pago; los permisos de Servidores se dan desde el panel (Coordinación, solo desde ahí). Apple Wallet: el certificado del Pass Type ID en la API (`APPLE_WALLET_*`). La API acepta tokens `dev:<uuid>` solo con `AUTH_DEV_TOKENS=true`, para desarrollo; en producción, nunca. **Antes de publicar, el manifiesto de esta versión (`trusted-documents/apps-ios.json`, 62 operaciones) va desplegado en la API**: hoy a la API le faltan las nueve del 9c, parte Amistad («Lo que le falta a la API», «El manifiesto»).
 19. **Las versiones de los paquetes** (paso 8c). Las 23 están fijas en `Apps/Package.resolved`. `xcodegen generate` la copia a `Packages/AmistadKit/Package.resolved` (ahí lee Xcode 27 la resolución de las apps), así que lo que archivas en tu Mac lleva esas versiones; el CI compila con ellas y falla si Xcode resolviera otras. Después de generar, git muestra `Packages/AmistadKit/Package.resolved` modificado con las 23: **no lo commitees** (el commiteado es el de Linux, swift-crypto y swift-asn1, y el trabajo de reglas del CI falla si fija algo más: `check_architecture.py`, desde el 9a). Antes de archivar, comprueba que se compiló con las versiones fijas: `python3 scripts/package_versions.py --check <DerivedData>/SourcePackages/workspace-state.json` (la carpeta de DerivedData del proyecto, en Xcode: *Settings › Locations*); si falla, no subas (paso 14). Para cambiar una versión: README, «Cambiar la versión de un paquete de las apps».
 
 **Lo que solo se comprueba en un teléfono** (las pruebas corren en Linux y en el simulador, sin cámara, sin proveedores reales y sin pantallas a la vista). Lo de cada paso está en su sección («Pendientes conocidos»); juntos:
@@ -1813,6 +1875,7 @@ Una lista que se puede seguir sin leer el resto. Nada de esto va al repositorio 
 - **Servidores, taquilla, totales y equipo (7c)**: una venta real en efectivo y con terminal contra la API (con el folio repetido y el precio que cambió); cortar la red a mitad de un cobro y que «Revisar» no cobre dos veces; **cerrar la app a la fuerza con un cobro en camino y que al volver la taquilla (y el cobro de cualquier registro del evento, y la pantalla del evento) abra en «Hay un cobro sin confirmar»**; atrasar el reloj del teléfono con un cobro sin confirmar y que no se reenvíe; reiniciar el teléfono y abrir la app antes de desbloquearlo con un cobro guardado; «Mi cuenta» con uno pendiente; la taquilla y un cobro abiertos en dos pestañas a la vez; que otro teléfono lea el QR de lo vendido; el teclado del monto y del celular, la hoja de la fecha de nacimiento y quitar a una persona con su campo en uso; «Marcar entrada ahora» hasta el escáner y volver del historial sin que se repita; cobrar desde «Falta pagar» con la hoja encima del resultado (la cámara en pausa) y regresar a marcar tras actualizar la lista; los totales que se refrescan cada minuto y al jalar; la hoja de permisos con el tope de vencimiento; y que la sesión siga cuando la API conteste `auth_unavailable`.
 - **Servidores, lo del 9c**: cortar la red a mitad de un cobro, quitar la Taquilla desde el panel y «Revisar» (sale «Cobrado» sin boletos); «Revisar» un cobro que no llegó (espera unos 30 s y dice que no se registró); dos ventas iguales seguidas (el aviso de la parecida); un evento sin terminal en puerta; aprobar y rechazar solicitudes de acceso desde la app, también una que otra persona ya decidió; cancelar un registro y moverlo de función desde el panel y escanear su boleto sin red después de sincronizar (dice por qué no pasa); ampliar la Entrada desde el panel y ver que la lista se baja completa una sola vez.
 - **El cierre (8a)**: la pantalla de mantenimiento y la de «Actualiza la app» (con una regla del panel y sin `storeUrl`: el texto de dónde buscarla), que vuelva a preguntar sola cada minuto, «Ya actualicé»; «Ver mis boletos guardados» en Amistad con el aviso arriba; que en Servidores, con lo guardado, la compuerta sea un aviso arriba (abrir la app durante un mantenimiento y empezar turno; arranque en frío con versión obligatoria) y que al terminar se suba lo marcado; los veredictos del escáner a un brazo de distancia con la cámara apuntando a algo claro; los interruptores de Servidores; el aviso de versión recomendada y «Ahora no»; tocar una notificación con la app cerrada; los botones, el mosaico de fecha y los iconos con la letra más grande; los colores de Servidores en el tema oscuro; «Descartar lo de otra cuenta» pasados 30 días.
+- **Cuenta y lo que estrenó la API (9c, Amistad)**: la hoja real de Apple al borrar la cuenta (confirmar, cancelar, sin red) y que la app desaparezca de Ajustes → [tu nombre] → Inicio de sesión y seguridad → «Iniciar sesión con Apple», en las dos apps; confirmar con un Apple ID que no es el de la cuenta; «Borrar de todos modos» con Apple fallando; que «Entrar» reemplace a la hoja de «Quiero unirme» cuando la sesión terminó y que vuelva sola a la confirmación; el detalle, «Mis eventos», Inicio y el boleto de una función que la iglesia acaba de cancelar.
 - **El proyecto (8b)**: una compilación de Release con las llaves reales en un teléfono (entrar con Apple y Google, recibir una notificación, cobrar con tarjeta); que el aviso de privacidad y los términos abran desde la entrada, «Más» y «Mi cuenta»; el permiso de la cámara al tocar «Escanear tarjeta» en la hoja de pago; el icono de cada app; y que App Store Connect acepte el manifiesto de privacidad al subir.
 
 ## Decisiones abiertas

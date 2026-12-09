@@ -57,6 +57,8 @@ mutation PayRegistration($input: PayRegistrationInput!) {
       sessionId
       createdAt
       cancelledAt
+      cancellationReason
+      sessionCancelled
     }
     ... on HoldExpired {
       code
@@ -75,6 +77,7 @@ mutation PayRegistration($input: PayRegistrationInput!) {
     ... on PriceChanged {
       code
       newTotal
+      newBalanceDue
     }
   }
 }

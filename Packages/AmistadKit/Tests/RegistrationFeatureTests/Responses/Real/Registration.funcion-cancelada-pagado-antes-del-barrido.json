@@ -1,0 +1,72 @@
+{
+  "data": {
+    "registration": {
+      "id": "01a25c0f-7fca-7749-b747-a23f746c102b",
+      "status": "confirmed",
+      "total": 25000,
+      "amountPaid": 25000,
+      "balanceDue": 0,
+      "payBy": "2026-12-11T12:27:29-06:00",
+      "holdExpiresAt": null,
+      "paymentMethod": "cash",
+      "payment": {
+        "id": "01a25c0f-8036-73cb-bde5-e157f3e02a04",
+        "status": "succeeded",
+        "amount": 25000,
+        "isDeposit": false,
+        "clientSecret": null,
+        "failureReason": null
+      },
+      "attendees": [
+        {
+          "id": "01a25c0f-7fcc-74a0-9af7-2aa77c3eba7c",
+          "name": "Bruno Prueba",
+          "amount": 25000,
+          "active": true,
+          "personId": "01a25c0f-7f5d-7733-98c7-e286956f1f12"
+        }
+      ],
+      "terms": {
+        "cancelByAttendee": true,
+        "cancellationSteps": [
+          {
+            "untilHoursBefore": 24,
+            "refundPercent": 50
+          }
+        ],
+        "paymentMethods": [
+          "card",
+          "cash"
+        ],
+        "payLaterEnabled": true,
+        "payBy": "2026-12-11T12:27:29-06:00",
+        "depositRefundable": false,
+        "keepsPrice": true
+      },
+      "tickets": [
+        {
+          "id": "01a25c0f-803e-75ee-853d-ac9cf11932d6",
+          "kind": "ticket",
+          "status": "active",
+          "code": "AMS1.dev.7H3R_RdakmKOdiz1h2n2Pw.WVEFMavheDkiPG12CNdjKid6cU4YSjlG5Q_6gp89_9XYyLw0sgqWKoxJHES5tHx6GaOwoKolLc3GxRKL7YceDQ",
+          "sessionStartsAt": "2026-12-12T18:00:00-06:00"
+        }
+      ],
+      "event": {
+        "id": "01a25c0f-7e5e-70d4-a1a5-c09fa6c850f9",
+        "startsOn": "2026-12-12",
+        "endsOn": "2026-12-13",
+        "cancelled": false,
+        "title": {
+          "es": "Obra de prueba",
+          "en": null
+        }
+      },
+      "sessionId": "01a25c0f-7ebb-7414-8782-efcf624fda87",
+      "createdAt": "2026-12-09T12:27:29-06:00",
+      "cancelledAt": null,
+      "cancellationReason": null,
+      "sessionCancelled": true
+    }
+  }
+}

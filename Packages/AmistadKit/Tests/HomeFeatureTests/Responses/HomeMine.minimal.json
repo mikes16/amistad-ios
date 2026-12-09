@@ -13,6 +13,7 @@
         "balanceDue": 1,
         "payBy": null,
         "holdExpiresAt": null,
+        "sessionCancelled": true,
         "event": {
           "id": "eventsummary_1",
           "startsOn": "2026-12-13",

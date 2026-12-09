@@ -100,6 +100,8 @@ public enum WaitlistUnavailable: String, Hashable, Sendable {
     case placesAvailable = "places_available"
     /// La entrada ya no está esperando.
     case notWaiting = "not_waiting"
+    /// Mi cuenta no tiene familia, y la lista es por familia.
+    case noFamily = "no_family"
     case unknown
 
     public init(apiValue: String) {

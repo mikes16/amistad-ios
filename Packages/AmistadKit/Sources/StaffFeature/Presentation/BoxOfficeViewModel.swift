@@ -306,6 +306,15 @@ public final class BoxOfficeViewModel {
     /// «Ver precio»: lo que costaría ahora, sin cobrar ni apartar lugar.
     public func requestQuote() async {
         guard canQuote, hasPermission else { return }
+        // El celular, con la regla única de la API (`PhoneNumber`): uno que no la cumple no se manda.
+        let badPhones = people.indices.filter { index in
+            let phone = PhoneNumber.trimmed(people[index].phone)
+            return !phone.isEmpty && !PhoneNumber.isValid(phone)
+        }
+        guard badPhones.isEmpty else {
+            fieldErrors = Dictionary(uniqueKeysWithValues: badPhones.map { ("phone.\($0)", PhoneNumber.problem) })
+            return
+        }
         guard isOnline() else {
             problem = BoxOfficeText.offline
             return
@@ -578,7 +587,8 @@ public final class BoxOfficeViewModel {
             eventId: eventId,
             sessionId: needsSession ? sessionId : nil,
             people: people.map { person in
-                let phone = person.phone.trimmingCharacters(in: .whitespaces)
+                // Recortado como lo recorta la API (`PhoneNumber.trimmed`): es lo que se manda.
+                let phone = PhoneNumber.trimmed(person.phone)
                 return WalkIn(
                     name: person.name.trimmingCharacters(in: .whitespaces),
                     birthDate: person.birthDate,
