@@ -288,6 +288,7 @@ public final class RegistrationDetailViewModel {
         case .noRules: return "Este registro solo lo puede cancelar la iglesia. Pide ayuda en la recepción."
         case .tooLate: return "Ya pasó el plazo para cancelar este registro."
         case .started: return "El evento ya empezó."
+        case .checkedIn: return "Ya se marcó la entrada de este registro: ya no se puede cancelar."
         case .notActive: return "Este registro ya no está activo."
         case .unknown: return "Este registro no se puede cancelar desde la app."
         }

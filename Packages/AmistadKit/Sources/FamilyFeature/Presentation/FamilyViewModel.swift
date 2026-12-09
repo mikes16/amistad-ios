@@ -92,6 +92,12 @@ public final class FamilyViewModel {
     private let upcoming: (any UpcomingRegistrationsRepository)?
     private let isSharingEnabledNow: @MainActor () -> Bool
     private let now: @Sendable () -> Date
+    private let makeKey: () -> UUID
+    /// Salí de la familia: lo guardado en el teléfono (los boletos) se ajusta a lo que ya no me toca.
+    private let leftFamily: @MainActor (_ personId: String, _ generation: Int) async -> Void
+    /// Invitar y salir con su `Idempotency-Key`: un reintento tras una falla sin respuesta no lo hace dos veces.
+    private let inviteMember: FamilyMutation<String>
+    private let leaveFamily: FamilyMutation<String>
 
     /// - Parameters:
     ///   - changes: se avisa con cada cambio a la familia, y se vigila para recargar.
@@ -99,6 +105,8 @@ public final class FamilyViewModel {
     ///   - upcoming: mis registros próximos, para decir qué eventos impiden quitar a alguien.
     ///   - isSharingEnabled: si invitar a otro adulto está encendido (`features.familySharing`).
     ///   - now: la hora de ahora; las pruebas la fijan.
+    ///   - leftFamily: se llama al salir de la familia, con mi persona y la sesión con que salí.
+    ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
     public init(
         repository: any FamilyRepository,
         session: any SessionStatus,
@@ -106,8 +114,14 @@ public final class FamilyViewModel {
         registrationChanges: any RegistrationChanges,
         upcoming: (any UpcomingRegistrationsRepository)? = nil,
         isSharingEnabled: @escaping @MainActor () -> Bool = { false },
-        now: @escaping @Sendable () -> Date = { Date() }
+        now: @escaping @Sendable () -> Date = { Date() },
+        leftFamily: @escaping @MainActor (_ personId: String, _ generation: Int) async -> Void = { _, _ in },
+        makeKey: @escaping () -> UUID = { UUID() }
     ) {
+        self.makeKey = makeKey
+        self.leftFamily = leftFamily
+        inviteMember = FamilyMutation(makeKey: makeKey)
+        leaveFamily = FamilyMutation(makeKey: makeKey)
         self.repository = repository
         self.session = session
         self.changes = changes
@@ -234,7 +248,8 @@ public final class FamilyViewModel {
             upcoming: upcoming,
             now: now,
             saved: { [weak self] saved in self?.saved(saved) },
-            removed: { [weak self] personId in self?.removed(personId) }
+            removed: { [weak self] personId in self?.removed(personId) },
+            makeKey: makeKey
         )
     }
 
@@ -264,7 +279,7 @@ public final class FamilyViewModel {
         busy.insert(personId)
         defer { busy.remove(personId) }
         do {
-            let created = try await repository.invite(personId)
+            let created = try await inviteMember(personId) { [repository] key in try await repository.invite(personId, idempotencyKey: key) }
             guard session.generation == generation else { return }
             replace(personId) { $0.with(invitation: created.invitation) }
             changes.record()
@@ -340,10 +355,10 @@ public final class FamilyViewModel {
 
     /// Lo que se explica antes de salir.
     public static let leaveTitle = "¿Salir de la familia?"
-    public static let leaveMessage = "Tu cuenta sigue igual y quedas en una familia propia. Los hijos, los demás familiares y "
-        + "los registros, también los que hiciste tú, se quedan en esta familia: ya no los ves en «Mis eventos» ni puedes "
-        + "pagarlos o cancelarlos desde tu cuenta. Tus boletos, los de los eventos a los que vas tú, los sigues viendo. "
-        + "Avisamos a los demás adultos. Para volver, pide otra invitación."
+    public static let leaveMessage = "Tu cuenta sigue igual y quedas en una familia propia. Se van contigo los registros donde "
+        + "la única persona con lugar eres tú y tus lugares en lista de espera para una persona. Los hijos, los demás familiares "
+        + "y los registros con más personas, también los que hiciste tú, se quedan en esta familia: dejas de verlos y de ver sus "
+        + "boletos, y ya no puedes pagarlos ni cancelarlos. Avisamos a los demás adultos. Para volver, pide otra invitación."
 
     /// «Salir de la familia», ya confirmado.
     public func leave() async {
@@ -352,17 +367,22 @@ public final class FamilyViewModel {
         isLeaving = true
         defer { isLeaving = false }
         do {
-            let outcome = try await repository.leave()
+            let outcome = try await leaveFamily("leave") { [repository] key in try await repository.leave(idempotencyKey: key) }
             guard session.generation == generation else { return }
             switch outcome {
             case .left:
+                // Los boletos guardados de los registros que se quedaron ya no son míos.
+                if let me = loadedState.value?.members.first(where: \.isMe) {
+                    await leftFamily(me.personId, generation)
+                    guard session.generation == generation else { return }
+                }
                 // Ya no es esta familia: se ve cargando hasta que llegue la nueva.
                 loadedState = .loading
                 changes.record()
                 registrationChanges.record()
                 notice = Notice(
                     title: "Saliste de la familia",
-                    message: "Tu cuenta quedó en una familia propia. Los registros se quedaron en la familia; tus boletos los sigues viendo."
+                    message: "Tu cuenta quedó en una familia propia, con los registros donde solo vas tú. Los demás se quedaron en la familia."
                 )
             case .lastAdult(let message):
                 notice = Notice(

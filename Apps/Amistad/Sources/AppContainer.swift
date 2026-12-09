@@ -225,7 +225,8 @@ final class AppContainer {
             changes: registrationChanges,
             checkout: cardCheckout,
             offer: offer,
-            waitlisted: waitlisted
+            waitlisted: waitlisted,
+            waitlist: repositories.waitlist
         )
     }
 
@@ -349,7 +350,11 @@ final class AppContainer {
             changes: familyChanges,
             registrationChanges: registrationChanges,
             upcoming: UpcomingRegistrations(registrations: repositories.myRegistrations),
-            isSharingEnabled: { [remoteConfig] in remoteConfig.isFamilySharingEnabled }
+            isSharingEnabled: { [remoteConfig] in remoteConfig.isFamilySharingEnabled },
+            // Salí: los boletos guardados de los registros que se quedaron en la familia ya no son míos.
+            leftFamily: { [offlineTickets] personId, generation in
+                await offlineTickets.leftFamily(personId: personId, generation: generation)
+            }
         )
     }
 

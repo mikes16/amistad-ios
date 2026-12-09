@@ -3,5 +3,6 @@ query FamilyInvitation($token: String!) {
     inviterName
     invitedName
     expiresAt
+    registrationsToShare
   }
 }

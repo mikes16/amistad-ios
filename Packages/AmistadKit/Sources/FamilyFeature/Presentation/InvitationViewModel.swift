@@ -74,6 +74,8 @@ public final class InvitationViewModel {
     /// Un intento de aceptar se quedó sin respuesta (sin conexión, o una respuesta que no se entendió): la API pudo
     /// haber unido mi cuenta.
     private var answerLost = false
+    /// Aceptar con su `Idempotency-Key`: el reintento tras una falla sin respuesta contesta lo mismo.
+    private let acceptInvitation: FamilyMutation<String>
 
     private enum Continuation: Equatable {
         /// Tocó «Sí, soy yo» sin sesión y «Entrar» sigue abierta.
@@ -86,13 +88,16 @@ public final class InvitationViewModel {
     ///   - token: el del enlace.
     ///   - changes: se avisa al unirme a la familia.
     ///   - registrationChanges: se avisa al unirme: cambia de quién son los registros y los boletos.
+    ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
     public init(
         token: String,
         repository: any FamilyRepository,
         session: any SessionStatus,
         changes: any FamilyChanges,
-        registrationChanges: any RegistrationChanges
+        registrationChanges: any RegistrationChanges,
+        makeKey: @escaping () -> UUID = { UUID() }
     ) {
+        acceptInvitation = FamilyMutation(makeKey: makeKey)
         self.token = token
         self.repository = repository
         self.session = session
@@ -121,6 +126,19 @@ public final class InvitationViewModel {
         return "Tu cuenta toma el lugar de «\(preview.invitedName)» en \(family), y ese pasa a ser el nombre de tu "
             + "perfil en todos lados: «Mi cuenta», tus registros y tus solicitudes. Después puedes cambiarlo en «Mi cuenta»."
     }
+
+    /// Con sesión, cuántos de mis registros vigentes pasarían a verse en esa familia: «3 registros vigentes tuyos
+    /// pasan a verse en la familia de Daniel Ramírez.». Sin sesión (la API no lo dice) o sin registros, nada.
+    public var registrationsNote: String? {
+        guard let preview = state.value, let count = preview.registrationsToShare, count > 0 else { return nil }
+        let family = preview.inviterName.isEmpty ? "esa familia" : "la familia de \(preview.inviterName)"
+        return count == 1
+            ? "1 registro vigente tuyo pasa a verse en \(family)."
+            : "\(count) registros vigentes tuyos pasan a verse en \(family)."
+    }
+
+    /// La vista previa se vuelve a pedir al entrar o salir: con sesión, la API dice cuántos registros se comparten.
+    public var previewKey: Int { session.generation }
 
     /// Lo que se comparte con la familia al aceptar (lo que dice `family-merge.ts`).
     public static let shared = [
@@ -211,12 +229,18 @@ public final class InvitationViewModel {
         problem = nil
         defer { isAccepting = false }
         do {
-            let result = try await repository.accept(token: token)
+            let token = token
+            let result = try await acceptInvitation(token) { [repository] key in try await repository.accept(token: token, idempotencyKey: key) }
             // Con otra sesión no se muestra: la nueva ve lo suyo al cargar.
             guard session.generation == generation else { return }
-            if case .expired = result, answerLost {
+            switch result {
+            case .joined(let family) where answerLost:
+                // Aceptar otra vez (o repetir la llave) contesta la familia: el intento sin respuesta ya me unió.
+                outcome = handle(result)
+                outcome = .joinedBefore(members: Self.members(of: family))
+            case .expired where answerLost:
                 outcome = await afterLostAnswer(result, generation: generation)
-            } else {
+            default:
                 outcome = handle(result)
             }
         } catch {
@@ -244,9 +268,14 @@ public final class InvitationViewModel {
         let family = try? await repository.family()
         guard session.generation == generation else { return nil }
         if let family, family.members.count > 1 {
-            return .joinedBefore(members: FamilyText.names(family.members.map(\.name).filter { !$0.isEmpty }))
+            return .joinedBefore(members: Self.members(of: family))
         }
         return handle(result)
+    }
+
+    /// «Daniel Ramírez, Ana Torres, Mateo y Emma».
+    private static func members(of family: Family) -> String {
+        FamilyText.names(family.members.map(\.name).filter { !$0.isEmpty })
     }
 
     private func handle(_ result: AcceptOutcome) -> Outcome {
@@ -254,7 +283,7 @@ public final class InvitationViewModel {
         case .joined(let family):
             changes.record()
             registrationChanges.record()
-            return .joined(members: FamilyText.names(family.members.map(\.name).filter { !$0.isEmpty }))
+            return .joined(members: Self.members(of: family))
         case .alreadyInFamily(let message):
             return .refused(
                 title: "Ya estás en una familia",

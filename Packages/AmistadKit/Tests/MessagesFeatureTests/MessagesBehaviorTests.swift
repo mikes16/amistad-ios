@@ -549,6 +549,18 @@ struct MessagePlaybackTests {
         return (MessageViewModel(messageId: id, summary: summary, seriesId: seriesId, repository: repository, history: history, now: { Sample.now }), history)
     }
 
+    @Test func aLinkToAMessageThatIsNoLongerThereSaysSo() async {
+        // Se retiró o se ocultó: `message(id)` contesta `not_found`. Abierto desde un enlace (sin lo de una lista).
+        let store = MemoryWatchProgressStore(entries: [
+            WatchProgress(messageId: "m_9", seconds: 100, duration: 2520, watchedAt: Sample.now, finished: false),
+        ])
+        let (model, history) = open(nil, id: "m_9", store: store)
+        await model.load()
+        #expect(model.unavailable == "Este mensaje ya no está disponible.")
+        #expect(model.state.error == nil, "No es un error")
+        #expect(await history.continueWatching().isEmpty, "Sale de «Seguir viendo»")
+    }
+
     @Test func theSeriesChainGoesOn() async {
         let episodes = [message("m_1"), message("m_2"), message("m_3")]
         let repository = FakeMessagesRepository(messages: episodes, series: [Series(id: "se_1", title: "Serie", coverUrl: nil, episodes: episodes)])
@@ -867,7 +879,7 @@ struct MessagePlaybackTests {
         let (model, _) = open(nil, repository: FakeMessagesRepository(messages: []))
         #expect(model.showsPlayerPlaceholder)
         await model.load()
-        #expect(model.state.error != nil)
+        #expect(model.unavailable == "Este mensaje ya no está disponible.", "`not_found`: ya no está, no un error")
         #expect(!model.showsPlayerPlaceholder)
     }
 

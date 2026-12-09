@@ -146,6 +146,24 @@ public final class OfflineTickets {
         }
     }
 
+    /// Salí de mi familia (con la sesión `generation`): se van conmigo los registros donde la única persona soy yo, y
+    /// de los compartidos, que se quedan, dejo de ver los boletos. De lo guardado se quitan ya los boletos con alguien
+    /// más (`holders`), sin esperar a que la API conteste la lista: un boleto que sí era mío vuelve con ella. Los
+    /// pases que me pasaron por un enlace (`shared`) se quedan.
+    public func leftFamily(personId: String, generation: Int) async {
+        changes += 1
+        await sync()
+        guard session.isSignedIn, session.generation == generation, let owner = session.accountKey else { return }
+        await run { [store] in
+            guard let saved = await store.load(), saved.owner == owner else { return }
+            let mine = saved.tickets.filter { ticket in
+                ticket.shared || (!ticket.holders.isEmpty && ticket.holders.allSatisfy { $0.personId == personId })
+            }
+            guard mine.count != saved.tickets.count else { return }
+            await store.save(SavedTickets(tickets: mine, savedAt: saved.savedAt, owner: owner))
+        }
+    }
+
     // MARK: - Privado
 
     /// Si la generación cambió desde lo último que se vio y había sesión, esa sesión terminó: se borra. Sin

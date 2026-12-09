@@ -34,13 +34,14 @@ public struct InvitationScreen: View {
         .safeAreaInset(edge: .bottom) {
             footer
         }
-        .task { await model.load() }
+        .task(id: model.previewKey) { await model.load() }
         .confirmationDialog("¿Unir tu cuenta a esta familia?", isPresented: $model.isConfirming, titleVisibility: .visible) {
             Button("Sí, unirme") {
                 Task { await model.accept() }
             }
         } message: {
-            Text(model.nameNote ?? "Tu cuenta toma el lugar de la persona invitada en esa familia.")
+            Text([model.nameNote ?? "Tu cuenta toma el lugar de la persona invitada en esa familia.", model.registrationsNote]
+                .compactMap { $0 }.joined(separator: " "))
         }
     }
 
@@ -129,6 +130,11 @@ public struct InvitationScreen: View {
         }
         if let note = model.nameNote {
             Text(note)
+                .textStyle(.body)
+                .foregroundStyle(palette.ink)
+        }
+        if let shared = model.registrationsNote {
+            Text(shared)
                 .textStyle(.body)
                 .foregroundStyle(palette.ink)
         }
