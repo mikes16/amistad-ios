@@ -1,0 +1,27 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "staffSearch"
+      ],
+      "message": "Revisa los datos marcados.",
+      "extensions": {
+        "fields": [
+          {
+            "field": "query",
+            "message": "Escribe al menos 4 dígitos del celular."
+          }
+        ],
+        "code": "validation_failed",
+        "requestId": "01a25a97-68ed-75ff-9624-5807eb73cfb6"
+      }
+    }
+  ],
+  "data": null
+}

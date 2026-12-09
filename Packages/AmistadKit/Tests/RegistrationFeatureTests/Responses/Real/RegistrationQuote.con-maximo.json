@@ -1,0 +1,33 @@
+{
+  "data": {
+    "registrationQuote": {
+      "lines": [
+        {
+          "personId": "01a25a97-6721-7533-aa92-55fa3a8e3a21",
+          "name": "Ana Prueba",
+          "age": null,
+          "amount": 0,
+          "priceTierLabel": "General",
+          "countsTowardCapacity": true
+        },
+        {
+          "personId": "01a25a97-673e-72ad-8103-b13db507988f",
+          "name": "Beto Prueba",
+          "age": 1,
+          "amount": 0,
+          "priceTierLabel": "Bebés",
+          "countsTowardCapacity": false
+        }
+      ],
+      "total": 0,
+      "deposit": 0,
+      "paymentMethods": [],
+      "payLaterAllowed": false,
+      "payBy": null,
+      "placesLeft": null,
+      "open": true,
+      "blockedReason": null,
+      "maxPartySize": 3
+    }
+  }
+}

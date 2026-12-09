@@ -119,12 +119,13 @@ public final class InvitationViewModel {
         state.value.flatMap { $0.invitedName.isEmpty ? nil : "¿Eres \($0.invitedName)?" }
     }
 
-    /// Qué pasa con mi nombre: el que me puso la familia pasa a ser el de mi perfil.
+    /// Qué pasa con mi nombre: el de mi perfil se queda; solo sin uno, el que me puso la familia pasa a ser el mío (la
+    /// API: «mi nombre de perfil, si ya tenía uno, no cambia»).
     public var nameNote: String? {
         guard let preview = state.value, !preview.invitedName.isEmpty else { return nil }
         let family = preview.inviterName.isEmpty ? "esa familia" : "la familia de \(preview.inviterName)"
-        return "Tu cuenta toma el lugar de «\(preview.invitedName)» en \(family), y ese pasa a ser el nombre de tu "
-            + "perfil en todos lados: «Mi cuenta», tus registros y tus solicitudes. Después puedes cambiarlo en «Mi cuenta»."
+        return "Tu cuenta toma el lugar de «\(preview.invitedName)» en \(family). El nombre de tu perfil se queda como está; "
+            + "si todavía no tienes uno, «\(preview.invitedName)» pasa a ser tu nombre en «Mi cuenta», tus registros y tus solicitudes."
     }
 
     /// Con sesión, cuántos de mis registros vigentes pasarían a verse en esa familia: «3 registros vigentes tuyos
@@ -148,7 +149,7 @@ public final class InvitationViewModel {
 
     /// Lo que se queda solo mío.
     public static let own = [
-        "Tu correo, tu idioma y tus avisos.",
+        "Tu correo, tu idioma, tus avisos y el nombre de tu perfil.",
         "Tus solicitudes a grupos.",
         "Tu celular y tu fecha de nacimiento solo se usan si la familia no los tenía.",
     ]

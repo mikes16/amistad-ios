@@ -545,6 +545,15 @@ struct StaffEntryOfflineTests {
         #expect(withoutSaved.stage == .ready, "El error se va")
     }
 
+    @Test func whenTheGateReopensWithoutASessionNothingIsAsked() async {
+        let repository = FakeStaffRepository()
+        let model = entry(repository)
+        session.isSignedIn = false
+        await model.serviceReopened()
+        #expect(await repository.meRequests == 0)
+        #expect(model.stage == .signedOut)
+    }
+
     @Test func withNothingSavedThereIsNothingToWorkWith() async {
         let repository = FakeStaffRepository()
         await repository.setFailure(AppError(.maintenance, code: "maintenance"))

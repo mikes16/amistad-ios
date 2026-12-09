@@ -108,6 +108,16 @@ struct ServiceGateTests {
         #expect(gate.block == .maintenance(message: "Volvemos a las 8"), "Una más nueva sí tapa")
     }
 
+    /// Lo último que pasó es lo más nuevo que pasó: un paso viejo que llega tarde no lo hace retroceder (y no deja que un
+    /// error que salió antes del más nuevo tape).
+    @Test func aLatePassDoesNotMoveBackTheNewestThatPassed() {
+        let gate = gate()
+        gate.observed(answer(nil, sent: 5))
+        gate.observed(answer(nil, sent: 2))
+        gate.observed(answer(maintenance, sent: 4))
+        #expect(gate.block == nil, "Salió antes que la 5, que ya pasó")
+    }
+
     /// Y al revés: una que pasó pero salió antes de la que tapó no destapa.
     @Test func aPassOlderThanTheOneThatCoveredDoesNotUncover() {
         let gate = gate()

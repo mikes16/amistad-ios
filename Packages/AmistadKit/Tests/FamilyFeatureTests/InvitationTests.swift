@@ -40,8 +40,8 @@ struct InvitationTests {
         await model.load()
         #expect(model.title == "Daniel te agregó a su familia")
         #expect(model.question == "¿Eres Ana Torres?")
-        #expect(model.nameNote == "Tu cuenta toma el lugar de «Ana Torres» en la familia de Daniel Ramírez, y ese pasa a ser el "
-            + "nombre de tu perfil en todos lados: «Mi cuenta», tus registros y tus solicitudes. Después puedes cambiarlo en «Mi cuenta».")
+        #expect(model.nameNote == "Tu cuenta toma el lugar de «Ana Torres» en la familia de Daniel Ramírez. El nombre de tu perfil se "
+            + "queda como está; si todavía no tienes uno, «Ana Torres» pasa a ser tu nombre en «Mi cuenta», tus registros y tus solicitudes.")
         #expect(model.expiry?.hasPrefix("La invitación vence el ") == true)
         #expect(model.canAccept, "Se ve sin sesión: aceptar pide entrar después")
     }

@@ -273,3 +273,38 @@ struct RegistrationMappingTests {
         }
     }
 }
+
+/// Respuestas reales del backend local para lo que cambió en el 9a: un congreso gratuito con «Bebés» que no ocupan
+/// lugar y hasta 3 personas por registro; un registro donde alguien ya entró.
+@MainActor
+@Suite("Registro: respuestas reales del paso 9a")
+struct RealRegistrationResponsesTests {
+    private func real<DTO: Decodable>(_ name: String, as type: DTO.Type) throws -> DTO {
+        try response("Real/\(name)", as: type)
+    }
+
+    @Test func aQuoteWithOnlySomeoneWhoTakesNoPlaceIsBlocked() throws {
+        let quote = try real("RegistrationQuote.solo-quien-no-ocupa-lugar", as: QuoteResponse.self).registrationQuote.toDomain()
+        #expect(quote.blockedReason == "Agrega al menos a una persona que ocupe lugar.")
+        #expect(quote.maxPartySize == 3)
+        #expect(quote.lines.map(\.countsTowardCapacity) == [false])
+        let content = QuoteContent(quote, cardAvailable: false)
+        #expect(content.notice == "Agrega al menos a una persona que ocupe lugar.")
+    }
+
+    @Test func aQuoteThatCanBeConfirmedSaysTheMaximum() throws {
+        let quote = try real("RegistrationQuote.con-maximo", as: QuoteResponse.self).registrationQuote.toDomain()
+        #expect(quote.blockedReason == nil)
+        #expect(quote.maxPartySize == 3)
+        #expect(QuoteContent(quote, cardAvailable: false).notice == nil)
+    }
+
+    @Test func someoneAlreadyInCannotBeCancelledFromTheApp() throws {
+        let quote = try real("CancellationQuote.ya-entro", as: CancellationQuoteResponse.self).cancellationQuote.toDomain()
+        #expect(!quote.allowed)
+        #expect(quote.refusal == .checkedIn)
+        let outcome = try real("CancelRegistration.ya-entro", as: CancelRegistrationResponse.self).cancelRegistration.toDomain()
+        #expect(outcome == .notAllowed(.checkedIn))
+        #expect(RegistrationDetailViewModel.text(for: .checkedIn) == "Ya se marcó la entrada de este registro: ya no se puede cancelar.")
+    }
+}

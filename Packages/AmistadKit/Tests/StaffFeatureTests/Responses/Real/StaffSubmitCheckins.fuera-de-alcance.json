@@ -1,0 +1,22 @@
+{
+  "data": {
+    "staffSubmitCheckins": {
+      "results": [
+        {
+          "clientId": "fdfb369e-fab9-48c5-868c-81c20d5af863",
+          "attendeeId": "01a25a97-6775-7367-96c1-bffb4377b2e7",
+          "result": "out_of_scope",
+          "checkinId": null,
+          "message": "Tu permiso de Entrada no cubre esta función o día, ni lo cubría a la hora del escaneo. No se registró.",
+          "firstScannedAt": null,
+          "firstScannedBy": null,
+          "replacedLaterScan": false,
+          "scannedAtAdjusted": false,
+          "sessionId": null,
+          "dayId": null
+        }
+      ],
+      "serverTime": "2026-12-09T05:36:41-06:00"
+    }
+  }
+}

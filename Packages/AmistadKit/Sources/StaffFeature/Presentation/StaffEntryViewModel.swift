@@ -267,9 +267,9 @@ public final class StaffEntryViewModel {
     }
 
     /// Terminó el mantenimiento o se aceptó la versión (la compuerta se destapó): si lo que se ve no es lo que acaba de
-    /// contestar el servidor (lo guardado, o un error), se vuelve a pedir. Lo que ya contestó el servidor se queda.
+    /// contestar el servidor (lo guardado, o un error), se vuelve a pedir. Lo que ya contestó el servidor se queda. Sin
+    /// sesión no pide nada (`load` no pide sin sesión).
     public func serviceReopened() async {
-        guard session.isSignedIn else { return }
         if source == .server, noAnswerReason == nil, state.value != nil { return }
         await load()
     }

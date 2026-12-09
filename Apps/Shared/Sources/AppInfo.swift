@@ -19,8 +19,21 @@ enum AppInfo {
         return parts.prefix(3).joined(separator: ".")
     }
 
+    /// La API (`AMISTAD_API_URL`); sin escribir, la de producción. Escrita pero ilegible (un `//` crudo en un
+    /// `.xcconfig` deja `http:`): en Debug la app se detiene y lo dice, nunca usa producción en silencio; un Release así
+    /// no pasa `scripts/check_release.py`.
     static var apiURL: URL {
-        webURL(forKey: "AmistadAPIURL") ?? URL(string: "https://api.somosamistad.org/graphql")!
+        let production = URL(string: "https://api.somosamistad.org/graphql")!
+        switch BuildSetting.requiredWebURL(Bundle.main.object(forInfoDictionaryKey: "AmistadAPIURL"), key: "AMISTAD_API_URL") {
+        case .success(let url):
+            return url ?? production
+        case .failure(let unreadable):
+            #if DEBUG
+            preconditionFailure(unreadable.message)
+            #else
+            return production
+            #endif
+        }
     }
 
     /// El sitio público: lo que se comparte al invitar.
