@@ -38,6 +38,9 @@ jobs:
       # Lo que decide si una app se puede compilar en Release (lo llama su fase «Revisar lo de la tienda»).
       - name: El revisor de Release se prueba a sí mismo
         run: python3 scripts/check_release.py --self-test
+      # Lo que compara las versiones con que se compilaron las apps con Apps/Package.resolved (y la copia de XcodeGen).
+      - name: El revisor de versiones se prueba a sí mismo
+        run: python3 scripts/package_versions.py --self-test
       - name: Las operaciones registradas están al día
         run: |
           python3 scripts/trusted_documents.py --check
@@ -143,13 +146,15 @@ jobs:
           xcodebuild -version | grep -q '^Xcode 27\.' || { echo "Se esperaba Xcode 27."; exit 1; }
       - name: Instalar XcodeGen
         run: brew install xcodegen
-      # Al generar, Apps/Package.resolved pasa al proyecto (`postGenCommand`): se compila con esas versiones, sin
-      # resolver otras. Sin el archivo, Xcode las resuelve y el paso de abajo lo imprime para commitearlo.
+      # Al generar, Apps/Package.resolved pasa a donde Xcode 27 lee la resolución de las apps, el Package.resolved del
+      # paquete local (`postGenCommand`, scripts/copy_package_resolved.sh, solo en el CI): se compila con esas
+      # versiones, sin resolver otras. Sin el archivo, Xcode las resuelve y el paso de abajo lo imprime.
       - name: Generar el proyecto
         id: proyecto
         run: |
           xcodegen generate
           if [ -f Apps/Package.resolved ]; then
+            cmp Apps/Package.resolved Packages/AmistadKit/Package.resolved
             echo "resolucion=-disableAutomaticPackageResolution" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Falta Apps/Package.resolved: se resuelven las versiones y se imprime el archivo para commitearlo."
@@ -180,46 +185,34 @@ jobs:
             ${{ steps.proyecto.outputs.resolucion }} \
             -quiet \
             CODE_SIGNING_ALLOWED=NO
-      # Las versiones con que se compiló, todas (también las transitivas). Primero, dónde quedó (o no) Package.resolved:
-      # la resolución sin `-quiet`, lo que git ve en el checkout (también lo ignorado) y lo que hay en el proyecto y en
-      # DerivedData. Si Xcode lo escribió, se imprime, se compara con Apps/Package.resolved si ya está commiteado y se
-      # guarda. Si no, las versiones salen de lo que resolvió (`workspace-state.json`) y el paso solo avisa.
+      # Las versiones con que se compiló, todas (también las transitivas), de lo que Xcode resolvió
+      # (`workspace-state.json`): se imprimen, se guardan y se comparan con Apps/Package.resolved (el paso falla si
+      # alguna versión o revisión difiere). Además, si Xcode reescribió el Package.resolved del paquete, qué cambió.
       - name: Las versiones de los paquetes
         if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
         run: |
           mkdir -p "$RUNNER_TEMP/versiones"
           xcodebuild -resolvePackageDependencies -project Amistad.xcodeproj -scheme Amistad \
             -derivedDataPath "$RUNNER_TEMP/apps" ${{ steps.proyecto.outputs.resolucion }} || true
-          echo "Lo que git ve en el checkout (con lo ignorado):"
-          git status --short --ignored
-          echo "Package.resolved en el checkout:"
-          find . -name Package.resolved -not -path './.git/*' -print
-          # Xcode escribe su resolución en el del paquete local (corrida 48270831094): lo que cambió y una copia.
-          git diff -- Packages/AmistadKit/Package.resolved || true
           cp Packages/AmistadKit/Package.resolved "$RUNNER_TEMP/versiones/AmistadKit-Package.resolved"
-          echo "Package.resolved en DerivedData:"
-          find "$RUNNER_TEMP/apps" -name Package.resolved -not -path '*/checkouts/*' -print 2>/dev/null || true
-          resolved=$(find Amistad.xcodeproj "$RUNNER_TEMP/apps" -name Package.resolved \
-            -not -path '*/checkouts/*' -not -path '*/repositories/*' 2>/dev/null | head -n 1)
-          if [ -n "$resolved" ]; then
-            echo "Package.resolved: $resolved"
-            cp "$resolved" "$RUNNER_TEMP/versiones/Package.resolved"
-            cat "$resolved"
-            if [ -f Apps/Package.resolved ] && ! diff -u Apps/Package.resolved "$resolved"; then
-              echo "::error::Xcode resolvió otras versiones que las de Apps/Package.resolved."
-              exit 1
+          if [ -f Apps/Package.resolved ]; then
+            echo "El Package.resolved del paquete después de compilar, contra Apps/Package.resolved:"
+            if diff -u Apps/Package.resolved Packages/AmistadKit/Package.resolved; then
+              echo "(sin cambios: Xcode no lo reescribió)"
+            else
+              echo "Xcode lo reescribió: arriba, lo que cambió."
             fi
           else
-            echo "::warning::Xcode no escribió Package.resolved; las versiones resueltas salen de workspace-state.json."
+            git diff -- Packages/AmistadKit/Package.resolved || true
           fi
           state=$(find "$RUNNER_TEMP/apps" -name workspace-state.json -not -path '*/checkouts/*' 2>/dev/null | head -n 1)
-          if [ -n "$state" ]; then
-            cp "$state" "$RUNNER_TEMP/versiones/workspace-state.json"
-            python3 -c 'import json, sys
+          if [ -z "$state" ]; then echo "::error::No hay workspace-state.json: no se sabe qué se resolvió."; exit 1; fi
+          cp "$state" "$RUNNER_TEMP/versiones/workspace-state.json"
+          python3 -c 'import json, sys
           for dep in json.load(open(sys.argv[1]))["object"]["dependencies"]:
               ref, state = dep["packageRef"], dep.get("state", {}).get("checkoutState", {})
               print(ref.get("identity"), state.get("version") or state.get("branch") or "-", state.get("revision", "-"), ref.get("location"))' "$state"
-          fi
+          if [ -f Apps/Package.resolved ]; then python3 scripts/package_versions.py --check "$state"; fi
       - name: Guardar las versiones
         if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -334,3 +327,10 @@ jobs:
               echo "$app $key: $(plutil -extract "$key" raw "$products/$app.app/Info.plist")"
             done
           done
+      # Lo que se publica, con las versiones de Apps/Package.resolved: las mismas que en «Apps».
+      - name: Las versiones de los paquetes en Release
+        if: ${{ !cancelled() && steps.proyecto.outcome == 'success' }}
+        run: |
+          state=$(find "$RUNNER_TEMP/release" -name workspace-state.json -not -path '*/checkouts/*' 2>/dev/null | head -n 1)
+          if [ -z "$state" ]; then echo "::error::No hay workspace-state.json: no se sabe qué se resolvió."; exit 1; fi
+          if [ -f Apps/Package.resolved ]; then python3 scripts/package_versions.py --check "$state"; fi
