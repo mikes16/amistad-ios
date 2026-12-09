@@ -483,7 +483,7 @@ public final class BoxOfficeViewModel {
                 quote = nil
             }
             let hidden = fields.filter { !isShown($0.key) }.map(\.value).sorted()
-            problem = fields.isEmpty ? rejected.message : hidden.isEmpty ? nil : hidden.joined(separator: " ")
+            problem = fields.isEmpty ? rejected.message : hidden.isEmpty ? nil : Sentences.join(hidden)
             return
         }
         let appError = AppError(error)

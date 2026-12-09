@@ -10,19 +10,28 @@ public extension View {
     /// - Parameters:
     ///   - keepsWorking: hay trabajo que no se debe tapar (en Servidores, todo lo que funciona sin red): entonces se
     ///     avisa arriba. Lo decide el paquete (`StaffEntryViewModel.worksWithoutServer`); la vista solo lo pinta.
-    ///   - openSavedTickets: abre «Mis boletos» (Amistad). Con la app tapada y boletos guardados, la pantalla lo ofrece.
-    func serviceGate(_ model: ServiceGateViewModel, keepsWorking: Bool = false, openSavedTickets: (() -> Void)? = nil) -> some View {
-        modifier(ServiceGate(model: model, keepsWorking: keepsWorking, openSavedTickets: openSavedTickets))
+    func serviceGate(_ model: ServiceGateViewModel, keepsWorking: Bool = false) -> some View {
+        modifier(ServiceGate(model: model, keepsWorking: keepsWorking, savedTickets: Optional<() -> EmptyView>.none))
+    }
+
+    /// Igual, y con la app tapada y boletos guardados de la cuenta con sesión, la pantalla ofrece «Ver mis boletos
+    /// guardados» (Amistad): `savedTickets` se presenta encima de la compuerta, que no se quita (lo demás sigue tapado).
+    func serviceGate<Tickets: View>(
+        _ model: ServiceGateViewModel,
+        keepsWorking: Bool = false,
+        @ViewBuilder savedTickets: @escaping () -> Tickets
+    ) -> some View {
+        modifier(ServiceGate(model: model, keepsWorking: keepsWorking, savedTickets: savedTickets))
     }
 }
 
-private struct ServiceGate: ViewModifier {
+private struct ServiceGate<Tickets: View>: ViewModifier {
     @Environment(\.palette) private var palette
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     let model: ServiceGateViewModel
     let keepsWorking: Bool
-    let openSavedTickets: (() -> Void)?
+    let savedTickets: (() -> Tickets)?
 
     func body(content: Content) -> some View {
         let presentation = model.presentation(keepsWorking: keepsWorking)
@@ -42,6 +51,9 @@ private struct ServiceGate: ViewModifier {
                         openStore: { openURL($0) },
                         savedTickets: savedTicketsAction()
                     )
+                    .sheet(isPresented: showingSavedTickets) {
+                        savedTickets?()
+                    }
                 }
             }
             // Tapada, si hay boletos guardados se ofrecen. Con mantenimiento (tapando o arriba) se vuelve a preguntar sola
@@ -58,11 +70,16 @@ private struct ServiceGate: ViewModifier {
 
     /// «Ver mis boletos guardados», si la app lo ofrece y hay boletos guardados.
     private func savedTicketsAction() -> (() -> Void)? {
-        guard let openSavedTickets, model.offersSavedTickets else { return nil }
-        return {
-            model.showSavedTickets()
-            openSavedTickets()
-        }
+        guard savedTickets != nil, model.offersSavedTickets else { return nil }
+        return { model.showSavedTickets() }
+    }
+
+    /// Los boletos guardados, encima de la compuerta: al cerrarlos, la compuerta sigue ahí.
+    private var showingSavedTickets: Binding<Bool> {
+        Binding(
+            get: { model.isShowingSavedTickets },
+            set: { if !$0 { model.closeSavedTickets() } }
+        )
     }
 
     @ViewBuilder

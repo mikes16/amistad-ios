@@ -11,8 +11,8 @@ public enum MessagesFeature {
         GraphQLMessagesRepository(api: api)
     }
 
-    /// El avance de «Seguir viendo» en el `UserDefaults` que dé la app.
-    public static func watchProgressStore(defaults: UserDefaults) -> any WatchProgressStore {
-        DefaultsWatchProgressStore(defaults: defaults)
+    /// El avance de «Seguir viendo», en las preferencias del teléfono.
+    public static func watchProgressStore() -> any WatchProgressStore {
+        DefaultsWatchProgressStore()
     }
 }

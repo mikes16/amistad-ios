@@ -38,7 +38,8 @@ actor DefaultsWatchProgressStore: WatchProgressStore {
 
     private nonisolated(unsafe) let defaults: UserDefaults
 
-    init(defaults: UserDefaults) {
+    /// - Parameter defaults: el de la app (`.standard`); las pruebas dan uno propio.
+    init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
 

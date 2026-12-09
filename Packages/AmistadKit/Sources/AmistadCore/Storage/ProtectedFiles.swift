@@ -39,6 +39,14 @@ public struct ProtectedFiles: Sendable {
         exclude = excludeFromBackup
     }
 
+    /// La carpeta de un almacén dentro de `Application Support` de la app (`Tickets`, `Rosters`…). Sin esa carpeta (no
+    /// pasa en un teléfono), la temporal.
+    public static func supportDirectory(_ name: String) -> URL {
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return support.appendingPathComponent(name, isDirectory: true)
+    }
+
     public func url(_ name: String) -> URL {
         directory.appendingPathComponent(name)
     }

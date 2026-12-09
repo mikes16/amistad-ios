@@ -46,6 +46,8 @@ final class AppContainer {
     private let crypto: any TicketCrypto
     private let nonces: any AppleNonceProviding
     private let allowsDevToken: Bool
+    /// El aviso de privacidad y los términos de la app (llaves de compilación), mientras el servidor no mande los suyos.
+    private let appLegal: LegalLinks
 
     init(
         session: any AccountSession,
@@ -64,7 +66,8 @@ final class AppContainer {
         crypto: any TicketCrypto,
         deviceId: String?,
         siteURL: URL,
-        allowsDevToken: Bool
+        allowsDevToken: Bool,
+        legal: LegalLinks
     ) {
         let staffSession = StaffSessionAdapter(session: session)
         let rosters = OfflineRosters(store: rosterStore, session: staffSession, repository: staff)
@@ -78,16 +81,22 @@ final class AppContainer {
         self.staff = staff
         self.siteURL = siteURL
         self.allowsDevToken = allowsDevToken
+        appLegal = legal
         self.rosters = rosters
         self.savedProfile = savedProfile
         self.scans = scans
         self.crypto = crypto
         profile = CompleteProfileViewModel(repository: account, session: session)
-        // Al terminar el mantenimiento (o aceptarse la versión), lo marcado en la puerta se sube sin esperar.
+        // Al terminar el mantenimiento (o aceptarse la versión), lo marcado en la puerta se sube sin esperar y la entrada
+        // vuelve a pedir mis permisos si lo que se ve es lo guardado (lo decide `serviceReopened`).
+        let reopened = Relay()
         gate = ServiceGateViewModel(
             check: { try await serviceStatus.serviceStatus() },
             reminders: updateReminders,
-            reopened: { [scans] in Task { await scans.uploadAll() } },
+            reopened: { [scans] in
+                Task { await scans.uploadAll() }
+                reopened.run()
+            },
             fallbackStoreURL: storeURL,
             appName: "Servidores",
             maintenanceBanner: "En mantenimiento: lo que escanees se sube al terminar.",
@@ -122,6 +131,7 @@ final class AppContainer {
             }
         )
         self.entry = entry
+        reopened.action = { [entry] in Task { await entry.serviceReopened() } }
         permissionTime.entry = entry
         // La huella de mi Entrada en un evento, para no reenviar un desacuerdo que se repetiría igual.
         scans.checkinFingerprint = { [entry] eventId in
@@ -131,26 +141,25 @@ final class AppContainer {
 
     /// La app de verdad: la API, Supabase Auth y Firebase.
     convenience init(live services: LiveServices) {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
         self.init(
             session: services.session,
             nonces: services.nonces,
             notifications: services.push,
             account: AccountFeature.liveRepository(api: services.api),
             serviceStatus: AccountFeature.liveServiceStatus(api: services.api),
-            updateReminders: AccountFeature.updateReminders(defaults: .standard),
+            updateReminders: AccountFeature.updateReminders(),
             storeURL: AppInfo.storeURL,
             staff: StaffFeature.liveRepository(api: services.api),
-            rosterStore: StaffFeature.rosterStore(directory: support.appendingPathComponent("Rosters", isDirectory: true)),
-            profileStore: StaffFeature.profileStore(directory: support.appendingPathComponent("Staff", isDirectory: true)),
-            scanStore: StaffFeature.scanStore(directory: support.appendingPathComponent("Scans", isDirectory: true)),
-            chargeStore: StaffFeature.chargeStore(directory: support.appendingPathComponent("Charges", isDirectory: true)),
-            presenceStore: StaffFeature.accountPresence(defaults: .standard),
+            rosterStore: StaffFeature.rosterStore(directory: ProtectedFiles.supportDirectory("Rosters")),
+            profileStore: StaffFeature.profileStore(directory: ProtectedFiles.supportDirectory("Staff")),
+            scanStore: StaffFeature.scanStore(directory: ProtectedFiles.supportDirectory("Scans")),
+            chargeStore: StaffFeature.chargeStore(directory: ProtectedFiles.supportDirectory("Charges")),
+            presenceStore: StaffFeature.accountPresence(),
             crypto: StaffFeature.ticketCrypto,
             deviceId: Installation.id,
             siteURL: AppInfo.siteURL,
-            allowsDevToken: AppInfo.allowsDevToken
+            allowsDevToken: AppInfo.allowsDevToken,
+            legal: AppInfo.legal
         )
         services.gates.gate = gate
         // Lo guardado sin sesión era de una sesión que ya terminó (salvo antes del primer desbloqueo). De las entradas
@@ -171,29 +180,6 @@ final class AppContainer {
             // Esta cuenta está en el teléfono; lo de otra que ya no entra se puede descartar.
             if protectedData { await others.refresh() }
         }
-    }
-
-    /// Sin red: los repositorios falsos, con sesión. Para vistas previas.
-    static var preview: AppContainer {
-        AppContainer(
-            session: FakeAccountSession(isSignedIn: true),
-            nonces: FixedAppleNonces(),
-            notifications: PreviewNotifications(.notDetermined),
-            account: FakeAccountRepository(),
-            serviceStatus: FakeServiceStatusRepository(),
-            updateReminders: MemoryUpdateReminders(),
-            storeURL: nil,
-            staff: FakeStaffRepository(),
-            rosterStore: MemoryRosterStore(),
-            profileStore: MemoryProfileStore(),
-            scanStore: MemoryScanStore(),
-            chargeStore: MemoryPendingChargeStore(),
-            presenceStore: MemoryAccountPresence(),
-            crypto: PreviewTicketCrypto(),
-            deviceId: nil,
-            siteURL: URL(string: "https://somosamistad.org")!,
-            allowsDevToken: true
-        )
     }
 
     // MARK: - View models
@@ -339,8 +325,13 @@ final class AppContainer {
         return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
+    /// El aviso de privacidad y los términos: los del servidor (`ServiceStatus`) y, mientras no lleguen, los de la app.
+    private var legal: @MainActor () -> LegalLinks {
+        { [gate, appLegal] in LegalLinks.resolve(server: gate.texts, app: appLegal) }
+    }
+
     func makeSignIn() -> SignInViewModel {
-        SignInViewModel(session: session, nonces: nonces, allowsDevToken: allowsDevToken)
+        SignInViewModel(session: session, nonces: nonces, allowsDevToken: allowsDevToken, legal: legal)
     }
 
     func makeAccount() -> AccountViewModel {
@@ -360,7 +351,9 @@ final class AppContainer {
                 charges.eventIds.map { eventId in
                     PendingReview(id: eventId, label: ChargeText.review(eventTitle: entry.profile?.event(eventId)?.title.localized))
                 }
-            }
+            },
+            // Servidores no tiene «Más»: el aviso de privacidad va en «Mi cuenta».
+            legal: legal
         )
     }
 }

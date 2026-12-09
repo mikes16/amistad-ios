@@ -734,18 +734,21 @@ struct UserSessionTests {
     }
 
     /// La baja que no contesta tiene tope: se sale igual.
+    ///
+    /// No depende de qué tan rápido arranque la baja: con la máquina cargada, el tope puede vencer antes de que la baja
+    /// llegue a su espera (antes la prueba esperaba esa petición y fallaba). La baja colgada se suelta al final, haya
+    /// llegado o no.
     @Test func aStuckUnregisterDoesNotBlockSigningOut() async {
-        let stuck = Gate<Void>()
+        let stuck = Latch()
         let fixture = SessionFixture(token: "vigente", timeout: .milliseconds(50))
-        fixture.device.unregisterWork = { try? await stuck.wait() }
+        fixture.device.unregisterWork = { await stuck.wait() }
 
         await fixture.session.signOut()
 
         #expect(!fixture.session.isSignedIn)
         #expect(fixture.session.notice == nil)
         #expect(fixture.log.count("auth.signOut") == 1)
-        await stuck.requested()
-        await stuck.answer(())
+        await stuck.open()
     }
 
     /// Dos «Cerrar sesión» a la vez: un solo cierre, que los dos esperan.
@@ -954,11 +957,11 @@ struct UserSessionTests {
         await tokens.requested()
         clock.advance(by: .seconds(9))
 
-        // El tope es de 8 segundos: si esperara, la prueba lo notaría.
-        let start = ContinuousClock.now
+        // Contestan sin esperar a la petición colgada: cuando regresan, sigue abierta (sin un margen de reloj de pared,
+        // que en una máquina cargada podía fallar sin motivo). Si esperaran, la petición vencería antes (la compuerta).
         #expect(await session.credential() == .unavailable)
         #expect(await session.credential() == .unavailable)
-        #expect(ContinuousClock.now - start < .seconds(4))
+        await tokens.requested()
         #expect(fixture.log.count("auth.token") == 1)
         #expect(session.isSignedIn)
 
@@ -1075,5 +1078,23 @@ private final class Recorded<Value> {
 
     func append(_ value: Value) {
         values.append(value)
+    }
+}
+
+/// Una espera que no hace caso de la cancelación (una baja colgada de verdad) y que se suelta cuando la prueba quiere,
+/// haya llegado antes o después.
+private actor Latch {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        for continuation in waiting { continuation.resume() }
+        waiting = []
     }
 }

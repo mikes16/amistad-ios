@@ -76,7 +76,7 @@ public final class ScanHistoryViewModel {
     public var discardQuestion: String? {
         let held = visibleRows.filter { $0.state == .held }
         guard !held.isEmpty else { return nil }
-        let reasons = Array(Set(held.map(\.detail))).sorted().joined(separator: " ")
+        let reasons = Sentences.join(Array(Set(held.map(\.detail))).sorted())
         let what = held.count == 1 ? "1 entrada retenida" : "\(held.count) entradas retenidas"
         return "Se borran de este teléfono \(what) que la API no registró (\(reasons)) y ya no se suben."
     }
@@ -187,7 +187,7 @@ public final class ScanHistoryViewModel {
                 lines.append("El reloj del teléfono estaba mal puesto: se usó la hora del servidor.")
             }
             guard !lines.isEmpty else { return (.uploaded, "Subida") }
-            return (state, lines.map(\.capitalizedFirst).joined(separator: " "))
+            return (state, Sentences.join(lines.map(\.capitalizedFirst)))
         }
     }
 

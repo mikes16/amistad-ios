@@ -1,9 +1,12 @@
 # El proyecto de Xcode se genera con XcodeGen y no se commitea:
 #
 #     brew install xcodegen
+#     cp Config/Local.example.xcconfig Config/Local.xcconfig   # y llénalo (no se commitea)
 #     xcodegen generate
 #     open Amistad.xcodeproj
 #
+# Las llaves de compilación viven en Config/*.xcconfig: Shared (direcciones, commiteado) y Local (lo del dueño, no se
+# commitea). Release no compila si falta lo que la tienda necesita (scripts/check_release.py).
 name: Amistad
 options:
   bundleIdPrefix: org.somosamistad
@@ -11,6 +14,14 @@ options:
     iOS: "17.0"
   developmentLanguage: es
   createIntermediateGroups: true
+  # Las versiones de todos los paquetes (también las transitivas): Apps/Package.resolved, cuando exista, al proyecto
+  # recién generado.
+  # Un cambio de versión es siempre un commit de ese archivo.
+  postGenCommand: sh scripts/copy_package_resolved.sh
+
+configFiles:
+  Debug: Config/Debug.xcconfig
+  Release: Config/Release.xcconfig
 
 settings:
   base:
@@ -22,31 +33,24 @@ settings:
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     # Firebase lo pide para sus categorías de Objective-C.
     OTHER_LDFLAGS: ["$(inherited)", "-ObjC"]
-    # Direcciones de producción. Para apuntar a una API local, cámbialas en el esquema o aquí.
-    AMISTAD_API_URL: https://api.somosamistad.org/graphql
-    AMISTAD_SITE_URL: https://somosamistad.org
-    # Supabase Auth, el mismo proyecto que valida la API (ver «Sesión» en el README). Vacías, la app no
-    # ofrece Apple ni Google y funciona sin sesión; en Debug se entra con un token de desarrollo. La llave
-    # es la pública (`anon`): nunca la de servicio.
-    SUPABASE_URL: ""
-    SUPABASE_ANON_KEY: ""
-    # Stripe, solo en Amistad (ver «Pago con tarjeta» en el README). Vacía, la app no cobra con tarjeta: la
-    # tarjeta se ve sin poder elegirse. La llave es la publicable (`pk_…`): nunca la secreta.
-    STRIPE_PUBLISHABLE_KEY: ""
-    # Vacío, la hoja de pago no ofrece Apple Pay. Con valor hace falta también la capacidad de Apple Pay
-    # (entitlement `com.apple.developer.in-app-payments`), que todavía no está.
-    APPLE_PAY_MERCHANT_ID: ""
+    # La fase «Revisar lo de la tienda» lee GoogleService-Info.plist, que no siempre existe: sin la caja de arena de
+    # los scripts, que pediría declararlo como entrada (y entonces su falta sería otro error, sin explicación).
+    ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+    # Las direcciones, Supabase, Stripe, Apple Pay y el equipo de firma están en Config/*.xcconfig (ver arriba): aquí
+    # ganarían sobre esos archivos.
 
 packages:
   AmistadKit:
     path: Packages/AmistadKit
+  # Versiones exactas (las que resolvía el CI al fijarlas, paso 8b); las transitivas, en Apps/Package.resolved cuando
+  # exista (todavía no: ver docs/ARQUITECTURA.md, paso 8b).
   Firebase:
     url: https://github.com/firebase/firebase-ios-sdk
-    from: "12.0.0"
+    exactVersion: "12.19.3"
   # Solo se usa su producto `Auth`, y solo en Apps/Shared/Sources/SupabaseAuthenticator.swift.
   Supabase:
     url: https://github.com/supabase/supabase-swift
-    from: "2.55.8"
+    exactVersion: "2.55.8"
   # Solo su producto `StripePaymentSheet`, y solo en Apps/Amistad/Sources/Payments/StripeCardSheet.swift.
   # Versión fija: ese archivo depende del orden interno con que la hoja de Stripe apaga su binding y entrega el
   # resultado. Antes de subirla, volver a leer las líneas que cita su comentario (ver «Cómo quedó el paso 3b»).
@@ -85,6 +89,18 @@ targetTemplates:
         product: Auth
     scheme:
       gatherCoverageData: false
+    # En Release, antes de compilar: las llaves que la app necesita, sus direcciones en https y su
+    # GoogleService-Info.plist. En Debug no revisa nada.
+    preBuildScripts:
+      - name: Revisar lo de la tienda
+        script: python3 "$SRCROOT/scripts/check_release.py" --app "$TARGET_NAME"
+        basedOnDependencyAnalysis: false
+    # En Release, al final: que el GoogleService-Info.plist quedó dentro de la app (XcodeGen solo incluye lo que había
+    # al generar el proyecto; sin él la app no tendría notificaciones y no diría nada).
+    postBuildScripts:
+      - name: Revisar lo que va dentro
+        script: python3 "$SRCROOT/scripts/check_release.py" --app "$TARGET_NAME" --bundle "$TARGET_BUILD_DIR/$WRAPPER_NAME"
+        basedOnDependencyAnalysis: false
 
 targets:
   Amistad:
@@ -122,14 +138,21 @@ targets:
         CFBundleLocalizations: [es]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Solo iPhone y en vertical: pantalla completa (sin esto, Release para iPhone avisa que faltan orientaciones).
+        UIRequiresFullScreen: true
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
         # El token de APNs se le pasa a Firebase a mano, en PushManager.
         FirebaseAppDelegateProxyEnabled: false
+        # La hoja de pago de Stripe ofrece escanear la tarjeta solo si esta llave existe (STPCardScanner, 27.0.0); su
+        # código de cámara va en la app aunque no se use, y la tienda pide el texto de todo lo que la app enlaza.
+        NSCameraUsageDescription: Amistad usa la cámara solo si eliges escanear tu tarjeta al pagar.
         AmistadApp: amistad
         AmistadStoreURL: $(AMISTAD_STORE_URL)
         AmistadAPIURL: $(AMISTAD_API_URL)
         AmistadSiteURL: $(AMISTAD_SITE_URL)
+        AmistadPrivacyURL: $(AMISTAD_PRIVACY_URL)
+        AmistadTermsURL: $(AMISTAD_TERMS_URL)
         SupabaseURL: $(SUPABASE_URL)
         SupabaseAnonKey: $(SUPABASE_ANON_KEY)
         # A donde vuelve la hoja web de Google: org.somosamistad.amistad://auth-callback. La hoja
@@ -151,10 +174,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.somosamistad.amistad
-        # La página de esta app en la tienda, para «Actualiza la app» cuando el servidor no manda la suya (las reglas
-        # de versión sembradas en la API la traen vacía). Una por app. Vacía hasta que la app tenga su ficha: la
-        # pantalla dice dónde buscarla. Solo enlaces de Apple (`https://apps.apple.com/…`).
-        AMISTAD_STORE_URL: ""
+        # La página de esta app en la tienda: su valor está en Config/Shared.xcconfig.
+        AMISTAD_STORE_URL: $(AMISTAD_STORE_URL_AMISTAD)
 
   Servidores:
     templates: [App]
@@ -175,6 +196,8 @@ targets:
         CFBundleLocalizations: [es]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Solo iPhone y en vertical: pantalla completa (sin esto, Release para iPhone avisa que faltan orientaciones).
+        UIRequiresFullScreen: true
         UIBackgroundModes: [remote-notification]
         UIUserInterfaceStyle: Dark
         ITSAppUsesNonExemptEncryption: false
@@ -185,6 +208,8 @@ targets:
         AmistadStoreURL: $(AMISTAD_STORE_URL)
         AmistadAPIURL: $(AMISTAD_API_URL)
         AmistadSiteURL: $(AMISTAD_SITE_URL)
+        AmistadPrivacyURL: $(AMISTAD_PRIVACY_URL)
+        AmistadTermsURL: $(AMISTAD_TERMS_URL)
         SupabaseURL: $(SUPABASE_URL)
         SupabaseAnonKey: $(SUPABASE_ANON_KEY)
         # A donde vuelve la hoja web de Google: org.somosamistad.servidores://auth-callback. La hoja
@@ -198,5 +223,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.somosamistad.servidores
-        # La página de Servidores en la tienda (ver la de Amistad).
-        AMISTAD_STORE_URL: ""
+        # La página de esta app en la tienda: su valor está en Config/Shared.xcconfig.
+        AMISTAD_STORE_URL: $(AMISTAD_STORE_URL_SERVIDORES)

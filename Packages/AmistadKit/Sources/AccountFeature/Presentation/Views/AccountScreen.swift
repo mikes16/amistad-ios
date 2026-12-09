@@ -203,6 +203,11 @@ public struct AccountScreen: View {
                         .textStyle(.caption)
                         .foregroundStyle(palette.inkMuted)
                 }
+
+                // En Servidores, que no tiene «Más».
+                if !model.legal.isEmpty {
+                    LegalLinksView(model.legal)
+                }
             }
             .padding(Space.s20)
         }

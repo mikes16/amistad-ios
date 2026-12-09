@@ -32,10 +32,7 @@ struct RootView: View {
             .modifier(ForegroundUpkeep(container: container))
             .modifier(NotificationListener(inbox: container.notifications.inbox, opened: opened))
             .modifier(reactions)
-            .modifier(Presentations(container: container, presented: $presented, openSavedTickets: {
-                tab = .home
-                homePath.append(.myTickets)
-            }))
+            .modifier(Presentations(container: container, presented: $presented))
     }
 
     // MARK: - Pestañas
@@ -291,13 +288,11 @@ private struct RootReactions: ViewModifier {
 }
 
 /// Lo que se presenta encima de la raíz, en orden: el aviso que abrió una notificación (en hoja, que «Completar
-/// perfil» respeta), «Completar perfil», mantenimiento y versión (encima de todo) y la hoja de pago con tarjeta (se
-/// cierra si la sesión cambia).
+/// perfil» respeta), «Completar perfil», mantenimiento y versión (encima de todo, con «Mis boletos» guardados en hoja
+/// encima de la compuerta) y la hoja de pago con tarjeta (se cierra si la sesión cambia).
 private struct Presentations: ViewModifier {
     let container: AppContainer
     @Binding var presented: AppRoute?
-    /// «Ver mis boletos guardados» desde la compuerta: «Mis boletos» en Inicio.
-    let openSavedTickets: () -> Void
 
     func body(content: Content) -> some View {
         content
@@ -305,7 +300,9 @@ private struct Presentations: ViewModifier {
                 RouteSheet(route: route, close: { presented = nil })
             }
             .accountGate(container.profile)
-            .serviceGate(container.gate, openSavedTickets: openSavedTickets)
+            .serviceGate(container.gate) {
+                RouteSheet(route: .myTickets, close: { container.gate.closeSavedTickets() })
+            }
             .stripeCardSheet(container.cardSheet as? StripeCardSheet, sessionGeneration: container.session.generation)
     }
 }

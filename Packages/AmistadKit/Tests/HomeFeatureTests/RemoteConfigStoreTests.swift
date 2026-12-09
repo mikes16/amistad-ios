@@ -65,12 +65,12 @@ struct RemoteConfigStoreTests {
         let suite = "features-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let memory = HomeFeature.featuresMemory(defaults: defaults)
+        let memory = DefaultsFeaturesMemory(defaults: defaults)
         #expect(memory.remembered() == nil)
 
         let saved = Features(familySharing: true, giving: false, groups: false, guestRegistration: true, registration: false, wallet: true)
         memory.remember(saved)
-        #expect(HomeFeature.featuresMemory(defaults: defaults).remembered() == saved, "Otra corrida lee lo mismo")
+        #expect(DefaultsFeaturesMemory(defaults: defaults).remembered() == saved, "Otra corrida lee lo mismo")
 
         // Otro formato (otra versión, o algo roto) no se lee.
         let otherVersion = #"{"version":2,"familySharing":true,"giving":false,"groups":false,"guestRegistration":true,"registration":false,"wallet":true}"#

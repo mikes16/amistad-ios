@@ -126,3 +126,36 @@ public struct LoadMoreFailedRow: View {
         .frame(maxWidth: .infinity)
     }
 }
+
+/// Una opción de una lista para elegir una sola: el texto y un círculo que se llena al elegirla, en una tarjeta con
+/// 44 pt de alto para el dedo. El turno del escáner y la función de la taquilla la usan.
+public struct ChoiceRow: View {
+    @Environment(\.palette) private var palette
+    private let title: String
+    private let isSelected: Bool
+    private let action: () -> Void
+
+    public init(_ title: String, isSelected: Bool, action: @escaping () -> Void) {
+        self.title = title
+        self.isSelected = isSelected
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .textStyle(.body)
+                    .foregroundStyle(palette.ink)
+                    .multilineTextAlignment(.leading)
+                Spacer()
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isSelected ? palette.brandText : palette.inkMuted)
+            }
+            .frame(maxWidth: .infinity, minHeight: Size.touchMin, alignment: .leading)
+            .amistadCard(padding: Space.s14)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}

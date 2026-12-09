@@ -31,8 +31,8 @@ public extension LinkTarget {
         }
         let firstSegment = text.split(separator: "/", omittingEmptySubsequences: true).first.map(String.init) ?? ""
         if !text.hasPrefix("/"), firstSegment.contains(".") || firstSegment.contains(":") {
-            // Sin esquema y con punto: una dirección solo si su servidor se ve como uno (`www.…` o un dominio de la
-            // web, con puerto o sin él). Si no (`guia.pdf`), ante la duda no hay a dónde ir.
+            // Sin esquema y con punto: una dirección solo si su servidor se ve como uno (`bit.ly`, `www.…`, con puerto o
+            // sin él). Si no (`guia.pdf`), ante la duda no hay a dónde ir.
             guard looksLikeHost(firstSegment) else { return nil }
             return URL(string: "https://\(text)")
         }
@@ -55,13 +55,16 @@ public extension LinkTarget {
         return candidate.lowercased()
     }
 
-    /// Los dominios de la web que se aceptan sin esquema (además de `www.…`).
-    private static let webDomains: Set<String> = [
-        "org", "com", "net", "mx", "edu", "gob", "info", "io", "app", "church", "us", "es", "co", "tv", "me", "dev", "live",
+    /// Las extensiones de archivo que no son un dominio aunque lo parezcan (`guia.pdf`, `foto.jpg`).
+    private static let fileExtensions: Set<String> = [
+        "pdf", "jpg", "jpeg", "png", "gif", "webp", "heic", "svg", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt",
+        "csv", "rtf", "pages", "numbers", "key", "zip", "rar", "mp3", "mp4", "m4a", "mov", "wav", "html", "htm", "php",
+        "json", "xml", "js", "css", "ics", "pkpass",
     ]
 
-    /// `somosamistad.org`, `www.ejemplo.com`, `ejemplo.org:8080`: letras, números y guiones separados por puntos, que
-    /// empiezan con `www` o terminan en un dominio de la web, con un puerto opcional.
+    /// `somosamistad.org`, `bit.ly`, `www.ejemplo.com`, `ejemplo.org:8080`: letras, números y guiones separados por
+    /// puntos, con un puerto opcional, que empiezan con `www` o terminan en una etiqueta de dos o más letras que no es
+    /// una extensión de archivo conocida. Sin lista de dominios permitidos.
     private static func looksLikeHost(_ text: String) -> Bool {
         var host = Substring(text)
         if let colon = text.firstIndex(of: ":") {
@@ -73,6 +76,8 @@ public extension LinkTarget {
         guard labels.count >= 2, labels.allSatisfy({ label in
             !label.isEmpty && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
         }) else { return false }
-        return labels.first?.lowercased() == "www" || webDomains.contains(labels.last!.lowercased())
+        if labels.first?.lowercased() == "www" { return true }
+        let last = labels.last!.lowercased()
+        return last.count >= 2 && last.allSatisfy(\.isLetter) && !fileExtensions.contains(last)
     }
 }

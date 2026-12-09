@@ -20,5 +20,9 @@ query ServiceStatus {
         en
       }
     }
+    texts {
+      privacyUrl
+      termsUrl
+    }
   }
 }

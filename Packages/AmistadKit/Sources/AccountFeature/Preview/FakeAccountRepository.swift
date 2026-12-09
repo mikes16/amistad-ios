@@ -191,13 +191,13 @@ public extension MoreViewModel {
     static func preview(
         repository: any AccountRepository = FakeAccountRepository(),
         signedIn: Bool = true,
-        legalTexts: LegalTexts? = RemoteConfig.sample.texts
+        legal: LegalLinks = .sample
     ) -> MoreViewModel {
         MoreViewModel(
             repository: repository,
             session: FakeAccountSession(isSignedIn: signedIn),
             version: "1.0.0",
-            legalTexts: { legalTexts }
+            legal: { legal }
         )
     }
 }
@@ -207,7 +207,8 @@ public extension SignInViewModel {
         SignInViewModel(
             session: FakeAccountSession(isSignedIn: false, providers: providers),
             nonces: FixedAppleNonces(),
-            allowsDevToken: allowsDevToken
+            allowsDevToken: allowsDevToken,
+            legal: { .sample }
         )
     }
 }
@@ -240,4 +241,12 @@ public extension AccountViewModel {
             now: { Sample.now }
         )
     }
+}
+
+public extension LegalLinks {
+    /// El aviso de privacidad y los términos del sitio de ejemplo.
+    static let sample = LegalLinks.resolve(
+        server: RemoteConfig.sample.texts,
+        app: .app(privacy: nil, terms: nil, site: URL(string: "https://somosamistad.org")!)
+    )
 }

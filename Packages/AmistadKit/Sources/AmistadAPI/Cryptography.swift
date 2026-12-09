@@ -3,6 +3,7 @@ import CryptoKit
 #else
 import Crypto
 #endif
+import AmistadCore
 import Foundation
 
 // Toda la criptografía de la app vive en este archivo: CryptoKit en Apple y swift-crypto en Linux, con el mismo
@@ -13,7 +14,7 @@ import Foundation
 public enum Hashing {
     /// El sha256 del texto en UTF-8, en hexadecimal con minúsculas.
     public static func sha256Hex(_ text: String) -> String {
-        sha256(Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+        Hex.encode(sha256(Data(text.utf8)))
     }
 
     /// Los 32 bytes del sha256.

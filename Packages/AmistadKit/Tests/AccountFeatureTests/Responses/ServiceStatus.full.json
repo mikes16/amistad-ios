@@ -20,6 +20,10 @@
           "es": "LocalizedText.es",
           "en": "LocalizedText.en"
         }
+      },
+      "texts": {
+        "privacyUrl": "https://example.org/legaltexts/privacyUrl",
+        "termsUrl": "https://example.org/legaltexts/termsUrl"
       }
     }
   }

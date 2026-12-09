@@ -56,7 +56,7 @@ struct SessionChangeTests {
     @Test func moreDiscardsTheOtherAccount() async {
         let repository = GatedAccountRepository()
         let session = FakeAccountSession(isSignedIn: true)
-        let model = MoreViewModel(repository: repository, session: session, version: "1.2.3", legalTexts: { nil })
+        let model = MoreViewModel(repository: repository, session: session, version: "1.2.3", legal: { .none })
 
         let loading = Task { await model.load() }
         await repository.meAnswers.requested()
@@ -71,7 +71,7 @@ struct SessionChangeTests {
     @Test func moreForgetsTheAccountOfAnEndedSession() async {
         let repository = FakeAccountRepository()
         let session = FakeAccountSession(isSignedIn: true)
-        let model = MoreViewModel(repository: repository, session: session, version: "1.2.3", legalTexts: { nil })
+        let model = MoreViewModel(repository: repository, session: session, version: "1.2.3", legal: { .none })
         await model.load()
         #expect(model.me == .sample)
 

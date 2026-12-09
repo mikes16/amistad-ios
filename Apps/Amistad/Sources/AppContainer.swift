@@ -69,6 +69,8 @@ final class AppContainer {
     private let nonces: any AppleNonceProviding
     private let version: String
     private let allowsDevToken: Bool
+    /// El aviso de privacidad y los términos de la app (llaves de compilación), mientras el servidor no mande los suyos.
+    private let appLegal: LegalLinks
 
     init(
         session: any AccountSession,
@@ -83,7 +85,8 @@ final class AppContainer {
         repositories: Repositories,
         siteURL: URL,
         version: String,
-        allowsDevToken: Bool
+        allowsDevToken: Bool,
+        legal: LegalLinks
     ) {
         let remoteConfig = RemoteConfigStore(memory: featuresMemory)
         let registrationChanges = RegistrationLog()
@@ -109,17 +112,20 @@ final class AppContainer {
         self.siteURL = siteURL
         self.version = version
         self.allowsDevToken = allowsDevToken
+        appLegal = legal
         profile = CompleteProfileViewModel(repository: repositories.account, session: session)
         let serviceStatus = repositories.serviceStatus
+        // Al destaparse, Inicio vuelve a cargar (lo decide `HomeViewModel.serviceReopened`).
+        let reopened = Relay()
         let gate = ServiceGateViewModel(
             check: { try await serviceStatus.serviceStatus() },
             reminders: updateReminders,
+            reopened: { reopened.run() },
             fallbackStoreURL: storeURL,
             appName: "Amistad",
-            // En la puerta, sin servidor: los boletos guardados de la cuenta con sesión se ofrecen desde la compuerta.
-            savedTickets: { await offlineTickets.saved()?.tickets.isEmpty == false },
-            maintenanceBanner: "En mantenimiento: tus boletos guardados abren sin conexión.",
-            updateBanner: "Actualiza la app para seguir: tus boletos guardados abren sin conexión."
+            // En la puerta, sin servidor: los boletos guardados de la cuenta con sesión se ofrecen desde la compuerta,
+            // encima de ella.
+            savedTickets: { await offlineTickets.saved()?.tickets.isEmpty == false }
         )
         self.gate = gate
         home = HomeViewModel(
@@ -127,27 +133,24 @@ final class AppContainer {
             session: session,
             registrationChanges: registrationChanges,
             inviteURL: siteURL,
-            onConfig: { config in
-                remoteConfig.received(config)
-                gate.received(config.serviceStatus)
-            },
+            // La compuerta no la toma de aquí: la suya (`ServiceStatus`) trae el orden de su petición.
+            onConfig: { config in remoteConfig.received(config) },
             // Sin red en la puerta: desde el error de Inicio se llega a los boletos guardados.
             hasSavedTickets: { await offlineTickets.saved()?.tickets.isEmpty == false }
         )
+        reopened.action = { [home] in Task { await home.serviceReopened() } }
     }
 
     /// La app de verdad: la API, Supabase Auth y Firebase.
     convenience init(live services: LiveServices) {
         let api = services.api
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
         self.init(
             session: services.session,
             cardSheet: StripeCardSheet(),
-            ticketStore: RegistrationFeature.ticketStore(directory: support.appendingPathComponent("Tickets", isDirectory: true)),
-            watchStore: MessagesFeature.watchProgressStore(defaults: .standard),
-            featuresMemory: HomeFeature.featuresMemory(defaults: .standard),
-            updateReminders: AccountFeature.updateReminders(defaults: .standard),
+            ticketStore: RegistrationFeature.ticketStore(directory: ProtectedFiles.supportDirectory("Tickets")),
+            watchStore: MessagesFeature.watchProgressStore(),
+            featuresMemory: HomeFeature.featuresMemory(),
+            updateReminders: AccountFeature.updateReminders(),
             storeURL: AppInfo.storeURL,
             nonces: services.nonces,
             notifications: services.push,
@@ -169,49 +172,14 @@ final class AppContainer {
             ),
             siteURL: AppInfo.siteURL,
             version: AppInfo.version,
-            allowsDevToken: AppInfo.allowsDevToken
+            allowsDevToken: AppInfo.allowsDevToken,
+            legal: AppInfo.legal
         )
         services.gates.gate = gate
         // Lo guardado sin sesión era de una sesión que ya terminó (salvo antes del primer desbloqueo).
         let offlineTickets = offlineTickets
         let protectedData = services.isProtectedDataAvailable
         Task { await offlineTickets.launched(protectedDataAvailable: protectedData) }
-    }
-
-    /// Sin red: los repositorios falsos de cada funcionalidad, con sesión. Para vistas previas.
-    static var preview: AppContainer {
-        let registrations = FakeRegistrationRepository()
-        let tickets = FakeTicketsRepository()
-        return AppContainer(
-            session: FakeAccountSession(isSignedIn: true),
-            cardSheet: PreviewCardSheet(),
-            ticketStore: MemoryTicketStore(),
-            watchStore: MemoryWatchProgressStore(),
-            featuresMemory: MemoryFeaturesMemory(),
-            updateReminders: MemoryUpdateReminders(),
-            storeURL: nil,
-            nonces: FixedAppleNonces(),
-            notifications: PreviewNotifications(),
-            repositories: Repositories(
-                home: FakeHomeRepository(),
-                announcements: FakeAnnouncementsRepository(),
-                preferences: FakeNotificationPreferencesRepository(),
-                events: FakeEventsRepository(),
-                registration: registrations,
-                myRegistrations: registrations,
-                tickets: tickets,
-                walletPasses: tickets,
-                waitlist: tickets,
-                messages: FakeMessagesRepository(),
-                groups: FakeGroupsRepository(),
-                family: FakeFamilyRepository(),
-                account: FakeAccountRepository(),
-                serviceStatus: FakeServiceStatusRepository()
-            ),
-            siteURL: URL(string: "https://somosamistad.org")!,
-            version: "0.1.0",
-            allowsDevToken: true
-        )
     }
 
     // MARK: - View models
@@ -435,12 +403,16 @@ final class AppContainer {
             repository: repositories.account,
             session: session,
             version: version,
-            legalTexts: { [remoteConfig] in remoteConfig.value?.texts }
+            legal: { [remoteConfig, gate, appLegal] in
+                LegalLinks.resolve(server: remoteConfig.value?.texts ?? gate.texts, app: appLegal)
+            }
         )
     }
 
     func makeSignIn() -> SignInViewModel {
-        SignInViewModel(session: session, nonces: nonces, allowsDevToken: allowsDevToken)
+        SignInViewModel(session: session, nonces: nonces, allowsDevToken: allowsDevToken, legal: { [remoteConfig, gate, appLegal] in
+            LegalLinks.resolve(server: remoteConfig.value?.texts ?? gate.texts, app: appLegal)
+        })
     }
 
     func makeAccount() -> AccountViewModel {

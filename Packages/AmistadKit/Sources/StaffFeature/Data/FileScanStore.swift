@@ -191,20 +191,11 @@ final class FileScanStore: ScanStore, @unchecked Sendable {
 
     /// La llave de la cuenta en hexadecimal: un nombre de archivo seguro, sea cual sea.
     private static func hex(_ text: String) -> String {
-        Data(text.utf8).map { String(format: "%02x", $0) }.joined()
+        Hex.encode(text: text)
     }
 
     private static func unhex(_ text: String) -> String? {
-        guard !text.isEmpty, text.count % 2 == 0 else { return nil }
-        var bytes: [UInt8] = []
-        var index = text.startIndex
-        while index < text.endIndex {
-            let next = text.index(index, offsetBy: 2)
-            guard let byte = UInt8(text[index ..< next], radix: 16) else { return nil }
-            bytes.append(byte)
-            index = next
-        }
-        return String(bytes: bytes, encoding: .utf8)
+        Hex.decodeText(text)
     }
 }
 

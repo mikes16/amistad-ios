@@ -5,7 +5,11 @@
         "active": true,
         "message": null
       },
-      "update": null
+      "update": null,
+      "texts": {
+        "privacyUrl": null,
+        "termsUrl": null
+      }
     }
   }
 }

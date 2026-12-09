@@ -24,13 +24,20 @@ de una capa no se permite ahí), y cada funcionalidad tiene la misma forma: `Dom
 - la carpeta de pruebas de cada funcionalidad tiene al menos una prueba (`@Test` o `func test…`);
 - dentro de un mismo módulo (cada carpeta de `Sources/` y de `Tests/`, y cada app con `Apps/Shared/Sources`) no hay
   dos archivos `.swift` con el mismo nombre, estén en la carpeta que estén: Xcode no compila ese módulo («Filename
-  used twice») y en Linux no se ve, porque ahí las vistas no se compilan.
+  used twice») y en Linux no se ve, porque ahí las vistas no se compilan;
+- `UserDefaults` y `FileManager` solo aparecen en los almacenes (`STORES`, la tabla de lo que se guarda en el
+  teléfono): lo que se guarda tiene dueño y reglas, y un archivo nuevo que guarda algo se agrega a la lista a
+  propósito (y a la tabla de privacidad);
+- ningún archivo de producción (el paquete y las apps, fuera de una carpeta `Preview/`) nombra un tipo declarado en
+  una carpeta `Preview/`: los falsos y los ejemplos son solo para vistas previas y pruebas.
 
 Los comentarios y el texto entre comillas no cuentan para ninguna regla.
 
     python3 scripts/check_architecture.py               # revisa el repositorio
     python3 scripts/check_architecture.py --self-test   # prueba el propio script con casos armados
 """
+from __future__ import annotations
+
 import dataclasses
 import pathlib
 import re
@@ -74,6 +81,47 @@ SINGLE_FILE = {
     "AVFoundation": "Packages/AmistadKit/Sources/StaffFeature/Presentation/Views/QRCamera.swift",
     "AudioToolbox": "Packages/AmistadKit/Sources/StaffFeature/Presentation/Views/DoorSound.swift",
 }
+
+# Los almacenes: los únicos archivos de producción que leen o escriben `UserDefaults` o archivos (`FileManager`). Es la
+# tabla de lo que se guarda en el teléfono (docs/ARQUITECTURA.md, «Lo que se guarda en el teléfono»).
+STORES = {
+    # Los archivos protegidos de todos los almacenes en archivos, y su carpeta en Application Support.
+    "Packages/AmistadKit/Sources/AmistadCore/Storage/ProtectedFiles.swift",
+    # Boletos (Amistad); listas, permisos, entradas marcadas y cobros sin confirmar (Servidores).
+    "Packages/AmistadKit/Sources/RegistrationFeature/Data/FileTicketStore.swift",
+    "Packages/AmistadKit/Sources/StaffFeature/Data/FileRosterStore.swift",
+    "Packages/AmistadKit/Sources/StaffFeature/Data/FileScanStore.swift",
+    "Packages/AmistadKit/Sources/StaffFeature/Data/FilePendingChargeStore.swift",
+    # Preferencias del teléfono: funciones encendidas, «Seguir viendo», el aviso de versión pospuesto y cuándo entró
+    # cada cuenta en Servidores.
+    "Packages/AmistadKit/Sources/HomeFeature/Data/DefaultsFeaturesMemory.swift",
+    "Packages/AmistadKit/Sources/MessagesFeature/Data/DefaultsWatchProgressStore.swift",
+    "Packages/AmistadKit/Sources/AccountFeature/Data/DefaultsUpdateReminders.swift",
+    "Packages/AmistadKit/Sources/StaffFeature/Data/DefaultsAccountPresence.swift",
+    # El id de esta instalación y la marca de que esta instalación ya limpió el llavero.
+    "Apps/Shared/Sources/AppInfo.swift",
+    "Apps/Shared/Sources/SupabaseAuthenticator.swift",
+}
+# Lo que lee o escribe en el teléfono: `UserDefaults` (también por `@AppStorage`/`@SceneStorage`), archivos y sus
+# carpetas (`FileManager`, `FileHandle`, `NSTemporaryDirectory()`, `URL.documentsDirectory`…, `write(to:)`).
+STORAGE = re.compile(
+    r"\b(UserDefaults|FileManager|AppStorage|SceneStorage|FileHandle|NSTemporaryDirectory|NSHomeDirectory|"
+    r"NSKeyedArchiver|documentsDirectory|cachesDirectory|applicationSupportDirectory|temporaryDirectory|"
+    r"homeDirectory|createFile)\b|(\.write\((?:to|toFile|atomically):)"
+)
+# Un `extension` al principio de una línea, y un miembro estático de un tipo (los de Preview/: `.preview`, `.sample`…).
+EXTENSION = re.compile(r"^(?:(?:public|package|internal|fileprivate|private)\s+)?extension\s+([A-Za-z_][\w.]*)")
+STATIC_MEMBER = re.compile(
+    r"^\s+(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private|nonisolated)\s+)*"
+    r"(?:static|class)\s+(?:let|var|func)\s+([A-Za-z_]\w*)"
+)
+# Los nombres de los ejemplos: también se buscan sin el tipo (`legal: .sample`).
+PREVIEW_MEMBER = re.compile(r"^(?:preview|sample)\w*$")
+# Un tipo declarado al principio de una línea (no anidado), con sus atributos y modificadores.
+TOP_LEVEL_DECLARATION = re.compile(
+    r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private|open|final|nonisolated|indirect)\s+)*"
+    r"(?:struct|class|enum|actor|typealias|protocol)\s+([A-Za-z_]\w*)"
+)
 
 # Qué funcionalidades entran en cada app. Lo de Servidores no entra en Amistad; lo que es solo de Amistad (toda
 # funcionalidad que no esté en estas dos listas) no entra en Servidores ni en Apps/Shared, que compila en las dos.
@@ -132,6 +180,8 @@ class Layout:
     """Dónde está cada cosa. La autoprueba arma el mismo árbol en una carpeta temporal."""
 
     root: pathlib.Path
+    # Los almacenes (`STORES`); la autoprueba nombra los de su árbol.
+    stores: frozenset = frozenset(STORES)
 
     @property
     def sources(self) -> pathlib.Path:
@@ -470,6 +520,97 @@ def check_file_names(layout: Layout, problems: list[str]) -> None:
                 )
 
 
+def production(layout: Layout) -> list[pathlib.Path]:
+    """Lo que entra a las apps: el paquete y las apps (sin pruebas)."""
+    return layout.swift(layout.sources) + layout.swift(layout.apps)
+
+
+def is_preview(path: pathlib.Path) -> bool:
+    return "Preview" in path.parts
+
+
+def check_storage(layout: Layout, problems: list[str]) -> None:
+    """Lo que se guarda en el teléfono vive en sus almacenes, y solo ahí. Cada almacén de la lista existe."""
+    for store in sorted(layout.stores):
+        if not (layout.root / store).is_file():
+            problems.append(f"STORES nombra {store}, que no existe: quítalo de la lista o corrige la ruta")
+    for path in production(layout):
+        if layout.name(path) in layout.stores:
+            continue
+        for number, line in lines(path):
+            for match in STORAGE.finditer(line):
+                problems.append(
+                    f"{layout.name(path)}:{number}: {match.group(1) or match.group(2)} fuera de un almacén; lo que se "
+                    "guarda en el teléfono va en un almacén de STORES (scripts/check_architecture.py) y en su tabla del "
+                    "documento"
+                )
+
+
+def preview_blocks(numbered: list[tuple[int, str]]) -> set[int]:
+    """Las líneas dentro de un `#Preview { … }`: ahí sí van los ejemplos de Preview/ (`.preview`, `.samples`)."""
+    inside: set[int] = set()
+    depth = 0
+    for number, line in numbered:
+        if depth == 0 and "#Preview" in line:
+            depth = line.count("{") - line.count("}")
+            inside.add(number)
+            if depth <= 0:
+                depth = 0 if "{" in line else 1
+            continue
+        if depth > 0:
+            inside.add(number)
+            depth += line.count("{") - line.count("}")
+            depth = max(depth, 0)
+    return inside
+
+
+def check_preview_types(layout: Layout, problems: list[str]) -> None:
+    """Los falsos y los ejemplos (`Preview/`) no entran al código de producción."""
+    declared: dict[str, str] = {}
+    # Los miembros estáticos que Preview/ agrega a un tipo (`AppContainer.preview`, `RemoteConfig.sample`).
+    members: dict[str, str] = {}
+    for path in production(layout):
+        if is_preview(path):
+            extended = None
+            for _, line in lines(path):
+                match = TOP_LEVEL_DECLARATION.match(line)
+                if match:
+                    declared.setdefault(match.group(1), layout.name(path))
+                extension = EXTENSION.match(line)
+                if extension:
+                    extended = extension.group(1).split(".")[-1]
+                elif line.startswith("}"):
+                    extended = None
+                member = STATIC_MEMBER.match(line)
+                if extended and member:
+                    members.setdefault(f"{extended}.{member.group(1)}", layout.name(path))
+                    if PREVIEW_MEMBER.match(member.group(1)):
+                        members.setdefault(f".{member.group(1)}", layout.name(path))
+    member_patterns = {
+        name: re.compile(rf"(?<![\w)\]]){re.escape(name)}\b" if name.startswith(".") else rf"\b{re.escape(name)}\b")
+        for name in members
+    }
+    for path in production(layout):
+        if is_preview(path):
+            continue
+        numbered = lines(path)
+        previews = preview_blocks(numbered)
+        for number, line in numbered:
+            for name in sorted(set(IDENTIFIER.findall(line)) & declared.keys()):
+                problems.append(
+                    f"{layout.name(path)}:{number}: usa {name}, que es de Preview/ ({declared[name]}); los falsos y los "
+                    "ejemplos son solo para vistas previas y pruebas"
+                )
+            if number in previews:
+                continue
+            for name, pattern in member_patterns.items():
+                if pattern.search(line):
+                    problems.append(
+                        f"{layout.name(path)}:{number}: usa {name}, que es de Preview/ ({members[name]}); los falsos y "
+                        "los ejemplos son solo para vistas previas y pruebas"
+                    )
+
+
 def run(layout: Layout) -> tuple[list[str], list[str]]:
     all_features = features(layout)
     problems: list[str] = []
@@ -484,6 +625,8 @@ def run(layout: Layout) -> tuple[list[str], list[str]]:
     check_views(layout, all_features, problems)
     check_test_folders(layout, all_features, problems)
     check_file_names(layout, problems)
+    check_storage(layout, problems)
+    check_preview_types(layout, problems)
     return all_features, problems
 
 
@@ -561,7 +704,9 @@ def feature_tree(feature: str, thing: str) -> dict[str, str]:
             "import AmistadCore\n\n"
             f"public actor Fake{thing}sRepository: {thing}sRepository {{\n"
             f"    public func all() async throws -> [{thing}] {{ [] }}\n}}\n\n"
-            f"/// Preview/ puede nombrar tipos de Data/.\ntypealias Live = GraphQL{thing}sRepository\n"
+            f"/// Preview/ puede nombrar tipos de Data/.\ntypealias Live = GraphQL{thing}sRepository\n\n"
+            f"public extension {thing}sViewModel {{\n    static func preview(repository: Any?) -> {thing}sViewModel {{ fatalError() }}\n"
+            f"    static let sample{thing} = 1\n}}\n"
         ),
         f"{TESTS}/{feature}Tests/{thing}sTests.swift": (
             f"@testable import {feature}\nimport Testing\n\n@Test func {thing.lower()}s() {{}}\n"
@@ -577,6 +722,17 @@ def base_tree() -> dict[str, str]:
         f"{SOURCES}/StaffFeature/Presentation/Views/QRCamera.swift": "import AVFoundation\nimport SwiftUI\n",
         f"{SOURCES}/StaffFeature/Presentation/Views/DoorSound.swift": "import AudioToolbox\n",
         f"{SOURCES}/AmistadDesign/Theme.swift": "import SwiftUI\n",
+        f"{SOURCES}/AmistadCore/Storage/ProtectedFiles.swift": (
+            "import Foundation\n\npublic struct ProtectedFiles {\n"
+            "    public static let root = FileManager.default.temporaryDirectory\n}\n"
+        ),
+        f"{SOURCES}/AccountFeature/Data/DefaultsUpdateReminders.swift": (
+            "import Foundation\n\nstruct DefaultsUpdateReminders {\n    let defaults: UserDefaults = .standard\n}\n"
+        ),
+        "Apps/Shared/Sources/AppInfo.swift": (
+            "import Foundation\n\n/// Un comentario que dice UserDefaults no cuenta.\n"
+            "enum AppInfo {\n    static let id = UserDefaults.standard.string(forKey: \"UserDefaults\")\n}\n"
+        ),
         f"{TESTS}/AmistadTestSupport/RecordingAPI.swift": (
             "import AmistadAPI\nimport Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n"
         ),
@@ -610,6 +766,14 @@ def replace(path: str, text: str):
 
 
 PRESENTATION_API = "la presentación importa AmistadAPI"
+APP_PREVIEW = "Apps/Amistad/Sources/Preview/AppContainer+Preview.swift"
+CONTAINER_PREVIEW = "import SwiftUI\n\nextension AppContainer {\n    static var preview: AppContainer { fatalError() }\n}\n"
+# Los almacenes del árbol de la autoprueba.
+SELF_TEST_STORES = frozenset({
+    f"{SOURCES}/AmistadCore/Storage/ProtectedFiles.swift",
+    f"{SOURCES}/AccountFeature/Data/DefaultsUpdateReminders.swift",
+    "Apps/Shared/Sources/AppInfo.swift",
+})
 
 # (qué se prueba, cambio sobre el árbol base, texto que debe aparecer en algún problema; None = ninguno).
 CASES = [
@@ -719,6 +883,52 @@ CASES = [
         "Apps/Amistad/Sources/Navigation/PushManager.swift", "import SwiftUI\n"), "el nombre PushManager.swift se repite"),
     ("dos apps con el mismo nombre sí se puede", lambda tree: tree.__setitem__(
         "Apps/Servidores/Sources/AmistadApp.swift", "import SwiftUI\n"), None),
+    # Lo que se guarda en el teléfono, solo en sus almacenes.
+    ("un view model usa UserDefaults", after(VIEW_MODEL, "let flag = UserDefaults.standard.bool(forKey: \"x\")\n"),
+     "UserDefaults fuera de un almacén"),
+    ("una app usa FileManager", after(APP, "let folder = FileManager.default.temporaryDirectory\n"), "FileManager fuera de un almacén"),
+    ("la entrada de una funcionalidad nombra UserDefaults", after(
+        f"{SOURCES}/DemoFeature/DemoFeature.swift", "public func memory(defaults: UserDefaults) {}\n"), "UserDefaults fuera de un almacén"),
+    ("un falso de Preview/ tampoco", after(
+        f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "let files = FileManager.default\n"), "FileManager fuera de un almacén"),
+    ("los almacenes de la lista sí", lambda tree: None, None),
+    ("@AppStorage en una vista", after(SCREEN, "struct Flag: View {\n    @AppStorage(\"x\") var x = false\n    var body: some View { EmptyView() }\n}\n"),
+     "AppStorage fuera de un almacén"),
+    ("escribir en Documents", after(VIEW_MODEL, "func save(_ data: Data) { try? data.write(to: URL.documentsDirectory.appending(path: \"x\")) }\n"),
+     "documentsDirectory fuera de un almacén"),
+    ("write(to:) con una carpeta de otro lado", after(VIEW_MODEL, "func save(_ data: Data, at url: URL) { try? data.write(to: url) }\n"),
+     ".write(to: fuera de un almacén"),
+    ("FileHandle en la temporal", after(APP, "let handle = FileHandle(forWritingAtPath: NSTemporaryDirectory() + \"x\")\n"),
+     "FileHandle fuera de un almacén"),
+    ("STORES nombra un archivo que ya no existe", lambda tree: tree.pop(f"{SOURCES}/AccountFeature/Data/DefaultsUpdateReminders.swift"),
+     "STORES nombra Packages/AmistadKit/Sources/AccountFeature/Data/DefaultsUpdateReminders.swift, que no existe"),
+    # Lo de Preview/ no entra a producción.
+    ("un view model usa un falso por omisión", after(
+        VIEW_MODEL, "func make(repository: any ThingsRepository = FakeThingsRepository()) {}\n"),
+     "usa FakeThingsRepository, que es de Preview/"),
+    ("una app usa un falso", after(APP, "let fake = FakeItemsRepository()\n"), "usa FakeItemsRepository, que es de Preview/"),
+    ("el Preview/ de una app sí", lambda tree: tree.__setitem__(
+        "Apps/Amistad/Sources/Preview/AppContainer+Preview.swift", "import DemoFeature\n\nlet preview = FakeThingsRepository()\n"), None),
+    ("un tipo anidado de Preview/ no cuenta", after(
+        f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "public enum Samples {\n    public struct Thing2 {}\n}\n"
+    ), None),
+    ("el contenedor de vista previa fuera de un #Preview", lambda tree: (
+        tree.__setitem__(APP_PREVIEW, CONTAINER_PREVIEW), after(APP, "let container = AppContainer.preview\n")(tree),
+    ), "usa AppContainer.preview, que es de Preview/"),
+    ("el contenedor de vista previa dentro de un #Preview sí", lambda tree: (
+        tree.__setitem__(APP_PREVIEW, CONTAINER_PREVIEW),
+        after(APP, "#Preview {\n    RootView()\n        .environment(AppContainer.preview)\n}\n")(tree),
+    ), None),
+    ("un ejemplo de Preview/ sin su tipo", after(VIEW_MODEL, "let first = .sampleThing\n"), "usa .sampleThing, que es de Preview/"),
+    ("un ejemplo de Preview/ con su tipo", after(DOMAIN, "let first = ThingsViewModel.sampleThing\n"),
+     "usa ThingsViewModel.sampleThing, que es de Preview/"),
+    ("la fábrica .preview() fuera de un #Preview", after(
+        f"{SOURCES}/DemoFeature/DemoFeature.swift", "let model = ThingsViewModel.preview(repository: nil)\n"),
+     "usa ThingsViewModel.preview, que es de Preview/"),
+    ("un tipo de Preview/ declarado al principio sí", lambda tree: (
+        after(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "@MainActor public final class CounterBox {}\n")(tree),
+        after(DOMAIN, "let box: CounterBox? = nil\n")(tree),
+    ), "usa CounterBox, que es de Preview/"),
     # La anatomía.
     ("falta Preview/", lambda tree: tree.pop(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift"), "falta la carpeta Preview/"),
 ]
@@ -735,7 +945,7 @@ def self_test() -> None:
                 path = root / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
-            _, problems = run(Layout(root))
+            _, problems = run(Layout(root, stores=SELF_TEST_STORES))
             if expected is None and problems:
                 failures.append(f"«{title}»: no debía haber problemas y hubo:\n    " + "\n    ".join(problems))
             elif expected is not None and not any(expected in problem for problem in problems):

@@ -94,7 +94,7 @@ public struct EventDetailScreen<Registration: View>: View {
 
             if let error = model.detailError {
                 VStack(alignment: .leading, spacing: Space.s8) {
-                    Banner("No pudimos cargar todo el evento. \(error.message)", tone: .warning)
+                    Banner(Sentences.join("No pudimos cargar todo el evento.", error.message), tone: .warning)
                     Button("Reintentar") {
                         Task { await model.load() }
                     }

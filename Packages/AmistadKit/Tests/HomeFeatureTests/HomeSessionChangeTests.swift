@@ -27,6 +27,7 @@ struct HomeSessionChangeTests {
         HomeViewModel(
             repository: repository,
             session: session,
+            registrationChanges: RegistrationChangeCounter(),
             inviteURL: URL(string: "https://somosamistad.org")!,
             onConfig: { _ in },
             now: { Sample.now }

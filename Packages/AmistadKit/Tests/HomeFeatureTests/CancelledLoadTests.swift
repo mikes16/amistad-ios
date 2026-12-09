@@ -11,7 +11,7 @@ struct HomeCancelledLoadTests {
     @Test func aCancelledLoadIsNotAnErrorAndIsAskedAgain() async {
         let repository = FakeHomeRepository()
         let model = HomeViewModel(
-            repository: repository, session: FixedSession(isSignedIn: true), inviteURL: URL(string: "https://somosamistad.org")!,
+            repository: repository, session: FixedSession(isSignedIn: true), registrationChanges: RegistrationChangeCounter(), inviteURL: URL(string: "https://somosamistad.org")!,
             now: { Sample.now }
         )
         await repository.setFailure(URLError(.cancelled))
@@ -24,13 +24,33 @@ struct HomeCancelledLoadTests {
     }
 }
 
+/// Al destaparse la compuerta (terminó el mantenimiento), Inicio vuelve a cargar: no se queda el error.
+@MainActor
+@Suite("Inicio: al destaparse la compuerta")
+struct HomeReopenTests {
+    @Test func whenTheGateReopensHomeLoadsAgain() async {
+        let repository = FakeHomeRepository()
+        let model = HomeViewModel(
+            repository: repository, session: FixedSession(isSignedIn: true), registrationChanges: RegistrationChangeCounter(),
+            inviteURL: URL(string: "https://somosamistad.org")!, now: { Sample.now }
+        )
+        await repository.setFailure(AppError(.maintenance, code: "maintenance"))
+        await model.load()
+        #expect(model.state.error?.reason == .maintenance)
+        await repository.setFailure(nil)
+        await model.serviceReopened()
+        #expect(model.state == .loaded(.sample))
+    }
+}
+
 /// Sin red en la puerta, Inicio solo pinta su error: si hay boletos guardados en el teléfono, desde ahí se llega a ellos.
 @MainActor
 @Suite("Inicio: los boletos guardados desde el error")
 struct HomeSavedTicketsTests {
     private func model(_ repository: FakeHomeRepository, signedIn: Bool = true, saved: Bool) -> HomeViewModel {
         HomeViewModel(
-            repository: repository, session: FixedSession(isSignedIn: signedIn), inviteURL: URL(string: "https://somosamistad.org")!,
+            repository: repository, session: FixedSession(isSignedIn: signedIn), registrationChanges: RegistrationChangeCounter(),
+            inviteURL: URL(string: "https://somosamistad.org")!,
             hasSavedTickets: { saved }, now: { Sample.now }
         )
     }
@@ -68,7 +88,8 @@ struct HomeSavedTicketsTests {
         for change in [{ (session: FixedSession) in session.switchAccount() }, { $0.isSignedIn = false }] {
             let session = FixedSession(isSignedIn: true)
             let model = HomeViewModel(
-                repository: repository, session: session, inviteURL: URL(string: "https://somosamistad.org")!,
+                repository: repository, session: session, registrationChanges: RegistrationChangeCounter(),
+                inviteURL: URL(string: "https://somosamistad.org")!,
                 hasSavedTickets: {
                     change(session)
                     return true

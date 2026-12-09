@@ -104,22 +104,6 @@ public actor FakeNotificationPreferencesRepository: NotificationPreferencesRepos
     }
 }
 
-/// El registro del teléfono sin red: solo anota.
-public actor FakeDeviceRegistry: DeviceRegistry {
-    public private(set) var registered: [(installationId: String, pushToken: String?)] = []
-    public private(set) var unregistered: [String] = []
-
-    public init() {}
-
-    public func register(installationId: String, pushToken: String?) async throws {
-        registered.append((installationId, pushToken))
-    }
-
-    public func unregister(installationId: String) async throws {
-        unregistered.append(installationId)
-    }
-}
-
 // MARK: - View models de ejemplo
 
 public extension AnnouncementsViewModel {

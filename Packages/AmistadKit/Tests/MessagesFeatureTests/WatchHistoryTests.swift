@@ -256,11 +256,11 @@ struct WatchHistoryTests {
 
     @Test func theDefaultsStoreKeepsWhatItSavesWithItsOwner() async throws {
         let defaults = try #require(UserDefaults(suiteName: "watch-\(UUID().uuidString)"))
-        let store = MessagesFeature.watchProgressStore(defaults: defaults)
+        let store = DefaultsWatchProgressStore(defaults: defaults)
         #expect(await store.load() == nil)
         let entry = WatchProgress(messageId: "m_1", seconds: 754.5, duration: 2520, watchedAt: Sample.now, finished: false)
         await store.save(SavedWatchProgress(owner: "cuenta-1", entries: [entry]))
-        #expect(await MessagesFeature.watchProgressStore(defaults: defaults).load() == SavedWatchProgress(owner: "cuenta-1", entries: [entry]))
+        #expect(await DefaultsWatchProgressStore(defaults: defaults).load() == SavedWatchProgress(owner: "cuenta-1", entries: [entry]))
         await store.save(SavedWatchProgress(owner: nil, entries: [entry]))
         #expect(await store.load()?.owner == nil)
 

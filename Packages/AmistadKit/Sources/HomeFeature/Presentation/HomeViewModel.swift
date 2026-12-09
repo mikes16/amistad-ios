@@ -37,7 +37,7 @@ public final class HomeViewModel {
     public init(
         repository: any HomeRepository,
         session: any SessionStatus,
-        registrationChanges: any RegistrationChanges = RegistrationChangeCounter(),
+        registrationChanges: any RegistrationChanges,
         inviteURL: URL,
         onConfig: @escaping @MainActor (RemoteConfig) -> Void = { _ in },
         hasSavedTickets: @escaping @MainActor () async -> Bool = { false },
@@ -79,6 +79,12 @@ public final class HomeViewModel {
     /// Las secciones de Inicio, ya decididas. `nil` mientras no ha llegado lo público.
     public var content: HomeContent? {
         state.value.map { HomeContent(feed: $0, mine: mine, now: now(), site: inviteURL, isSignedIn: session.isSignedIn) }
+    }
+
+    /// Terminó el mantenimiento o se aceptó la versión (la compuerta se destapó): Inicio vuelve a cargar, para que no
+    /// se quede el error ni lo de antes del bloqueo.
+    public func serviceReopened() async {
+        await load()
     }
 
     public func load() async {

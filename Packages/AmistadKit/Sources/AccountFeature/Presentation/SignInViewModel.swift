@@ -30,11 +30,23 @@ public final class SignInViewModel {
     private let nonces: any AppleNonceProviding
     private var pendingNonce: AppleNonce?
 
-    public init(session: any AccountSession, nonces: any AppleNonceProviding, allowsDevToken: Bool) {
+    private let legalLinks: @MainActor () -> LegalLinks
+
+    /// - Parameter legal: el aviso de privacidad y los términos, que se ven junto a los botones para entrar.
+    public init(
+        session: any AccountSession,
+        nonces: any AppleNonceProviding,
+        allowsDevToken: Bool,
+        legal: @escaping @MainActor () -> LegalLinks = { .none }
+    ) {
         self.session = session
         self.nonces = nonces
         self.allowsDevToken = allowsDevToken
+        legalLinks = legal
     }
+
+    /// El aviso de privacidad y los términos.
+    public var legal: LegalLinks { legalLinks() }
 
     public var offersApple: Bool { session.providers.contains(.apple) }
     public var offersGoogle: Bool { session.providers.contains(.google) }

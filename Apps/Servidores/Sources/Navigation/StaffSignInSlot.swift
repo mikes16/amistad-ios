@@ -1,4 +1,5 @@
 import AccountFeature
+import AmistadDesign
 import SwiftUI
 
 /// Los botones para entrar de la entrada de Servidores, con su view model guardado en un `@State`.
@@ -15,6 +16,9 @@ struct StaffSignInSlot: View {
     }
 
     var body: some View {
-        SignInButtons(model: model)
+        VStack(spacing: Space.s14) {
+            SignInButtons(model: model)
+            LegalLinksView(model.legal)
+        }
     }
 }

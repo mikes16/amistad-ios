@@ -6,19 +6,23 @@ import Observation
 ///
 /// Se entera por dos lados: el cliente de la API avisa cada respuesta (`observed`: el error de mantenimiento o de versión
 /// obligatoria, con el mensaje del panel y la tienda, o que pasó las compuertas, con el orden en que salió su petición) y
-/// la configuración (`received`: `maintenance` y `update`, que trae Inicio y la operación propia `ServiceStatus`, que se
-/// pide al abrir, al volver al frente, con «Reintentar», cada minuto mientras el mantenimiento está a la vista y al
-/// destaparse).
+/// la configuración (`received`: `maintenance`, `update` y `texts` de la operación propia `ServiceStatus`, que se pide
+/// al abrir, al volver al frente, con «Reintentar», cada minuto mientras el mantenimiento está a la vista y al
+/// destaparse, con el orden en que salió su petición).
 ///
-/// **Una sola regla: manda lo más nuevo.** Tapa una respuesta con mantenimiento o versión obligatoria, o una
-/// configuración que lo dice. Destapa una respuesta que pasa las compuertas y salió después de la que tapó, o una
-/// configuración que ya no lo dice. Una respuesta que salió antes que la última que pasó no tapa (llegó tarde).
+/// **Una sola regla: manda lo más nuevo.** Cada respuesta y cada configuración tiene el orden en que salió su petición;
+/// la configuración va justo después de la señal de su misma respuesta (lo que dice es más preciso que «pasó»). Tapa
+/// lo más nuevo que dice mantenimiento o versión obligatoria; destapa lo más nuevo que pasó (una respuesta o una
+/// configuración que ya no lo dice). Lo que salió antes que la última que pasó no tapa (llegó tarde), y lo que salió
+/// antes que lo que tapó no destapa ni cambia lo que se ve.
 ///
 /// - Con mantenimiento o versión obligatoria la app se tapa (`presentation`): mantenimiento con el mensaje del panel y
 ///   «Reintentar»; versión con su mensaje, la tienda (la del servidor, o la de la app si el servidor no la manda) y «Ya
-///   actualicé». Lo que no se debe tapar lo dice quien llama (`keepsWorking`: en Servidores, todo lo que funciona sin red;
-///   en Amistad, «Mis boletos» guardados después de «Ver mis boletos guardados»): entonces se avisa arriba.
-/// - Al destaparse se avisa (`reopened`: lo pendiente se sube) y se vuelve a pedir la configuración.
+///   actualicé». Lo que no se debe tapar lo dice quien llama (`keepsWorking`: en Servidores, todo lo que funciona sin
+///   red): entonces se avisa arriba. En Amistad, «Ver mis boletos guardados» los presenta encima de la compuerta, que
+///   sigue ahí al cerrarlos.
+/// - Al destaparse se avisa (`reopened`: lo pendiente se sube y lo que se ve vuelve a cargar) y se vuelve a pedir la
+///   configuración.
 /// - Una versión recomendada (y no obligatoria) es un aviso que se puede cerrar («Ahora no»): vuelve pasados
 ///   `remindAfterDays` días (con 0, no vuelve para esa versión). No se ve mientras la app está tapada.
 @MainActor
@@ -52,18 +56,33 @@ public final class ServiceGateViewModel {
     public private(set) var block: Block?
     /// Se está preguntando por el estado (al abrir, al volver al frente o con «Reintentar»).
     public private(set) var isChecking = false
+    /// El aviso de privacidad y los términos de la última configuración que llegó (`texts`), si los mandó.
+    public private(set) var texts: LegalTexts?
     /// Con la app tapada, hay boletos guardados de la cuenta con sesión: la pantalla ofrece verlos (Amistad).
     public private(set) var offersSavedTickets = false
-    /// Se eligió «Ver mis boletos guardados»: la app se destapa (con el aviso arriba) hasta que termine el bloqueo.
+    /// Se eligió «Ver mis boletos guardados»: se presentan encima de la compuerta, que no se quita.
     public private(set) var isShowingSavedTickets = false
     /// La configuración que se volvió a pedir al destaparse.
     public private(set) var reopenRefresh: Task<Void, Never>?
 
     private var storedRecommendation: Recommendation?
-    /// El orden de la última respuesta que pasó, de la que tapó y de la más nueva que se vio.
-    private var lastPassed: UInt64 = 0
-    private var closedAt: UInt64 = 0
+    /// Dónde va algo en el orden de «lo más nuevo»: la señal de la petición `n` en `(n, 0)` y su configuración justo
+    /// después, en `(n, k)`, con `k ≥ 1` el número de configuración que llegó (así dos sin orden de petición tampoco
+    /// empatan).
+    private struct Position: Comparable {
+        var request: UInt64
+        var configuration: UInt64 = 0
+
+        static func < (lhs: Position, rhs: Position) -> Bool {
+            (lhs.request, lhs.configuration) < (rhs.request, rhs.configuration)
+        }
+    }
+
+    /// Lo último que pasó y lo que tapó. `latest` es el orden de la petición más nueva que se vio.
+    private var lastPassed = Position(request: 0)
+    private var closedAt = Position(request: 0)
     private var latest: UInt64 = 0
+    private var configurations: UInt64 = 0
     private let check: @MainActor () async throws -> ServiceStatus
     private let reminders: any UpdateReminders
     private let now: @MainActor () -> Date
@@ -107,11 +126,10 @@ public final class ServiceGateViewModel {
         self.updateBanner = updateBanner
     }
 
-    /// Cómo se muestra. Con `keepsWorking` (hay trabajo que no se debe tapar), o después de «Ver mis boletos guardados»,
-    /// se avisa arriba en vez de tapar.
+    /// Cómo se muestra. Con `keepsWorking` (hay trabajo que no se debe tapar) se avisa arriba en vez de tapar.
     public func presentation(keepsWorking: Bool) -> Presentation {
         guard let block else { return .none }
-        return keepsWorking || isShowingSavedTickets ? .banner(block) : .cover(block)
+        return keepsWorking ? .banner(block) : .cover(block)
     }
 
     /// El aviso de una versión recomendada, solo con la app destapada.
@@ -123,7 +141,7 @@ public final class ServiceGateViewModel {
     public func bannerText(_ block: Block) -> String {
         switch block {
         case .maintenance: maintenanceBanner
-        case .updateRequired(_, let storeURL): storeURL == nil ? "\(updateBanner) \(storeHint)" : updateBanner
+        case .updateRequired(_, let storeURL): storeURL == nil ? Sentences.join(updateBanner, storeHint) : updateBanner
         }
     }
 
@@ -135,32 +153,34 @@ public final class ServiceGateViewModel {
     /// Lo que el cliente de la API vio en una respuesta.
     public func observed(_ signal: GateSignal) {
         latest = max(latest, signal.sent)
+        let position = Position(request: signal.sent)
         guard let error = signal.error else {
-            lastPassed = max(lastPassed, signal.sent)
-            if block != nil, signal.sent > closedAt { open(askAgain: true) }
+            passed(at: position, askAgain: true)
             return
         }
-        // Salió antes que una que ya pasó: llegó tarde y no cuenta.
-        guard signal.sent > lastPassed else { return }
         switch error.reason {
         case .maintenance:
-            close(.maintenance(message: error.message), at: signal.sent)
+            close(.maintenance(message: error.message), at: position)
         case .updateRequired:
-            close(.updateRequired(message: error.message, storeURL: error.storeURL ?? fallbackStoreURL), at: signal.sent)
+            close(.updateRequired(message: error.message, storeURL: error.storeURL ?? fallbackStoreURL), at: position)
         case .offline, .unauthenticated, .sessionUnverified, .failed:
             break
         }
     }
 
-    /// Lo que dijo la configuración (cuenta como lo más nuevo que se vio).
+    /// Lo que dijo la configuración, en el orden de su petición (sin orden: justo después de lo más nuevo que se vio).
     public func received(_ status: ServiceStatus) {
+        if let order = status.requestOrder { latest = max(latest, order) }
+        configurations += 1
+        let position = Position(request: status.requestOrder ?? latest, configuration: configurations)
+        if let texts = status.texts { self.texts = texts }
         if status.maintenance.active {
-            close(.maintenance(message: status.maintenance.message?.localized.nonEmpty ?? AppError(.maintenance).message), at: latest)
+            close(.maintenance(message: status.maintenance.message?.localized.nonEmpty ?? AppError(.maintenance).message), at: position)
         } else if let update = status.update, update.required {
             let message = update.message?.localized.nonEmpty ?? AppError(.updateRequired).message
-            close(.updateRequired(message: message, storeURL: update.storeLink ?? fallbackStoreURL), at: latest)
-        } else if block != nil {
-            open(askAgain: false)
+            close(.updateRequired(message: message, storeURL: update.storeLink ?? fallbackStoreURL), at: position)
+        } else {
+            passed(at: position, askAgain: false)
         }
         storedRecommendation = recommendation(status).flatMap { remindsAgain($0, after: status.update?.remindAfterDays ?? 0) ? $0 : nil }
     }
@@ -200,10 +220,15 @@ public final class ServiceGateViewModel {
         offersSavedTickets = has && block != nil
     }
 
-    /// «Ver mis boletos guardados»: se destapa (con el aviso arriba) hasta que termine el bloqueo.
+    /// «Ver mis boletos guardados»: se presentan encima de la compuerta, que sigue tapando lo demás.
     public func showSavedTickets() {
         guard block != nil, offersSavedTickets else { return }
         isShowingSavedTickets = true
+    }
+
+    /// Se cerraron los boletos guardados: la compuerta sigue ahí.
+    public func closeSavedTickets() {
+        isShowingSavedTickets = false
     }
 
     /// «Ahora no» en el aviso de versión recomendada.
@@ -213,9 +238,18 @@ public final class ServiceGateViewModel {
         storedRecommendation = nil
     }
 
-    private func close(_ block: Block, at sent: UInt64) {
+    /// Tapa, si es lo más nuevo: no si salió antes que lo último que pasó (llegó tarde), ni si salió antes que lo que
+    /// ya tapa (lo que se ve es lo más nuevo).
+    private func close(_ block: Block, at position: Position) {
+        guard position > lastPassed, position > closedAt else { return }
         self.block = block
-        closedAt = max(closedAt, sent)
+        closedAt = position
+    }
+
+    /// Pasó: destapa si salió después de lo que tapó.
+    private func passed(at position: Position, askAgain: Bool) {
+        lastPassed = max(lastPassed, position)
+        if block != nil, position > closedAt { open(askAgain: askAgain) }
     }
 
     private func open(askAgain: Bool) {

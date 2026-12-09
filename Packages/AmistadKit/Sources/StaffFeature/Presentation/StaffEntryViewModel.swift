@@ -152,7 +152,7 @@ public final class StaffEntryViewModel {
     /// en puerta sin confirmar (tampoco se borran).
     public var unsentNotice: String? {
         let parts = [ScanText.unsentBeforeSignOut(unsentScans()), ChargeText.unconfirmedBeforeSignOut(unconfirmedCharges())].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " ")
+        return parts.isEmpty ? nil : Sentences.join(parts)
     }
 
     public var isSignedIn: Bool { session.isSignedIn }
@@ -259,6 +259,14 @@ public final class StaffEntryViewModel {
 
     public var canRequestAccess: Bool {
         stage == .noAccess && !hasPendingEntryRequest && !isRequesting
+    }
+
+    /// Terminó el mantenimiento o se aceptó la versión (la compuerta se destapó): si lo que se ve no es lo que acaba de
+    /// contestar el servidor (lo guardado, o un error), se vuelve a pedir. Lo que ya contestó el servidor se queda.
+    public func serviceReopened() async {
+        guard session.isSignedIn else { return }
+        if source == .server, noAnswerReason == nil, state.value != nil { return }
+        await load()
     }
 
     /// Al abrir, cada vez que cambia la sesión, al volver al frente, al volver la red y al jalar para refrescar. Si ya
