@@ -27,14 +27,14 @@ struct FamilyRetriesTests {
         mutations = FamilyMutations(makeKey: { keys.next() })
     }
 
-    private func form(_ member: Family.Member? = nil, repository: FakeFamilyRepository) -> MemberFormViewModel {
+    private func form(_ member: Family.Member? = nil, repository: any FamilyRepository) -> MemberFormViewModel {
         MemberFormViewModel(
             member: member, repository: repository, session: session, changes: changes, now: december8, mutations: mutations
         )
     }
 
     private func family(
-        _ repository: FakeFamilyRepository, leftFamily: @escaping @MainActor (String, Int) async -> Void = { _, _ in }
+        _ repository: any FamilyRepository, leftFamily: @escaping @MainActor (String, Int) async -> Void = { _, _ in }
     ) -> FamilyViewModel {
         FamilyViewModel(
             repository: repository, session: session, changes: changes, registrationChanges: registrations,
@@ -105,6 +105,113 @@ struct FamilyRetriesTests {
         #expect(shown.id != lost.id)
         #expect(shown.id == server.id, "Lo que se ve es la invitación vigente")
         #expect(model.sharing != nil)
+    }
+
+    @Test func anAnswerToAnotherActionDoesNotSpendTheKeyOfAnAdditionStillOpenForRetry() async throws {
+        // «Invitar» a Ana va en camino; «Agregar» a Lucía llega a la API y su respuesta se pierde; contesta la
+        // invitación. El reintento de «Agregar», desde la misma hoja, repite su llave: Lucía una sola vez.
+        let base = FakeFamilyRepository()
+        let repository = SlowInvite(base)
+        let screen = family(repository)
+        await screen.load()
+        let inviting = Task { await screen.invite("p_2") }
+        await repository.release.requested()
+
+        let model = form(repository: repository)
+        model.name = "Lucía"
+        model.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
+        await base.loseNextAnswer()
+        await model.save()
+        #expect(model.problem != nil, "Sin respuesta: se puede reintentar")
+
+        await repository.release.answer(())
+        await inviting.value
+        #expect(screen.sharing != nil, "La invitación sí contestó")
+
+        await model.save()
+        #expect(model.isDone)
+        let added = await base.keys.filter { $0.operation == "add" }.map(\.key)
+        #expect(added.count == 2)
+        #expect(Set(added).count == 1, "El reintento repite la llave de «Agregar»")
+        #expect(await base.added.count == 1, "La API contestó lo mismo con la misma llave")
+        #expect(try await base.family()?.members.filter { $0.name == "Lucía" }.count == 1)
+    }
+
+    @Test func anAnswerDoesNotSpendTheKeyOfAnActionStillInFlight() async throws {
+        // La misma pantalla invita a Ana (va en camino) y cancela la invitación de Pablo, que contesta. La invitación de
+        // Ana llega a la API y su respuesta se pierde: el reintento repite su llave (la API contesta la misma).
+        let pablo = member("p_5", "Pablo Ruiz", invitation: Family.Invitation(id: "inv_pablo", expiresAt: nextWeek))
+        let base = FakeFamilyRepository(family: Family.sample.with(members: Family.sample.members + [pablo]))
+        let repository = SlowInvite(base)
+        let screen = family(repository)
+        await screen.load()
+        let inviting = Task { await screen.invite("p_2") }
+        await repository.release.requested()
+
+        await screen.cancelInvitation("p_5")
+        #expect(await base.cancellations == ["inv_pablo"])
+
+        await base.loseNextAnswer()
+        await repository.release.answer(())
+        await inviting.value
+        #expect(screen.sharing == nil, "Sin respuesta")
+
+        await screen.load()
+        let retrying = Task { await screen.invite("p_2") }
+        await repository.release.requested()
+        await repository.release.answer(())
+        await retrying.value
+        let sent = await base.keys.filter { $0.operation == "invite" }.map(\.key)
+        #expect(sent.count == 2)
+        #expect(Set(sent).count == 1, "La llave de una acción en vuelo no se gasta con otra respuesta")
+        let server = try #require(try await base.family()?.members.first { $0.personId == "p_2" }?.invitation)
+        #expect(server.id == "inv_1", "Una sola invitación")
+        #expect(screen.sharing != nil)
+    }
+
+    @Test func theKeyOfAClosedScreenIsSpentByTheNextAnswer() async throws {
+        // La hoja de «Agregar» se cerró sin respuesta: nadie puede reintentar desde ahí. Otra respuesta gasta su llave
+        // (y la familia se recarga: si llegó, Lucía ya se ve).
+        let repository = FakeFamilyRepository()
+        var model: MemberFormViewModel? = form(repository: repository)
+        model?.name = "Lucía"
+        model?.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
+        await repository.loseNextAnswer()
+        await model?.save()
+        model = nil
+
+        let screen = family(repository)
+        await screen.load()
+        await screen.invite("p_2")
+        #expect(screen.sharing != nil)
+
+        let again = form(repository: repository)
+        again.name = "Lucía"
+        again.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
+        await again.save()
+        let added = await repository.keys.filter { $0.operation == "add" }.map(\.key)
+        #expect(added.count == 2)
+        #expect(added[0] != added[1], "Después de otro cambio, otra llave")
+    }
+
+    @Test func untilAnotherAnswerAnotherSheetWithTheSameDataRepeatsTheKey() async throws {
+        // La hoja se cerró sin respuesta y se abre otra con los mismos datos: sin otra respuesta de por medio, la llave
+        // sigue (nunca duplica a la persona).
+        let repository = FakeFamilyRepository()
+        var model: MemberFormViewModel? = form(repository: repository)
+        model?.name = "Lucía"
+        model?.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
+        await repository.loseNextAnswer()
+        await model?.save()
+        model = nil
+
+        let again = form(repository: repository)
+        again.name = "Lucía"
+        again.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
+        await again.save()
+        #expect(again.isDone)
+        #expect(await repository.keys.map(\.key) == [FamilyKeys.key(1), FamilyKeys.key(1)])
+        #expect(await repository.added.count == 1)
     }
 
     @Test func editingRemovingInvitingLeavingAndAcceptingRepeatTheirKeyAfterALostAnswer() async throws {
@@ -198,4 +305,29 @@ struct FamilyRetriesTests {
         #expect(left.items.map(\.1) == [session.generation])
         #expect(model.notice?.message == "Tu cuenta quedó en una familia propia, con los registros donde solo vas tú. Los demás se quedaron en la familia.")
     }
+}
+
+/// Como `FakeFamilyRepository`, pero invitar espera a que la prueba lo suelte: mientras, sigue en camino.
+private final class SlowInvite: FamilyRepository, Sendable {
+    let base: FakeFamilyRepository
+    let release = Gate<Void>()
+
+    init(_ base: FakeFamilyRepository) {
+        self.base = base
+    }
+
+    func family() async throws -> Family? { try await base.family() }
+    func add(_ member: NewMember, idempotencyKey: UUID) async throws -> Family.Member { try await base.add(member, idempotencyKey: idempotencyKey) }
+    func update(_ personId: String, changes: MemberChanges, idempotencyKey: UUID) async throws -> Family.Member {
+        try await base.update(personId, changes: changes, idempotencyKey: idempotencyKey)
+    }
+    func remove(_ personId: String, idempotencyKey: UUID) async throws -> MemberRemoval { try await base.remove(personId, idempotencyKey: idempotencyKey) }
+    func invite(_ personId: String, idempotencyKey: UUID) async throws -> CreatedInvitation {
+        try await release.wait()
+        return try await base.invite(personId, idempotencyKey: idempotencyKey)
+    }
+    func cancelInvitation(id: String) async throws -> InvitationCancellation { try await base.cancelInvitation(id: id) }
+    func leave(idempotencyKey: UUID) async throws -> LeaveOutcome { try await base.leave(idempotencyKey: idempotencyKey) }
+    func invitation(token: String) async throws -> InvitationPreview? { try await base.invitation(token: token) }
+    func accept(token: String, idempotencyKey: UUID) async throws -> AcceptOutcome { try await base.accept(token: token, idempotencyKey: idempotencyKey) }
 }

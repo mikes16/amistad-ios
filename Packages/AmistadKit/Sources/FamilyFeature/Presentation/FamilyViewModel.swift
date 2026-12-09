@@ -275,7 +275,7 @@ public final class FamilyViewModel {
         busy.insert(personId)
         defer { busy.remove(personId) }
         do {
-            let created = try await mutations.run(.invite(personId: personId)) { [repository] key in
+            let created = try await mutations.run(.invite(personId: personId), by: self) { [repository] key in
                 try await repository.invite(personId, idempotencyKey: key)
             }
             guard session.generation == generation else { return }
@@ -302,9 +302,10 @@ public final class FamilyViewModel {
         busy.insert(personId)
         defer { busy.remove(personId) }
         do {
-            let result = try await repository.cancelInvitation(id: invitation.id)
-            // Contestó: una llave pendiente (de una invitación sin respuesta) ya no se repite.
-            mutations.answered()
+            // Es la última acción de esta pantalla: con respuesta, la llave de una invitación sin respuesta ya no se
+            // repite (invitar otra vez es otra invitación).
+            let id = invitation.id
+            let result = try await mutations.run(by: self) { [repository] in try await repository.cancelInvitation(id: id) }
             guard session.generation == generation else { return }
             switch result {
             case .cancelled:
@@ -367,7 +368,7 @@ public final class FamilyViewModel {
         isLeaving = true
         defer { isLeaving = false }
         do {
-            let outcome = try await mutations.run(.leave) { [repository] key in try await repository.leave(idempotencyKey: key) }
+            let outcome = try await mutations.run(.leave, by: self) { [repository] key in try await repository.leave(idempotencyKey: key) }
             guard session.generation == generation else { return }
             switch outcome {
             case .left:

@@ -51,7 +51,7 @@ final class AppContainer {
     /// Mis boletos guardados en el teléfono, para abrirlos sin señal. La raíz avisa cada cambio de sesión.
     let offlineTickets: OfflineTickets
     /// Las llaves de idempotencia de la familia, una para todas sus pantallas: una mutación que sí recibió respuesta
-    /// gasta las pendientes de las demás (`FamilyMutations`).
+    /// gasta las pendientes de las demás, salvo las que siguen en vuelo o esperan su reintento (`FamilyMutations`).
     let familyMutations = FamilyMutations()
     /// «Seguir viendo»: lo visto en este teléfono. La raíz avisa cada cambio de sesión (al terminar una, se borra).
     let watchHistory: WatchHistory

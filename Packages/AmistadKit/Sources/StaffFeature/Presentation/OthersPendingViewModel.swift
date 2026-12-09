@@ -3,17 +3,23 @@ import Foundation
 import Observation
 
 /// Lo que otra cuenta dejó pendiente en este teléfono (entradas sin subir y cobros sin confirmar): espera a su cuenta,
-/// pero no para siempre. Pasados 30 días sin que esa cuenta entre en este teléfono, quien tenga sesión lo puede
+/// pero no para siempre. Pasados 30 días sin que esa cuenta trabaje en este teléfono, quien tenga sesión lo puede
 /// descartar **a mano**, con una confirmación que dice cuántas entradas y cobros son, de cuándo y que no se van a subir.
 /// Nunca se descarta solo.
 ///
-/// Cada cuenta que entra queda anotada con la hora (`AccountPresenceStore`): al arrancar, al cambiar la sesión, al
-/// volver al frente, al irse al fondo y cuando contesta el servidor. Una cuenta que no estaba anotada (lo de antes de
-/// esta versión) empieza a contar cuando se ve su pendiente. **Solo con la hora del servidor** (`ServerClock`):
-/// «Descartar lo de otra cuenta» solo se ofrece con una hora del servidor medida en esta sesión de la app, y la marca
-/// guardada de «visto por última vez» solo avanza con hora confirmada por el servidor (nunca hacia atrás). Sin ella (al
-/// arrancar, antes de que conteste `staffMe`, o sin red) no se anota nada ni se ofrece descartar: el reloj del teléfono
-/// puede ir adelantado o atrasado.
+/// Cada cuenta queda anotada con su última actividad en este teléfono (`AccountPresenceStore`), y la marca nunca va
+/// hacia atrás:
+/// - al entrar y mientras tiene sesión (al arrancar, al cambiar la sesión, al volver al frente, al irse al fondo y
+///   cuando contesta el servidor), con la hora del servidor;
+/// - con cada entrada o cobro que esa cuenta deja guardado, aunque trabaje sin señal: la hora con que se guardó (la del
+///   teléfono). El plazo corre desde lo más reciente de las dos. Un reloj adelantado solo alarga el plazo; uno atrasado
+///   no lo acorta (se queda la marca de antes).
+///
+/// Una cuenta que no estaba anotada (lo de antes de esta versión) empieza a contar cuando se ve su pendiente.
+/// **Descartar solo con la hora del servidor** (`ServerClock`): «Descartar lo de otra cuenta» solo se ofrece con una
+/// hora del servidor medida en esta sesión de la app. Sin ella (al arrancar, antes de que conteste `staffMe`, o sin red)
+/// no se anota nada ni se ofrece descartar (lo que ya se ofrecía deja de ofrecerse): el reloj del teléfono puede ir
+/// adelantado o atrasado.
 @MainActor
 @Observable
 public final class OthersPendingViewModel {
@@ -53,8 +59,8 @@ public final class OthersPendingViewModel {
         self.serverNow = serverNow
     }
 
-    /// Anota que la cuenta con sesión está en este teléfono y vuelve a ver qué se puede descartar. Solo con la hora del
-    /// servidor: sin ella no anota nada y no ofrece descartar.
+    /// Anota que la cuenta con sesión está en este teléfono y la última actividad de cada cuenta con algo pendiente, y
+    /// vuelve a ver qué se puede descartar. Solo con la hora del servidor: sin ella no anota nada y no ofrece descartar.
     public func refresh() async {
         let generation = session.generation
         guard let time = serverNow() else {
@@ -70,9 +76,12 @@ public final class OthersPendingViewModel {
         for (owner, items) in await charges.othersUnconfirmed() {
             others[owner, default: OthersItems()].add(items)
         }
-        for owner in others.keys where seen[owner] == nil {
+        for (owner, items) in others {
             // Lo de antes de esta versión: empieza a contar desde que se ve.
-            seen[owner] = time
+            var latest = seen[owner] ?? time
+            // Lo que esa cuenta guardó (también sin señal) es actividad: el plazo corre desde lo último.
+            if let last = items.last { latest = max(latest, last) }
+            seen[owner] = latest
         }
         if seen != before { _ = await presence.save(seen) }
         guard session.generation == generation, mine != nil else {

@@ -25,7 +25,7 @@ final class GatedCheckins: CheckinRepository, Sendable {
 /// Las horas del servidor que anotó la cola, con las del teléfono al mandar el lote y al recibir la respuesta.
 @MainActor
 final class ServerTimes {
-    var times: [(Date, Date, Date)] = []
+    var times: [(Date, Duration, Date)] = []
 }
 
 actor BatchLog {
@@ -132,13 +132,17 @@ struct ScanQueueTests {
     let store = MemoryScanStore()
     let keys = KeyMaker()
     let clock = Clock(doorNow)
+    /// Un reloj que no cambia con la hora del teléfono, que mueve la prueba.
+    let ticks = Clock(doorNow)
 
     func queue(_ repository: any CheckinRepository, rosters: OfflineRosters? = nil, store: (any ScanStore)? = nil) -> ScanQueue {
         let keys = keys
         let clock = clock
+        let ticks = ticks
         return ScanQueue(
             store: store ?? self.store, session: session, repository: repository, rosters: rosters, changes: ScanLog(),
-            deviceId: "telefono-1", now: { clock.now }, newKey: { keys.next() }
+            deviceId: "telefono-1", now: { clock.now }, elapsed: { .seconds(ticks.now.timeIntervalSince(doorNow)) },
+            newKey: { keys.next() }
         )
     }
 
@@ -1083,8 +1087,29 @@ struct ScanQueueTests {
         await repository.batches.answer(outcomes([doorScan(2)]))
         #expect(await fresh.value == .done)
         #expect(noted.times.map(\.0) == [serverTime])
-        #expect(noted.times.map(\.1) == [doorNow.addingTimeInterval(3_600)], "La hora al mandarlo")
+        #expect(noted.times.map(\.1) == [.zero], "Lo que tardó")
         #expect(noted.times.map(\.2) == [doorNow.addingTimeInterval(3_600)], "La hora al recibirlo")
+    }
+
+    @Test func theServerTimeGoesWithWhatTheBatchTookSinceItLeftAndTheTimeItCameBack() async throws {
+        // N13 y el reloj que no salta: el lote tarda 60 s en ir y venir, y a medio camino alguien atrasa el reloj del
+        // teléfono una hora. Lo que tardó se cuenta desde que salió, con el reloj que no salta; la llegada, con la hora
+        // del teléfono tal cual.
+        let serverTime = doorNow.addingTimeInterval(30)
+        let repository = GatedCheckins(serverTime: serverTime)
+        let queue = queue(repository)
+        let noted = ServerTimes()
+        queue.serverTimeAnswered = { noted.times.append(($0, $1, $2)) }
+        #expect(await queue.record(doorScan(1)))
+        let upload = Task { await queue.upload(eventId: "ev_1") }
+        await repository.batches.requested()
+        ticks.now = doorNow.addingTimeInterval(60)
+        clock.now = doorNow.addingTimeInterval(60 - 3_600)
+        await repository.batches.answer(outcomes([doorScan(1)]))
+        #expect(await upload.value == .done)
+        #expect(noted.times.map(\.0) == [serverTime])
+        #expect(noted.times.map(\.1) == [.seconds(60)], "Lo que tardó desde que salió")
+        #expect(noted.times.map(\.2) == [doorNow.addingTimeInterval(60 - 3_600)], "La hora del teléfono al recibirlo")
     }
 
     @Test func uploadNowKeepsTheMarkOfTheRetryWithoutEntry() async throws {

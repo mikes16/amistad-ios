@@ -19,10 +19,11 @@ struct OthersPendingTests {
     let charges: PendingCharges
     let model: OthersPendingViewModel
 
-    /// `cuenta-1` deja dos entradas sin subir y un cobro sin confirmar; luego entra `cuenta-2`.
+    /// `cuenta-1` deja dos entradas sin subir y un cobro sin confirmar (lo último, a la hora en que se va); luego entra
+    /// `cuenta-2`.
     init() async {
         scanStore = MemoryScanStore([
-            StoredScans(owner: "cuenta-1", eventId: "ev_1", scans: [doorScan(1, at: doorNow), doorScan(2, at: doorNow + 3600)]),
+            StoredScans(owner: "cuenta-1", eventId: "ev_1", scans: [doorScan(1, at: doorNow - 3600), doorScan(2, at: doorNow)]),
         ])
         chargeStore = MemoryPendingChargeStore([pendingSale(owner: "cuenta-1")])
         scans = ScanQueue(store: scanStore, session: session, repository: FakeStaffRepository(), rosters: nil, deviceId: nil)
@@ -153,7 +154,7 @@ struct OthersPendingTests {
         #expect(text.contains("desde hace más de 30 días"))
         #expect(text.contains("no se van a subir"))
         let sale = Fmt.shortDate(CalendarDay(pendingSale().sentAt))
-        let lastScan = Fmt.shortDate(CalendarDay(doorNow + 3600))
+        let lastScan = Fmt.shortDate(CalendarDay(doorNow))
         #expect(text.contains("(del \(sale) al \(lastScan))"), "\(text)")
     }
 

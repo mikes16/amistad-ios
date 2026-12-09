@@ -413,6 +413,70 @@ struct InvitationTests {
         #expect(!other.isConfirming)
     }
 
+    /// La vista previa con sesión, que dice cuántos registros se comparten.
+    private let withCount = InvitationPreview(
+        inviterName: "Daniel Ramírez", invitedName: "Ana Torres", expiresAt: InvitationPreview.sample.expiresAt, registrationsToShare: 2
+    )
+
+    @Test func ifThePreviewOfThisSessionFailedTappingAgainDoesNotConfirmWithoutIt() async {
+        // Entró; la vista previa con su sesión no llegó. Tocar otra vez «Sí, soy yo» no abre la confirmación sin el conteo:
+        // dice por qué, la vuelve a pedir (cargando) y sigue cuando llega.
+        let (model, gated) = await loaded()
+        model.requestAccept()
+        session.isSignedIn = true
+        model.sheet = nil
+        model.accountReadinessChanged(true)
+        let reload = Task { await model.load() }
+        await gated.preview.requested()
+        await gated.preview.fail(AppError(.offline))
+        await reload.value
+        #expect(!model.isConfirming)
+        #expect(model.previewProblem == "No pudimos revisar la invitación con tu cuenta. No hay conexión. Revisa tu internet e inténtalo de nuevo.")
+
+        model.requestAccept()
+        #expect(!model.isConfirming, "Sin la vista previa de esta sesión no se confirma")
+        await gated.preview.requested()
+        #expect(model.isWaitingForPreview, "Se ve cargando")
+        #expect(model.previewProblem == nil)
+        await gated.preview.answer(withCount)
+        await eventually("se abre la confirmación al llegar") { model.isConfirming }
+        #expect(model.registrationsNote == "2 registros vigentes tuyos pasan a verse en la familia de Daniel Ramírez.")
+        #expect(!model.isWaitingForPreview)
+    }
+
+    @Test func ifThePreviewOfThisSessionIsOnItsWayTappingWaitsForIt() async {
+        let (model, gated) = await loaded()
+        // Entró por otro lado: la pantalla la vuelve a pedir con la sesión.
+        session.isSignedIn = true
+        let reload = Task { await model.load() }
+        await gated.preview.requested()
+        model.requestAccept()
+        #expect(!model.isConfirming, "La de antes de entrar no dice cuántos registros")
+        #expect(model.isWaitingForPreview)
+        await gated.preview.answer(withCount)
+        await reload.value
+        #expect(model.isConfirming)
+        #expect(model.registrationsNote == "2 registros vigentes tuyos pasan a verse en la familia de Daniel Ramírez.")
+    }
+
+    @Test func thePreviewOfAnotherSessionIsNotShownNorCounts() async {
+        // La pedida sin sesión llega después de entrar: no se muestra ni sirve para confirmar.
+        let gated = GatedFamily()
+        let model = open(gated)
+        let old = Task { await model.load() }
+        await gated.preview.requested()
+        session.isSignedIn = true
+        let fresh = Task { await model.load() }
+        await gated.preview.requested(2)
+        await gated.preview.answerNewest(withCount)
+        await fresh.value
+        await gated.preview.answer(.sample)
+        await old.value
+        #expect(model.registrationsNote == "2 registros vigentes tuyos pasan a verse en la familia de Daniel Ramírez.")
+        model.requestAccept()
+        #expect(model.isConfirming)
+    }
+
     @Test func signedInTheMarkIsNotNeeded() async {
         session.isSignedIn = true
         let (model, _) = await loaded()

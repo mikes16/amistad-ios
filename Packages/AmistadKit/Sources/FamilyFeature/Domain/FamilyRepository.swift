@@ -36,16 +36,23 @@ public protocol UpcomingRegistrationsRepository: Sendable {
     func upcomingRegistrations() async throws -> [MyRegistration]
 }
 
-/// Las llaves de idempotencia de las mutaciones de la familia (ver `RetryKey`), una sola para todas: si una falla sin
-/// respuesta, la misma acción con los mismos datos repite la llave y la API contesta lo mismo en lugar de hacerlo otra
-/// vez (reintentar «Agregar» no duplica a la persona). **Cualquier mutación de la familia que sí recibió respuesta gasta
-/// las llaves pendientes de las demás** (también cancelar una invitación, que no lleva llave): después de otro cambio,
-/// repetir la llave haría que la API contestara lo de antes (una invitación ya cancelada, como si siguiera vigente).
-/// La comparten las pantallas de la familia (la app arma una).
+/// Las llaves de idempotencia de las mutaciones de la familia, compartidas por sus pantallas (la app arma una).
+///
+/// - Una llave por acción y sus datos: si una falla sin respuesta, la misma acción con los mismos datos repite la
+///   llave y la API contesta lo mismo en lugar de hacerlo otra vez (reintentar «Agregar» no duplica a la persona). La
+///   misma acción con otros datos lleva otra.
+/// - Con respuesta, la llave de esa acción se gasta.
+/// - **Una mutación de la familia que sí recibió respuesta gasta las llaves de las demás** (también cancelar una
+///   invitación, que no lleva llave): después de otro cambio, repetir una llave haría que la API contestara lo de
+///   antes (una invitación ya cancelada, como si siguiera vigente). Salvo dos:
+///   - la de una acción que sigue en vuelo (todavía no se sabe si llegó);
+///   - la de la última acción sin respuesta de una pantalla que sigue abierta (`holder`): desde ahí todavía se puede
+///     reintentar con los mismos datos. Deja de contar cuando esa pantalla hace otra cosa (cancelar la invitación
+///     que quedó sin respuesta, por ejemplo) o se cierra.
 @MainActor
 public final class FamilyMutations {
     /// Lo que se manda, con sus datos: la misma acción con otros datos lleva otra llave.
-    enum Action: Equatable {
+    enum Action: Hashable {
         case add(NewMember)
         case update(personId: String, changes: MemberChanges)
         case remove(personId: String)
@@ -54,25 +61,68 @@ public final class FamilyMutations {
         case accept(token: String)
     }
 
+    /// La última acción de una pantalla, mientras la pantalla exista.
+    private struct Hold {
+        weak var holder: AnyObject?
+        let action: Action?
+    }
+
     private let makeKey: () -> UUID
-    private var keys: RetryKey<Action>
+    /// Las llaves sin gastar, de acciones sin respuesta.
+    private var keys: [Action: UUID] = [:]
+    /// Cuántas veces va cada acción en camino ahora.
+    private var inFlight: [Action: Int] = [:]
+    /// La última acción de cada pantalla (`nil`: una sin llave, como cancelar una invitación).
+    private var holds: [ObjectIdentifier: Hold] = [:]
 
     /// - Parameter makeKey: cómo se crea cada llave; las pruebas las fijan.
     public init(makeKey: @escaping () -> UUID = { UUID() }) {
         self.makeKey = makeKey
-        keys = RetryKey(makeKey: makeKey)
     }
 
-    /// Manda `action` con su llave. Con respuesta (lo que devuelva), ninguna llave pendiente se repite.
-    func run<Value>(_ action: Action, _ body: (UUID) async throws -> Value) async throws -> Value {
-        let key = keys.key(for: action)
-        let value = try await body(key)
-        answered()
+    /// Manda `action` con su llave desde la pantalla `holder`. Con respuesta (lo que devuelva), su llave y las de las
+    /// demás se gastan, salvo las que siguen en vuelo o esperan su reintento en una pantalla abierta.
+    func run<Value>(_ action: Action, by holder: AnyObject, _ body: (UUID) async throws -> Value) async throws -> Value {
+        let key = keys[action] ?? makeKey()
+        keys[action] = key
+        let id = ObjectIdentifier(holder)
+        holds[id] = Hold(holder: holder, action: action)
+        inFlight[action, default: 0] += 1
+        let value: Value
+        do {
+            value = try await body(key)
+        } catch {
+            // Sin respuesta (o sin saber si llegó): la llave se queda para el reintento.
+            landed(action)
+            throw error
+        }
+        landed(action)
+        if holds[id]?.holder === holder, holds[id]?.action == action {
+            holds[id] = nil
+        }
+        // También la suya, salvo que la misma acción siga en vuelo o esperando su reintento en otra pantalla.
+        spend()
         return value
     }
 
-    /// Otra mutación de la familia recibió respuesta: ninguna llave pendiente se repite.
-    func answered() {
-        keys = RetryKey(makeKey: makeKey)
+    /// Manda una mutación sin llave (cancelar una invitación) desde la pantalla `holder`: es su última acción, y con
+    /// respuesta gasta las llaves de las demás como cualquier otra.
+    func run<Value>(by holder: AnyObject, _ body: () async throws -> Value) async throws -> Value {
+        holds[ObjectIdentifier(holder)] = Hold(holder: holder, action: nil)
+        let value = try await body()
+        spend()
+        return value
+    }
+
+    private func landed(_ action: Action) {
+        let remaining = (inFlight[action] ?? 1) - 1
+        inFlight[action] = remaining > 0 ? remaining : nil
+    }
+
+    /// Una mutación recibió respuesta: se gastan las llaves que nadie puede reintentar ya.
+    private func spend() {
+        holds = holds.filter { $0.value.holder != nil }
+        let held = Set(holds.values.compactMap(\.action))
+        keys = keys.filter { inFlight[$0.key] != nil || held.contains($0.key) }
     }
 }

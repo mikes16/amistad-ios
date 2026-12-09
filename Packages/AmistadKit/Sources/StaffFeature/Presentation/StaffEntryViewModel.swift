@@ -330,10 +330,13 @@ public final class StaffEntryViewModel {
     private func loadOnce(generation: Int) async {
         async let email = accountEmail()
         do {
-            let requestedAt = now()
+            let sentAt = serverClock?.mark()
             let answer = try await repository.me()
-            // Con las horas del teléfono tal cual (no la que no va hacia atrás): son las que se miden.
-            if let serverTime = answer.serverTime { serverClock?.noted(serverTime: serverTime, requestedAt: requestedAt, answeredAt: now()) }
+            // Lo que tardó, con el reloj que no salta; la hora del teléfono tal cual (no la que no va hacia atrás): es la
+            // que se mide.
+            if let serverTime = answer.serverTime, let sentAt {
+                serverClock?.noted(serverTime: serverTime, sentAt: sentAt, answeredAt: now())
+            }
             let mail = await email
             // Una respuesta pedida con otra sesión (otra cuenta, o ninguna) se descarta.
             guard session.isSignedIn, session.generation == generation else { return }
