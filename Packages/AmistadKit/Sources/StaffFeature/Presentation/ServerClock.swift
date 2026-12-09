@@ -34,10 +34,13 @@ public final class ServerClock {
         }
     }
 
-    /// Llegó la hora del servidor (`serverTime`), y era `phoneTime` en el teléfono al recibirla.
-    public func noted(serverTime: Date, phoneTime: Date) {
-        skew = phoneTime.timeIntervalSince(serverTime)
-        measured = (serverTime, elapsed())
+    /// Llegó la hora del servidor (`serverTime`) en la respuesta a una petición que salió a `requestedAt` y llegó a
+    /// `answeredAt` (horas del teléfono tal cual). El servidor la puso en algún momento entre las dos: se mide contra el
+    /// punto medio, así lo que tardó la respuesta no cuenta como diferencia. Se llama al recibir la respuesta.
+    public func noted(serverTime: Date, requestedAt: Date, answeredAt: Date) {
+        let latency = max(0, answeredAt.timeIntervalSince(requestedAt))
+        skew = requestedAt.addingTimeInterval(latency / 2).timeIntervalSince(serverTime)
+        measured = (serverTime, elapsed() - .seconds(latency / 2))
     }
 
     /// «El reloj de este teléfono va 5 min atrasado: ajústalo.», si la diferencia pasa de 2 minutos.
@@ -52,7 +55,8 @@ public final class ServerClock {
         guard let measured else { return nil }
         let since = elapsed() - measured.at
         guard since >= .zero, since <= Self.recent else { return nil }
-        return measured.serverTime.addingTimeInterval(TimeInterval(since.components.seconds))
+        let seconds = Double(since.components.seconds) + Double(since.components.attoseconds) / 1e18
+        return measured.serverTime.addingTimeInterval(seconds)
     }
 
     /// «5 min», «3 h», «31 días».

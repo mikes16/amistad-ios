@@ -111,16 +111,17 @@ final class AppContainer {
             store: chargeStore, session: staffSession, repository: staff, rosters: rosters, now: { [permissionTime] in permissionTime.now() }
         )
         self.charges = charges
-        // El plazo de 30 días de lo de otra cuenta: con la hora del servidor si hay una medida reciente (adelantar el
-        // reloj del teléfono no lo acerca); si no, la de la entrada.
+        // El plazo de 30 días de lo de otra cuenta: solo con la hora del servidor medida en esta sesión de la app (el
+        // reloj del teléfono puede mentir); se vuelve a revisar cuando contesta `staffMe`.
         let serverClock = ServerClock()
         self.serverClock = serverClock
-        others = OthersPendingViewModel(
+        let others = OthersPendingViewModel(
             presence: presenceStore, scans: scans, charges: charges, session: staffSession,
-            now: { [permissionTime] in permissionTime.now() }, serverClock: serverClock
+            serverNow: { [serverClock] in serverClock.serverNow() }
         )
-        scans.serverTimeAnswered = { [serverClock] serverTime, phoneTime in
-            serverClock.noted(serverTime: serverTime, phoneTime: phoneTime)
+        self.others = others
+        scans.serverTimeAnswered = { [serverClock] serverTime, requestedAt, answeredAt in
+            serverClock.noted(serverTime: serverTime, requestedAt: requestedAt, answeredAt: answeredAt)
         }
         let entry = StaffEntryViewModel(
             repository: staff,
@@ -135,8 +136,10 @@ final class AppContainer {
             unconfirmedCharges: { [charges] in charges.count },
             // El servidor contestó mis permisos: lo retenido por permiso donde volví a tener Entrada se sube. Sin
             // esperar: la entrada no se detiene por la subida.
-            serverAnswered: { [scans] profile, date in
+            serverAnswered: { [scans, others] profile, date in
                 Task { await scans.permissionsAnswered(profile, at: date) }
+                // Ya hay hora del servidor: lo de otra cuenta se puede revisar.
+                Task { await others.refresh() }
             },
             serverClock: serverClock
         )

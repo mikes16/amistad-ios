@@ -561,6 +561,19 @@ struct MessagePlaybackTests {
         #expect(await history.continueWatching().isEmpty, "Sale de «Seguir viendo»")
     }
 
+    @Test func aRetiredMessageOpenedFromAnOldListSaysSoToo() async {
+        // La lista que se veía todavía lo traía; al abrirlo, la API contesta `not_found`.
+        let summary = message("m_9")
+        let (model, history) = open(summary, id: "m_9", repository: FakeMessagesRepository(messages: []))
+        await model.load()
+        #expect(model.unavailable == "Este mensaje ya no está disponible.")
+        #expect(model.state.value?.summary.id == "m_9", "Lo de la lista se queda, con el aviso")
+        await model.handle(.playing)
+        await model.handle(.time(100))
+        await model.disappear()
+        #expect(await history.continueWatching().isEmpty, "Su avance ya no se guarda")
+    }
+
     @Test func theSeriesChainGoesOn() async {
         let episodes = [message("m_1"), message("m_2"), message("m_3")]
         let repository = FakeMessagesRepository(messages: episodes, series: [Series(id: "se_1", title: "Serie", coverUrl: nil, episodes: episodes)])

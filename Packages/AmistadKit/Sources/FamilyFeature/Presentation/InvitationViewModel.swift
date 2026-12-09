@@ -71,11 +71,14 @@ public final class InvitationViewModel {
     private let registrationChanges: any RegistrationChanges
     private var continuation: Continuation?
     private var isAccountReady = false
+    /// La sesión con que llegó la vista previa que se ve (`nil`: sin sesión). Con sesión trae cuántos registros se
+    /// comparten (`registrationsToShare`): la confirmación después de «Entrar» espera a la de la sesión nueva.
+    private var previewGeneration: Int?
     /// Un intento de aceptar se quedó sin respuesta (sin conexión, o una respuesta que no se entendió): la API pudo
     /// haber unido mi cuenta.
     private var answerLost = false
     /// Aceptar con su `Idempotency-Key`: el reintento tras una falla sin respuesta contesta lo mismo.
-    private let acceptInvitation: FamilyMutation<String>
+    private let mutations: FamilyMutations
 
     private enum Continuation: Equatable {
         /// Tocó «Sí, soy yo» sin sesión y «Entrar» sigue abierta.
@@ -88,16 +91,16 @@ public final class InvitationViewModel {
     ///   - token: el del enlace.
     ///   - changes: se avisa al unirme a la familia.
     ///   - registrationChanges: se avisa al unirme: cambia de quién son los registros y los boletos.
-    ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
+    ///   - mutations: las llaves de idempotencia de la familia, las mismas de las otras pantallas.
     public init(
         token: String,
         repository: any FamilyRepository,
         session: any SessionStatus,
         changes: any FamilyChanges,
         registrationChanges: any RegistrationChanges,
-        makeKey: @escaping () -> UUID = { UUID() }
+        mutations: FamilyMutations = FamilyMutations()
     ) {
-        acceptInvitation = FamilyMutation(makeKey: makeKey)
+        self.mutations = mutations
         self.token = token
         self.repository = repository
         self.session = session
@@ -171,13 +174,18 @@ public final class InvitationViewModel {
 
     /// La vista previa. Pública: no depende de la sesión.
     public func load() async {
+        let generation = session.isSignedIn ? session.generation : nil
         state.startLoading()
         do {
-            if let preview = try await repository.invitation(token: token) {
+            let preview = try await repository.invitation(token: token)
+            if let preview {
                 state = .loaded(preview)
             } else {
                 state = .empty
             }
+            previewGeneration = session.isSignedIn && session.generation == generation ? generation : nil
+            // Si «Sí, soy yo» esperaba la vista previa de la sesión nueva, sigue a la confirmación.
+            continueIfReady()
         } catch {
             // Cancelada (se fue de la pantalla): al volver se pide de nuevo.
             guard !isCancellation(error) else { return }
@@ -212,12 +220,18 @@ public final class InvitationViewModel {
         continueIfReady()
     }
 
-    /// Sigue a la confirmación si se cerró «Entrar» y la cuenta está lista con la sesión de entonces, sin importar en
-    /// qué orden avisó la app. Si la sesión cambió o ya no se puede aceptar, suelta la marca sin abrir nada.
+    /// Sigue a la confirmación si se cerró «Entrar», la cuenta está lista con la sesión de entonces y ya llegó la vista
+    /// previa pedida con ella (la pantalla la vuelve a pedir al entrar: trae cuántos registros se comparten), sin
+    /// importar en qué orden pasa. Si la sesión cambió o ya no se puede aceptar, suelta la marca sin abrir nada.
     private func continueIfReady() {
         guard case .signInClosed(let generation) = continuation, isAccountReady else { return }
+        guard session.generation == generation, session.isSignedIn else {
+            continuation = nil
+            return
+        }
+        guard previewGeneration == generation else { return }
         continuation = nil
-        guard session.generation == generation, session.isSignedIn, canAccept else { return }
+        guard canAccept else { return }
         isConfirming = true
     }
 
@@ -231,7 +245,9 @@ public final class InvitationViewModel {
         defer { isAccepting = false }
         do {
             let token = token
-            let result = try await acceptInvitation(token) { [repository] key in try await repository.accept(token: token, idempotencyKey: key) }
+            let result = try await mutations.run(.accept(token: token)) { [repository] key in
+                try await repository.accept(token: token, idempotencyKey: key)
+            }
             // Con otra sesión no se muestra: la nueva ve lo suyo al cargar.
             guard session.generation == generation else { return }
             switch result {

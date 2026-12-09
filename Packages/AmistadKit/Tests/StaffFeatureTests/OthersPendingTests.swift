@@ -32,7 +32,7 @@ struct OthersPendingTests {
             rosters: OfflineRosters(store: lists, session: session, repository: FakeStaffRepository())
         )
         let clock = clock
-        model = OthersPendingViewModel(presence: presence, scans: scans, charges: charges, session: session, now: { clock.now })
+        model = OthersPendingViewModel(presence: presence, scans: scans, charges: charges, session: session, serverNow: { clock.now })
         await model.refresh()
         session.switchAccount()
     }
@@ -94,7 +94,7 @@ struct OthersPendingTests {
             store: MemoryPendingChargeStore(), session: session, repository: FakeStaffRepository(),
             rosters: OfflineRosters(store: MemoryRosterStore(), session: session, repository: FakeStaffRepository())
         )
-        let model = OthersPendingViewModel(presence: MemoryAccountPresence(), scans: scans, charges: charges, session: session, now: { clock.now })
+        let model = OthersPendingViewModel(presence: MemoryAccountPresence(), scans: scans, charges: charges, session: session, serverNow: { clock.now })
         await model.refresh()
         #expect(model.discardable == nil, "Una entrada de hace 400 días de una cuenta que nunca se anotó: todavía no")
         clock.now += 29 * day

@@ -140,9 +140,11 @@ public final class MessageViewModel {
     /// cambiar de pestaña), sí.
     /// El mensaje ya no existe (se retiró o se ocultó) y no había nada de una lista que mostrar.
     public var unavailable: String? {
-        if case .empty = state { return "Este mensaje ya no está disponible." }
-        return nil
+        isGone ? "Este mensaje ya no está disponible." : nil
     }
+
+    /// La API contestó `not_found`: se retiró o se ocultó.
+    private var isGone = false
 
     public func loadIfNeeded() async {
         guard !loaded, !isLoading else { return }
@@ -171,14 +173,14 @@ public final class MessageViewModel {
             // Cancelada: no es un error (sigue cargando, o con lo de la lista) y al volver se pide de nuevo.
             if isCancellation(error) { return }
             if AppError(error).code == "not_found" {
-                // Se retiró o se ocultó: ya no existe para la app. Sale de «Seguir viendo»; abierto desde un enlace (sin
-                // lo de una lista), se dice que ya no está, no un error.
+                // Se retiró o se ocultó: ya no existe para la app. Sale de «Seguir viendo» y se dice que ya no está, no
+                // un error: abierto desde un enlace (sin lo de una lista) o desde una lista vieja (lo que se veía se
+                // queda, con el aviso, y su avance ya no se guarda).
+                isGone = true
                 await history.remove(messageId)
-                if state.value == nil {
-                    state = .empty
-                    loaded = true
-                    return
-                }
+                if state.value == nil { state = .empty }
+                loaded = true
+                return
             }
             complete = false
             if state.value == nil {
@@ -306,8 +308,8 @@ public final class MessageViewModel {
     }
 
     private func save(ended: Bool = false) async {
-        // En vivo no hay mensaje ni historial: no se guarda nada.
-        guard let messageId, let history, let generation, time > 0 || ended else { return }
+        // En vivo no hay mensaje ni historial: no se guarda nada. Uno que ya no existe, tampoco.
+        guard let messageId, let history, let generation, !isGone, time > 0 || ended else { return }
         lastSaved = time
         await history.record(messageId: messageId, seconds: time, duration: duration, ended: ended, generation: generation)
     }

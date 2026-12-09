@@ -92,12 +92,10 @@ public final class FamilyViewModel {
     private let upcoming: (any UpcomingRegistrationsRepository)?
     private let isSharingEnabledNow: @MainActor () -> Bool
     private let now: @Sendable () -> Date
-    private let makeKey: () -> UUID
     /// Salí de la familia: lo guardado en el teléfono (los boletos) se ajusta a lo que ya no me toca.
     private let leftFamily: @MainActor (_ personId: String, _ generation: Int) async -> Void
-    /// Invitar y salir con su `Idempotency-Key`: un reintento tras una falla sin respuesta no lo hace dos veces.
-    private let inviteMember: FamilyMutation<String>
-    private let leaveFamily: FamilyMutation<String>
+    /// Las llaves de idempotencia de la familia (invitar, salir y lo que se haga en las hojas que abre).
+    private let mutations: FamilyMutations
 
     /// - Parameters:
     ///   - changes: se avisa con cada cambio a la familia, y se vigila para recargar.
@@ -106,7 +104,7 @@ public final class FamilyViewModel {
     ///   - isSharingEnabled: si invitar a otro adulto está encendido (`features.familySharing`).
     ///   - now: la hora de ahora; las pruebas la fijan.
     ///   - leftFamily: se llama al salir de la familia, con mi persona y la sesión con que salí.
-    ///   - makeKey: cómo se crea cada llave de idempotencia; las pruebas las fijan.
+    ///   - mutations: las llaves de idempotencia de la familia, las mismas de las otras pantallas.
     public init(
         repository: any FamilyRepository,
         session: any SessionStatus,
@@ -116,12 +114,10 @@ public final class FamilyViewModel {
         isSharingEnabled: @escaping @MainActor () -> Bool = { false },
         now: @escaping @Sendable () -> Date = { Date() },
         leftFamily: @escaping @MainActor (_ personId: String, _ generation: Int) async -> Void = { _, _ in },
-        makeKey: @escaping () -> UUID = { UUID() }
+        mutations: FamilyMutations = FamilyMutations()
     ) {
-        self.makeKey = makeKey
         self.leftFamily = leftFamily
-        inviteMember = FamilyMutation(makeKey: makeKey)
-        leaveFamily = FamilyMutation(makeKey: makeKey)
+        self.mutations = mutations
         self.repository = repository
         self.session = session
         self.changes = changes
@@ -249,7 +245,7 @@ public final class FamilyViewModel {
             now: now,
             saved: { [weak self] saved in self?.saved(saved) },
             removed: { [weak self] personId in self?.removed(personId) },
-            makeKey: makeKey
+            mutations: mutations
         )
     }
 
@@ -279,7 +275,9 @@ public final class FamilyViewModel {
         busy.insert(personId)
         defer { busy.remove(personId) }
         do {
-            let created = try await inviteMember(personId) { [repository] key in try await repository.invite(personId, idempotencyKey: key) }
+            let created = try await mutations.run(.invite(personId: personId)) { [repository] key in
+                try await repository.invite(personId, idempotencyKey: key)
+            }
             guard session.generation == generation else { return }
             replace(personId) { $0.with(invitation: created.invitation) }
             changes.record()
@@ -305,6 +303,8 @@ public final class FamilyViewModel {
         defer { busy.remove(personId) }
         do {
             let result = try await repository.cancelInvitation(id: invitation.id)
+            // Contestó: una llave pendiente (de una invitación sin respuesta) ya no se repite.
+            mutations.answered()
             guard session.generation == generation else { return }
             switch result {
             case .cancelled:
@@ -367,7 +367,7 @@ public final class FamilyViewModel {
         isLeaving = true
         defer { isLeaving = false }
         do {
-            let outcome = try await leaveFamily("leave") { [repository] key in try await repository.leave(idempotencyKey: key) }
+            let outcome = try await mutations.run(.leave) { [repository] key in try await repository.leave(idempotencyKey: key) }
             guard session.generation == generation else { return }
             switch outcome {
             case .left:

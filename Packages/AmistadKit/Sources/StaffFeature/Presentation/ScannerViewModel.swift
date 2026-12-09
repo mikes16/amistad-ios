@@ -675,7 +675,7 @@ public final class ScannerViewModel {
         self.decision = decision
         // Sin red al escanear, o el servidor no contestó a tiempo: se decidió sin él. Se guarda así con la entrada, aunque
         // se confirme o se suba después, ya con red.
-        decidedOffline = reach != .checked
+        decidedOffline = reach.decidedWithoutServer
         let admissible = decision.admissible
         if decision.verdict == .admit, immediate, decision.ticket?.kind == .pass || decision.people.count == 1 {
             await record(decision, people: admissible, generation: generation)

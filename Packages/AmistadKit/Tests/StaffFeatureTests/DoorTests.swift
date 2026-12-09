@@ -228,6 +228,14 @@ struct DoorPerSessionTests {
 struct DoorPerDayTests {
     let rules = doorRules(.perDay)
 
+    @Test func anEntrySavedWithAnotherModeDoesNotCount() {
+        // Como la API (`c.mode`): una entrada guardada con «una sola» no cuenta en un evento por día, aunque no traiga día.
+        let once = doorRegistration(checkins: [checkin("r_1_a0", mode: .singleUse)])
+        #expect(door([once], rules: rules).check(signed("hash-r_1"), at: doorNow).verdict == .admit)
+        let today = doorRegistration(checkins: [checkin("r_1_a0", day: "d_12", mode: .perDay)])
+        #expect(door([today], rules: rules).check(signed("hash-r_1"), at: doorNow).verdict == .alreadyIn)
+    }
+
     @Test func theDayComesFromTheChurchDateOfTheScan() {
         let decision = door([doorRegistration()], rules: rules).check(signed("hash-r_1"), at: doorNow)
         #expect(decision.target == CheckinTarget(sessionId: nil, dayId: "d_12"))

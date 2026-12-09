@@ -3,7 +3,7 @@ import Foundation
 
 /// Mi familia en la API. Todo pide sesión, salvo la vista previa de una invitación. Las seis mutaciones que cambian
 /// a alguien o a la familia llevan `Idempotency-Key` (opcional en la API): con la misma llave, repetir la llamada
-/// contesta lo mismo sin hacerlo dos veces (quien llama la repite tras una falla sin respuesta: `FamilyMutation`).
+/// contesta lo mismo sin hacerlo dos veces (quien llama la repite tras una falla sin respuesta: `FamilyMutations`).
 ///
 /// Si la API no acepta un dato (`validation_failed` con sus campos), las operaciones lanzan `MemberRejected` con el
 /// mensaje de cada dato.
@@ -36,21 +36,43 @@ public protocol UpcomingRegistrationsRepository: Sendable {
     func upcomingRegistrations() async throws -> [MyRegistration]
 }
 
-/// Una mutación de la familia con su `Idempotency-Key` (ver `RetryKey`): si falla sin respuesta, la misma acción con
-/// los mismos datos repite la llave y la API contesta lo mismo en lugar de hacerlo otra vez (reintentar «Agregar» no
-/// duplica a la persona); una respuesta gasta la llave.
+/// Las llaves de idempotencia de las mutaciones de la familia (ver `RetryKey`), una sola para todas: si una falla sin
+/// respuesta, la misma acción con los mismos datos repite la llave y la API contesta lo mismo en lugar de hacerlo otra
+/// vez (reintentar «Agregar» no duplica a la persona). **Cualquier mutación de la familia que sí recibió respuesta gasta
+/// las llaves pendientes de las demás** (también cancelar una invitación, que no lleva llave): después de otro cambio,
+/// repetir la llave haría que la API contestara lo de antes (una invitación ya cancelada, como si siguiera vigente).
+/// La comparten las pantallas de la familia (la app arma una).
 @MainActor
-final class FamilyMutation<Action: Equatable> {
+public final class FamilyMutations {
+    /// Lo que se manda, con sus datos: la misma acción con otros datos lleva otra llave.
+    enum Action: Equatable {
+        case add(NewMember)
+        case update(personId: String, changes: MemberChanges)
+        case remove(personId: String)
+        case invite(personId: String)
+        case leave
+        case accept(token: String)
+    }
+
+    private let makeKey: () -> UUID
     private var keys: RetryKey<Action>
 
-    init(makeKey: @escaping () -> UUID) {
+    /// - Parameter makeKey: cómo se crea cada llave; las pruebas las fijan.
+    public init(makeKey: @escaping () -> UUID = { UUID() }) {
+        self.makeKey = makeKey
         keys = RetryKey(makeKey: makeKey)
     }
 
-    func callAsFunction<Value>(_ action: Action, _ body: (UUID) async throws -> Value) async throws -> Value {
+    /// Manda `action` con su llave. Con respuesta (lo que devuelva), ninguna llave pendiente se repite.
+    func run<Value>(_ action: Action, _ body: (UUID) async throws -> Value) async throws -> Value {
         let key = keys.key(for: action)
         let value = try await body(key)
-        keys.answered(action)
+        answered()
         return value
+    }
+
+    /// Otra mutación de la familia recibió respuesta: ninguna llave pendiente se repite.
+    func answered() {
+        keys = RetryKey(makeKey: makeKey)
     }
 }

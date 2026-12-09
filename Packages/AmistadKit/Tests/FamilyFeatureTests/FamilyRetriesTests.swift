@@ -19,29 +19,33 @@ struct FamilyRetriesTests {
     private let changes = FamilyChangeCounter()
     private let registrations = RegistrationChangeCounter()
     private let keys = FamilyKeys()
+    /// Las llaves de la familia, compartidas por las pantallas de cada prueba (como en la app).
+    private let mutations: FamilyMutations
+
+    init() {
+        let keys = keys
+        mutations = FamilyMutations(makeKey: { keys.next() })
+    }
 
     private func form(_ member: Family.Member? = nil, repository: FakeFamilyRepository) -> MemberFormViewModel {
-        let keys = keys
-        return MemberFormViewModel(
-            member: member, repository: repository, session: session, changes: changes, now: december8, makeKey: { keys.next() }
+        MemberFormViewModel(
+            member: member, repository: repository, session: session, changes: changes, now: december8, mutations: mutations
         )
     }
 
     private func family(
         _ repository: FakeFamilyRepository, leftFamily: @escaping @MainActor (String, Int) async -> Void = { _, _ in }
     ) -> FamilyViewModel {
-        let keys = keys
-        return FamilyViewModel(
+        FamilyViewModel(
             repository: repository, session: session, changes: changes, registrationChanges: registrations,
-            isSharingEnabled: { true }, now: december8, leftFamily: leftFamily, makeKey: { keys.next() }
+            isSharingEnabled: { true }, now: december8, leftFamily: leftFamily, mutations: mutations
         )
     }
 
     private func invitation(_ repository: FakeFamilyRepository, session: FixedSession? = nil) -> InvitationViewModel {
-        let keys = keys
-        return InvitationViewModel(
+        InvitationViewModel(
             token: "tok_1", repository: repository, session: session ?? self.session, changes: changes,
-            registrationChanges: registrations, makeKey: { keys.next() }
+            registrationChanges: registrations, mutations: mutations
         )
     }
 
@@ -65,6 +69,42 @@ struct FamilyRetriesTests {
         other.birthDate = CalendarDay(year: 2020, month: 1, day: 1)
         await other.save()
         #expect(await repository.keys.last?.key == FamilyKeys.key(2))
+    }
+
+    @Test func theSamePersonAddedAgainAfterAnAnswerIsANewAddition() async {
+        let repository = FakeFamilyRepository()
+        for _ in 0 ..< 2 {
+            let model = form(repository: repository)
+            model.name = "Lucía"
+            model.birthDate = CalendarDay(year: 2019, month: 5, day: 1)
+            await model.save()
+            #expect(model.isDone)
+        }
+        #expect(await repository.keys.map(\.key) == [FamilyKeys.key(1), FamilyKeys.key(2)], "Con respuesta, la llave se gasta")
+        #expect(await repository.added.count == 2)
+    }
+
+    @Test func aKeyWithoutAnswerIsSpentByAnotherChangeThatGotOne() async throws {
+        // «Invitar» a Ana: la API crea la invitación, pero la respuesta se pierde. La pantalla se recarga, la muestra y se
+        // cancela. Invitar otra vez es otra invitación (con la misma llave, la API contestaría la cancelada).
+        let repository = FakeFamilyRepository()
+        let model = family(repository)
+        await model.load()
+        await repository.loseNextAnswer()
+        await model.invite("p_2")
+        #expect(model.sharing == nil)
+        await model.load()
+        let lost = try #require(model.state.value?.members.first { $0.personId == "p_2" }?.invitation)
+        await model.cancelInvitation("p_2")
+        await model.invite("p_2")
+        let sent = await repository.keys.filter { $0.operation == "invite" }.map(\.key)
+        #expect(sent.count == 2)
+        #expect(sent[0] != sent[1], "Otra llave después de cancelar")
+        let shown = try #require(model.state.value?.members.first { $0.personId == "p_2" }?.invitation)
+        let server = try #require(try await repository.family()?.members.first { $0.personId == "p_2" }?.invitation)
+        #expect(shown.id != lost.id)
+        #expect(shown.id == server.id, "Lo que se ve es la invitación vigente")
+        #expect(model.sharing != nil)
     }
 
     @Test func editingRemovingInvitingLeavingAndAcceptingRepeatTheirKeyAfterALostAnswer() async throws {

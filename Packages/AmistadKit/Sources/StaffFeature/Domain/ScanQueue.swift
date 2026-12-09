@@ -101,8 +101,8 @@ public final class ScanQueue {
     /// antes que la entrada).
     public var checkinFingerprint: @MainActor (String) -> String? = { _ in nil }
     /// La hora del servidor que trajo la respuesta de un lote que salió por primera vez (la de un lote reenviado es la
-    /// de su primera respuesta: no sirve para medir el reloj), con la hora del teléfono al recibirla.
-    public var serverTimeAnswered: @MainActor (_ serverTime: Date, _ phoneTime: Date) -> Void = { _, _ in }
+    /// de su primera respuesta: no sirve para medir el reloj), con las horas del teléfono al mandarlo y al recibirla.
+    public var serverTimeAnswered: @MainActor (_ serverTime: Date, _ requestedAt: Date, _ answeredAt: Date) -> Void = { _, _, _ in }
 
     /// - Parameters:
     ///   - rosters: dónde se anota lo que contesta la API (las listas guardadas).
@@ -436,10 +436,11 @@ public final class ScanQueue {
             // Justo antes de mandar: escribir la llave pudo tardar, y mientras tanto pudo cambiar la cuenta.
             guard isOwner(key) else { return .sessionEnded }
             do {
+                let requestedAt = now()
                 let answer = try await repository.submitCheckins(
                     eventId: key.eventId, deviceId: deviceId, scans: scans, idempotencyKey: batch.key
                 )
-                if isFresh, let serverTime = answer.serverTime { serverTimeAnswered(serverTime, now()) }
+                if isFresh, let serverTime = answer.serverTime { serverTimeAnswered(serverTime, requestedAt, now()) }
                 let outcomes = answer.outcomes
                 guard outcomes.contains(where: { outcome in scans.contains { $0.id == outcome.clientId } }) else {
                     // Sin resultados para el lote: no es una respuesta. Se queda con su llave, y se espera más cada vez.

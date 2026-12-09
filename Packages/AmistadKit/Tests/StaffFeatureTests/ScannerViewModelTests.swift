@@ -579,6 +579,12 @@ struct ScannerViewModelTests {
         #expect(await repository.batches.first?.scans.map(\.offline) == [false, true], "Cada una con lo que se decidió al escanear")
     }
 
+    @Test func whenTheServerDidNotAnswerInTimeItWasDecidedWithoutSignal() {
+        #expect(DoorText.Reach.offline.decidedWithoutServer)
+        #expect(DoorText.Reach.timedOut.decidedWithoutServer, "Con red, pero el servidor no contestó a tiempo")
+        #expect(!DoorText.Reach.checked.decidedWithoutServer)
+    }
+
     @Test func moreThanFiftyPeopleGoInSeveralEntriesWrittenAtOnce() async throws {
         let people = (1 ... 120).map { RosterAttendee(id: "g_\($0)", name: "Persona \($0)", isActive: true) }
         let school = RosterRegistration(

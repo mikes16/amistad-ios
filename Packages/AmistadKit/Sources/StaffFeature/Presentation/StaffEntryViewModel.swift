@@ -330,9 +330,10 @@ public final class StaffEntryViewModel {
     private func loadOnce(generation: Int) async {
         async let email = accountEmail()
         do {
+            let requestedAt = now()
             let answer = try await repository.me()
-            // La hora del teléfono al recibirla, tal cual (no la que no va hacia atrás): es la que se mide.
-            if let serverTime = answer.serverTime { serverClock?.noted(serverTime: serverTime, phoneTime: now()) }
+            // Con las horas del teléfono tal cual (no la que no va hacia atrás): son las que se miden.
+            if let serverTime = answer.serverTime { serverClock?.noted(serverTime: serverTime, requestedAt: requestedAt, answeredAt: now()) }
             let mail = await email
             // Una respuesta pedida con otra sesión (otra cuenta, o ninguna) se descarta.
             guard session.isSignedIn, session.generation == generation else { return }
@@ -422,7 +423,6 @@ public final class StaffEntryViewModel {
         return try? await account.me().email
     }
 
-    /// «Revisar de nuevo»: a lo mejor ya me dieron permisos.
     /// Llegó una notificación de Servidores (permisos dados o quitados, una solicitud aprobada o «No se aprobó tu acceso
     /// a <evento>.»): mis permisos y el estado de mis solicitudes se vuelven a pedir. Las de otra app no cuentan.
     public func notificationArrived(_ push: PushDestination) async {
@@ -430,6 +430,7 @@ public final class StaffEntryViewModel {
         await load()
     }
 
+    /// «Revisar de nuevo»: a lo mejor ya me dieron permisos.
     public func recheck() async {
         guard !isRechecking else { return }
         isRechecking = true

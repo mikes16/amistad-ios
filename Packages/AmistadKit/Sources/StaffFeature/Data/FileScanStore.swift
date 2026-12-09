@@ -261,7 +261,7 @@ struct StoredScansDTO: Codable, Sendable {
         let targetDayId: String?
         let scannedBy: String
         /// Retenida: por qué (`permission`, `disagreement`, `out_of_scope`, `rejected`, `unrecognized`) y el motivo para
-        /// mostrar. Uno que esta versión no conoce se lee como `rejected` (retenida: nunca contestada).
+        /// mostrar. Uno que esta versión no conoce se lee como `unrecognized` (retenida: nunca pendiente ni contestada).
         let held: String?
         let heldReason: String?
         /// Retenida por desacuerdo o fuera de alcance: la huella de mi Entrada cuando se retuvo. Falta en los archivos de
@@ -393,7 +393,8 @@ struct StoredScansDTO: Codable, Sendable {
             scans: scans.map { scan in
                 let answer: ScanAnswer?
                 if let held = scan.held {
-                    answer = .held(ScanHold(rawValue: held) ?? .rejected, scan.heldReason ?? "")
+                    // Un motivo que esta versión no conoce: retenida como no reconocida (nunca pendiente ni contestada).
+                    answer = .held(ScanHold(rawValue: held) ?? .unrecognized, scan.heldReason ?? "")
                 } else if let outcomes = scan.outcomes {
                     let results = outcomes.map {
                         CheckinOutcome(

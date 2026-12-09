@@ -114,6 +114,19 @@ struct QuoteAndOfferTests {
         #expect(model.isBlocked)
     }
 
+    @Test func anOfferThatCameBackButAlreadyExpiredIsNotUsed() async {
+        // La entrada sigue «ofrecida» en la lista, pero su hora ya pasó (la API todavía no la marca vencida).
+        let waitlist = FakeTicketsRepository(entries: [entry(status: .offered, partySize: 2, offerExpiresAt: Sample.now.addingTimeInterval(-60))])
+        let repository = FakeRegistrationRepository(upcoming: [])
+        let model = flow(repository, offer: offer, waitlist: waitlist)
+        await model.loadFamily()
+        await model.continueFromPeople()
+        await repository.enqueue(.holdExpired)
+        await model.confirm()
+        #expect(model.problem?.message == "Venció el lugar que te apartamos de la lista de espera. Ya pasó a la siguiente familia.")
+        #expect(model.isBlocked)
+    }
+
     @Test func whenTheCardHoldOfAnOfferExpiresAndTheOfferCameBackItStartsOverWithIt() async throws {
         let waitlist = FakeTicketsRepository(entries: [entry(status: .offered, partySize: 2, offerExpiresAt: offer.expiresAt)])
         let repository = FakeRegistrationRepository(pricing: .cardOnly, upcoming: [])

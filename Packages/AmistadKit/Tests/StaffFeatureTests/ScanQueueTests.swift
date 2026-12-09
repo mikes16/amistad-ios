@@ -22,10 +22,10 @@ final class GatedCheckins: CheckinRepository, Sendable {
     }
 }
 
-/// Las horas del servidor que anotó la cola, con la del teléfono de ese momento.
+/// Las horas del servidor que anotó la cola, con las del teléfono al mandar el lote y al recibir la respuesta.
 @MainActor
 final class ServerTimes {
-    var times: [(Date, Date)] = []
+    var times: [(Date, Date, Date)] = []
 }
 
 actor BatchLog {
@@ -1061,7 +1061,7 @@ struct ScanQueueTests {
         let repository = GatedCheckins(serverTime: serverTime)
         let queue = queue(repository)
         let noted = ServerTimes()
-        queue.serverTimeAnswered = { noted.times.append(($0, $1)) }
+        queue.serverTimeAnswered = { noted.times.append(($0, $1, $2)) }
         #expect(await queue.record(doorScan(1)))
         let first = Task { await queue.upload(eventId: "ev_1") }
         await repository.batches.requested()
@@ -1083,7 +1083,39 @@ struct ScanQueueTests {
         await repository.batches.answer(outcomes([doorScan(2)]))
         #expect(await fresh.value == .done)
         #expect(noted.times.map(\.0) == [serverTime])
-        #expect(noted.times.map(\.1) == [doorNow.addingTimeInterval(3_600)])
+        #expect(noted.times.map(\.1) == [doorNow.addingTimeInterval(3_600)], "La hora al mandarlo")
+        #expect(noted.times.map(\.2) == [doorNow.addingTimeInterval(3_600)], "La hora al recibirlo")
+    }
+
+    @Test func uploadNowKeepsTheMarkOfTheRetryWithoutEntry() async throws {
+        let repository = ScriptedCheckins(nil, error: AppError(.failed, code: "permission_denied"))
+        let queue = queue(repository, store: holding([doorScan(1).answered(.held(.permission, ScanQueue.permissionHeld), at: doorNow)]))
+        await queue.permissionsAnswered(profile([]), at: doorNow)
+        #expect(await repository.keys.count == 1, "La vez sin Entrada")
+        // «Subir ahora»: la API la vuelve a rechazar.
+        _ = await queue.upload(eventId: "ev_1", retryingHeld: true)
+        #expect(await repository.keys.count == 2)
+        #expect(try #require(await queue.scans(eventId: "ev_1").first).retriedWithoutEntry, "La marca se queda")
+        await queue.permissionsAnswered(profile([]), at: doorNow)
+        #expect(await repository.keys.count == 2, "Ya se mandó sin Entrada: no otra vez")
+    }
+
+    @Test func aHeldEntryIsNotWrittenInTheSavedList() async throws {
+        // Una persona registrada y otra con un resultado que esta versión no conoce: la entrada queda retenida y no se
+        // anota en la lista (al reenviarla, la API dirá lo de las dos).
+        let lists = MemoryRosterStore([doorRoster([doorRegistration("r_1", people: 2)])])
+        let rosters = OfflineRosters(store: lists, session: session, repository: FakeStaffRepository())
+        func outcome(_ attendee: String, _ result: CheckinOutcome.Result) -> CheckinOutcome {
+            CheckinOutcome(
+                clientId: "scan-1", attendeeId: attendee, result: result, checkinId: "ci_\(attendee)", message: "Algo.",
+                firstScannedAt: nil, firstScannedBy: nil, replacedLaterScan: false, scannedAtAdjusted: false
+            )
+        }
+        let queue = queue(ScriptedCheckins([outcome("r_1_a0", .accepted), outcome("r_1_a1", .other)]), rosters: rosters)
+        #expect(await queue.record(doorScan(1, people: ["r_1_a0", "r_1_a1"])))
+        _ = await queue.upload(eventId: "ev_1")
+        #expect(try #require(await queue.scans(eventId: "ev_1").first).isHeld)
+        #expect(try #require(await lists.load(eventId: "ev_1")).registrations[0].checkins.isEmpty)
     }
 
     @Test func aGroupIsWrittenAtOnce() async {
@@ -1121,6 +1153,27 @@ struct ScanFilesFromTheEarlierVersionTests {
      "scannedBy":"Daniel Ramírez"}
     ],"batch":{"key":"00000000-0000-0000-0000-000000000009","scanIds":["scan-4"]}}
     """
+
+    @Test func aHoldReasonThisVersionDoesNotKnowIsHeldAsUnrecognized() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = StaffFeature.scanStore(directory: directory)
+        #expect(await files.save(StoredScans(owner: "cuenta-1", eventId: "ev_1", scans: [])))
+        let name = try #require(try FileManager.default.contentsOfDirectory(atPath: directory.path).first)
+        let future = """
+        {"version":1,"owner":"cuenta-1","eventId":"ev_1","scans":[
+        {"id":"scan-1","ticketCode":"AMI1.x","byHand":false,"people":[{"id":"a1","name":"Persona a1","credentials":[]}],
+         "scannedAt":1797094800000,"point":"Puerta 1","offline":true,"registrationId":"r_1","contactName":"Registro 1",
+         "scannedBy":"Daniel Ramírez","held":"algo_que_no_existe","heldReason":"Motivo nuevo.","answeredAt":1797094860000}
+        ]}
+        """
+        try Data(future.utf8).write(to: directory.appendingPathComponent(name))
+        let queue = ScanQueue(store: StaffFeature.scanStore(directory: directory), session: session, repository: ScriptedCheckins(nil), rosters: nil, deviceId: nil)
+        let scan = try #require(await queue.scans(eventId: "ev_1").first)
+        #expect(scan.answer == .held(.unrecognized, "Motivo nuevo."), "Retenida, no pendiente ni contestada")
+        #expect(scan.ticketCode == "AMI1.x")
+        #expect(queue.heldCount(eventId: "ev_1") == 1)
+    }
 
     @Test func whatTheEarlierVersionGaveUpOnIsHeldAndNothingIsLost() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("scans-\(UUID().uuidString)")
