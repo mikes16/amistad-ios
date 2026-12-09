@@ -82,6 +82,11 @@ public struct RegistrationQuote: Hashable, Sendable {
     public let placesLeft: Int?
     /// Si el registro está abierto ahora.
     public let open: Bool
+    /// Por qué no se podría confirmar así, aunque sale la cotización («Agrega al menos a una persona que ocupe
+    /// lugar.»); `nil` si se puede.
+    public let blockedReason: String?
+    /// Cuántas personas se pueden registrar a la vez (`PartyTooLarge` con más); `nil` sin límite.
+    public let maxPartySize: Int?
 
     public init(
         lines: [Line],
@@ -91,7 +96,9 @@ public struct RegistrationQuote: Hashable, Sendable {
         payLaterAllowed: Bool,
         payBy: Date?,
         placesLeft: Int?,
-        open: Bool
+        open: Bool,
+        blockedReason: String? = nil,
+        maxPartySize: Int? = nil
     ) {
         self.lines = lines
         self.total = total
@@ -101,6 +108,8 @@ public struct RegistrationQuote: Hashable, Sendable {
         self.payBy = payBy
         self.placesLeft = placesLeft
         self.open = open
+        self.blockedReason = blockedReason
+        self.maxPartySize = maxPartySize
     }
 
     /// Las formas de pagar este registro, en el orden en que se ofrecen: gratuito; apartar y pagar en
@@ -443,6 +452,8 @@ public enum CancellationRefusal: String, Hashable, Sendable {
     case tooLate = "too_late"
     /// El evento ya empezó.
     case started
+    /// Alguien del registro ya entró: solo la iglesia lo cancela.
+    case checkedIn = "checked_in"
     /// El registro ya no está activo.
     case notActive = "not_active"
     case unknown

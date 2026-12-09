@@ -967,7 +967,7 @@ Familia: armarla en la app (agregar a los hijos y a otros adultos, corregir sus 
 
 - Todo anota la generación; una respuesta que llega con otra sesión no se muestra, en cada espera (también la de los nombres de los eventos al quitar).
 - Cada acción apaga su botón mientras va: guardar, quitar, invitar y cancelar (por persona), salir y aceptar.
-- **Sin `Idempotency-Key`**: la API no la pide en ninguna operación de la familia (ver «Lo que le falta a la API»).
+- **Con `Idempotency-Key`** desde el 9a: las seis mutaciones que cambian a alguien o a la familia la mandan (opcional en la API), con `RetryKey` (ver «Cómo quedó el paso 9a»).
 
 **Operaciones**
 
@@ -1046,7 +1046,7 @@ El paso 7 (Servidores) va en tres partes: **7a** la base y la lista sin red, **7
 - **El servidor no contestó:** no se borra nada por eso. Pero un permiso vencido según lo guardado y el reloj del teléfono **deja de mostrarse en el momento**: ni la lista ni la búsqueda (la pantalla del evento y la de la lista leen mis permisos en cada uso). Su lista se borra cuando el servidor lo confirme, o cuando lleve 24 h vencido según el teléfono (`forget(_:)`), salvo que en ese evento me quede otra Entrada vigente.
 - **La hora que cuenta** es la del teléfono, pero nunca antes de la más tarde que ya se vio con estos permisos: la de la respuesta o lo guardado (`savedAt`) o una posterior, que se anota en lo guardado (`seenAt`) en cada carga sin respuesta y al irse la app al fondo. Cada permiso se compara contra esa hora (`StaffGrant.notBefore`), y la edad de lo guardado también: un reloj movido hacia atrás no revive un permiso vencido ni rejuvenece lo guardado. (Con solo `max(ahora, savedAt)`, atrasar el reloj a entre `savedAt` y un vencimiento posterior lo habría revivido.)
 - Así, un reloj adelantado unos minutos no borra en la puerta la lista de un permiso vigente (cuando el servidor contesta, vuelve a verse sin bajarla otra vez), y una lista no se queda para siempre en un teléfono sin red.
-- **Límite conocido:** un reloj adelantado más de 24 h y sin red borra la lista de un permiso vigente (la regla de 24 h no sabe que el reloj miente). Se acepta; lo arreglaría que `staffMe` diera la hora del servidor (ver «Lo que le falta a la API»).
+- **Límite conocido:** un reloj adelantado más de 24 h y sin red borra la lista de un permiso vigente (la regla de 24 h no sabe que el reloj miente). Se acepta. Desde el 9a `staffMe` da la hora del servidor y la app avisa del reloj mal puesto, pero esta regla sigue con la del teléfono.
 
 **«Hoy» y «Eventos»**
 
@@ -1190,7 +1190,7 @@ Una copia de `staff-checkins.service.ts`, en su mismo orden, con lo que sabe el 
 - **base64 no canónico.** El último carácter de la firma lleva 4 bits de relleno: Node lee igual «…BQ» y «…BR», así que la API valida esa firma, y después no encuentra ese texto en la base y contesta `unknown`. El teléfono solo acepta la forma que escribe la API y dice «Código falso» de una vez. El resultado es el mismo: no pasa.
 - **Sin la llave**: el teléfono dice «No se puede comprobar»; la API, `unknown`.
 - **Un código que no está en la lista**: el teléfono no distingue otro evento (`wrong_session`, «El boleto es de otro evento.»), un registro fuera de mi alcance (`wrong_session`), uno que no existe (`unknown`) ni **uno cancelado** (`void`, «Registro cancelado.»): la lista solo trae lo vigente de mi alcance (un cancelado se quita al actualizarla). Con la lista vieja y sin señal, un registro cancelado después de bajarla todavía pasa; al subir, la API contesta `void` y el historial lo dice. Guardar los cancelados como marcas en la lista lo arreglaría (queda como mejora).
-- **El modo de cada entrada**: la API busca la que ya existe con el modo del evento (`c.mode`); la lista no trae el modo, así que se deduce de lo que trae (función, día o ninguno), que es como la API guarda cada modo. Solo difiere si el evento cambió de modo después de tener entradas.
+- **El modo de cada entrada**: la API busca la que ya existe con el modo del evento (`c.mode`). Desde el 9a la lista trae el modo de cada entrada (`mode`) y la puerta cuenta igual; sin él (lo guardado antes, lo marcado aquí) se deduce de lo que trae (función, día o ninguno), que es como la API guarda cada modo.
 - **Días y funciones que el teléfono no conoce**: las reglas salen de `staffAssignments`, que solo da lo de mi alcance, y se piden de ayer a hoy + 12. En un día del evento que no me toca, el teléfono dice «Hoy no es día del evento.» y la API «Tu permiso es para otra función o día.». Con un boleto de una función que el teléfono no conoce (de antes de ayer, de más de 12 días adelante o fuera de mi alcance), el teléfono dice «El boleto es de otro día o función.» y la API, según el caso, «El boleto es de otro día.», «El boleto es de otra función.» o «Tu permiso es para otra función o día.». El texto es distinto, el resultado no: no pasa en el teléfono ni en la API. Con la función de ayer, que sí conoce, dice lo mismo que la API («El boleto es de otro día.»).
 - **Las entradas de otros teléfonos** solo se saben con la lista al día: sin señal, el teléfono puede dejar pasar a alguien que ya entró por otra puerta. Al subir, la API contesta `duplicate` («ya había entrado a las 5:42 p.m., con Laura») y queda en el historial como corregida.
 - **El pago**: la API calcula lo que falta al subir (con reembolsos); el teléfono usa lo que dice la lista guardada.
@@ -1207,7 +1207,7 @@ Una copia de `staff-checkins.service.ts`, en su mismo orden, con lo que sabe el 
 
 **La cola: primero en el teléfono** (`ScanQueue`, `FileScanStore`)
 
-- **Cada entrada se escribe antes de decir «pasa»**, con su `clientId` (un UUID del teléfono, en minúsculas), la hora del teléfono tal cual (no la «hora que cuenta» de los permisos), el punto, la función y si fue sin señal (`offline` solo cuando no había red al escanear). Si no se pudo escribir (sin espacio), dice «No se guardó» y no se marca. **El código del boleto es una credencial**: se guarda solo mientras hace falta para subirla; en cuanto la API contesta, lo guardado conserva lo del historial, sin el código (una retenida sí lo guarda, para volver a mandarla).
+- **Cada entrada se escribe antes de decir «pasa»**, con su `clientId` (un UUID del teléfono, en minúsculas), la hora del teléfono tal cual (no la «hora que cuenta» de los permisos), el punto, la función y si fue sin señal (`offline`: desde el 9a, si se decidió al escanear sin que el servidor pudiera contestar, aunque se confirme o se suba después con red). Un grupo de más de 50 personas va en varias entradas, escritas de una vez (9a). Si no se pudo escribir (sin espacio), dice «No se guardó» y no se marca. **El código del boleto es una credencial**: se guarda solo mientras hace falta para subirla; en cuanto la API contesta, lo guardado conserva lo del historial, sin el código (una retenida sí lo guarda, para volver a mandarla).
 - **Un archivo por cuenta y evento** (`Application Support/Scans/scans-<evento>-<cuenta>.json`, la cuenta en hexadecimal), con las reglas del evento, el turno, las entradas y el lote en camino. Como los otros tres almacenes: `ProtectedFiles` (de una vez, protegido hasta el primer desbloqueo, fuera de los respaldos; la prueba afirma las opciones), `FileQueue` y fechas en milisegundos enteros. A diferencia de ellos, **un archivo que no se entiende no se borra** (cortado, de otra versión o con otro dueño adentro): se aparta (`…json.<hora>.unreadable`, sin pisar otro apartado), se empieza otro, y **cuenta como pendiente**: «Hay entradas de una versión anterior que no se pudieron leer» en el escáner, el historial, «Mi cuenta» y arriba en la app; nunca dice «Todo subido». Al arrancar se vuelve a intentar leer (una versión nueva puede entenderlo). Si ya se entiende, **sus entradas se juntan con las del archivo que ocupa su lugar** (lo normal: después de apartarlo se siguió escaneando), sin repetir ninguna (por su `clientId`; de las dos copias se queda la del archivo nuevo), y deja de estar apartado. Se junta al leer ese archivo (`FileScanStore.load`, también al arrancar): la cola lee cada archivo una vez por sesión y desde ahí lo tiene en memoria, así que nunca tiene una copia sin lo apartado que después pise lo juntado. Si sigue sin entenderse, se queda y sigue avisando; se puede descartar a mano en el historial («Descartar lo que no se pudo leer»), con la misma confirmación que lo retenido (cuántas parece traer y que ya no se suben). Solo descarta lo de la cuenta con sesión.
 - **No sigue las reglas de borrado de la lista.** Perder el permiso (`rosters.keep(only:)`), la regla de 24 h (`forget`) y los 7 días sin servidor (`savedProfile.remove()`) borran listas y permisos guardados, nunca una entrada sin registrar. Las tres pruebas de esos caminos son **guardas**: la cola no está conectada a ellos, así que hoy no hay código que puedan hacer fallar; están para que nadie la conecte.
 - **Al cerrar sesión no se borra lo pendiente ni lo retenido**: se avisa (en «¿Cerrar sesión?» de «Mi cuenta» y en la entrada, antes de «Entrar con otra cuenta») y se sube cuando **esa misma cuenta** vuelve a entrar. Lo que ya tiene respuesta sí se borra al terminar la sesión (trae nombres) y, con sesión, a las 24 h **de la respuesta** (no del escaneo: una entrada que se sube un día después también se ve).
@@ -1218,7 +1218,7 @@ Una copia de `staff-checkins.service.ts`, en su mismo orden, con lo que sabe el 
 
 - Por lotes de hasta 100, en el orden en que se marcaron, **uno a la vez por evento** (como la lista: quien pide mientras tanto espera a la vuelta siguiente). Cada lote lleva su `Idempotency-Key`, que **se guarda con el lote antes de mandarlo**: si no hubo respuesta (sin red, tiempo agotado, la API falló, mantenimiento, `idempotency_in_progress`), se manda igual y con la misma llave, también después de cerrar la app; la API lo contesta igual sin guardar dos veces (y el `clientId` lo hace seguro aunque pasen las 24 h de la llave). Un lote a medias no pierde nada. **Una respuesta sin resultados para el lote no es respuesta**: el lote se queda con su llave, un intento por vez, y se espera 1, 2, 4… minutos (hasta 30) para volver a mandarlo; «Subir ahora» no espera.
 - Lo que contesta la API queda en cada entrada (un resultado por persona) y se anota en la lista guardada: la entrada registrada, la que ya existía (con quién y cuándo) y las credenciales. `since` no cambia: la siguiente actualización trae la verdad del servidor.
-- **Lo que la API rechaza queda retenido, no se pierde.** Por permiso (`permission_denied`: venció o se quitó antes de subir): sus entradas quedan **retenidas**, con «Tu permiso de Entrada venció o se quitó. Pide a Coordinación que te lo devuelva y se suben solas», cuentan como pendientes en todos los avisos (el contador, el historial, «Mi cuenta», cerrar sesión), no se mandan en cada ciclo (no se martilla un rechazo) y se vuelven a mandar cuando `staffMe` contesta con Entrada vigente en ese evento (`ScanQueue.permissionsAnswered`, que la app llama con cada respuesta de la entrada) o con «Subir ahora». Por sus datos (`validation_failed`): el lote se vuelve a mandar de una en una (cada una con su lote y su llave): solo la que la API no acepta queda retenida con su motivo, y las demás suben. `not_found` queda retenido también, con «No encontramos ese evento.». **Un desacuerdo**: si la API contesta `wrong_session` a una entrada que el teléfono dio por buena, no es una respuesta: queda retenida con el mensaje del servidor (cuenta como pendiente, el historial lo dice). Ese resultado no distingue «Tu permiso es para otra función o día.» (un permiso que se redujo: puede volver) de «El boleto es de otra función.»; por eso se trata como uno de permiso. `staffMe` con Entrada vigente en el evento suelta lo retenido por permiso y por desacuerdo, en un lote nuevo con otra llave; nunca lo rechazado por sus datos (`validation_failed`, `not_found`), que solo vuelve con «Subir ahora». **Lo retenido nunca se poda solo**, ni a las 24 h ni al cerrar sesión: la única salida sin subir es «Descartar» en el historial, con una confirmación que dice cuántas y por qué. `idempotency_conflict` (la llave ya se usó con otro lote) arma un lote nuevo. `unauthenticated` deja todo pendiente para cuando vuelva la sesión.
+- **Lo que la API rechaza queda retenido, no se pierde.** Por permiso (`permission_denied`: venció o se quitó antes de subir): sus entradas quedan **retenidas**, con «Tu permiso de Entrada venció o se quitó. Pide a Coordinación que te lo devuelva y se suben solas», cuentan como pendientes en todos los avisos (el contador, el historial, «Mi cuenta», cerrar sesión), no se mandan en cada ciclo (no se martilla un rechazo) y se vuelven a mandar cuando `staffMe` contesta con Entrada vigente en ese evento (`ScanQueue.permissionsAnswered`, que la app llama con cada respuesta de la entrada) o con «Subir ahora». Por sus datos (`validation_failed`): el lote se vuelve a mandar de una en una (cada una con su lote y su llave): solo la que la API no acepta queda retenida con su motivo, y las demás suben. `not_found` queda retenido también, con «No encontramos ese evento.». **Un desacuerdo**: si la API contesta `wrong_session` a una entrada que el teléfono dio por buena, no es una respuesta: queda retenida con el mensaje del servidor (cuenta como pendiente, el historial lo dice). Ese resultado no distingue «Tu permiso es para otra función o día.» (un permiso que se redujo: puede volver) de «El boleto es de otra función.»; por eso se trata como uno de permiso. `staffMe` con Entrada vigente en el evento suelta lo retenido por permiso y por desacuerdo, en un lote nuevo con otra llave; nunca lo rechazado por sus datos (`validation_failed`, `not_found`), que solo vuelve con «Subir ahora». Desde el 9a, **ninguna respuesta que la app no conozca da una entrada por contestada** (`out_of_scope`, `invalid` o un valor nuevo) y lo retenido por permiso se manda una vez sin Entrada vigente (ver «Cómo quedó el paso 9a»). **Lo retenido nunca se poda solo**, ni a las 24 h ni al cerrar sesión: la única salida sin subir es «Descartar» en el historial, con una confirmación que dice cuántas y por qué. `idempotency_conflict` (la llave ya se usó con otro lote) arma un lote nuevo. `unauthenticated` deja todo pendiente para cuando vuelva la sesión.
 - **Cuándo**: en cuanto se marca una entrada con red, cada 2 minutos con el escáner a la vista y con la app abierta, al volver la red, al volver al frente, al entrar la cuenta y con «Subir ahora» en el historial (que también manda lo retenido). No sube con la app en el fondo.
 
 **El turno**
@@ -1391,7 +1391,7 @@ El 8a cierra las dos apps en lo que ve la gente: lo que una auditoría de todo e
 4. **Una carga cancelada no es «No hay conexión»** en Inicio, Eventos, Avisos, un aviso, Notificaciones, «Mi cuenta», Boletos y el equipo de Servidores: no cuenta como error ni como hecha y al volver se pide de nuevo (`isCancellation`).
 5. **Idioma**: arriba.
 6. **Avisos.** Un aviso de un evento ofrece «Ver el evento» (en la app, por `LinkTarget`); las direcciones del cuerpo se pueden tocar (`textParts`: `https://`, `http://` y `www.`, sin la puntuación del final) y las que son de una pantalla de la app abren en la app; `link` (la página del aviso en el sitio) es «Compartir». Los atajos de Inicio leen su enlace con `LinkTarget(link:site:isSignedIn:)`: una ruta de la app (`/eventos/<id>`, `eventos/<id>`, `somosamistad.org/eventos/<id>`) abre en la app, una dirección sin esquema abre con `https://`, y uno sin a dónde ir (vacío, con espacios, `javascript:`…) no se pinta. Dos pruebas que faltaban: un refresco que falla no vuelve a marcar leídos los avisos y la página siguiente de otra sesión no se agrega.
-7. **Errores.** `rate_limited` dice «Demasiados intentos. Espera un momento.» (o cuánto esperar, con `Retry-After`) desde `AppError.codeMessage`, igual que `feature_disabled` y `not_configured`; los textos propios de Servidores, Familia, «Mi cuenta» y Grupos lo usan antes del genérico. El título y el icono de un error salen de su tipo (`AppError.title` y `.symbol`; el Wi-Fi, solo sin conexión), también en `ListStatus`. **Taquilla**: lo que la API decide antes de correr la operación, en su orden (`HttpPipelineModule`: compuertas de mantenimiento y versión → token → límite por IP → límite por cuenta; `GraphqlRequestMiddleware`: `unknown_operation` e `invalid_operation`; los guardias), es «no se cobró» en el primer envío y no queda cobro guardado: `unauthenticated`, `update_required`, `rate_limited`, `maintenance`, `unknown_operation`, `invalid_operation`, y `feature_disabled` y `not_configured`. Estos dos cuentan como «antes de correr» porque hoy ninguna mutación de cobro puede lanzarlos después de guardar: **es una suposición sobre el backend**, ya pedida a la API como regla («Lo que le falta a la API», 65). El texto lo dice: «… No se cobró nada.». `auth_unavailable` (503, del paso del token) sigue como sin respuesta (decisión del 7c).
+7. **Errores.** `rate_limited` dice «Demasiados intentos. Espera un momento.» (o cuánto esperar, con `Retry-After`) desde `AppError.codeMessage`, igual que `feature_disabled` y `not_configured`; los textos propios de Servidores, Familia, «Mi cuenta» y Grupos lo usan antes del genérico. El título y el icono de un error salen de su tipo (`AppError.title` y `.symbol`; el Wi-Fi, solo sin conexión), también en `ListStatus`. **Taquilla**: lo que la API decide antes de correr la operación, en su orden (`HttpPipelineModule`: compuertas de mantenimiento y versión → token → límite por IP → límite por cuenta; `GraphqlRequestMiddleware`: `unknown_operation` e `invalid_operation`; los guardias), es «no se cobró» en el primer envío y no queda cobro guardado: `unauthenticated`, `update_required`, `rate_limited`, `maintenance`, `unknown_operation`, `invalid_operation`, y `feature_disabled` y `not_configured`. Estos dos cuentan como «antes de correr» porque hoy ninguna mutación de cobro puede lanzarlos después de guardar: **es una suposición sobre el backend**, ya pedida a la API como regla («Lo que le falta a la API», 57). El texto lo dice: «… No se cobró nada.». `auth_unavailable` (503, del paso del token) sigue como sin respuesta (decisión del 7c).
 8. **Banderas.** Con `giving` apagada no se ofrece el atajo a `/dar` del sitio. Revisadas en enlaces y notificaciones: `registration` (la barra del evento y la lista de espera, también desde un enlace), `groups` (los grupos no tienen enlace ni notificación propia), `wallet` (el botón), `familySharing` (una invitación por enlace la decide la API al aceptar; `feature_disabled` ya tiene su texto), `guestRegistration` (la app no registra invitados).
 9. **La notificación que abre la app** pasa por `NotificationInbox` (`AmistadCore`): lo que llega antes de que la raíz escuche se guarda y se entrega al escuchar (`listen`, en `onAppear`), una sola vez. Antes se perdía si llegaba antes del primer dibujo.
 10. **Accesibilidad.** Los botones ya no se cortan en un renglón: crecen con el texto. El mosaico de fecha y el icono de `IconCircle` escalan con el tamaño de letra (`@ScaledMetric`).
@@ -1463,14 +1463,62 @@ El 8b cierra el proyecto: la configuración, las dependencias, el CI y lo que pi
 **Lo que no se hizo, y por qué**
 
 - **El icono de cada app y las fuentes de la marca**: son del dueño (no hay arte en el repositorio). Sin el icono, la tienda no acepta la app («Antes de publicar», punto 8).
-- **Revocar el token de Apple y borrar una cuenta con registros activos**: es del backend y una decisión del dueño («Lo que le falta a la API», 38 y 39).
+- **Revocar el token de Apple y borrar una cuenta con registros activos**: es del backend y una decisión del dueño («Lo que le falta a la API», 37 y 38).
+
+## Cómo quedó el paso 9a
+
+Las apps adoptan lo que la API ya tenía (sus pasos de permisos y familia, registro, avisos y entradas de Servidores). Todo fue aditivo en la API; en las apps, un caso perdía entradas. Lo de dinero, taquilla y equipo va en el 9b.
+
+**Servidores: que ninguna entrada se pierda**
+
+1. **Ninguna respuesta que la app no conozca da una entrada por contestada** (`CheckinOutcome.hold(for:)`). `out_of_scope` (mi permiso no cubría ese escaneo a su hora) queda **retenida** con su motivo, guarda la huella de mi Entrada y vuelve cuando mi Entrada cambia, con «Subir ahora» o sale con «Descartar»; `invalid` queda retenida como lo rechazado por sus datos; un valor que esta versión no conoce, retenida hasta «Subir ahora» («Esta versión no entiende la respuesta del servidor…»). Un motivo de retención guardado que esta versión no conoce se lee como no reconocido: retenido, nunca pendiente ni contestado. Lo retenido conserva su código, cuenta como pendiente y sigue contando en la puerta (el mismo boleto no vuelve a pasar). **Lo que dejó el 8b en disco**: una entrada que esa versión dio por contestada con un resultado desconocido (`other`, que era `out_of_scope` o `invalid`) se lee como retenida, con «La versión anterior de la app no entendió la respuesta del servidor…»; ya sin su código (esa versión lo borró), se vuelve a mandar con sus personas. Los campos nuevos del archivo (`retriedWithoutEntry`, el lugar de cada resultado) faltan en los archivos de antes y se leen como `nil`. `busy` (las subidas del evento esperaron demasiado su turno) sigue como «sin respuesta»: el mismo lote con la misma llave.
+2. **`offline` se decide al escanear** (`ScannerViewModel.present`: sin red, o el servidor no contestó a tiempo) y viaja así aunque la entrada se confirme o se suba horas después, ya con red.
+3. **Más de 50 personas en un escaneo** (la API lo rechaza como `invalid`): la selección se parte en entradas de hasta 50 (`DoorScan.peoplePerScan`), con el mismo código y la misma hora, **escritas de una vez** (`ScanQueue.record(_:)` con una lista: o quedan todas o ninguna).
+4. **Lo retenido por permiso se manda una vez aunque ya no haya Entrada vigente** (la API acepta un escaneo con el permiso que había a su hora hasta 72 h después de que terminó, `staff.offline_scan_grace_hours`): con la siguiente respuesta de `staffMe` sin Entrada en el evento, en un lote nuevo. Que ya se mandó así se guarda con la entrada (`retriedWithoutEntry`): ni otra respuesta ni volver a abrir la app lo repiten. **Lo que queda retenido de verdad después de eso**: lo escaneado sin ningún permiso de Entrada que lo cubriera a su hora, o con uno que terminó hace más de 72 h (la API vuelve a contestar `permission_denied` al lote, u `out_of_scope` al escaneo); lo rechazado por sus datos (`invalid`, `validation_failed`) o por el evento (`not_found`); un desacuerdo (`wrong_session`) mientras mi Entrada sea la misma; y lo que esta versión no entiende. Todo eso cuenta como pendiente, nunca se poda solo, y sale con su Entrada de vuelta (lo de permiso y desacuerdo), con «Subir ahora» o con «Descartar».
+5. **El reloj del teléfono** (`ServerClock`): `serverTime` llega en `staffMe` (lo anota la entrada, con las horas del teléfono tal cual) y en la respuesta de cada lote **nuevo** (uno reenviado con su llave trae la hora de su primera respuesta: no sirve para medir). Se mide contra el punto medio entre cuando salió la petición y cuando llegó la respuesta: lo que tardó no cuenta como diferencia. Si la diferencia pasa de 2 minutos, «Hoy» y el escáner dicen «El reloj de este teléfono va 5 min atrasado: ajústalo.» (o adelantado; en min, h o días). La hora que se manda no se corrige. **«Lo pendiente de otra cuenta»**: «Descartar lo de otra cuenta» solo se ofrece con una hora del servidor medida en esta sesión de la app (de menos de 12 h, contada desde la medida con un reloj que no cambia con la hora del teléfono), y la marca guardada de «visto por última vez» solo avanza con hora confirmada por el servidor. Sin ella (al arrancar, antes de que conteste `staffMe`, o sin red) no se anota nada ni se ofrece descartar; cuando `staffMe` contesta se vuelve a revisar.
+6. **Lo demás que ya llega**: `sessionId` y `dayId` de cada resultado (la lista guardada anota dónde quedó la entrada según la API, no según el teléfono); `mode` de cada entrada de la lista (la puerta cuenta como la API: solo las del modo del evento, y en ese modo su función, su día o cualquiera; sin modo, como antes); `totalCount` («Descargando la lista… 120 de 250 registros.»); el mensaje de `staffSearch` con menos de 4 dígitos (la app ya mostraba el de la API; prueba con la respuesta real); y una notificación de Servidores (`type: staff`, también «No se aprobó tu acceso a <evento>.»), al tocarla o al llegar con la app abierta (`NotificationInbox.arrived`, desde `willPresent`), vuelve a pedir mis permisos, así que el estado de la solicitud se ve al día.
+
+**Amistad**
+
+7. **La cotización**: `blockedReason` se dice en el resumen y no deja confirmar; `maxPartySize` de la cotización manda sobre el del evento (pudo cambiar desde que se abrió): al elegir personas, y en el resumen («Puedes registrar hasta 2 personas a la vez. Quita a alguien para continuar.»).
+8. **Textos propios**: `PartyTooLarge` de un lugar ofrecido («El lugar que te ofrecieron es para 2 personas.», o «para una persona.»; el máximo del evento sigue con su texto) y `CancellationNotAllowed` con `checked_in` («Ya se marcó la entrada de este registro: ya no se puede cancelar.»). Una razón desconocida usa el texto general.
+9. **La oferta que vuelve**: después de `HoldExpired` (al confirmar, al pagar, o un apartado que venció en el cobro) con un lugar ofrecido, se vuelve a pedir la lista de espera (`RegistrationFlowViewModel(waitlist:)`): si la misma entrada sigue ofrecida y vigente, se dice («…tu lugar de la lista de espera sigue: tienes 1 lugar apartado hasta…»), se usan sus lugares de ahora y se puede registrar otra vez con ella; si no, «pasó a la siguiente familia».
+10. **«¿Eres tú?»** dice cuántos registros vigentes míos pasarían a verse en la familia que invita (`registrationsToShare`). Sin sesión la API no lo dice: al entrar se vuelve a pedir la vista previa, y la confirmación de «Sí, soy yo» espera a la de la sesión nueva. Y ya no dice que el nombre de la familia pisa el de mi perfil: la API conserva el mío si ya tenía uno (la respuesta real lo muestra).
+11. **`Idempotency-Key` en las seis mutaciones de familia** (`FamilyMutations`, con `RetryKey`; una para toda la app): sin respuesta, la misma acción con los mismos datos repite la llave; con respuesta, la siguiente lleva otra. **Cualquier mutación de la familia que sí recibió respuesta gasta las llaves pendientes de las demás acciones** (también cancelar una invitación, que no lleva llave): invitar sin respuesta, cancelar e invitar otra vez es otra invitación, no la cancelada. Reintentar «Agregar» tras una respuesta perdida ya no duplica a la persona.
+12. **Aceptar otra vez** una invitación que ya acepté contesta la familia: tras un intento sin respuesta es «Ya eres parte de la familia». **Salir**: la confirmación dice lo que de verdad pasa (se van conmigo los registros donde soy la única persona con lugar y mis lugares en lista de espera para una persona; los demás se quedan y dejo de ver sus boletos), y de los boletos guardados en el teléfono se quitan ya los que tienen a alguien más (`OfflineTickets.leftFamily`; los que me pasaron por un enlace se quedan; uno que sí era mío vuelve con la lista de la API).
+13. **Un mensaje retirado u oculto**: «Seguir viendo» ya lo soltaba (`not_found`); ahora también al abrirlo. Un enlace a un mensaje que ya no está dice «Este mensaje ya no está disponible» en lugar de un error, y abierto desde una lista vieja se queda lo de la lista con el mismo aviso, sin guardar su avance.
+
+**Pendientes de la segunda ronda del 8b**
+
+- En Debug, una dirección de la API escrita pero ilegible (`http:` de un `//` crudo) detiene la app con el motivo y cómo escribirla (`BuildSetting.requiredWebURL`); antes usaba producción en silencio. Un Release así no pasa `check_release.py`.
+- Pruebas que faltaban: un paso viejo no mueve hacia atrás lo último que pasó en la compuerta; `--bundle` en Debug no revisa nada; un atajo cuya última etiqueta tiene dos o más dígitos no es dirección; el tope de `withDeadline` se suelta cuando gana la operación (su espera se inyecta). La revisión de sesión de `serviceReopened` salió: `load` ya la hace, y ninguna prueba podía distinguirlas; queda la prueba de que sin sesión no pide nada.
+- `Packages/AmistadKit/Package.resolved`: el README lo avisa aparte, y `check_architecture.py` falla si fija algo más que lo de Linux (swift-crypto, swift-asn1), con sus casos en la autoprueba.
+- Las reglas de los almacenes también ven `OutputStream`, `fopen`/`fwrite`, `URLCache` e iCloud (`NSUbiquitousKeyValueStore`, CloudKit), con sus casos.
+
+**Correcciones de la revisión del PR #15**
+
+1. **Lo de otra cuenta, solo con la hora del servidor** (arriba, punto 5): al arrancar se revisaba con la hora del teléfono antes de que contestara `staffMe`, y esa hora quedaba guardada. Ahora `OthersPendingViewModel` recibe solo la hora del servidor (`ServerClock.serverNow`), y la app lo vuelve a revisar cuando contesta `staffMe`.
+2. **Las llaves de la familia, una para todas** (arriba, punto 11): una respuesta de cualquier mutación de la familia gasta la llave pendiente de otra acción.
+3. **«¿Eres tú?» espera la vista previa con sesión** antes de abrir la confirmación (arriba, punto 10).
+4. **El reloj mide contra el punto medio** de la petición (arriba, punto 5).
+5. Un mensaje retirado abierto desde una lista vieja también dice que ya no está (arriba, punto 13), y el comentario de `recheck()` volvió a su lugar.
+6. **Pruebas que faltaban**: un motivo de retención desconocido en el archivo (además se lee como no reconocido, no como «rechazado»); «Subir ahora» no borra la marca de «ya se mandó sin Entrada»; «el servidor no contestó a tiempo» cuenta como sin señal (`DoorText.Reach.decidedWithoutServer`); una retenida no se anota en la lista guardada; `staffMe` se mide con la hora del teléfono tal cual aunque se haya atrasado; la puerta no cuenta entradas guardadas con otro modo; una oferta ofrecida pero ya vencida no «vuelve»; y la misma acción de familia, con respuesta, lleva otra llave.
+
+**Respuestas reales** (el backend local con un congreso de dos días, entrada por día, gratuito, con «Bebés» que no ocupan lugar; una servidora con Entrada solo mañana y otra en todo el evento), como pruebas de decodificación de cada operación que cambió: `StaffSubmitCheckins` (fuera de alcance, datos inválidos por escaneo, con su día y `serverTime`), `StaffMe` (`serverTime`), `StaffRoster` (`mode`, `totalCount`), `StaffSearch` (tres dígitos), `RegistrationQuote` (`blockedReason`, `maxPartySize`), `CancellationQuote` y `CancelRegistration` (`checked_in`), `FamilyInvitation` (con y sin sesión), `AcceptFamilyInvitation` (con su llave, la misma y otra vez), `LeaveFamily` (con su llave y la misma) y `Message` (`not_found`).
+
+**El manifiesto**: cambian respecto de `main` `FamilyInvitation`, `RegistrationQuote`, `StaffMe`, `StaffRoster` y `StaffSubmitCheckins` (campos nuevos); ninguna se agrega ni se quita. Las mutaciones de familia mandan `Idempotency-Key` sin cambiar su texto. La API se sincroniza después («Lo que le falta a la API», «El manifiesto»).
+
+**Lo que no se hizo, y por qué**
+
+- Taquilla, cobros, totales, equipo y `staffEvent`: son del 9b, con el paso de dinero de la API.
+- La regla de 24 h de las listas sigue con la hora del teléfono (abajo, «Límite conocido» del 7a): el 9a usa la del servidor para avisar del reloj y para lo de otra cuenta, como pide el encargo.
 
 ## Cómo quedó el paso 8c
 
 Las versiones de todos los paquetes de las apps quedan fijas, no solo las directas. Ninguna versión cambió: se fijaron las que ya se resolvían.
 
 - **`Apps/Package.resolved`**: la resolución que Xcode 27 escribió en la última corrida verde de `main` (48290102263), con sus 23 paquetes. Se reconstruyó del diff que esa corrida imprime: el artefacto no se pudo bajar desde la máquina de trabajo. Coincide paquete por paquete (versión, revisión y dirección) con el `workspace-state.json` de esa corrida, y las directas con `project.yml`.
-- **Dónde la lee Xcode**: en el `Package.resolved` del paquete local. `scripts/copy_package_resolved.sh` (lo llama XcodeGen) la copia ahí cada vez que se genera el proyecto, en la Mac del dueño (donde se archiva lo que se publica) y en el CI; «Apps» y «Release para iPhone» compilan además con `-disableAutomaticPackageResolution`. Después de generar, git muestra ese archivo modificado: no se commitea (la regla de `check_architecture.py` que entra con el 9a lo detiene).
+- **Dónde la lee Xcode**: en el `Package.resolved` del paquete local. `scripts/copy_package_resolved.sh` (lo llama XcodeGen) la copia ahí cada vez que se genera el proyecto, en la Mac del dueño (donde se archiva lo que se publica) y en el CI; «Apps» y «Release para iPhone» compilan además con `-disableAutomaticPackageResolution`. Después de generar, git muestra ese archivo modificado: no se commitea (`check_architecture.py`, desde el 9a, pone el CI en rojo si fija algo más que lo de Linux).
 - **La prueba** (corrida 48302251724): el paso de generar confirma la copia (`cmp`). Las dos apps compilan, en simulador y en Release, con la resolución automática apagada, y el único `Package.resolved` de las apps en el checkout es esa copia. Después de compilar, Xcode no la reescribió («sin cambios»). Lo que resolvió (`workspace-state.json`) es lo commiteado: «Las 23 versiones resueltas son las de Apps/Package.resolved.», en los dos trabajos. Ninguna corrida probó un pin distinto de lo que Xcode resolvería solo (eso pedía cambiar una versión).
 - **La guarda**: `scripts/package_versions.py` compara `workspace-state.json` con `Apps/Package.resolved` y pone el CI en rojo si alguna versión o revisión difiere, si falta un paquete o si aparece otro. Así un cambio de versión transitiva es siempre un commit visible aunque Xcode dejara de respetar el archivo. Su autoprueba (en «Reglas») también corre el script de copia como proceso: copia en el CI y en la Mac, y sin `Apps/Package.resolved` no toca nada. En la Mac, antes de archivar: `python3 scripts/package_versions.py --check <DerivedData>/SourcePackages/workspace-state.json`.
 - **Linux no cambia**: `Packages/AmistadKit/Package.resolved` commiteado sigue fijando solo swift-crypto y swift-asn1 (las mismas versiones que en la resolución de las apps).
@@ -1497,15 +1545,21 @@ Las versiones de todos los paquetes de las apps quedan fijas, no solo las direct
    - **8b. El proyecto y la App Store** (hecho; ver «Cómo quedó el paso 8b»): privacidad, llaves por configuración, Release en el CI, versiones fijas y el documento al día.
    - **8c. Versiones fijas de todos los paquetes** (hecho; ver «Cómo quedó el paso 8c»): las 23, también las transitivas, en `Apps/Package.resolved`.
 
-Los ocho pasos están cerrados. Lo que le falta a la API está en «Lo que le falta a la API»; lo que queda para publicar, en «Antes de publicar».
+9. **Adoptar lo nuevo de la API**, en dos partes:
+   - **9a. Entradas, registro, familia y mensajes** (hecho; ver «Cómo quedó el paso 9a»).
+   - **9b. Dinero, taquilla y equipo**, cuando la API los tenga.
+
+Los ocho pasos del plan original están cerrados. Lo que le falta a la API está en «Lo que le falta a la API»; lo que queda para publicar, en «Antes de publicar».
 
 ## Lo que le falta a la API
 
 Una sola lista, sin repetidos (paso 8b): lo que cada paso fue encontrando y la auditoría del cierre. Se revisó contra el schema de `main` de `amistad-api` al escribirla; lo ya resuelto salió (la `Idempotency-Key` opcional en la familia, aceptar otra vez una invitación propia, el nombre del perfil al aceptar; y, con el paso de registro de la API, que `EventSession.available` respete el cupo total del evento y que el schema nombre la razón `not_active` de `CancellationNotAllowed`) y lo que cambió está dicho como queda. Cada sección «Cómo quedó el paso N» apunta aquí.
 
+En el 9a se volvió a revisar contra el schema y salió lo que los pasos de la API ya resolvieron y las apps ya usan: que `createRegistration` con un lugar ofrecido compare a los asistentes con los lugares (`PartyTooLarge` de la oferta), la oferta que se perdía al vencer el apartado (ahora vuelve; queda el punto 16), la hora del servidor (`serverTime` en `staffMe` y en el lote), cuántos registros trae la lista (`totalCount`), el aviso de una solicitud de acceso rechazada, el lote entero rechazado por un permiso que venció (ahora `out_of_scope` por escaneo, con 72 h de gracia), el lote entero rechazado por un escaneo inválido (ahora `invalid` por escaneo), el modo de cada entrada de la lista (`mode`) y el `dayId` del teléfono con la hora corregida (ahora el día lo decide el servidor). La numeración cambió: las referencias de este documento ya van con la nueva.
+
 **El manifiesto**
 
-Las apps registran 61 operaciones (`trusted-documents/apps-ios.json`). La API tiene las 60 de antes del 8a: le faltan `ServiceStatus` (nueva) y los textos nuevos de `Home`, `HomeMine`, `Me` y `UpdateMe` (8a, 8b). Se sincroniza una sola vez, después de este paso, y va desplegado antes de publicar («Antes de publicar», paso 18).
+Las apps registran 61 operaciones (`trusted-documents/apps-ios.json`). La API tiene las 60 de antes del 8a: le faltan `ServiceStatus` (nueva) y los textos nuevos de `Home`, `HomeMine`, `Me` y `UpdateMe` (8a, 8b), y los del 9a: `FamilyInvitation` (`registrationsToShare`), `RegistrationQuote` (`blockedReason`, `maxPartySize`), `StaffMe` (`serverTime`), `StaffRoster` (`mode`, `totalCount`) y `StaffSubmitCheckins` (`sessionId`, `dayId`, `serverTime`). Las seis mutaciones de familia no cambian de texto (solo mandan `Idempotency-Key`). Se sincroniza una sola vez, después de los pasos de las apps, y va desplegado antes de publicar («Antes de publicar», paso 18).
 
 **Eventos y registro**
 
@@ -1530,86 +1584,78 @@ Las apps registran 61 operaciones (`trusted-documents/apps-ios.json`). La API ti
 13. `WaitlistEntry` no trae su evento ni su función, solo `eventId`.
 14. `waitlistEntries` solo trae las vigentes: una oferta vencida desaparece.
 15. `Ticket` no dice si quien lo ve puede compartirlo.
-16. `createRegistration` con `waitlistEntryId` no compara a los asistentes con los lugares ofrecidos.
-17. Aceptar un lugar con tarjeta marca la entrada `accepted` al crear el registro: si el apartado vence se pierde el turno, y `HoldExpired` no distingue oferta vencida de ya aceptada.
-18. `claimSharedTicket` hecho por quien compartió consume el enlace, y `SharedTicket` no dice si ya es mío.
-19. `shareTicket` crea un enlace vivo por llamada, sin forma de listarlos ni cancelarlos.
-20. `joinWaitlist` sin familia contesta un `not_found` genérico.
+16. `HoldExpired` no dice si la oferta de la lista de espera volvió (la API la devuelve si el registro que nació de ella vence sin pagarse y seguía vigente): la app vuelve a pedir la lista.
+17. `claimSharedTicket` hecho por quien compartió consume el enlace, y `SharedTicket` no dice si ya es mío.
+18. `shareTicket` crea un enlace vivo por llamada, sin forma de listarlos ni cancelarlos.
+19. `joinWaitlist` sin familia contesta un `not_found` genérico.
 
 **Mensajes**
 
-21. El avance de reproducción no se guarda en la cuenta: «Seguir viendo» es solo de este teléfono.
-22. `Message` no dice a qué serie pertenece.
-23. No hay enlaces públicos (`PublicLinksService`) a mensajes, series ni grupos.
-24. `views` llega como `Float`.
-25. `live.youtubeVideoId` es manual e `isLive` va por horario: no dice si el id es el de la transmisión actual.
-26. No hay `messages(ids:)`: «Seguir viendo» pide los videos de uno en uno.
+20. El avance de reproducción no se guarda en la cuenta: «Seguir viendo» es solo de este teléfono.
+21. `Message` no dice a qué serie pertenece.
+22. No hay enlaces públicos (`PublicLinksService`) a mensajes, series ni grupos.
+23. `views` llega como `Float`.
+24. `live.youtubeVideoId` es manual e `isLive` va por horario: no dice si el id es el de la transmisión actual.
+25. No hay `messages(ids:)`: «Seguir viendo» pide los videos de uno en uno.
 
 **Grupos**
 
-27. Una lista de zonas: hoy salen de los grupos que ya llegaron.
-28. «Mis grupos» y el estado de mis solicitudes.
-29. `requestToJoinGroup` acepta la solicitud sin celular.
-30. `updateMe` acepta un celular (de 7 a 25 caracteres) que `requestToJoinGroup` rechaza (de 10 a 15 dígitos).
-31. Sin token, `requestToJoinGroup` contesta `validation_failed` en vez de `unauthenticated`.
-32. El teléfono o contacto de quien dirige un grupo, y cada cuánto se reúne.
+26. Una lista de zonas: hoy salen de los grupos que ya llegaron.
+27. «Mis grupos» y el estado de mis solicitudes.
+28. `requestToJoinGroup` acepta la solicitud sin celular.
+29. `updateMe` acepta un celular (de 7 a 25 caracteres) que `requestToJoinGroup` rechaza (de 10 a 15 dígitos).
+30. Sin token, `requestToJoinGroup` contesta `validation_failed` en vez de `unauthenticated`.
+31. El teléfono o contacto de quien dirige un grupo, y cada cuánto se reúne.
 
 **Familia**
 
-33. `familyInvitation` no distingue vencida, cancelada o usada (`null` para todo).
-34. `HasActiveRegistrations` solo da ids: para nombrar los eventos la app pide mis registros próximos.
-35. `AlreadyRegistered` al aceptar da un registro que puede ser de cualquiera de las dos familias.
-36. Las mutaciones que devuelven `FamilyMember` o `Family` no dicen cuál soy yo (`isMe`).
-37. Al salir, se van conmigo solo los registros donde la única persona con lugar soy yo: uno con más personas se queda en la familia aunque yo tenga lugar, y no se puede mover ni dividir.
+32. `familyInvitation` no distingue vencida, cancelada o usada (`null` para todo).
+33. `HasActiveRegistrations` solo da ids: para nombrar los eventos la app pide mis registros próximos.
+34. `AlreadyRegistered` al aceptar da un registro que puede ser de cualquiera de las dos familias.
+35. Las mutaciones que devuelven `FamilyMember` o `Family` no dicen cuál soy yo (`isMe`).
+36. Al salir, se van conmigo solo los registros donde la única persona con lugar soy yo: uno con más personas se queda en la familia aunque yo tenga lugar, y no se puede mover ni dividir.
 
 **Cuenta**
 
-38. `deleteMe` no revoca el token de «Iniciar sesión con Apple» (la app tampoco manda el `authorizationCode`): la App Store pide revocarlo al borrar la cuenta.
-39. `deleteMe` se niega con registros activos: si las reglas del evento no dejan cancelar, la persona no puede borrar su cuenta desde la app (decisión del dueño, en «Antes de publicar»).
+37. `deleteMe` no revoca el token de «Iniciar sesión con Apple» (la app tampoco manda el `authorizationCode`): la App Store pide revocarlo al borrar la cuenta.
+38. `deleteMe` se niega con registros activos: si las reglas del evento no dejan cancelar, la persona no puede borrar su cuenta desde la app (decisión del dueño, en «Antes de publicar»).
 
 **Servidores: permisos y lista**
 
-40. Lo que sale de mi alcance no llega como cambio en `staffRoster(since:)`.
-41. `staffEvent(eventId:)` con todos los días, funciones y reglas de entrada (hoy salen de `staffAssignments`, por fecha y dentro de mi alcance).
-42. `staffMe.events` no dice si el evento se canceló.
-43. La hora del servidor, en `staffMe` y en la respuesta del lote de entradas (también para «Descartar lo de otra cuenta»: con el reloj adelantado 31 días ya se ofrece).
-44. `staffRoster` no dice cuántos registros son en total.
-45. Rechazar una solicitud de acceso no avisa.
+39. Lo que sale de mi alcance no llega como cambio en `staffRoster(since:)`.
+40. `staffEvent(eventId:)` con todos los días, funciones y reglas de entrada (hoy salen de `staffAssignments`, por fecha y dentro de mi alcance).
+41. `staffMe.events` no dice si el evento se canceló.
 
 **Servidores: escanear**
 
-46. La API cree la hora del teléfono dentro de su rango.
-47. Un permiso vencido o quitado antes de subir rechaza el lote entero.
-48. Un escaneo con datos inválidos (`validation_failed`) rechaza el lote entero.
-49. La lista no dice con qué modo se guardó cada entrada.
-50. Un resultado propio para «fuera de tu alcance» en vez de `wrong_session` (también en la taquilla).
-51. Al corregir la hora (`scannedAtAdjusted`) la API se cree el `dayId` del teléfono.
+42. La API cree la hora del teléfono dentro de su rango.
+43. Un resultado propio para «fuera de tu alcance» en la taquilla (en las entradas ya llega `out_of_scope`).
 
 **Servidores: taquilla y equipo**
 
-52. Buscar registros con Taquilla, sin Entrada (`staffSearch` y `staffRoster` son de Entrada).
-53. El `personId` de cada persona en la lista.
-54. Total, pagado y fecha límite de pago en la lista, o una consulta del registro.
-55. `staffRecordPayment` no regresa los boletos ni el registro.
-56. `staffBoxOfficeSale` acepta terminal sin folio.
-57. Una Coordinación con vencimiento no puede conservar el permiso sin vencimiento de otra persona.
-58. `DateTime` se responde sin milisegundos y `staffSetPermissions` compara el vencimiento exacto.
-59. Preguntar por una llave de idempotencia sin ejecutar nada.
-60. Precio de niño y formas de pago en puerta antes de cotizar, en `staffAssignments`.
-61. Buscar personas y ver las solicitudes de acceso desde Servidores.
+44. Buscar registros con Taquilla, sin Entrada (`staffSearch` y `staffRoster` son de Entrada).
+45. El `personId` de cada persona en la lista.
+46. Total, pagado y fecha límite de pago en la lista, o una consulta del registro.
+47. `staffRecordPayment` no regresa los boletos ni el registro.
+48. `staffBoxOfficeSale` acepta terminal sin folio.
+49. Una Coordinación con vencimiento no puede conservar el permiso sin vencimiento de otra persona.
+50. `DateTime` se responde sin milisegundos y `staffSetPermissions` compara el vencimiento exacto.
+51. Preguntar por una llave de idempotencia sin ejecutar nada.
+52. Precio de niño y formas de pago en puerta antes de cotizar, en `staffAssignments`.
+53. Buscar personas y ver las solicitudes de acceso desde Servidores.
 
 **Inicio**
 
-62. Tipos de grupo con color, «Invita», las tarjetas de «Conoce Amistad» y la serie actual (lo que pide el Inicio nuevo).
+54. Tipos de grupo con color, «Invita», las tarjetas de «Conoce Amistad» y la serie actual (lo que pide el Inicio nuevo).
 
 **Configuración**
 
-63. `texts.privacyUrl` y `texts.termsUrl` nacen en `null`: desde el 8b la app muestra su propio aviso (`AMISTAD_PRIVACY_URL`) mientras el panel no los llene, así que ya no bloquea; queda llenarlos o confirmar la dirección de la app («Antes de publicar»).
-64. Las reglas de versión sembradas traen `storeUrl` vacío: «Actualiza la app» sale sin botón a la tienda (con el texto de dónde buscarla) hasta que el panel lo llene o la app tenga su llave (`AMISTAD_STORE_URL_*`).
+55. `texts.privacyUrl` y `texts.termsUrl` nacen en `null`: desde el 8b la app muestra su propio aviso (`AMISTAD_PRIVACY_URL`) mientras el panel no los llene, así que ya no bloquea; queda llenarlos o confirmar la dirección de la app («Antes de publicar»).
+56. Las reglas de versión sembradas traen `storeUrl` vacío: «Actualiza la app» sale sin botón a la tienda (con el texto de dónde buscarla) hasta que el panel lo llene o la app tenga su llave (`AMISTAD_STORE_URL_*`).
 
 **Antes de ejecutar**
 
-65. Como regla del backend: ninguna mutación de cobro (`staffBoxOfficeSale`, `staffRecordPayment`) lanza `feature_disabled` ni `not_configured` después de guardar. La app los trata como «no se cobró» en el primer envío (8a); hoy es así, pero es una suposición.
+57. Como regla del backend: ninguna mutación de cobro (`staffBoxOfficeSale`, `staffRecordPayment`) lanza `feature_disabled` ni `not_configured` después de guardar. La app los trata como «no se cobró» en el primer envío (8a); hoy es así, pero es una suposición.
 
 Lo que era de la app y no de la API salió de la lista: `waitlistOfferHours` (la app usa `offerExpiresAt`) y que `update_required` traiga la tienda y el mensaje del panel (la app ya los lee, 8a).
 
@@ -1638,9 +1684,9 @@ Una lista que se puede seguir sin leer el resto. Nada de esto va al repositorio 
 14. **Compilar, archivar y subir**, desde una Mac: `xcodegen generate`, abrir `Amistad.xcodeproj`, elegir el esquema (Amistad o Servidores) y el destino *Any iOS Device*, *Product → Archive*, y en el organizador *Distribute App → App Store Connect → Upload*. La compilación es Release: si algo de los pasos 2 y 3 falta, se detiene y dice qué. Antes de subir, `python3 scripts/package_versions.py --check <DerivedData>/SourcePackages/workspace-state.json` (paso 19): **si falla, no subas**. Luego, en App Store Connect, probarla en TestFlight y mandarla a revisión.
 15. **Cómo entra quien revisa en Apple.** Las apps solo entran con Apple o con Google: crear **una cuenta de Google para la revisión**, entrar con ella una vez en cada app (para que exista en la API), darle **permisos de Servidores (Entrada y Taquilla) en un evento de demostración** con registros y boletos (desde el panel), y poner el correo y la contraseña de esa cuenta en las notas de revisión de las dos apps, con cómo llegar a lo que se revisa (Amistad: un evento, su registro y los boletos; Servidores: la lista, el escáner que lee los QR de los boletos y que sin permisos la app pide acceso).
 16. **Servidores en la tienda.** Es para el equipo de la iglesia: distribución **no listada** (*Unlisted App Distribution*, se pide a Apple) o solo **TestFlight**.
-17. **Borrar la cuenta.** La tienda pide que se pueda borrar desde la app y que se revoque el token de «Iniciar sesión con Apple». Hoy la API se niega mientras haya registros activos y no revoca el token («Lo que le falta a la API», puntos 38 y 39): **pendiente del backend; qué hacer con los registros activos lo decide el dueño.**
+17. **Borrar la cuenta.** La tienda pide que se pueda borrar desde la app y que se revoque el token de «Iniciar sesión con Apple». Hoy la API se niega mientras haya registros activos y no revoca el token («Lo que le falta a la API», puntos 37 y 38): **pendiente del backend; qué hacer con los registros activos lo decide el dueño.**
 18. **El panel y la API.** Para la taquilla, cada evento que venda en puerta necesita un precio de taquilla vigente (canal `box_office`) y efectivo o terminal entre sus formas de pago; los permisos de Servidores se dan desde el panel (Coordinación, solo desde ahí). Apple Wallet: el certificado del Pass Type ID en la API (`APPLE_WALLET_*`). La API acepta tokens `dev:<uuid>` solo con `AUTH_DEV_TOKENS=true`, para desarrollo; en producción, nunca. **Antes de publicar, el manifiesto de esta versión (`trusted-documents/apps-ios.json`, 61 operaciones) va desplegado en la API**: hoy a la API le faltan `ServiceStatus` y los textos nuevos de `Home`, `HomeMine`, `Me` y `UpdateMe` («Lo que le falta a la API»).
-19. **Las versiones de los paquetes** (paso 8c). Las 23 están fijas en `Apps/Package.resolved`. `xcodegen generate` la copia a `Packages/AmistadKit/Package.resolved` (ahí lee Xcode 27 la resolución de las apps), así que lo que archivas en tu Mac lleva esas versiones; el CI compila con ellas y falla si Xcode resolviera otras. Después de generar, git muestra `Packages/AmistadKit/Package.resolved` modificado con las 23: **no lo commitees** (el commiteado es el de Linux, swift-crypto y swift-asn1; la regla del script de arquitectura que entra con el 9a pone el CI en rojo). Antes de archivar, comprueba que se compiló con las versiones fijas: `python3 scripts/package_versions.py --check <DerivedData>/SourcePackages/workspace-state.json` (la carpeta de DerivedData del proyecto, en Xcode: *Settings › Locations*); si falla, no subas (paso 14). Para cambiar una versión: README, «Cambiar la versión de un paquete de las apps».
+19. **Las versiones de los paquetes** (paso 8c). Las 23 están fijas en `Apps/Package.resolved`. `xcodegen generate` la copia a `Packages/AmistadKit/Package.resolved` (ahí lee Xcode 27 la resolución de las apps), así que lo que archivas en tu Mac lleva esas versiones; el CI compila con ellas y falla si Xcode resolviera otras. Después de generar, git muestra `Packages/AmistadKit/Package.resolved` modificado con las 23: **no lo commitees** (el commiteado es el de Linux, swift-crypto y swift-asn1, y el trabajo de reglas del CI falla si fija algo más: `check_architecture.py`, desde el 9a). Antes de archivar, comprueba que se compiló con las versiones fijas: `python3 scripts/package_versions.py --check <DerivedData>/SourcePackages/workspace-state.json` (la carpeta de DerivedData del proyecto, en Xcode: *Settings › Locations*); si falla, no subas (paso 14). Para cambiar una versión: README, «Cambiar la versión de un paquete de las apps».
 
 **Lo que solo se comprueba en un teléfono** (las pruebas corren en Linux y en el simulador, sin cámara, sin proveedores reales y sin pantallas a la vista). Lo de cada paso está en su sección («Pendientes conocidos»); juntos:
 

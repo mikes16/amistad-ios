@@ -109,6 +109,7 @@ struct FamilyMappingTests {
         let preview = try #require(try response("FamilyInvitation.full", as: FamilyInvitationResponse.self).toDomain())
         #expect(preview.inviterName == "FamilyInvitationPreview.inviterName")
         #expect(preview.invitedName == "FamilyInvitationPreview.invitedName")
+        #expect(preview.registrationsToShare == 1)
         #expect(try response("FamilyInvitation.minimal", as: FamilyInvitationResponse.self).toDomain() == nil)
     }
 
@@ -149,5 +150,37 @@ struct FamilyMappingTests {
         #expect(throws: APIError.self) {
             try GraphQLClient.decode(AcceptFamilyInvitationResponse.self, from: Data(accept.utf8), status: 200).toDomain()
         }
+    }
+}
+
+/// Respuestas reales del backend local para lo que cambió en el 9a: Bruno, con un registro propio, ve la invitación de
+/// Ana, la acepta (con su llave, con la misma y otra vez) y sale.
+@Suite("Familia: respuestas reales del paso 9a")
+struct RealFamilyResponsesTests {
+    private func real<Response: Decodable>(_ name: String, as type: Response.Type) throws -> Response {
+        try GraphQLClient.decode(Response.self, from: sample("Real/\(name)"), status: 200)
+    }
+
+    @Test func withASessionThePreviewSaysHowManyRegistrationsWouldBeShared() throws {
+        let signedIn = try #require(try real("FamilyInvitation.con-sesion", as: FamilyInvitationResponse.self).toDomain())
+        #expect(signedIn.registrationsToShare == 1)
+        #expect(signedIn.inviterName == "Ana Prueba")
+        let signedOut = try #require(try real("FamilyInvitation.sin-sesion", as: FamilyInvitationResponse.self).toDomain())
+        #expect(signedOut.registrationsToShare == nil)
+    }
+
+    @Test func acceptingAgainAnswersTheFamily() throws {
+        for name in ["AcceptFamilyInvitation.Family", "AcceptFamilyInvitation.misma-llave", "AcceptFamilyInvitation.otra-vez"] {
+            guard case .joined(let family) = try real(name, as: AcceptFamilyInvitationResponse.self).toDomain() else {
+                Issue.record("\(name): debía ser la familia")
+                continue
+            }
+            #expect(family.members.contains { $0.name == "Bruno Prueba" }, "\(name): se queda el nombre de mi perfil")
+        }
+    }
+
+    @Test func leavingWithTheSameKeyAnswersTheSame() throws {
+        #expect(try real("LeaveFamily.Family", as: LeaveFamilyResponse.self).toDomain() == .left)
+        #expect(try real("LeaveFamily.misma-llave", as: LeaveFamilyResponse.self).toDomain() == .left)
     }
 }

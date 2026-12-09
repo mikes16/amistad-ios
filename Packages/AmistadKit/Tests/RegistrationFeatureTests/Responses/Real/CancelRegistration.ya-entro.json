@@ -1,0 +1,9 @@
+{
+  "data": {
+    "cancelRegistration": {
+      "__typename": "CancellationNotAllowed",
+      "code": "cancellation_not_allowed",
+      "reason": "checked_in"
+    }
+  }
+}

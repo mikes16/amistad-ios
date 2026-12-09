@@ -27,6 +27,9 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
         public var hasPrice: Bool
         /// Minutos que dura el apartado mientras se paga con tarjeta.
         public var holdMinutes: Int
+        /// Lo que contesta la cotización en `blockedReason` y `maxPartySize`.
+        public var blockedReason: String?
+        public var maxPartySize: Int?
 
         public init(
             adult: Int,
@@ -38,7 +41,9 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
             placesLeft: Int? = nil,
             open: Bool = true,
             hasPrice: Bool = true,
-            holdMinutes: Int = 15
+            holdMinutes: Int = 15,
+            blockedReason: String? = nil,
+            maxPartySize: Int? = nil
         ) {
             self.adult = adult
             self.child = child
@@ -50,6 +55,8 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
             self.open = open
             self.hasPrice = hasPrice
             self.holdMinutes = holdMinutes
+            self.blockedReason = blockedReason
+            self.maxPartySize = maxPartySize
         }
 
         /// $250 por adulto, niños sin costo; tarjeta o efectivo, y se puede apartar.
@@ -224,7 +231,9 @@ public actor FakeRegistrationRepository: RegistrationRepository, MyRegistrations
             payLaterAllowed: pricing.payLaterAllowed,
             payBy: pricing.payBy,
             placesLeft: pricing.placesLeft,
-            open: pricing.open
+            open: pricing.open,
+            blockedReason: pricing.blockedReason,
+            maxPartySize: pricing.maxPartySize
         )
     }
 

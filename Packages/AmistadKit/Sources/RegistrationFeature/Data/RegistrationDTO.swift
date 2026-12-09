@@ -53,6 +53,9 @@ struct QuoteResponse: Decodable, Sendable {
         let payBy: Date?
         let placesLeft: Int?
         let open: Bool
+        /// Desde el 9a; opcionales para leer las respuestas guardadas de antes.
+        let blockedReason: String?
+        let maxPartySize: Int?
 
         func toDomain() -> RegistrationQuote {
             RegistrationQuote(
@@ -72,7 +75,9 @@ struct QuoteResponse: Decodable, Sendable {
                 payLaterAllowed: payLaterAllowed,
                 payBy: payBy,
                 placesLeft: placesLeft,
-                open: open
+                open: open,
+                blockedReason: blockedReason,
+                maxPartySize: maxPartySize
             )
         }
     }

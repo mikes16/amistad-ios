@@ -73,6 +73,27 @@ struct StaffEntryTests {
         #expect(model.canRequestAccess)
     }
 
+    @Test func aStaffNotificationRefreshesMyRequests() async {
+        // «No se aprobó tu acceso a Obra de Navidad.»: la solicitud que se veía pendiente ya se decidió.
+        func request(_ status: StaffAccessRequest.Status) -> StaffAccessRequest {
+            StaffAccessRequest(
+                id: "rq_2", eventId: "ev_1", eventTitle: LocalizedText(es: "Obra de Navidad"), permission: .checkin,
+                status: status, createdAt: december12, decidedAt: status == .pending ? nil : december12
+            )
+        }
+        let repository = FakeStaffRepository(profile: profile([], requests: [request(.pending)]))
+        let model = entry(repository)
+        await model.load()
+        #expect(model.requests.map(\.status) == ["Pendiente"])
+        await repository.setProfile(profile([], requests: [request(.rejected)]))
+        // Otra clase de notificación no pregunta.
+        await model.notificationArrived(PushDestination(kind: .announcement, refId: "an_1", link: nil))
+        #expect(await repository.meRequests == 1)
+        await model.notificationArrived(PushDestination(kind: .staff, refId: "ev_1", link: nil))
+        #expect(await repository.meRequests == 2)
+        #expect(model.requests.map(\.status) == ["Rechazada"])
+    }
+
     @Test func aPermissionThatExpiresWithTheAppOpenIsNoAccess() async {
         let clock = Clock(december12)
         let expiring = staffEvent(grants: [grant(.checkin, expiresAt: december12.addingTimeInterval(60))])
@@ -522,6 +543,15 @@ struct StaffEntryOfflineTests {
         await failing.setFailure(nil)
         await withoutSaved.serviceReopened()
         #expect(withoutSaved.stage == .ready, "El error se va")
+    }
+
+    @Test func whenTheGateReopensWithoutASessionNothingIsAsked() async {
+        let repository = FakeStaffRepository()
+        let model = entry(repository)
+        session.isSignedIn = false
+        await model.serviceReopened()
+        #expect(await repository.meRequests == 0)
+        #expect(model.stage == .signedOut)
     }
 
     @Test func withNothingSavedThereIsNothingToWorkWith() async {

@@ -274,6 +274,10 @@ def process_cases(folder: pathlib.Path) -> list[str]:
     expect("lee el GoogleService-Info.plist de SRCROOT", ["--app", "Amistad"], {**good, "SRCROOT": str(folder / "otra")}, 1,
            f"error: Amistad en Release: Falta {AMISTAD_FIREBASE}")
     expect("en Debug sale con 0 sin decir nada", ["--app", "Amistad"], {"CONFIGURATION": "Debug"}, 0, "")
+    # Con `--bundle` en Debug tampoco revisa nada (la app de Debug no lleva el plist de Firebase): sale con 0 y callado.
+    got, output = run(["--app", "Amistad", "--bundle", str(app)], {"CONFIGURATION": "Debug"})
+    if got != 0 or output.strip():
+        failures.append(f"«--bundle en Debug no revisa nada»: se esperaba salir con 0 y sin decir nada; salió con {got}:\n    {output.strip()}")
     expect("sin el plist dentro de la app", ["--app", "Amistad", "--bundle", str(app)], good, 1,
            f"error: Amistad en Release: {FIREBASE_FILE} no quedó dentro de Amistad.app")
     (app / FIREBASE_FILE).write_bytes(plistlib.dumps({"BUNDLE_ID": "org.somosamistad.servidores"}))

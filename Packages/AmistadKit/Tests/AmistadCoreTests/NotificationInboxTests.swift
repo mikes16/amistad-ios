@@ -44,4 +44,20 @@ struct NotificationInboxTests {
         inbox.listen { opened.append($0) }
         #expect(opened == [event])
     }
+
+    @Test func whatArrivesWithTheAppOpenOnlyTellsWhoListensAndOpensNothing() {
+        let inbox = NotificationInbox()
+        var opened: [PushDestination] = []
+        var arrived: [PushDestination] = []
+        inbox.arrived(event)
+        inbox.listen { opened.append($0) }
+        inbox.listenArrivals { arrived.append($0) }
+        #expect(arrived.isEmpty, "Sin nadie escuchando no se guarda")
+        inbox.arrived(announcement)
+        #expect(arrived == [announcement])
+        #expect(opened.isEmpty, "Llegar no es tocar: no abre nada")
+        inbox.stopListening()
+        inbox.arrived(event)
+        #expect(arrived == [announcement])
+    }
 }

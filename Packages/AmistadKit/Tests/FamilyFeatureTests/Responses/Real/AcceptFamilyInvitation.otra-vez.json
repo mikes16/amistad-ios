@@ -1,0 +1,34 @@
+{
+  "data": {
+    "acceptFamilyInvitation": {
+      "__typename": "Family",
+      "id": "01a25a97-6721-7533-aa92-5a2935051969",
+      "members": [
+        {
+          "personId": "01a25a97-6721-7533-aa92-55fa3a8e3a21",
+          "name": "Ana Prueba",
+          "role": "adult",
+          "relationship": "self",
+          "birthDate": null,
+          "hasAccount": true
+        },
+        {
+          "personId": "01a25a97-67e9-7389-b99b-afb81132e387",
+          "name": "Bruno Prueba",
+          "role": "adult",
+          "relationship": "spouse",
+          "birthDate": null,
+          "hasAccount": true
+        },
+        {
+          "personId": "01a25a97-673e-72ad-8103-b13db507988f",
+          "name": "Beto Prueba",
+          "role": "child",
+          "relationship": "child",
+          "birthDate": "2025-06-01",
+          "hasAccount": false
+        }
+      ]
+    }
+  }
+}

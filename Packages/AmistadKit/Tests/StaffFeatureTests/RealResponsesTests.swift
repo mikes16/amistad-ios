@@ -160,3 +160,67 @@ struct RealResponsesTests {
         if case .success(let query)? = RosterQuery.parse("4567") { #expect(index.search(query).count == 1) }
     }
 }
+
+/// Las respuestas reales de lo que cambió en la API para el 9a: el backend local con un congreso de dos días (entrada
+/// por día), una servidora con Entrada solo mañana y otra con Entrada en todo el evento.
+@Suite("Servidores: respuestas reales del paso 9a")
+struct RealResponses9aTests {
+    private func batch(_ name: String) throws -> CheckinBatch {
+        try decodeReal("StaffSubmitCheckins.\(name)", as: StaffSubmitCheckinsResponse.self).toDomain()
+    }
+
+    @Test func aScanMyPermissionDidNotCoverIsHeldWithItsReason() throws {
+        let answer = try batch("fuera-de-alcance")
+        let outcome = try #require(answer.outcomes.first)
+        #expect(outcome.result == .outOfScope)
+        #expect(outcome.checkinId == nil)
+        let held = try #require(CheckinOutcome.hold(for: answer.outcomes))
+        #expect(held.0 == .outOfScope)
+        #expect(held.1 == "Tu permiso de Entrada no cubre esta función o día, ni lo cubría a la hora del escaneo. No se registró.")
+        #expect(answer.serverTime == instant("2026-12-09T11:36:41Z"))
+    }
+
+    @Test func aScanWithInvalidDataIsHeldAndTheRestGoOn() throws {
+        let answer = try batch("datos-invalidos-por-escaneo")
+        let outcome = try #require(answer.outcomes.first)
+        #expect(outcome.result == .invalid)
+        #expect(outcome.attendeeId == nil)
+        #expect(CheckinOutcome.hold(for: answer.outcomes)?.0 == .rejected)
+        #expect(CheckinOutcome.hold(for: answer.outcomes)?.1.hasPrefix("Escaneo inválido (punto)") == true)
+    }
+
+    @Test func anAcceptedScanSaysWhereItWasSavedAndTheServerTime() throws {
+        let answer = try batch("dia-de-la-entrada")
+        let outcome = try #require(answer.outcomes.first)
+        #expect(outcome.result == .accepted)
+        #expect(outcome.sessionId == nil)
+        #expect(outcome.dayId == "01a25a97-66b2-726d-a0d1-8dfdcc866bdf")
+        #expect(answer.serverTime == instant("2026-12-09T11:36:41Z"))
+        #expect(CheckinOutcome.hold(for: answer.outcomes) == nil)
+    }
+
+    @Test func staffMeBringsTheServerTime() throws {
+        let profile = try decodeReal("StaffMe.con-hora-del-servidor", as: StaffMeResponse.self).toDomain()
+        #expect(profile.serverTime == instant("2026-12-09T11:36:41Z"))
+        #expect(profile.events.first?.grants.first?.permission == .checkin)
+    }
+
+    @Test func theListBringsTheModeOfEachEntryAndHowManyThereAre() throws {
+        let page = try decodeReal("StaffRoster.con-modo-y-total", as: StaffRosterResponse.self).toDomain()
+        #expect(page.totalCount == 2)
+        #expect(page.hasNextPage)
+        let checkin = try #require(page.registrations.first?.checkins.first)
+        #expect(checkin.mode == .perDay)
+        #expect(checkin.dayId == "01a25a97-66b2-726d-a0d1-8dfdcc866bdf")
+    }
+
+    @Test func searchingWithFewerThanFourDigitsSaysSo() async throws {
+        let api = RecordingAPI(responding: try real("StaffSearch.tres-digitos"))
+        do {
+            _ = try await StaffFeature.liveRepository(api: api.client).search(eventId: "ev", query: "123")
+            Issue.record("Debía fallar")
+        } catch {
+            #expect((error as? StaffRejected)?.message == "Escribe al menos 4 dígitos del celular.")
+        }
+    }
+}

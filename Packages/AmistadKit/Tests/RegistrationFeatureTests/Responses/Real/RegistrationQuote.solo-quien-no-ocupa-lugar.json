@@ -1,0 +1,25 @@
+{
+  "data": {
+    "registrationQuote": {
+      "lines": [
+        {
+          "personId": "01a25a97-673e-72ad-8103-b13db507988f",
+          "name": "Beto Prueba",
+          "age": 1,
+          "amount": 0,
+          "priceTierLabel": "Bebés",
+          "countsTowardCapacity": false
+        }
+      ],
+      "total": 0,
+      "deposit": 0,
+      "paymentMethods": [],
+      "payLaterAllowed": false,
+      "payBy": null,
+      "placesLeft": null,
+      "open": true,
+      "blockedReason": "Agrega al menos a una persona que ocupe lugar.",
+      "maxPartySize": 3
+    }
+  }
+}

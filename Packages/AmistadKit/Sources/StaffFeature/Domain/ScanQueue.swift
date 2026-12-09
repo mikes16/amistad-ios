@@ -32,11 +32,13 @@ public protocol ScanChanges: AnyObject {
 ///
 /// **Retenidas.** Si la API rechaza un lote por permiso, sus entradas quedan **retenidas**: no se registraron, cuentan
 /// como pendientes en todos los avisos, no se borran solas y se vuelven a mandar cuando `staffMe` contesta con Entrada
-/// vigente en el evento (`permissionsAnswered`) o con «Subir ahora». Igual una entrada que el teléfono dejó pasar y
-/// la API contesta `wrong_session` (un desacuerdo: mi permiso se redujo, o el boleto es de otra función; la API no los
-/// distingue): queda retenida con lo que dijo la API. Si la rechaza por sus datos, sus entradas se mandan de una en
-/// una: la que la API no acepta queda retenida con su motivo (solo vuelve con «Subir ahora») y las demás suben. La
-/// única salida sin subir es descartarlas a mano (`discardHeld`).
+/// vigente en el evento (`permissionsAnswered`), una vez aunque no la haya (la API acepta un escaneo con el permiso que
+/// había a su hora hasta 72 h después de que terminó) o con «Subir ahora». **Ninguna respuesta que la app no conozca da
+/// una entrada por contestada** (`CheckinOutcome.hold(for:)`): `wrong_session` (un desacuerdo: el teléfono la dejó
+/// pasar) y `out_of_scope` (mi permiso no la cubría a su hora) quedan retenidas y vuelven cuando mi Entrada cambia;
+/// `invalid` y un valor desconocido, retenidas hasta «Subir ahora». Si la API rechaza un lote por sus datos, sus
+/// entradas se mandan de una en una: la que la API no acepta queda retenida con su motivo (solo vuelve con «Subir
+/// ahora») y las demás suben. La única salida sin subir es descartarlas a mano (`discardHeld`).
 ///
 /// **Hora corregida.** Si la API registró una entrada con su propia hora (`scannedAtAdjusted`), lo de aquí no se anota
 /// en la lista guardada: se pide la lista al día y se toma lo que diga el servidor.
@@ -95,8 +97,12 @@ public final class ScanQueue {
     private var invalid: [UUID: (attempts: Int, until: Date)] = [:]
 
     /// La huella de mi Entrada en un evento ahora (`StaffEvent.checkinFingerprint`), de mis permisos; `nil` si no se
-    /// sabe. Se guarda con cada entrada retenida por desacuerdo. La pone la app (la cola se arma antes que la entrada).
+    /// sabe. Se guarda con cada entrada retenida por desacuerdo o fuera de alcance. La pone la app (la cola se arma
+    /// antes que la entrada).
     public var checkinFingerprint: @MainActor (String) -> String? = { _ in nil }
+    /// La hora del servidor que trajo la respuesta de un lote que salió por primera vez (la de un lote reenviado es la
+    /// de su primera respuesta: no sirve para medir el reloj), con las horas del teléfono al mandarlo y al recibirla.
+    public var serverTimeAnswered: @MainActor (_ serverTime: Date, _ requestedAt: Date, _ answeredAt: Date) -> Void = { _, _, _ in }
 
     /// - Parameters:
     ///   - rosters: dónde se anota lo que contesta la API (las listas guardadas).
@@ -232,7 +238,14 @@ public final class ScanQueue {
 
     /// Escribe una entrada marcada. `true` solo si quedó escrita en el teléfono: entonces se puede decir «pasa».
     public func record(_ scan: DoorScan) async -> Bool {
-        await change(scan.eventId) { $0.scans.append(scan) }
+        await record([scan])
+    }
+
+    /// Escribe las entradas de un mismo paso por la puerta (un grupo de más de `DoorScan.peoplePerScan` va en varias),
+    /// de una vez: o quedan todas escritas o ninguna.
+    public func record(_ scans: [DoorScan]) async -> Bool {
+        guard let eventId = scans.first?.eventId, scans.allSatisfy({ $0.eventId == eventId }) else { return false }
+        return await change(eventId) { $0.scans += scans }
     }
 
     /// «Descartar» en el historial, ya confirmado: quita las retenidas del evento sin subirlas. Regresa cuántas.
@@ -289,22 +302,26 @@ public final class ScanQueue {
     }
 
     /// `staffMe` contestó: en los eventos donde ahora tengo Entrada vigente se vuelve a mandar, en un lote nuevo, lo
-    /// retenido por permiso y lo retenido por un desacuerdo, este solo si mi Entrada cambió desde que se retuvo (su
-    /// huella): el mismo permiso daría el mismo desacuerdo en cada respuesta. Lo rechazado por sus datos no: solo
-    /// con «Subir ahora».
+    /// retenido por permiso y lo retenido por un desacuerdo o fuera de alcance, esto solo si mi Entrada cambió desde
+    /// que se retuvo (su huella): el mismo permiso daría la misma respuesta. Donde no tengo Entrada vigente, lo retenido
+    /// por permiso se manda **una vez** (`retriedWithoutEntry`): la API acepta un escaneo con el permiso que había a su
+    /// hora hasta 72 h después de que terminó. Lo rechazado por sus datos y lo que no se entendió no: solo con «Subir
+    /// ahora».
     public func permissionsAnswered(_ profile: StaffProfile, at date: Date) async {
         await refreshCounts()
         guard session.isSignedIn, let owner = session.accountKey else { return }
-        var retries: [(key: ScanFileKey, fingerprint: String)] = []
+        var retries: [(key: ScanFileKey, which: (DoorScan) -> Bool, withoutEntry: Bool)] = []
         for (key, file) in files where key.owner == owner {
-            guard let event = profile.event(key.eventId), event.canCheckIn(at: date) else { continue }
-            let fingerprint = event.checkinFingerprint(at: date)
-            if file.scans.contains(where: { Self.isRetried($0, fingerprint: fingerprint) }) {
-                retries.append((key, fingerprint))
+            if let event = profile.event(key.eventId), event.canCheckIn(at: date) {
+                let fingerprint = event.checkinFingerprint(at: date)
+                let which: (DoorScan) -> Bool = { Self.isRetried($0, fingerprint: fingerprint) }
+                if file.scans.contains(where: which) { retries.append((key, which, false)) }
+            } else if file.scans.contains(where: Self.isRetriedWithoutEntry) {
+                retries.append((key, Self.isRetriedWithoutEntry, true))
             }
         }
         for retry in retries.sorted(by: { $0.key.eventId < $1.key.eventId }) {
-            await release(retry.key) { Self.isRetried($0, fingerprint: retry.fingerprint) }
+            await release(retry.key, withoutEntry: retry.withoutEntry, retry.which)
             _ = await upload(eventId: retry.key.eventId)
         }
     }
@@ -361,18 +378,24 @@ public final class ScanQueue {
     private static func isRetried(_ scan: DoorScan, fingerprint: String) -> Bool {
         switch scan.answer {
         case .held(.permission, _)?: true
-        case .held(.disagreement, _)?: scan.heldFingerprint != fingerprint
+        case .held(.disagreement, _)?, .held(.outOfScope, _)?: scan.heldFingerprint != fingerprint
         default: false
         }
     }
 
+    /// Lo que se manda una vez sin Entrada vigente: lo retenido por permiso que todavía no se mandó así.
+    private static func isRetriedWithoutEntry(_ scan: DoorScan) -> Bool {
+        if case .held(.permission, _)? = scan.answer { return !scan.retriedWithoutEntry }
+        return false
+    }
+
     /// Lo retenido que cumple `which` (o todo) vuelve a estar pendiente.
-    private func release(_ key: ScanFileKey, _ which: ((DoorScan) -> Bool)? = nil) async {
+    private func release(_ key: ScanFileKey, withoutEntry: Bool = false, _ which: ((DoorScan) -> Bool)? = nil) async {
         guard isOwner(key), files[key]?.scans.contains(where: \.isHeld) ?? true else { return }
         _ = await change(key) { file in
             file.scans = file.scans.map { scan in
                 guard scan.isHeld, which?(scan) ?? true else { return scan }
-                return scan.released()
+                return scan.released(withoutEntry: withoutEntry)
             }
         }
     }
@@ -394,9 +417,11 @@ public final class ScanQueue {
             // El lote que no tuvo respuesta, igual y con su llave; si no hay, uno nuevo, que se guarda antes de salir.
             // Una entrada cuyo lote se rechazó por sus datos va sola.
             let batch: PendingBatch
+            var isFresh = false
             if let saved = file?.batch, saved.scanIds.contains(where: { id in pending.contains { $0.id == id } }) {
                 batch = saved
             } else {
+                isFresh = true
                 let ids = alone.contains(pending[0].id)
                     ? [pending[0].id]
                     : pending.filter { !alone.contains($0.id) }.prefix(Self.batchSize).map(\.id)
@@ -411,9 +436,12 @@ public final class ScanQueue {
             // Justo antes de mandar: escribir la llave pudo tardar, y mientras tanto pudo cambiar la cuenta.
             guard isOwner(key) else { return .sessionEnded }
             do {
-                let outcomes = try await repository.submitCheckins(
+                let requestedAt = now()
+                let answer = try await repository.submitCheckins(
                     eventId: key.eventId, deviceId: deviceId, scans: scans, idempotencyKey: batch.key
                 )
+                if isFresh, let serverTime = answer.serverTime { serverTimeAnswered(serverTime, requestedAt, now()) }
+                let outcomes = answer.outcomes
                 guard outcomes.contains(where: { outcome in scans.contains { $0.id == outcome.clientId } }) else {
                     // Sin resultados para el lote: no es una respuesta. Se queda con su llave, y se espera más cada vez.
                     let attempts = (invalid[batch.key]?.attempts ?? 0) + 1
@@ -473,10 +501,11 @@ public final class ScanQueue {
             file.batch = nil
             file.scans = file.scans.map { scan in
                 guard scan.isPending, let results = byScan[scan.id], !results.isEmpty else { return scan }
-                // El teléfono la dio por buena y la API dice que no me toca (o que es de otra función): es un
-                // desacuerdo, no se pierde. Queda retenida con lo que dijo la API.
-                if let disputed = results.first(where: { $0.result == .wrongSession }) {
-                    return scan.answered(.held(.disagreement, disputed.message), at: date, fingerprint: fingerprint)
+                // Un desacuerdo (`wrong_session`), fuera de alcance (`out_of_scope`), datos que no se aceptaron
+                // (`invalid`) o algo que esta versión no conoce: no se registró. Queda retenida con lo que dijo la API.
+                if let (kind, message) = CheckinOutcome.hold(for: results) {
+                    let keepsFingerprint = kind == .disagreement || kind == .outOfScope
+                    return scan.answered(.held(kind, message), at: date, fingerprint: keepsFingerprint ? fingerprint : nil)
                 }
                 return scan.answered(.answered(results), at: date)
             }
@@ -487,7 +516,7 @@ public final class ScanQueue {
         var checkins: [RosterCheckin] = []
         var credentials: [RosterCredential] = []
         var serverDecidesTheDay = false
-        for scan in scans {
+        for scan in scans where CheckinOutcome.hold(for: byScan[scan.id] ?? []) == nil {
             for outcome in byScan[scan.id] ?? [] {
                 guard let attendeeId = outcome.attendeeId, let checkinId = outcome.checkinId else { continue }
                 // Con la hora corregida, el día (y la hora) los decidió el servidor: no se anotan los de aquí.
@@ -497,9 +526,11 @@ public final class ScanQueue {
                 }
                 switch outcome.result {
                 case .accepted:
+                    // Dónde quedó lo dice la API (`sessionId`, `dayId`); antes de que los diera, el lugar de aquí.
                     checkins.append(RosterCheckin(
-                        id: checkinId, attendeeId: attendeeId, sessionId: scan.target.sessionId, dayId: scan.target.dayId,
-                        point: scan.point, scannedAt: scan.scannedAt, scannedBy: scan.scannedBy
+                        id: checkinId, attendeeId: attendeeId, sessionId: outcome.sessionId ?? scan.target.sessionId,
+                        dayId: outcome.dayId ?? scan.target.dayId, point: scan.point, scannedAt: scan.scannedAt,
+                        scannedBy: scan.scannedBy
                     ))
                     let person = scan.people.first { $0.id == attendeeId }
                     credentials += (person?.credentials ?? []).map {
@@ -508,8 +539,9 @@ public final class ScanQueue {
                 case .duplicate, .reentry:
                     guard let first = outcome.firstScannedAt else { continue }
                     checkins.append(RosterCheckin(
-                        id: checkinId, attendeeId: attendeeId, sessionId: scan.target.sessionId, dayId: scan.target.dayId,
-                        point: nil, scannedAt: first, scannedBy: outcome.firstScannedBy ?? ""
+                        id: checkinId, attendeeId: attendeeId, sessionId: outcome.sessionId ?? scan.target.sessionId,
+                        dayId: outcome.dayId ?? scan.target.dayId, point: nil, scannedAt: first,
+                        scannedBy: outcome.firstScannedBy ?? ""
                     ))
                 default:
                     continue

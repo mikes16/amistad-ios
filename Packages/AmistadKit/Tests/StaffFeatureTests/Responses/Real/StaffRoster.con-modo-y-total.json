@@ -1,0 +1,64 @@
+{
+  "data": {
+    "staffRoster": {
+      "nodes": [
+        {
+          "id": "01a25a97-6774-762c-bbbe-58ad2601a83a",
+          "status": "confirmed",
+          "sessionId": null,
+          "contactName": "Ana Prueba",
+          "phoneLast4": "4567",
+          "paymentState": "free",
+          "amountDueCents": 0,
+          "attendees": [
+            {
+              "id": "01a25a97-6775-7367-96c1-bffb4377b2e7",
+              "name": "Ana Prueba",
+              "active": true
+            },
+            {
+              "id": "01a25a97-6775-7367-96c1-c2728b2a41a2",
+              "name": "Beto Prueba",
+              "active": true
+            }
+          ],
+          "tickets": [
+            {
+              "id": "01a25a97-6784-704e-b014-62884d2b80d4",
+              "kind": "pass",
+              "status": "active",
+              "codeHash": "ZRJSUszm-winEceJUuuxaW-09wr_IqerjyxsHry9sJc",
+              "attendeeId": "01a25a97-6775-7367-96c1-bffb4377b2e7"
+            },
+            {
+              "id": "01a25a97-6784-704e-b014-651ee2e2b50a",
+              "kind": "pass",
+              "status": "active",
+              "codeHash": "GyKU3wZWhF2fTcHbvEYUwMoWQ-xGWiJyIWVBCNZPIB8",
+              "attendeeId": "01a25a97-6775-7367-96c1-c2728b2a41a2"
+            }
+          ],
+          "checkins": [
+            {
+              "id": "01a25a97-68d9-7554-b4a8-47d793fec82f",
+              "attendeeId": "01a25a97-6775-7367-96c1-bffb4377b2e7",
+              "sessionId": null,
+              "dayId": "01a25a97-66b2-726d-a0d1-8dfdcc866bdf",
+              "mode": "per_day",
+              "point": "Puerta 1",
+              "scannedAt": "2026-12-09T05:36:41-06:00",
+              "scannedBy": "Tere Servidora"
+            }
+          ],
+          "credentials": []
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "WyJ2MSIsIjAxYTI1YTk3LTY3NzQtNzYyYy1iYmJlLTU4YWQyNjAxYTgzYSJd",
+        "hasNextPage": true
+      },
+      "serverTime": "2026-12-09T05:35:41-06:00",
+      "totalCount": 2
+    }
+  }
+}

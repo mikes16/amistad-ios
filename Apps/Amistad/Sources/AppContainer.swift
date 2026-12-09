@@ -50,6 +50,9 @@ final class AppContainer {
     let cardSheet: any CardPaymentSheet
     /// Mis boletos guardados en el teléfono, para abrirlos sin señal. La raíz avisa cada cambio de sesión.
     let offlineTickets: OfflineTickets
+    /// Las llaves de idempotencia de la familia, una para todas sus pantallas: una mutación que sí recibió respuesta
+    /// gasta las pendientes de las demás (`FamilyMutations`).
+    let familyMutations = FamilyMutations()
     /// «Seguir viendo»: lo visto en este teléfono. La raíz avisa cada cambio de sesión (al terminar una, se borra).
     let watchHistory: WatchHistory
     /// «Seguir viendo» de Inicio y de la pestaña Mensajes: uno para los dos.
@@ -225,7 +228,8 @@ final class AppContainer {
             changes: registrationChanges,
             checkout: cardCheckout,
             offer: offer,
-            waitlisted: waitlisted
+            waitlisted: waitlisted,
+            waitlist: repositories.waitlist
         )
     }
 
@@ -349,13 +353,20 @@ final class AppContainer {
             changes: familyChanges,
             registrationChanges: registrationChanges,
             upcoming: UpcomingRegistrations(registrations: repositories.myRegistrations),
-            isSharingEnabled: { [remoteConfig] in remoteConfig.isFamilySharingEnabled }
+            isSharingEnabled: { [remoteConfig] in remoteConfig.isFamilySharingEnabled },
+            // Salí: los boletos guardados de los registros que se quedaron en la familia ya no son míos.
+            leftFamily: { [offlineTickets] personId, generation in
+                await offlineTickets.leftFamily(personId: personId, generation: generation)
+            },
+            mutations: familyMutations
         )
     }
 
     /// Agregar a alguien a mi familia desde «Agregar a otra persona» del registro.
     func makeAddFamilyMember(saved: @escaping @MainActor (Family.Member) -> Void) -> MemberFormViewModel {
-        MemberFormViewModel(repository: repositories.family, session: session, changes: familyChanges, saved: saved)
+        MemberFormViewModel(
+            repository: repositories.family, session: session, changes: familyChanges, saved: saved, mutations: familyMutations
+        )
     }
 
     /// «¿Eres tú?»: una invitación a una familia, abierta desde su enlace. Si la función está apagada, lo dice la API.
@@ -365,7 +376,8 @@ final class AppContainer {
             repository: repositories.family,
             session: session,
             changes: familyChanges,
-            registrationChanges: registrationChanges
+            registrationChanges: registrationChanges,
+            mutations: familyMutations
         )
     }
 

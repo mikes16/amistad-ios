@@ -78,7 +78,7 @@ struct OfflineRostersTests {
         #expect(cut.status == .offline)
         #expect(cut.roster == nil, "Una lista a medias no se presenta")
         #expect(await store.load(eventId: "ev_1") == nil, "Ni se guarda")
-        #expect(model.downloading(eventId: "ev_1") == 2)
+        #expect(model.downloading(eventId: "ev_1")?.count == 2)
 
         // La siguiente sigue desde la página que faltaba.
         let resume = Task { await model.sync(eventId: "ev_1", scope: "event", keys: []) }
@@ -489,7 +489,7 @@ struct OfflineRostersTests {
         await gated.pages.requested()
         await gated.pages.fail(AppError(.offline))
         _ = await sync.value
-        #expect(model.downloading(eventId: "ev_1") == 2)
+        #expect(model.downloading(eventId: "ev_1")?.count == 2)
 
         await model.keep(only: [])
         #expect(model.downloading(eventId: "ev_1") == nil)

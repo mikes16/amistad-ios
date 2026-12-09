@@ -136,6 +136,10 @@ public final class ScannerViewModel {
     public private(set) var isRecording = false
     /// Las reglas no llegaron y no hay guardadas: por qué.
     public private(set) var rulesProblem: String?
+    /// Lo que está a la vista se decidió sin el servidor (sin red al escanear, o no contestó a tiempo): `offline` de la
+    /// entrada que se marque.
+    private var decidedOffline = false
+    private let clock: ServerClock?
     public private(set) var isSyncing = false
     public private(set) var syncStatus: OfflineRosters.Status?
     /// Lo que se elige al empezar o cambiar el turno.
@@ -197,6 +201,7 @@ public final class ScannerViewModel {
     ///   - isOnline: si hay red ahora (para `offline` y para revisar en el servidor).
     ///   - newId: el `clientId` de cada entrada; las pruebas lo fijan.
     ///   - checkTimeout: cuánto se espera al revisar en el servidor (termina cuando se acaba el tiempo).
+    ///   - clock: qué tan atrasado o adelantado va el reloj del teléfono contra el del servidor.
     public init(
         eventId: String,
         search: RosterViewModel,
@@ -212,8 +217,10 @@ public final class ScannerViewModel {
         now: @escaping @Sendable () -> Date = { Date() },
         newId: @escaping @Sendable () -> UUID = { UUID() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-        checkTimeout: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(8)) }
+        checkTimeout: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(8)) },
+        clock: ServerClock? = nil
     ) {
+        self.clock = clock
         self.eventId = eventId
         self.search = search
         self.repository = repository
@@ -234,6 +241,12 @@ public final class ScannerViewModel {
     // MARK: - Lo que se muestra
 
     private var event: StaffEvent? { profile()?.event(eventId) }
+
+    /// «El reloj de este teléfono va 5 min atrasado: ajústalo.», si pasa de 2 minutos (`ServerClock`). La hora que se
+    /// manda con cada entrada es la del teléfono: no se corrige.
+    public var clockNotice: String? {
+        clock?.notice
+    }
 
     public var title: String { event?.title.localized ?? "Escanear" }
 
@@ -660,6 +673,9 @@ public final class ScannerViewModel {
     private func present(_ decision: DoorDecision, generation: Int, immediate: Bool, reach: DoorText.Reach) async {
         guard session.generation == generation else { return }
         self.decision = decision
+        // Sin red al escanear, o el servidor no contestó a tiempo: se decidió sin él. Se guarda así con la entrada, aunque
+        // se confirme o se suba después, ya con red.
+        decidedOffline = reach.decidedWithoutServer
         let admissible = decision.admissible
         if decision.verdict == .admit, immediate, decision.ticket?.kind == .pass || decision.people.count == 1 {
             await record(decision, people: admissible, generation: generation)
@@ -742,29 +758,38 @@ public final class ScannerViewModel {
     }
 
     /// Escribe la entrada en el teléfono y, solo si quedó escrita, dice «pasa». Luego la sube si hay red.
+    ///
+    /// `offline` es lo que se decidió al escanear (`decidedOffline`), no la red de ahora. Un grupo de más de
+    /// `DoorScan.peoplePerScan` personas va en varias entradas con el mismo código y la misma hora, escritas de una vez.
     private func record(_ decision: DoorDecision, people: [DoorPerson], generation: Int) async {
         guard !isRecording, let registration = decision.registration, let target = decision.target, session.generation == generation else {
             return
         }
         isRecording = true
         let online = isOnline()
-        let scan = DoorScan(
-            id: newId().uuidString.lowercased(),
-            eventId: eventId,
-            ticketCode: decision.ticketCode,
-            people: people.map { DoorScan.Person(id: $0.id, name: $0.name, credentials: $0.credentials) },
-            scannedAt: decision.scannedAt,
-            point: shift?.point,
-            sessionId: shift?.sessionId,
-            offline: !online,
-            registrationId: registration.id,
-            contactName: registration.contactName,
-            target: target,
-            scannedBy: profile()?.name ?? ""
-        )
-        let saved = await scans.record(scan)
+        let groups = stride(from: 0, to: people.count, by: DoorScan.peoplePerScan).map {
+            Array(people[$0 ..< min($0 + DoorScan.peoplePerScan, people.count)])
+        }
+        let entries = groups.map { group in
+            DoorScan(
+                id: newId().uuidString.lowercased(),
+                eventId: eventId,
+                ticketCode: decision.ticketCode,
+                byHand: decision.ticketCode == nil,
+                people: group.map { DoorScan.Person(id: $0.id, name: $0.name, credentials: $0.credentials) },
+                scannedAt: decision.scannedAt,
+                point: shift?.point,
+                sessionId: shift?.sessionId,
+                offline: decidedOffline,
+                registrationId: registration.id,
+                contactName: registration.contactName,
+                target: target,
+                scannedBy: profile()?.name ?? ""
+            )
+        }
+        let saved = await scans.record(entries)
         isRecording = false
-        guard session.generation == generation else { return }
+        guard session.generation == generation, let scan = entries.first else { return }
         if saved {
             marked += people.map {
                 KnownCheckin(attendeeId: $0.id, target: target, scannedAt: scan.scannedAt, scannedBy: scan.scannedBy, isMine: true)

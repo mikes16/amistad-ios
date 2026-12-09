@@ -11,9 +11,12 @@
           "firstScannedAt": "2026-12-13T11:00:00-06:00",
           "firstScannedBy": "StaffCheckinOutcome.firstScannedBy",
           "replacedLaterScan": true,
-          "scannedAtAdjusted": true
+          "scannedAtAdjusted": true,
+          "sessionId": "staffcheckinoutcome_1",
+          "dayId": "staffcheckinoutcome_1"
         }
-      ]
+      ],
+      "serverTime": "2026-12-13T11:00:00-06:00"
     }
   }
 }

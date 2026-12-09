@@ -1,0 +1,22 @@
+{
+  "data": {
+    "staffSubmitCheckins": {
+      "results": [
+        {
+          "clientId": "7d0237af-8ce6-459d-84a6-9465916a8f2e",
+          "attendeeId": null,
+          "result": "invalid",
+          "checkinId": null,
+          "message": "Escaneo inválido (punto): Tiene un carácter que no se puede guardar.",
+          "firstScannedAt": null,
+          "firstScannedBy": null,
+          "replacedLaterScan": false,
+          "scannedAtAdjusted": false,
+          "sessionId": null,
+          "dayId": null
+        }
+      ],
+      "serverTime": "2026-12-09T05:36:41-06:00"
+    }
+  }
+}

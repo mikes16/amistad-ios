@@ -77,6 +77,9 @@ public struct MessageScreen<Player: View>: View {
                 if let error = model.state.error {
                     Banner(error.message, tone: .warning)
                 }
+                if let unavailable = model.unavailable {
+                    Banner(unavailable, tone: .warning)
+                }
                 if !model.nextEpisodes.isEmpty, model.nextEpisode == nil {
                     SectionHeader("Siguen en la serie")
                     ForEach(model.nextEpisodes) { episode in

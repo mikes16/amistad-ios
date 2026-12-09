@@ -48,9 +48,12 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
     public let answer: ScanAnswer?
     /// Cuándo contestó (la hora del teléfono): el historial de lo contestado cuenta desde aquí.
     public let answeredAt: Date?
-    /// Retenida por desacuerdo: la huella de mi Entrada en el evento cuando la API la retuvo
+    /// Retenida por desacuerdo o fuera de alcance: la huella de mi Entrada en el evento cuando la API la retuvo
     /// (`StaffEvent.checkinFingerprint`). Con otra huella se vuelve a mandar sola; con la misma, no.
     public let heldFingerprint: String?
+    /// Retenida por permiso, ya se volvió a mandar una vez sin Entrada vigente (la API acepta un escaneo con el permiso
+    /// que había a su hora hasta 72 h después de que terminó): no se vuelve a mandar así.
+    public let retriedWithoutEntry: Bool
 
     public init(
         id: String,
@@ -68,7 +71,8 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
         scannedBy: String,
         answer: ScanAnswer? = nil,
         answeredAt: Date? = nil,
-        heldFingerprint: String? = nil
+        heldFingerprint: String? = nil,
+        retriedWithoutEntry: Bool = false
     ) {
         self.id = id
         self.eventId = eventId
@@ -86,7 +90,11 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
         self.answer = answer
         self.answeredAt = answeredAt?.wholeMilliseconds
         self.heldFingerprint = heldFingerprint
+        self.retriedWithoutEntry = retriedWithoutEntry
     }
+
+    /// Hasta cuántas personas lleva un escaneo: la API contesta `invalid` a uno con más (un registro puede tener más).
+    public static let peoplePerScan = 50
 
     public var attendeeIds: [String] { people.map(\.id) }
 
@@ -112,16 +120,18 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
             id: id, eventId: eventId, ticketCode: keepsCode ? ticketCode : nil, byHand: byHand, people: people,
             scannedAt: scannedAt, point: point, sessionId: sessionId, offline: offline, registrationId: registrationId,
             contactName: contactName, target: target, scannedBy: scannedBy, answer: answer, answeredAt: date,
-            heldFingerprint: fingerprint
+            heldFingerprint: fingerprint, retriedWithoutEntry: retriedWithoutEntry
         )
     }
 
     /// Una retenida que se vuelve a mandar: otra vez pendiente.
-    public func released() -> DoorScan {
+    ///
+    /// - Parameter withoutEntry: se manda sin Entrada vigente (la única vez: `retriedWithoutEntry`).
+    public func released(withoutEntry: Bool = false) -> DoorScan {
         DoorScan(
             id: id, eventId: eventId, ticketCode: ticketCode, byHand: byHand, people: people, scannedAt: scannedAt,
             point: point, sessionId: sessionId, offline: offline, registrationId: registrationId, contactName: contactName,
-            target: target, scannedBy: scannedBy
+            target: target, scannedBy: scannedBy, retriedWithoutEntry: retriedWithoutEntry || withoutEntry
         )
     }
 
@@ -141,14 +151,19 @@ public struct DoorScan: Identifiable, Hashable, Sendable {
 /// Por qué quedó retenida una entrada.
 public enum ScanHold: String, Hashable, Sendable {
     /// La API la rechazó por permiso (`permission_denied`): se vuelve a mandar cuando `staffMe` contesta con Entrada
-    /// vigente en el evento, o con «Subir ahora».
+    /// vigente en el evento, una vez aunque no la haya (`retriedWithoutEntry`), o con «Subir ahora».
     case permission
-    /// El teléfono la dio por buena y la API contestó `wrong_session` («Tu permiso es para otra función o día», o un
-    /// boleto de otra función: no se distinguen). Es un desacuerdo, no una respuesta: se vuelve a mandar como una de
-    /// permiso.
+    /// El teléfono la dio por buena y la API contestó `wrong_session` (un boleto de otra función, otro día u otro
+    /// evento). Es un desacuerdo, no una respuesta: se vuelve a mandar cuando mi Entrada cambia, o con «Subir ahora».
     case disagreement
-    /// La API no aceptó sus datos (`validation_failed`) o el evento (`not_found`): solo con «Subir ahora».
+    /// La API contestó `out_of_scope`: mi permiso de Entrada no cubría ese escaneo a su hora. No se registró: se vuelve a
+    /// mandar cuando mi Entrada cambia, o con «Subir ahora».
+    case outOfScope = "out_of_scope"
+    /// La API no aceptó sus datos (`validation_failed`, `invalid`) o el evento (`not_found`): solo con «Subir ahora».
     case rejected
+    /// La API contestó algo que esta versión no conoce: no se sabe si se registró, así que no se da por contestada.
+    /// Solo con «Subir ahora» (una versión nueva puede entenderlo).
+    case unrecognized
 }
 
 /// Lo que contestó la API a una entrada.
@@ -163,15 +178,44 @@ public enum ScanAnswer: Hashable, Sendable {
 /// El resultado de una persona en un escaneo (`StaffCheckinOutcome`).
 public struct CheckinOutcome: Hashable, Sendable {
     public enum Result: String, Hashable, Sendable {
-        case accepted, duplicate, reentry, void, unknown
+        case accepted, duplicate, reentry, void, unknown, invalid
         case wrongSession = "wrong_session"
         case paymentPending = "payment_pending"
+        case outOfScope = "out_of_scope"
+        /// Un valor que esta versión no conoce.
         case other
 
         public init(apiValue: String) {
             self = Result(rawValue: apiValue) ?? .other
         }
     }
+
+    /// Por qué una entrada con estos resultados no queda contestada, sino retenida (con el mensaje para mostrar); `nil`
+    /// si todos son una respuesta que la app conoce. **Ninguna respuesta que la app no conozca da una entrada por
+    /// contestada**: con ella, el código se borraría y la entrada dejaría de contar en la puerta sin haber quedado
+    /// guardada en el servidor.
+    public static func hold(for results: [CheckinOutcome]) -> (ScanHold, String)? {
+        if let disputed = results.first(where: { $0.result == .wrongSession }) {
+            return (.disagreement, disputed.message)
+        }
+        if let outside = results.first(where: { $0.result == .outOfScope }) {
+            return (.outOfScope, outside.message.isEmpty ? Self.outOfScopeMessage : outside.message)
+        }
+        if let invalid = results.first(where: { $0.result == .invalid }) {
+            return (.rejected, invalid.message.isEmpty ? "Los datos de esta entrada no se aceptaron." : invalid.message)
+        }
+        if let unknown = results.first(where: { $0.result == .other }) {
+            return (.unrecognized, Sentences.join(unknown.message, Self.unrecognizedMessage))
+        }
+        return nil
+    }
+
+    /// Lo que se dice de una entrada fuera del alcance de mi permiso a su hora.
+    public static let outOfScopeMessage = "Tu permiso de Entrada no cubría esta entrada a su hora: no se registró."
+    /// Lo que se agrega a una respuesta que esta versión no conoce.
+    public static let unrecognizedMessage = "Esta versión no entiende la respuesta del servidor: la entrada se guardó en el teléfono. Actualiza la app y súbela de nuevo."
+    /// Lo que se agrega a una entrada que la versión anterior dio por contestada con una respuesta que no conocía.
+    public static let earlierVersionMessage = "La versión anterior de la app no entendió la respuesta del servidor y la entrada no se registró. Súbela de nuevo con «Subir ahora»."
 
     public let clientId: String
     /// `nil` cuando el escaneo no llegó a una persona (código desconocido).
@@ -189,6 +233,10 @@ public struct CheckinOutcome: Hashable, Sendable {
     public let replacedLaterScan: Bool
     /// La hora del teléfono estaba fuera de rango y la API usó la suya.
     public let scannedAtAdjusted: Bool
+    /// Con `accepted`, `duplicate` o `reentry`: la función o el día donde quedó (o está) la entrada, como lo decidió la
+    /// API. `nil` en lo que se guardó antes de que la API los diera.
+    public let sessionId: String?
+    public let dayId: String?
 
     public init(
         clientId: String,
@@ -199,7 +247,9 @@ public struct CheckinOutcome: Hashable, Sendable {
         firstScannedAt: Date?,
         firstScannedBy: String?,
         replacedLaterScan: Bool,
-        scannedAtAdjusted: Bool
+        scannedAtAdjusted: Bool,
+        sessionId: String? = nil,
+        dayId: String? = nil
     ) {
         self.clientId = clientId
         self.attendeeId = attendeeId
@@ -210,6 +260,20 @@ public struct CheckinOutcome: Hashable, Sendable {
         self.firstScannedBy = firstScannedBy
         self.replacedLaterScan = replacedLaterScan
         self.scannedAtAdjusted = scannedAtAdjusted
+        self.sessionId = sessionId
+        self.dayId = dayId
+    }
+}
+
+/// Lo que contestó la API a un lote: un resultado por persona, y la hora del servidor (al reenviar el mismo lote, la de
+/// la primera respuesta).
+public struct CheckinBatch: Hashable, Sendable {
+    public let outcomes: [CheckinOutcome]
+    public let serverTime: Date?
+
+    public init(outcomes: [CheckinOutcome], serverTime: Date?) {
+        self.outcomes = outcomes
+        self.serverTime = serverTime
     }
 }
 
@@ -309,5 +373,5 @@ public protocol CheckinRepository: Sendable {
     ///
     /// - Parameter deviceId: este teléfono (el `installationId` con que se registró); la API lo ignora si no es de mi
     ///   cuenta.
-    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> [CheckinOutcome]
+    func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> CheckinBatch
 }

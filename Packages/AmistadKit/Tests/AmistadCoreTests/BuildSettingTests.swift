@@ -22,6 +22,23 @@ struct BuildSettingTests {
         #expect(BuildSetting.url("org.somosamistad.amistad://auth-callback") == URL(string: "org.somosamistad.amistad://auth-callback"))
         #expect(BuildSetting.url("auth-callback") == nil)
     }
+
+    @Test func anAddressWrittenButUnreadableIsAnErrorNotAnotherAddress() throws {
+        // Un `//` crudo en un `.xcconfig` deja `http:`: la app no debe caer a la API de producción en silencio.
+        let broken = BuildSetting.requiredWebURL("http:", key: "AMISTAD_API_URL")
+        guard case .failure(let unreadable) = broken else {
+            Issue.record("Debía ser un error: \(broken)")
+            return
+        }
+        #expect(unreadable.text == "http:")
+        #expect(unreadable.message.hasPrefix("AMISTAD_API_URL no se puede leer: «http:»."))
+        #expect(unreadable.message.contains("http:/$()/localhost:4000/graphql"))
+        // Sin escribir (o con el marcador del ejemplo): no hay, y la app usa la suya.
+        for missing in [nil, "", "  ", "https://<api>/graphql"] as [String?] {
+            #expect(try BuildSetting.requiredWebURL(missing, key: "K").get() == nil, "\(String(describing: missing))")
+        }
+        #expect(try BuildSetting.requiredWebURL("http://localhost:4000/graphql", key: "K").get() == URL(string: "http://localhost:4000/graphql"))
+    }
 }
 
 /// La carpeta de cada almacén, dentro de `Application Support`.

@@ -168,11 +168,16 @@ struct FamilyInvitationResponse: Decodable, Sendable {
         let inviterName: String
         let invitedName: String
         let expiresAt: Date
+        /// Desde el 9a; opcional para leer las respuestas guardadas de antes.
+        let registrationsToShare: Int?
     }
 
     func toDomain() -> InvitationPreview? {
         familyInvitation.map {
-            InvitationPreview(inviterName: $0.inviterName, invitedName: $0.invitedName, expiresAt: $0.expiresAt)
+            InvitationPreview(
+                inviterName: $0.inviterName, invitedName: $0.invitedName, expiresAt: $0.expiresAt,
+                registrationsToShare: $0.registrationsToShare
+            )
         }
     }
 }

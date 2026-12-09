@@ -25,6 +25,9 @@ public struct TodayScreen: View {
                 Text(model.greeting)
                     .textStyle(.titleLg)
                     .foregroundStyle(palette.ink)
+                if let clock = model.clockNotice {
+                    Banner(clock, tone: .warning)
+                }
                 if model.isOffline {
                     Banner("Sin conexión: tus eventos de hoy según tus permisos guardados, sin horarios.", tone: .warning)
                 }

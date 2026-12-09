@@ -4,7 +4,7 @@ import Foundation
 
 /// Mi familia contra la API de GraphQL.
 ///
-/// Sin `Idempotency-Key` en ninguna operación: la API no la pide para la familia (ver «Cómo quedó el paso 6»).
+/// Las seis mutaciones llevan `Idempotency-Key` (desde el 9a; la API la acepta, opcional).
 struct GraphQLFamilyRepository: FamilyRepository {
     let api: GraphQLClient
 
@@ -12,7 +12,7 @@ struct GraphQLFamilyRepository: FamilyRepository {
         try await api.perform(Operations.familyMembers).toDomain()
     }
 
-    func add(_ member: NewMember) async throws -> Family.Member {
+    func add(_ member: NewMember, idempotencyKey: UUID) async throws -> Family.Member {
         var input: [String: JSONValue] = [
             "name": .string(member.name),
             "role": .string(member.role.rawValue),
@@ -20,11 +20,12 @@ struct GraphQLFamilyRepository: FamilyRepository {
         ]
         if let birthDate = member.birthDate { input["birthDate"] = .string(birthDate.iso) }
         return try await rejecting {
-            try await api.perform(Operations.addFamilyMember, variables: ["input": .object(input)]).addFamilyMember.toDomain()
+            try await api.perform(Operations.addFamilyMember, variables: ["input": .object(input)], idempotencyKey: idempotencyKey)
+                .addFamilyMember.toDomain()
         }
     }
 
-    func update(_ personId: String, changes: MemberChanges) async throws -> Family.Member {
+    func update(_ personId: String, changes: MemberChanges, idempotencyKey: UUID) async throws -> Family.Member {
         var input: [String: JSONValue] = ["personId": .string(personId)]
         if let name = changes.name { input["name"] = .string(name) }
         if let role = changes.role { input["role"] = .string(role.rawValue) }
@@ -36,19 +37,22 @@ struct GraphQLFamilyRepository: FamilyRepository {
         case nil: break
         }
         return try await rejecting {
-            try await api.perform(Operations.updateFamilyMember, variables: ["input": .object(input)]).updateFamilyMember.toDomain()
+            try await api.perform(Operations.updateFamilyMember, variables: ["input": .object(input)], idempotencyKey: idempotencyKey)
+                .updateFamilyMember.toDomain()
         }
     }
 
-    func remove(_ personId: String) async throws -> MemberRemoval {
+    func remove(_ personId: String, idempotencyKey: UUID) async throws -> MemberRemoval {
         try await rejecting {
-            try await api.perform(Operations.removeFamilyMember, variables: ["personId": .string(personId)]).toDomain()
+            try await api.perform(Operations.removeFamilyMember, variables: ["personId": .string(personId)], idempotencyKey: idempotencyKey)
+                .toDomain()
         }
     }
 
-    func invite(_ personId: String) async throws -> CreatedInvitation {
+    func invite(_ personId: String, idempotencyKey: UUID) async throws -> CreatedInvitation {
         try await rejecting {
-            try await api.perform(Operations.createFamilyInvitation, variables: ["personId": .string(personId)]).toDomain()
+            try await api.perform(Operations.createFamilyInvitation, variables: ["personId": .string(personId)], idempotencyKey: idempotencyKey)
+                .toDomain()
         }
     }
 
@@ -56,16 +60,17 @@ struct GraphQLFamilyRepository: FamilyRepository {
         try await api.perform(Operations.cancelFamilyInvitation, variables: ["id": .string(id)]).toDomain()
     }
 
-    func leave() async throws -> LeaveOutcome {
-        try await api.perform(Operations.leaveFamily).toDomain()
+    func leave(idempotencyKey: UUID) async throws -> LeaveOutcome {
+        try await api.perform(Operations.leaveFamily, idempotencyKey: idempotencyKey).toDomain()
     }
 
     func invitation(token: String) async throws -> InvitationPreview? {
         try await api.perform(Operations.familyInvitation, variables: ["token": .string(token)]).toDomain()
     }
 
-    func accept(token: String) async throws -> AcceptOutcome {
-        try await api.perform(Operations.acceptFamilyInvitation, variables: ["token": .string(token)]).toDomain()
+    func accept(token: String, idempotencyKey: UUID) async throws -> AcceptOutcome {
+        try await api.perform(Operations.acceptFamilyInvitation, variables: ["token": .string(token)], idempotencyKey: idempotencyKey)
+            .toDomain()
     }
 
     /// Los datos que la API no aceptó, por campo: `MemberRejected`. Si ninguno es de un dato que la pantalla

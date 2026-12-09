@@ -71,6 +71,8 @@ public final class OfflineRosters {
         var serverTime: Date?
         var cursor: String?
         var registrations: [String: RosterRegistration] = [:]
+        /// Cuántos registros trae la lista completa, según la API (`totalCount`).
+        var total: Int?
         var pages = 0
     }
 
@@ -275,9 +277,9 @@ public final class OfflineRosters {
         return await sync(eventId: eventId, scope: stored.scope, keys: stored.ticketKeys)
     }
 
-    /// Cuántos registros lleva una bajada completa en camino (o cortada); `nil` si no hay.
-    public func downloading(eventId: String) -> Int? {
-        partials[eventId].map(\.registrations.count)
+    /// Cuántos registros lleva una bajada completa en camino (o cortada), y de cuántos (lo dice la API); `nil` si no hay.
+    public func downloading(eventId: String) -> RosterDownload? {
+        partials[eventId].map { RosterDownload(count: $0.registrations.count, total: $0.total) }
     }
 
     // MARK: - Privado
@@ -351,6 +353,7 @@ public final class OfflineRosters {
             try check(eventId, generation: generation, removed: removed)
             if page.hasNextPage, page.endCursor == nil { throw IncompletePage() }
             partial.serverTime = partial.serverTime ?? page.serverTime
+            partial.total = page.totalCount ?? partial.total
             for registration in page.registrations where !registration.isGone {
                 partial.registrations[registration.id] = registration
             }
@@ -439,5 +442,16 @@ public final class OfflineRosters {
             await remove(eventId)
         }
         await retryRemovals()
+    }
+}
+
+/// Una bajada completa de la lista en camino: cuántos registros lleva y de cuántos (la API lo dice desde el 9a).
+public struct RosterDownload: Hashable, Sendable {
+    public let count: Int
+    public let total: Int?
+
+    public init(count: Int, total: Int?) {
+        self.count = count
+        self.total = total
     }
 }

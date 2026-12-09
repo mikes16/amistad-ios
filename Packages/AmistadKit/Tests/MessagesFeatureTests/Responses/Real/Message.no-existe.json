@@ -1,0 +1,21 @@
+{
+  "errors": [
+    {
+      "locations": [
+        {
+          "line": 2,
+          "column": 3
+        }
+      ],
+      "path": [
+        "message"
+      ],
+      "message": "No encontramos ese mensaje.",
+      "extensions": {
+        "code": "not_found",
+        "requestId": "01a25a97-684d-7192-b2fd-e70df0a69e8c"
+      }
+    }
+  ],
+  "data": null
+}
