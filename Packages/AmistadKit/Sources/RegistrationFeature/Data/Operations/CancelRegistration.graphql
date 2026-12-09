@@ -59,6 +59,8 @@ mutation CancelRegistration($registrationId: ID!) {
         sessionId
         createdAt
         cancelledAt
+        cancellationReason
+        sessionCancelled
       }
     }
     ... on CancellationNotAllowed {

@@ -57,6 +57,16 @@ final class SupabaseAuthenticator: Authenticator, @unchecked Sendable {
         client == nil ? [] : [.apple, .google]
     }
 
+    /// Las identidades de la cuenta guardada, según Supabase: todas las que tiene, no solo con la que entró esta vez, y
+    /// el identificador de su Apple ID. Las lee el paquete (`AccountFeature.identities(ofSessionUser:)`, con pruebas) del
+    /// usuario de la sesión codificado como lo guarda el SDK (`identities` y `app_metadata`, lo mismo que la API lee del
+    /// token). Con un token de desarrollo, ninguna.
+    var identities: AccountIdentities {
+        guard storedDevToken == nil, let user = client?.currentSession?.user,
+              let json = try? AuthClient.Configuration.jsonEncoder.encode(user) else { return .none }
+        return AccountFeature.identities(ofSessionUser: json)
+    }
+
     var hasSession: Bool {
         currentToken != nil
     }

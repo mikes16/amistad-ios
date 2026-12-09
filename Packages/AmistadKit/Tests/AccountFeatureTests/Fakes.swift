@@ -52,6 +52,7 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
     private var refreshResult: RefreshResult?
     private var devTokens = true
     private var account = "usuario-a"
+    private var linked = AccountIdentities(providers: [.google])
 
     init(
         log: EventLog = EventLog(),
@@ -105,6 +106,13 @@ final class FakeAuthenticator: Authenticator, @unchecked Sendable {
     func use(account: String) {
         locked { self.account = account }
     }
+
+    /// Las identidades de la cuenta guardada (lo que Supabase sabe de ella).
+    func link(_ identities: AccountIdentities) {
+        locked { linked = identities }
+    }
+
+    var identities: AccountIdentities { locked { token == nil ? .none : linked } }
 
     func signInWithApple(identityToken: String, nonce: String) async throws {
         log.append("auth.apple(\(identityToken), \(nonce))")
@@ -278,6 +286,7 @@ final class GatedAccountRepository: AccountRepository {
     let meAnswers = Gate<Me>()
     let updateAnswers = Gate<Me>()
     let deleteAnswers = Gate<AccountDeletion>()
+    let checkAnswers = Gate<DeletionCheck>()
 
     func me() async throws -> Me {
         try await meAnswers.wait()
@@ -287,8 +296,12 @@ final class GatedAccountRepository: AccountRepository {
         try await updateAnswers.wait()
     }
 
-    func deleteMe() async throws -> AccountDeletion {
+    func deleteMe(appleAuthorizationCode: AppleAuthorizationCode?) async throws -> AccountDeletion {
         try await deleteAnswers.wait()
+    }
+
+    func deletionCheck() async throws -> DeletionCheck {
+        try await checkAnswers.wait()
     }
 }
 
@@ -323,4 +336,36 @@ extension Me {
         email: "luis@example.org",
         phone: "8441234567"
     )
+}
+
+/// La confirmación con Apple, sin Apple: contesta en orden lo que se le dio (y después, que la persona cerró la hoja) y
+/// cuenta cuántas veces se le pidió.
+@MainActor
+final class FakeAppleConfirmation: AppleReauthorizing {
+    private var answers: [AppleReauthorization]
+    private(set) var requests = 0
+    /// Lo que pasa mientras la hoja de Apple está abierta (p. ej. otra cuenta entra).
+    var whileConfirming: (@MainActor () -> Void)?
+
+    init(_ answers: AppleReauthorization...) {
+        self.answers = answers
+    }
+
+    func confirm() async -> AppleReauthorization {
+        requests += 1
+        whileConfirming?()
+        return answers.isEmpty ? .cancelled : answers.removeFirst()
+    }
+}
+
+/// La confirmación con Apple con la hoja abierta hasta que la prueba contesta.
+@MainActor
+final class HeldAppleConfirmation: AppleReauthorizing {
+    let answers = Gate<AppleReauthorization>()
+    private(set) var requests = 0
+
+    func confirm() async -> AppleReauthorization {
+        requests += 1
+        return (try? await answers.wait()) ?? .cancelled
+    }
 }

@@ -1,22 +1,22 @@
 {
   "data": {
     "registration": {
-      "id": "01a25b6c-48cf-704d-bcae-83d8d13381de",
+      "id": "01a25c0f-7f7e-73c6-a303-471303d6d4ae",
       "status": "cancelled",
       "total": 25000,
       "amountPaid": 0,
       "balanceDue": 0,
-      "payBy": "2026-12-11T09:29:12-06:00",
+      "payBy": "2026-12-11T12:27:29-06:00",
       "holdExpiresAt": null,
       "paymentMethod": "cash",
       "payment": null,
       "attendees": [
         {
-          "id": "01a25b6c-48d0-74ff-892e-fbe39f226479",
+          "id": "01a25c0f-7f80-7414-9790-e0138a901afb",
           "name": "Ana Prueba",
           "amount": 25000,
           "active": false,
-          "personId": "01a25b6c-48ad-77db-8f60-18d79729c107"
+          "personId": "01a25c0f-7f43-7139-8f97-5851a0f3ba67"
         }
       ],
       "terms": {
@@ -32,13 +32,13 @@
           "cash"
         ],
         "payLaterEnabled": true,
-        "payBy": "2026-12-11T09:29:12-06:00",
+        "payBy": "2026-12-11T12:27:29-06:00",
         "depositRefundable": false,
         "keepsPrice": true
       },
       "tickets": [],
       "event": {
-        "id": "01a25b6c-4825-7768-acf7-592ff621c3b6",
+        "id": "01a25c0f-7e5e-70d4-a1a5-c09fa6c850f9",
         "startsOn": "2026-12-12",
         "endsOn": "2026-12-13",
         "cancelled": false,
@@ -47,9 +47,11 @@
           "en": null
         }
       },
-      "sessionId": "01a25b6c-4858-72c1-90aa-492f674122b2",
-      "createdAt": "2026-12-09T09:29:12-06:00",
-      "cancelledAt": "2026-12-09T09:29:19-06:00"
+      "sessionId": "01a25c0f-7ebb-7414-8782-efcf624fda87",
+      "createdAt": "2026-12-09T12:27:29-06:00",
+      "cancelledAt": "2026-12-09T12:27:36-06:00",
+      "cancellationReason": "session_cancelled",
+      "sessionCancelled": true
     }
   }
 }

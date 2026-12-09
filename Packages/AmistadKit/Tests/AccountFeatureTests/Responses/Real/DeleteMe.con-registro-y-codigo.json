@@ -1,0 +1,13 @@
+{
+  "data": {
+    "deleteMe": {
+      "__typename": "HasActiveRegistrations",
+      "code": "has_active_registrations",
+      "message": "Tienes lugares o listas de espera en eventos próximos. Cancélalos antes de borrar tu cuenta.",
+      "registrationIds": [
+        "01a25c10-ed84-75ed-b7dc-d065e2c563c6"
+      ],
+      "waitlistEntryIds": []
+    }
+  }
+}

@@ -8,6 +8,7 @@
         "payBy": null,
         "holdExpiresAt": null,
         "sessionId": null,
+        "sessionCancelled": true,
         "attendees": [
           {
             "personId": null,

@@ -493,7 +493,9 @@ extension RegistrationDetails {
             event: event,
             sessionId: sessionId,
             createdAt: createdAt,
-            cancelledAt: cancelledAt
+            cancelledAt: cancelledAt,
+            cancellationReason: cancellationReason,
+            sessionCancelled: sessionCancelled
         )
     }
 }

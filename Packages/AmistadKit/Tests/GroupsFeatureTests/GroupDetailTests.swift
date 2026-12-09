@@ -230,6 +230,33 @@ struct GroupDetailTests {
         #expect(off.sheet == nil, "Se apagaron los grupos")
     }
 
+    @Test func whenTheSessionEndsWhileJoiningItSignsInAndComesBack() async throws {
+        session.isSignedIn = true
+        let repository = FakeGroupsRepository()
+        let model = open(repository: repository)
+        model.join()
+        let join = try #require(model.joinModel)
+        await join.load()
+        // La sesión se cerró con la hoja abierta (la API contestó `unauthenticated` al mandar: ver `GroupJoinTests`).
+        session.isSignedIn = false
+        #expect(join.needsSignIn)
+
+        join.signIn()
+        #expect(model.sheet == .signIn, "«Entrar», no un error")
+
+        session.isSignedIn = true
+        model.sheet = nil
+        model.accountReadinessChanged(true)
+        #expect(model.sheet == .join, "Con la cuenta lista vuelve a la confirmación")
+        let again = try #require(model.joinModel)
+        #expect(again !== join, "Una hoja nueva, con la sesión de ahora")
+        await again.load()
+        again.phone = "8441234567"
+        await again.send()
+        #expect(again.sentMessage != nil)
+        #expect(model.isRequested)
+    }
+
     @Test func sentMarksTheGroupWhileTheSessionLasts() async throws {
         session.isSignedIn = true
         let model = open()

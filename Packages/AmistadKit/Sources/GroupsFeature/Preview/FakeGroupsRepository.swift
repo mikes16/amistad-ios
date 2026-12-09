@@ -7,7 +7,7 @@ public actor FakeGroupsRepository: GroupsRepository {
     private let all: [GroupSummary]
     private let descriptions: [GroupSummary.ID: LocalizedText]
     private let pageSize: Int
-    private var error: AppError?
+    private var error: (any Error & Sendable)?
 
     /// Lo que se pidió del directorio, en orden.
     public private(set) var requests: [(cursor: String?, filter: GroupFilter)] = []
@@ -34,7 +34,7 @@ public actor FakeGroupsRepository: GroupsRepository {
     }
 
     /// Desde ahora todo falla con esto (`nil`: ya no falla).
-    public func setFailure(_ error: AppError?) {
+    public func setFailure(_ error: (any Error & Sendable)?) {
         self.error = error
     }
 

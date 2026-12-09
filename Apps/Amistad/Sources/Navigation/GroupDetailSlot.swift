@@ -24,10 +24,8 @@ struct GroupDetailSlot: View {
                     SignInScreen(model: container.makeSignIn())
                 case .join:
                     if let join = model.joinModel {
-                        // Si el celular del perfil no sirve, la hoja lleva a «Mi cuenta» a corregirlo.
-                        GroupJoinSheet(model: join) {
-                            AccountScreen(model: container.makeAccount())
-                        }
+                        // Si el celular del perfil no sirve, la hoja lo pide; si la sesión terminó, vuelve a «Entrar».
+                        GroupJoinSheet(model: join)
                     }
                 }
             }

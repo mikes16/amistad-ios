@@ -80,6 +80,8 @@ public struct TicketScreen: View {
                 Banner(text, tone: .warning)
             case .eventCancelled:
                 Banner("Este evento se canceló.", tone: .warning)
+            case .sessionCancelled:
+                Banner("La iglesia canceló esta función: este boleto ya no sirve para entrar.", tone: .warning)
             case .eventEnded:
                 Banner("Este evento ya terminó.", tone: .info)
             case .unconfirmed:

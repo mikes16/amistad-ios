@@ -3,7 +3,7 @@
     "payRegistration": {
       "__typename": "HoldExpired",
       "code": "hold_expired",
-      "message": "Venció el apartado. Empieza el registro de nuevo."
+      "message": "La función se canceló: este registro ya no se paga. Lo que hayas pagado se te devuelve completo."
     }
   }
 }

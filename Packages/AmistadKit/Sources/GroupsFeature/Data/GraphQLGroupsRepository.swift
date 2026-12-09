@@ -20,13 +20,19 @@ struct GraphQLGroupsRepository: GroupsRepository {
         try await api.perform(Operations.group, variables: ["id": .string(id)]).group.toDomain()
     }
 
-    /// Sin `Idempotency-Key`: la API no la pide aquí (una solicitud repetida contesta lo mismo y no crea otra).
+    /// Sin `Idempotency-Key`: la API no la pide aquí (una solicitud repetida contesta lo mismo y no crea otra). Si la
+    /// API dice que falta el celular (`validation_failed` en `input.phone`), lanza `JoinPhoneRejected` con su mensaje.
     func requestToJoin(groupId: GroupSummary.ID, name: String?, phone: String?) async throws -> String {
         var input: [String: JSONValue] = ["groupId": .string(groupId)]
         if let name { input["name"] = .string(name) }
         if let phone { input["phone"] = .string(phone) }
-        return try await api.perform(Operations.requestToJoinGroup, variables: ["input": .object(input)])
-            .requestToJoinGroup.message
+        do {
+            return try await api.perform(Operations.requestToJoinGroup, variables: ["input": .object(input)])
+                .requestToJoinGroup.message
+        } catch let error as APIError {
+            if let message = error.fieldMessages["input.phone"] { throw JoinPhoneRejected(message: message) }
+            throw error
+        }
     }
 }
 

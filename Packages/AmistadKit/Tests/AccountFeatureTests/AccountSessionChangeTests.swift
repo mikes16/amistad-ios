@@ -127,7 +127,7 @@ struct SessionChangeTests {
         await repository.meAnswers.answer(.sample)
         await loading.value
 
-        let deleting = Task { await model.deleteAccount() }
+        let deleting = Task { await model.deleteAccount(confirmingWith: FakeAppleConfirmation()) }
         await repository.deleteAnswers.requested()
         session.switchAccount()
         await repository.deleteAnswers.answer(.deleted)
@@ -153,7 +153,7 @@ struct SessionChangeTests {
         let repository = FakeAccountRepository()
         let model = AccountViewModel(repository: repository, session: FakeAccountSession(isSignedIn: true))
 
-        await model.deleteAccount()
+        await model.deleteAccount(confirmingWith: FakeAppleConfirmation())
 
         #expect(await repository.deleteRequests == 0)
     }

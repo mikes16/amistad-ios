@@ -14,10 +14,11 @@ private func response<DTO: Decodable>(_ name: String, as type: DTO.Type) throws 
 @Suite("Cuenta: operaciones y mapeo")
 struct AccountMappingTests {
     @Test func operationsShipWithTheModule() throws {
-        #expect(GraphQLDocuments.names(in: Operations.me.bundle) == ["DeleteMe", "Me", "ServiceStatus", "UpdateMe"])
+        #expect(GraphQLDocuments.names(in: Operations.me.bundle) == ["AccountDeletionCheck", "DeleteMe", "Me", "ServiceStatus", "UpdateMe"])
         #expect(try Operations.me.document().hasPrefix("query Me {"))
         #expect(try Operations.updateMe.document().hasPrefix("mutation UpdateMe($input: UpdateMeInput!) {"))
-        #expect(try Operations.deleteMe.document().hasPrefix("mutation DeleteMe {"))
+        #expect(try Operations.deleteMe.document().hasPrefix("mutation DeleteMe($appleAuthorizationCode: String) {"))
+        #expect(try Operations.accountDeletionCheck.document().hasPrefix("query AccountDeletionCheck {"))
         // El idioma del perfil se queda en la API (la app es en español) y los accesos no se usan: no se piden.
         for field in ["language", "hasStaffAccess", "hasPanelAccess"] {
             #expect(try !Operations.me.document().contains(field))
@@ -59,6 +60,23 @@ struct AccountMappingTests {
 
         let blocked = try response("DeleteMe.HasActiveRegistrations.\(variant)", as: DeleteMeResponse.self).deleteMe
         #expect(try blocked.toDomain() == .blocked(registrations: 1, waitlistEntries: 1))
+    }
+
+    @Test(arguments: ["full", "minimal"])
+    func theDeletionCheckMaps(_ variant: String) throws {
+        let check = try response("AccountDeletionCheck.\(variant)", as: AccountDeletionCheckResponse.self).toDomain()
+        #expect(check.personId == "me_1")
+        #expect(check.registrations.map(\.id) == ["registration_1"])
+        // `RegistrationStatus.cancelled` (el primero del schema) no ocupa lugar.
+        #expect(check.registrations.first?.holdsPlaces == false)
+        #expect(check.blockingRegistrations == 0)
+        if variant == "full" {
+            #expect(check.othersHaveAccount == [true], "Un miembro, con cuenta, que no soy yo")
+            #expect(check.registrations.first?.peopleWithPlace == ["registrationattendee_1"])
+        } else {
+            #expect(check.othersHaveAccount.isEmpty, "Sin familia")
+            #expect(check.registrations.first?.peopleWithPlace.isEmpty == true, "Sin `personId`")
+        }
     }
 
     @Test func anUnknownDeletionResultIsAnError() throws {

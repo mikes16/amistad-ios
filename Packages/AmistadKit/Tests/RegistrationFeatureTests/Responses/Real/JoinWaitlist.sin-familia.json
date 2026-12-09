@@ -1,0 +1,10 @@
+{
+  "data": {
+    "joinWaitlist": {
+      "__typename": "WaitlistNotAvailable",
+      "code": "waitlist_not_available",
+      "message": "Tu cuenta no tiene familia, y la lista de espera es por familia. Pide ayuda a la iglesia para arreglarla.",
+      "reason": "no_family"
+    }
+  }
+}

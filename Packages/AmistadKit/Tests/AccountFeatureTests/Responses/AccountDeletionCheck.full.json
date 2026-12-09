@@ -1,0 +1,30 @@
+{
+  "data": {
+    "me": {
+      "personId": "me_1",
+      "family": {
+        "members": [
+          {
+            "personId": "familymember_1",
+            "hasAccount": true
+          }
+        ]
+      }
+    },
+    "registrations": [
+      {
+        "id": "registration_1",
+        "status": "cancelled",
+        "event": {
+          "cancelled": true
+        },
+        "attendees": [
+          {
+            "personId": "registrationattendee_1",
+            "active": true
+          }
+        ]
+      }
+    ]
+  }
+}

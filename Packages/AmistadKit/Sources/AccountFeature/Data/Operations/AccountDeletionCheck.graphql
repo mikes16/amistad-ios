@@ -1,0 +1,22 @@
+query AccountDeletionCheck {
+  me {
+    personId
+    family {
+      members {
+        personId
+        hasAccount
+      }
+    }
+  }
+  registrations(scope: upcoming) {
+    id
+    status
+    event {
+      cancelled
+    }
+    attendees {
+      personId
+      active
+    }
+  }
+}

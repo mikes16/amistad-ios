@@ -88,6 +88,18 @@ struct HomeOperationTests {
         let mine = try response("Real/HomeMine.funcion-cancelada", as: HomeMineDTO.self).toDomain()
         #expect(mine.registrations.map(\.status) == [.cancelled])
         #expect(mine.registrations.first?.event.cancelled == false)
+        #expect(mine.registrations.first?.sessionCancelled == true)
+        #expect(mine.nextRegistration == nil)
+    }
+
+    @Test func beforeTheSweepACancelledSessionIsNotTheNextEventEither() throws {
+        // Respuesta real (paso 9c), antes de que el servicio de trabajos cancele los registros: el apartado de Ana en
+        // el concierto cancelado y el de la obra cuya función se canceló siguen pendientes. El de la obra ya dice
+        // `sessionCancelled`: Inicio tampoco lo toma (antes lo mostraba con «paga antes del…»).
+        let mine = try response("Real/HomeMine.funcion-cancelada-antes-del-barrido", as: HomeMineDTO.self).toDomain()
+        #expect(mine.registrations.map(\.status) == [.pendingPayment, .pendingPayment])
+        #expect(mine.registrations.map(\.event.cancelled) == [true, false])
+        #expect(mine.registrations.map(\.sessionCancelled) == [false, true])
         #expect(mine.nextRegistration == nil)
     }
 }
@@ -126,16 +138,17 @@ final class DecodingTests: XCTestCase {
         let json = #"""
         {"data":{"me":{"personId":"p1","name":"Ana Lucía Torres","email":null,"phone":null},
         "registrations":[
-          {"id":"rc","status":"pending_payment","balanceDue":5000,"payBy":null,"event":{"id":"ec","startsOn":"2026-12-09","endsOn":"2026-12-09","cancelled":true,"title":{"es":"Cancelado","en":null}},"tickets":[]},
-          {"id":"rx","status":"expired","balanceDue":0,"payBy":null,"event":{"id":"ex","startsOn":"2026-12-09","endsOn":"2026-12-09","cancelled":false,"title":{"es":"Vencido","en":null}},"tickets":[]},
-          {"id":"r0","status":"pending_payment","balanceDue":5000,"payBy":"2026-12-08T18:00:00-06:00","event":{"id":"e0","startsOn":"2026-12-10","endsOn":"2026-12-10","cancelled":false,"title":{"es":"Cena","en":null}},"tickets":[]},
-          {"id":"r1","status":"confirmed","balanceDue":0,"event":{"id":"e1","startsOn":"2026-12-12","endsOn":"2026-12-12","cancelled":false,"title":{"es":"Noche de adoración","en":null}},
+          {"id":"rc","status":"pending_payment","balanceDue":5000,"payBy":null,"sessionCancelled":false,"event":{"id":"ec","startsOn":"2026-12-09","endsOn":"2026-12-09","cancelled":true,"title":{"es":"Cancelado","en":null}},"tickets":[]},
+          {"id":"rx","status":"expired","balanceDue":0,"payBy":null,"sessionCancelled":false,"event":{"id":"ex","startsOn":"2026-12-09","endsOn":"2026-12-09","cancelled":false,"title":{"es":"Vencido","en":null}},"tickets":[]},
+          {"id":"rs","status":"pending_payment","balanceDue":5000,"payBy":null,"sessionCancelled":true,"event":{"id":"es","startsOn":"2026-12-09","endsOn":"2026-12-09","cancelled":false,"title":{"es":"Función cancelada","en":null}},"tickets":[]},
+          {"id":"r0","status":"pending_payment","balanceDue":5000,"payBy":"2026-12-08T18:00:00-06:00","sessionCancelled":false,"event":{"id":"e0","startsOn":"2026-12-10","endsOn":"2026-12-10","cancelled":false,"title":{"es":"Cena","en":null}},"tickets":[]},
+          {"id":"r1","status":"confirmed","balanceDue":0,"sessionCancelled":false,"event":{"id":"e1","startsOn":"2026-12-12","endsOn":"2026-12-12","cancelled":false,"title":{"es":"Noche de adoración","en":null}},
            "tickets":[{"id":"t1","kind":"ticket","status":"active","code":"AMS1.k.r.s","sessionStartsAt":"2026-12-12T19:00:00-06:00"},{"id":"t2","kind":"pass","status":"void","code":"AMS1.k.r.x","sessionStartsAt":null}]}
         ]}}
         """#
         let mine = try GraphQLClient.decode(HomeMineDTO.self, from: Data(json.utf8), status: 200).toDomain()
         XCTAssertEqual(mine.me.firstName, "Ana")
-        // Un apartado cuenta (con su fecha para pagar); un evento cancelado o un registro vencido, no.
+        // Un apartado cuenta (con su fecha para pagar); un evento cancelado, una función cancelada o un registro vencido, no.
         XCTAssertEqual(mine.nextRegistration?.id, "r0")
         XCTAssertEqual(mine.nextRegistration?.payBy, APIDate.parse("2026-12-09T00:00:00Z"))
         let confirmed = HomeMine(me: mine.me, registrations: mine.registrations.filter { $0.status == .confirmed })

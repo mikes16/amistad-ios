@@ -63,7 +63,9 @@
       },
       "sessionId": "registration_1",
       "createdAt": "2026-12-13T11:00:00-06:00",
-      "cancelledAt": "2026-12-13T11:00:00-06:00"
+      "cancelledAt": "2026-12-13T11:00:00-06:00",
+      "cancellationReason": "admin",
+      "sessionCancelled": true
     }
   }
 }

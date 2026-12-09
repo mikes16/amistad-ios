@@ -71,10 +71,14 @@ private struct HeldTicketsRepository: TicketsRepository, WalletPassRepository {
     let shares = Gate<TicketShareLink>()
     let claims = Gate<Ticket>()
     let passes = Gate<Data>()
+    /// El boleto de un enlace, si la prueba lo suelta (`holdsShared`).
+    let sharedAnswers = Gate<SharedTicket>()
     /// Cuántas veces se pidieron mis boletos.
     let calls = Calls()
     /// Mis boletos sin esperar; `nil`: los suelta la prueba (`answers`).
     var mine: [Ticket]?
+    /// El enlace lo suelta la prueba (`sharedAnswers`); si no, contesta el de ejemplo.
+    var holdsShared = false
 
     func tickets(includePast: Bool) async throws -> [Ticket] {
         await calls.increment()
@@ -84,7 +88,9 @@ private struct HeldTicketsRepository: TicketsRepository, WalletPassRepository {
 
     func ticket(id: Ticket.ID) async throws -> Ticket { try await fresh.wait() }
     func share(ticketId: Ticket.ID) async throws -> TicketShareLink { try await shares.wait() }
-    func sharedTicket(token: String) async throws -> SharedTicket { .sample }
+    func sharedTicket(token: String) async throws -> SharedTicket {
+        holdsShared ? try await sharedAnswers.wait() : .sample
+    }
     func claimSharedTicket(token: String) async throws -> Ticket { try await claims.wait() }
     func applePass(ticketId: Ticket.ID) async throws -> Data { try await passes.wait() }
 }
@@ -1132,11 +1138,13 @@ struct SharedTicketTests {
     }
 
     /// El enlace de ejemplo, como otro estado.
-    private func shared(claimed: Bool = false, status: TicketStatus = .active, event: RegisteredEvent = SharedTicket.sample.event) -> SharedTicket {
+    private func shared(
+        claimed: Bool = false, mine: Bool = false, status: TicketStatus = .active, event: RegisteredEvent = SharedTicket.sample.event
+    ) -> SharedTicket {
         let sample = SharedTicket.sample
         return SharedTicket(
             code: sample.code, kind: sample.kind, status: status, holderNames: sample.holderNames,
-            sessionStartsAt: sample.sessionStartsAt, event: event, expiresAt: sample.expiresAt, claimed: claimed
+            sessionStartsAt: sample.sessionStartsAt, event: event, expiresAt: sample.expiresAt, claimed: claimed, mine: mine
         )
     }
 
@@ -1224,15 +1232,19 @@ struct SharedTicketTests {
         #expect(!model.canSave)
         #expect(model.canSignIn)
 
-        // Entra quien lo guardó: se revisa y ya está en sus boletos; no se vuelve a guardar.
+        // Entra quien lo guardó: el enlace se pide otra vez con su sesión y la API dice que ya es suyo.
         model.signIn()
         #expect(model.sheet == .signIn)
+        await repository.setShared(shared(claimed: true, mine: true), token: "tok_1")
         session.isSignedIn = true
         model.sheet = nil
         await model.signInClosed()
-        #expect(model.standing == .inMyTickets)
+        #expect(model.standing == .mine)
+        #expect(model.standingText == "Este boleto ya es tuyo: está en tus boletos.")
         #expect(!model.canSignIn)
         #expect(await repository.claimRequests.isEmpty)
+        #expect(await repository.sharedRequests == ["tok_1", "tok_1"])
+        #expect(await repository.ticketsRequests == 0, "Ya no se buscan mis boletos para saberlo")
     }
 
     @Test func withASessionAClaimedLinkIsFromAnotherAccount() async {
@@ -1247,63 +1259,78 @@ struct SharedTicketTests {
     }
 
     @Test func signingOutWhileCheckingDoesNotReopenSignIn() async {
-        let held = HeldTicketsRepository()
+        var held = HeldTicketsRepository()
+        held.holdsShared = true
         let model = open(held)
-        await model.load()
+        let loading = Task { await model.load() }
+        await held.sharedAnswers.requested()
+        await held.sharedAnswers.answer(.sample)
+        await loading.value
         await model.save()
         #expect(model.sheet == .signIn)
 
         session.isSignedIn = true
         model.sheet = nil
         let closing = Task { await model.signInClosed() }
-        await held.answers.requested()
+        await held.sharedAnswers.requested()
         session.isSignedIn = false
-        await held.answers.answer([])
+        await held.sharedAnswers.answer(.sample)
         await closing.value
 
         #expect(model.sheet == nil, "«Iniciar sesión» no se vuelve a abrir sola")
     }
 
-    @Test func withASessionItKnowsItIsAlreadyInMyTickets() async {
+    @Test func withASessionTheAPISaysItIsMine() async {
         session.isSignedIn = true
-        let repository = FakeTicketsRepository(tickets: [mine(shared: true)], shared: ["tok_1": shared(claimed: true)])
+        // Lo guardé de este enlace antes: la API lo dice (`mine`), sin buscarlo entre mis boletos.
+        let repository = FakeTicketsRepository(tickets: [], shared: ["tok_1": shared(claimed: true, mine: true)])
         let model = open(repository)
         await model.load()
 
-        #expect(model.standing == .inMyTickets)
-        #expect(model.isSaved)
+        #expect(model.standing == .mine)
         #expect(!model.canSave)
+        #expect(model.state.value?.status == nil, "Se muestra, con su QR")
 
         // Con otra sesión, lo que se supo ya no cuenta.
         session.switchAccount()
         #expect(model.standing == .claimedElsewhere)
     }
 
-    @Test func myOwnTicketIsNotOfferedToSave() async {
+    @Test func myOwnLinkSaysItIsMineAndOpensIt() async {
+        // El enlace de un boleto de mi familia, abierto por mí: la API dice `mine`. Antes la app buscaba el código entre
+        // mis boletos (`tickets(includePast:)`); si no lo encontraba, ofrecía guardarlo.
         session.isSignedIn = true
-        let repository = FakeTicketsRepository(tickets: [mine(shared: false)])
+        let repository = FakeTicketsRepository(tickets: [], shared: ["tok_1": shared(mine: true)])
         let model = open(repository)
         await model.load()
 
         #expect(model.standing == .mine)
-        #expect(model.standingText == "Este pase es tuyo. Manda el enlace a quien lo va a usar.")
-        #expect(!model.canSave)
+        #expect(model.standingText == "Este boleto ya es tuyo: está en tus boletos.")
+        #expect(!model.canSave, "No se ofrece reclamarlo")
+        #expect(model.state.value?.isActive == true)
+        #expect(model.state.value?.status == nil, "Se abre: el QR se ve")
         await model.save()
-        #expect(await repository.claimRequests.isEmpty, "Guardarlo le quitaría el enlace a quien lo va a usar")
+        #expect(await repository.claimRequests.isEmpty)
+        #expect(await repository.ticketsRequests == 0, "Sin el rodeo de buscarlo entre mis boletos")
+        #expect(changes.version == 0)
     }
 
-    @Test func afterSigningInItChecksBeforeSaving() async {
-        let repository = FakeTicketsRepository(tickets: [mine(shared: false)])
+    @Test func afterSigningInItAsksTheAPIBeforeSaving() async {
+        let repository = FakeTicketsRepository(tickets: [], shared: ["tok_1": shared()])
         let model = open(repository)
         await model.load()
         await model.save()
+        #expect(model.sheet == .signIn)
 
+        // Con mi sesión, el enlace es de mi familia.
+        await repository.setShared(shared(mine: true), token: "tok_1")
         session.isSignedIn = true
         model.sheet = nil
         await model.signInClosed()
 
         #expect(model.standing == .mine)
         #expect(await repository.claimRequests.isEmpty)
+        #expect(await repository.ticketsRequests == 0)
     }
 
     @Test func tappingSaveTwiceSavesOnce() async {

@@ -390,6 +390,7 @@ struct WaitlistJoinGuardTests {
         #expect(WaitlistUnavailable(apiValue: "disabled") == .disabled)
         #expect(WaitlistUnavailable(apiValue: "places_available") == .placesAvailable)
         #expect(WaitlistUnavailable(apiValue: "not_waiting") == .notWaiting)
+        #expect(WaitlistUnavailable(apiValue: "no_family") == .noFamily)
     }
 }
 

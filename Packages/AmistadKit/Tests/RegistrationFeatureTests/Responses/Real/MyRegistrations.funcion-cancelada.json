@@ -2,20 +2,21 @@
   "data": {
     "registrations": [
       {
-        "id": "01a25b6c-4906-73e0-aec5-18a960615962",
+        "id": "01a25c0f-7fe7-77cb-bc97-75f73438a69c",
         "status": "cancelled",
         "balanceDue": 0,
-        "payBy": "2026-12-11T09:29:12-06:00",
+        "payBy": "2026-12-11T12:27:29-06:00",
         "holdExpiresAt": null,
-        "sessionId": "01a25b6c-4897-73aa-9351-b22b01f10b47",
+        "sessionId": "01a25c0f-7f1e-71e8-ad75-392245d1a39e",
+        "sessionCancelled": false,
         "attendees": [
           {
-            "personId": "01a25b6c-48ad-77db-8f60-18d79729c107",
+            "personId": "01a25c0f-7f43-7139-8f97-5851a0f3ba67",
             "active": false
           }
         ],
         "event": {
-          "id": "01a25b6c-4872-70f8-b470-b43e0102d88b",
+          "id": "01a25c0f-7eec-7486-8bc4-26f00cbf7b0a",
           "startsOn": "2026-12-12",
           "endsOn": "2026-12-13",
           "cancelled": true,
@@ -27,20 +28,21 @@
         "tickets": []
       },
       {
-        "id": "01a25b6c-48cf-704d-bcae-83d8d13381de",
+        "id": "01a25c0f-7f7e-73c6-a303-471303d6d4ae",
         "status": "cancelled",
         "balanceDue": 0,
-        "payBy": "2026-12-11T09:29:12-06:00",
+        "payBy": "2026-12-11T12:27:29-06:00",
         "holdExpiresAt": null,
-        "sessionId": "01a25b6c-4858-72c1-90aa-492f674122b2",
+        "sessionId": "01a25c0f-7ebb-7414-8782-efcf624fda87",
+        "sessionCancelled": true,
         "attendees": [
           {
-            "personId": "01a25b6c-48ad-77db-8f60-18d79729c107",
+            "personId": "01a25c0f-7f43-7139-8f97-5851a0f3ba67",
             "active": false
           }
         ],
         "event": {
-          "id": "01a25b6c-4825-7768-acf7-592ff621c3b6",
+          "id": "01a25c0f-7e5e-70d4-a1a5-c09fa6c850f9",
           "startsOn": "2026-12-12",
           "endsOn": "2026-12-13",
           "cancelled": false,
