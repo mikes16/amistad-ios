@@ -13,7 +13,7 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
     private var events: [String: RegisteredEvent]
     private let sessionStarts: [String: Date]
     private var joinOutcomes: [JoinWaitlistOutcome] = []
-    private var error: AppError?
+    private var error: (any Error)?
     private var passError: AppError?
     private var shares = 0
 
@@ -54,7 +54,7 @@ public actor FakeTicketsRepository: TicketsRepository, WalletPassRepository, Wai
     }
 
     /// Desde ahora todo falla con esto (`nil`: ya no falla).
-    public func setFailure(_ error: AppError?) {
+    public func setFailure(_ error: (any Error)?) {
         self.error = error
     }
 

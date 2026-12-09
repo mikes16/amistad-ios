@@ -79,13 +79,11 @@ public struct SeriesSummary: Identifiable, Hashable, Sendable {
     public let title: String
     public let coverUrl: String?
     public let itemCount: Int
-    public let youtubePlaylistId: String
 
-    public init(id: String, title: String, coverUrl: String?, itemCount: Int, youtubePlaylistId: String) {
+    public init(id: String, title: String, coverUrl: String?, itemCount: Int) {
         self.id = id
         self.title = title
         self.coverUrl = coverUrl
         self.itemCount = itemCount
-        self.youtubePlaylistId = youtubePlaylistId
     }
 }

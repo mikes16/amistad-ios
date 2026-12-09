@@ -1,4 +1,5 @@
 import AmistadAPI
+import AmistadCore
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -54,11 +55,14 @@ public final class RecordingAPI: @unchecked Sendable {
         })
     }
 
-    /// - Parameter respondFile: la respuesta completa a cada petición, con su tipo (p. ej. un archivo).
+    /// - Parameters:
+    ///   - respondFile: la respuesta completa a cada petición, con su tipo (p. ej. un archivo).
+    ///   - gateObserver: lo que el cliente avisa de las compuertas de la API (`GraphQLClient`).
     public init(
         app: ClientApp = .amistad,
         appVersion: String = "1.2.3",
         tokenProvider: (any AccessTokenProviding)? = nil,
+        gateObserver: (@Sendable (GateSignal) -> Void)? = nil,
         respondFile: @escaping @Sendable (RecordedRequest) -> RecordedResponse
     ) {
         self.respond = respondFile
@@ -73,7 +77,8 @@ public final class RecordingAPI: @unchecked Sendable {
                 appVersion: appVersion
             ),
             session: URLSession(configuration: configuration),
-            tokenProvider: tokenProvider
+            tokenProvider: tokenProvider,
+            gateObserver: gateObserver
         )
         RecordingURLProtocol.routes.add(self, id: id)
     }
@@ -99,11 +104,14 @@ public struct RecordedResponse: Sendable {
     public var status: Int
     public var body: Data
     public var contentType: String?
+    /// Otros encabezados de la respuesta (p. ej. `Retry-After`).
+    public var headers: [String: String]
 
-    public init(status: Int = 200, body: Data, contentType: String? = "application/json") {
+    public init(status: Int = 200, body: Data, contentType: String? = "application/json", headers: [String: String] = [:]) {
         self.status = status
         self.body = body
         self.contentType = contentType
+        self.headers = headers
     }
 }
 
@@ -216,7 +224,7 @@ final class RecordingURLProtocol: URLProtocol {
                 url: url,
                 statusCode: answer.status,
                 httpVersion: "HTTP/1.1",
-                headerFields: answer.contentType.map { ["Content-Type": $0] } ?? [:]
+                headerFields: answer.headers.merging(answer.contentType.map { ["Content-Type": $0] } ?? [:]) { _, type in type }
             )!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: answer.body)

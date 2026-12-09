@@ -53,6 +53,9 @@ public struct StatusTag: View {
 /// Mosaico con el mes y el día de un evento.
 public struct DateTile: View {
     @Environment(\.palette) private var palette
+    /// El mosaico crece con el tamaño de letra: su texto también crece.
+    @ScaledMetric(relativeTo: .title3) private var width: CGFloat = 52
+    @ScaledMetric(relativeTo: .title3) private var height: CGFloat = 56
     private let month: String
     private let day: String
 
@@ -70,7 +73,8 @@ public struct DateTile: View {
                 .textStyle(.titleSm)
                 .foregroundStyle(palette.ink)
         }
-        .frame(width: 52, height: 56)
+        .padding(.horizontal, Space.s4)
+        .frame(minWidth: width, minHeight: height)
         .background(palette.surfaceTile, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
         .accessibilityElement(children: .combine)
     }

@@ -1,0 +1,24 @@
+query ServiceStatus {
+  config {
+    maintenance {
+      active
+      message {
+        es
+        en
+      }
+    }
+    update {
+      required
+      recommended
+      minVersion
+      recommendedVersion
+      latestVersion
+      remindAfterDays
+      storeUrl
+      message {
+        es
+        en
+      }
+    }
+  }
+}

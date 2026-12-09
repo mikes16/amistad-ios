@@ -568,6 +568,19 @@ struct TicketsListTests {
         )
     }
 
+    @Test func aCancelledRefreshIsNotWithoutSignal() async {
+        let repository = FakeTicketsRepository(tickets: [ticket("t_1", sessionId: "se_1")])
+        let model = list(repository)
+        await model.load()
+        let shown = model.state
+        #expect(shown.value != nil)
+        // La pantalla dejó de verse a medio refresco: no es «Sin conexión. Son los boletos guardados…».
+        await repository.setFailure(URLError(.cancelled))
+        await model.load()
+        #expect(model.savedNote == nil)
+        #expect(model.state == shown)
+    }
+
     @Test func withSignalTheyComeFromTheAPIAndAreSaved() async {
         let repository = FakeTicketsRepository(tickets: [ticket("t_1", sessionId: "se_1"), ticket("t_2", kind: .pass)])
         let store = MemoryTicketStore()

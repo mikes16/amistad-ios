@@ -60,7 +60,7 @@ enum StaffText {
         switch error.code {
         case "permission_denied": return "Tu cuenta ya no tiene permiso para esto."
         case "not_found": return "No encontramos ese evento."
-        default: return error.reason == .failed ? "No pudimos \(what). Inténtalo de nuevo." : error.message
+        default: return error.codeMessage ?? (error.reason == .failed ? "No pudimos \(what). Inténtalo de nuevo." : error.message)
         }
     }
 }

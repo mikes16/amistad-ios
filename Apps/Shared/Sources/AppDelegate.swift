@@ -12,6 +12,9 @@ struct LiveServices {
     let push: PushManager
     let session: UserSession
     let nonces: any AppleNonceProviding
+    /// Lleva lo que el cliente de la API ve de las compuertas (mantenimiento, versión) a la compuerta de la app, que arma
+    /// el contenedor después.
+    let gates: GateRelay
 
     init() {
         let authenticator = SupabaseAuthenticator(
@@ -21,9 +24,13 @@ struct LiveServices {
             allowsDevToken: AppInfo.allowsDevToken
         )
         let session = UserSession(authenticator: authenticator)
+        let gates = GateRelay()
         let api = GraphQLClient(
             configuration: APIConfiguration(endpoint: AppInfo.apiURL, app: AppInfo.app, appVersion: AppInfo.version),
-            tokenProvider: AccountFeature.tokenProvider(for: session)
+            tokenProvider: AccountFeature.tokenProvider(for: session),
+            gateObserver: { [gates] signal in
+                Task { @MainActor in gates.gate?.observed(signal) }
+            }
         )
         let push = PushManager(devices: AnnouncementsFeature.liveDeviceRegistry(api: api), session: session)
         // El registro del teléfono necesita la API, y la API necesita el token de la sesión: se conectan al final.
@@ -31,6 +38,7 @@ struct LiveServices {
         self.api = api
         self.push = push
         self.session = session
+        self.gates = gates
         nonces = AccountFeature.liveNonces()
     }
 
@@ -38,6 +46,13 @@ struct LiveServices {
     var isProtectedDataAvailable: Bool {
         UIApplication.shared.isProtectedDataAvailable
     }
+}
+
+/// Lleva lo que el cliente de la API ve de las compuertas a la compuerta de la app (`ServiceGateViewModel`): el cliente
+/// se arma antes que el contenedor, que arma la compuerta y la conecta aquí.
+@MainActor
+final class GateRelay {
+    weak var gate: ServiceGateViewModel?
 }
 
 /// Recibe de iOS lo que SwiftUI no entrega: el arranque y el token de notificaciones.

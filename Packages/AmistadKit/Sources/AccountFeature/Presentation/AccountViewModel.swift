@@ -33,15 +33,21 @@ public final class AccountViewModel {
     private let session: any AccountSession
     private let now: @Sendable () -> Date
     private let signOutWarning: @MainActor () -> String?
+    private let reviews: @MainActor () -> [PendingReview]
 
-    /// - Parameter signOutWarning: lo que hay que saber antes de salir, si algo (p. ej. en Servidores, entradas
-    ///   marcadas sin subir). La app lo da; Cuenta no sabe de qué se trata.
+    /// - Parameters:
+    ///   - signOutWarning: lo que hay que saber antes de salir, si algo (p. ej. en Servidores, entradas marcadas sin
+    ///     subir). La app lo da; Cuenta no sabe de qué se trata.
+    ///   - pendingReviews: lo pendiente que se revisa en otra pantalla (en Servidores, un cobro sin confirmar en un
+    ///     evento): «Mi cuenta» lleva a cada uno.
     public init(
         repository: any AccountRepository,
         session: any AccountSession,
         now: @escaping @Sendable () -> Date = { Date() },
-        signOutWarning: @escaping @MainActor () -> String? = { nil }
+        signOutWarning: @escaping @MainActor () -> String? = { nil },
+        pendingReviews: @escaping @MainActor () -> [PendingReview] = { [] }
     ) {
+        self.reviews = pendingReviews
         self.repository = repository
         self.session = session
         self.now = now
@@ -56,6 +62,11 @@ public final class AccountViewModel {
     }
 
     public var isSignedIn: Bool { session.isSignedIn }
+
+    /// Lo pendiente a lo que «Mi cuenta» lleva, con sesión.
+    public var pendingReviews: [PendingReview] {
+        session.isSignedIn ? reviews() : []
+    }
 
     /// Cambia con cada entrada y cada salida: la pantalla vuelve a cargar.
     public var sessionGeneration: Int { session.generation }
@@ -94,7 +105,8 @@ public final class AccountViewModel {
                 form = ProfileForm(me)
             }
         } catch {
-            guard session.isSignedIn, session.generation == generation else { return }
+            // De otra sesión, o cancelada (no es un error ni cuenta como hecha).
+            guard session.isSignedIn, session.generation == generation, !isCancellation(error) else { return }
             loadedState.fail(with: error)
         }
     }
@@ -152,9 +164,9 @@ public final class AccountViewModel {
         } catch {
             guard session.generation == generation else { return }
             let error = AppError(error)
-            errorMessage = error.reason == .failed
+            errorMessage = error.codeMessage ?? (error.reason == .failed
                 ? "No pudimos borrar tu cuenta. Inténtalo de nuevo."
-                : error.message
+                : error.message)
         }
     }
 }
@@ -188,5 +200,16 @@ public struct DeletionBlocked: Hashable, Sendable, Identifiable {
         let what = places.isEmpty ? "lugares" : places.joined(separator: " y ")
         return "Tienes \(what) en eventos que no han terminado, tuyos o de tu familia. "
             + "Cancela esos lugares, o espera a que pasen los eventos, y vuelve a intentarlo."
+    }
+}
+
+/// Algo pendiente que se revisa en otra pantalla de la app: a dónde lleva (`id`, lo entiende la app) y qué dice el botón.
+public struct PendingReview: Hashable, Identifiable, Sendable {
+    public let id: String
+    public let label: String
+
+    public init(id: String, label: String) {
+        self.id = id
+        self.label = label
     }
 }

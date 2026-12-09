@@ -6,7 +6,7 @@ public actor FakeEventsRepository: EventsRepository {
     private let all: [EventCard]
     private let details: [EventCard.ID: Event]
     private let pageSize: Int
-    private var error: AppError?
+    private var error: (any Error)?
 
     /// Lo que se pidió, en orden.
     public private(set) var requests: [(cursor: String?, day: CalendarDay)] = []
@@ -29,7 +29,7 @@ public actor FakeEventsRepository: EventsRepository {
     }
 
     /// Desde ahora todo falla con esto (`nil`: ya no falla).
-    public func setFailure(_ error: AppError?) {
+    public func setFailure(_ error: (any Error)?) {
         self.error = error
     }
 

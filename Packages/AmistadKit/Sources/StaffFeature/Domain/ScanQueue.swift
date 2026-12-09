@@ -309,6 +309,43 @@ public final class ScanQueue {
         }
     }
 
+    /// Lo que la API no ha registrado de cada otra cuenta en este teléfono: cuántas y de cuándo (lo apartado de otra
+    /// cuenta cuenta con su dueño, sin fecha). La de la sesión no está.
+    public func othersUnsent() async -> [String: OthersItems] {
+        await checkSession()
+        let mine = session.isSignedIn ? session.accountKey : nil
+        var result: [String: OthersItems] = [:]
+        for key in await queue.value({ [store] in await store.keys() }) where key.owner != mine {
+            guard let file = await queue.value({ [store] in await store.load(key) }) else { continue }
+            let unsent = file.unsent
+            guard !unsent.isEmpty else { continue }
+            result[key.owner, default: OthersItems()].add(scans: unsent.count, dates: unsent.map(\.scannedAt))
+        }
+        for aside in await queue.value({ [store] in await store.setAside() }) {
+            guard let owner = aside.key?.owner, owner != mine else { continue }
+            result[owner, default: OthersItems()].add(scans: aside.entries, dates: [])
+        }
+        return result
+    }
+
+    /// Borra lo de esas otras cuentas (nunca lo de la sesión), ya confirmado a mano por quien tiene sesión. Sin sesión
+    /// no borra nada. Regresa cuántas entradas eran.
+    public func discardOthers(_ owners: Set<String>) async -> Int {
+        await checkSession()
+        guard session.isSignedIn, let mine = session.accountKey else { return 0 }
+        let owners = owners.filter { $0 != mine }
+        var count = 0
+        for key in await queue.value({ [store] in await store.keys() }) where owners.contains(key.owner) {
+            count += await queue.value({ [store] in await store.load(key) })?.unsent.count ?? 0
+            _ = await queue.value { [store] in await store.remove(key) }
+        }
+        for owner in owners.sorted() {
+            count += await queue.value { [store] in await store.discardSetAside(owner: owner) }
+        }
+        await refreshCounts()
+        return count
+    }
+
     /// «Descartar» lo apartado de la cuenta con sesión, ya confirmado. Regresa cuántas entradas parecía traer.
     public func discardSetAside() async -> Int {
         guard session.isSignedIn, let owner = session.accountKey else { return 0 }

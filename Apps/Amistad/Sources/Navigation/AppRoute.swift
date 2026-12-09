@@ -75,6 +75,7 @@ enum AppRoute: Hashable, Identifiable {
 /// La pantalla de cada ruta, armada con los view models del contenedor.
 struct AppRouteView: View {
     @Environment(AppContainer.self) private var container
+    @Environment(\.openURL) private var openURL
     let route: AppRoute
     /// Abre otra ruta encima, en la misma pila.
     let push: (AppRoute) -> Void
@@ -89,10 +90,11 @@ struct AppRouteView: View {
             )
         case .announcement(let announcement):
             AnnouncementDetailScreen(
-                model: container.makeAnnouncementDetail(id: announcement.id, announcement: announcement)
+                model: container.makeAnnouncementDetail(id: announcement.id, announcement: announcement),
+                open: open
             )
         case .announcementID(let id):
-            AnnouncementDetailScreen(model: container.makeAnnouncementDetail(id: id, announcement: nil))
+            AnnouncementDetailScreen(model: container.makeAnnouncementDetail(id: id, announcement: nil), open: open)
         case .notificationSettings:
             NotificationSettingsScreen(model: container.makeNotificationSettings())
         case .myEvents:
@@ -161,6 +163,18 @@ struct AppRouteView: View {
                 openFamily: { push(.family) },
                 openMyEvents: { push(.myEvents) }
             )
+        }
+    }
+}
+
+extension AppRouteView {
+    /// Lo que se tocó dentro de una pantalla (un enlace, «Ver el evento»): en la misma pila si la app lo tiene, si no
+    /// en el navegador.
+    func open(_ target: LinkTarget) {
+        if let route = AppLinks.route(for: target) {
+            push(route)
+        } else if case .web(let url) = target {
+            openURL(url)
         }
     }
 }

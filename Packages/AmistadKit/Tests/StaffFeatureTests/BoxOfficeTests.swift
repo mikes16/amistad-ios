@@ -603,6 +603,37 @@ struct BoxOfficeTests {
         #expect(pending.attempts == 2)
     }
 
+    /// Lo que la API rechaza antes de correr la operación (la operación no registrada, un documento que no pasa, una
+    /// función apagada o sin configurar): no se cobró y no queda un cobro sin confirmar que bloquee el evento.
+    @Test(arguments: ["unknown_operation", "invalid_operation", "feature_disabled", "not_configured"])
+    func aRejectionBeforeRunningDidNotCharge(code: String) async throws {
+        let model = await quoted()
+        model.startCharge()
+        let first = Task { await model.charge() }
+        await repository.sales.requested()
+        await repository.sales.fail(AppError(.failed, code: code))
+        await first.value
+        #expect(ChargeError.classify(AppError(.failed, code: code)) == .beforeRunning)
+        #expect(model.pending == nil)
+        #expect(model.canEdit)
+        #expect(model.problem?.hasSuffix("No se cobró nada.") == true, "\(model.problem ?? "")")
+        #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") == .none, "Nada guardado: no bloquea el evento")
+    }
+
+    /// «Mi cuenta» lleva al evento de cada cobro sin confirmar: los de esta cuenta, y solo mientras no se resuelvan.
+    @Test func myAccountLeadsToEachEventWithAnUnconfirmedCharge() async {
+        #expect(charges.eventIds.isEmpty)
+        let model = await unanswered()
+        #expect(charges.eventIds == ["ev_1"])
+        #expect(ChargeText.review(eventTitle: "Retiro") == "Revisar el cobro sin confirmar · Retiro")
+
+        let review = Task { await model.review() }
+        await repository.sales.requested()
+        await repository.sales.answer(.refused(.eventFull))
+        await review.value
+        #expect(charges.eventIds.isEmpty, "Resuelto: ya no lleva a ningún lado")
+    }
+
     @Test func aKeyTheServerSaysWasUsedWithOtherContentCannotBeConfirmed() async throws {
         let model = await unanswered()
         let review = Task { await model.review() }

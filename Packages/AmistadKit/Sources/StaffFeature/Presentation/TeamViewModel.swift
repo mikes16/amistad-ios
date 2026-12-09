@@ -150,7 +150,8 @@ public final class TeamViewModel {
             loadedGeneration = generation
             problem = nil
         } catch {
-            guard session.generation == generation else { return }
+            // De otra sesión, o cancelada (no es un error).
+            guard session.generation == generation, !isCancellation(error) else { return }
             let appError = AppError(error)
             problem = appError.reason == .offline
                 ? "Sin conexión. El equipo se ve y se cambia con red."

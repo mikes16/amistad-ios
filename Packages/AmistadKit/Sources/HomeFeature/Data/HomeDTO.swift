@@ -130,10 +130,9 @@ struct SeriesDTO: Decodable, Sendable {
     let title: String
     let coverUrl: String?
     let itemCount: Int
-    let youtubePlaylistId: String
 
     func toDomain() -> SeriesSummary {
-        SeriesSummary(id: id, title: title, coverUrl: coverUrl, itemCount: itemCount, youtubePlaylistId: youtubePlaylistId)
+        SeriesSummary(id: id, title: title, coverUrl: coverUrl, itemCount: itemCount)
     }
 }
 
@@ -236,8 +235,6 @@ struct ConfigDTO: Decodable, Sendable {
     let features: FeaturesDTO
     let home: HomeConfigDTO
     let texts: TextsDTO
-    /// Llegan con la operación, pero la app todavía no usa ninguno (ver `RemoteConfig`).
-    let settings: [SettingDTO]
 
     struct MaintenanceDTO: Decodable, Sendable {
         let active: Bool
@@ -265,12 +262,10 @@ struct ConfigDTO: Decodable, Sendable {
     }
 
     struct HomeConfigDTO: Decodable, Sendable {
-        let sections: [String]
         let shortcuts: [ShortcutDTO]
     }
 
     struct ShortcutDTO: Decodable, Sendable {
-        let icon: String
         let link: String
         let label: LocalizedTextDTO
     }
@@ -278,12 +273,6 @@ struct ConfigDTO: Decodable, Sendable {
     struct TextsDTO: Decodable, Sendable {
         let privacyUrl: String?
         let termsUrl: String?
-        let supportPhone: String?
-    }
-
-    struct SettingDTO: Decodable, Sendable {
-        let key: String
-        let value: JSONValue
     }
 
     func toDomain() -> RemoteConfig {
@@ -310,11 +299,8 @@ struct ConfigDTO: Decodable, Sendable {
                 registration: features.registration,
                 wallet: features.wallet
             ),
-            home: HomeConfig(
-                sections: home.sections,
-                shortcuts: home.shortcuts.map { HomeShortcut(icon: $0.icon, link: $0.link, label: $0.label.toDomain()) }
-            ),
-            texts: LegalTexts(privacyUrl: texts.privacyUrl, termsUrl: texts.termsUrl, supportPhone: texts.supportPhone)
+            home: HomeConfig(shortcuts: home.shortcuts.map { HomeShortcut(link: $0.link, label: $0.label.toDomain()) }),
+            texts: LegalTexts(privacyUrl: texts.privacyUrl, termsUrl: texts.termsUrl)
         )
     }
 }
@@ -326,21 +312,10 @@ struct MeDTO: Decodable, Sendable {
     let name: String
     let email: String?
     let phone: String?
-    let language: String
-    let hasStaffAccess: Bool
-    let hasPanelAccess: Bool
 
     func toDomain() -> Me {
-        Me(
-            personId: personId,
-            name: name,
-            email: email,
-            phone: phone,
-            // Inicio no pide la fecha de nacimiento; un idioma que la app no conoce cuenta como español.
-            language: Language(rawValue: language) ?? .es,
-            hasStaffAccess: hasStaffAccess,
-            hasPanelAccess: hasPanelAccess
-        )
+        // Inicio no pide la fecha de nacimiento.
+        Me(personId: personId, name: name, email: email, phone: phone)
     }
 }
 

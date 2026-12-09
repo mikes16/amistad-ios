@@ -8,28 +8,22 @@ public enum FieldChange<Value: Hashable & Sendable>: Hashable, Sendable {
     case clear
 }
 
-/// Cambios a mi perfil. Lo que queda en `nil` o en `.keep` no se manda, y la API no lo toca.
+/// Cambios a mi perfil. Lo que queda en `nil` o en `.keep` no se manda, y la API no lo toca. El idioma del perfil
+/// se queda en la API: esta versión es en español y no lo cambia.
 public struct ProfileChanges: Hashable, Sendable {
     public var name: String?
     public var phone: FieldChange<String>
     public var birthDate: FieldChange<CalendarDay>
-    public var language: Language?
 
-    public init(
-        name: String? = nil,
-        phone: FieldChange<String> = .keep,
-        birthDate: FieldChange<CalendarDay> = .keep,
-        language: Language? = nil
-    ) {
+    public init(name: String? = nil, phone: FieldChange<String> = .keep, birthDate: FieldChange<CalendarDay> = .keep) {
         self.name = name
         self.phone = phone
         self.birthDate = birthDate
-        self.language = language
     }
 
     /// No hay nada que guardar.
     public var isEmpty: Bool {
-        name == nil && phone == .keep && birthDate == .keep && language == nil
+        name == nil && phone == .keep && birthDate == .keep
     }
 }
 

@@ -50,7 +50,9 @@ public struct MessagesScreen: View {
                 if model.state.value == nil || model.rows.isEmpty {
                     ListStatus(
                         isLoading: model.state.isLoading,
+                        errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
+                        errorSymbol: model.state.error?.symbol,
                         emptyTitle: model.emptyText,
                         emptySymbol: "play.rectangle",
                         retry: { Task { await model.load() } }

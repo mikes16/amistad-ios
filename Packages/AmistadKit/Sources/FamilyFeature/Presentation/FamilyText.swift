@@ -52,6 +52,6 @@ enum FamilyText {
 
     /// Lo que se le dice a la persona cuando algo falla y la API no dio un texto para ese caso.
     static func failure(_ error: AppError, doing what: String) -> String {
-        error.reason == .failed ? "No pudimos \(what). Inténtalo de nuevo." : error.message
+        error.codeMessage ?? (error.reason == .failed ? "No pudimos \(what). Inténtalo de nuevo." : error.message)
     }
 }

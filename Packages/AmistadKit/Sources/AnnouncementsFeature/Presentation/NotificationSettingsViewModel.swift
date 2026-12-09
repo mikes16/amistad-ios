@@ -125,7 +125,8 @@ public final class NotificationSettingsViewModel {
             guard session.generation == generation else { return }
             apply(preferences)
         } catch {
-            guard session.generation == generation else { return }
+            // De otra sesión, o cancelada (no es un error: no dice «No hay conexión» con los datos en pantalla).
+            guard session.generation == generation, !isCancellation(error) else { return }
             if loadedState.value == nil {
                 loadedState.fail(with: error)
             } else {

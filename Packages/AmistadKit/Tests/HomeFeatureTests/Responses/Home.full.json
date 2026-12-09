@@ -66,8 +66,7 @@
           "id": "series_1",
           "title": "Series.title",
           "coverUrl": "https://example.org/series/coverUrl",
-          "itemCount": 1,
-          "youtubePlaylistId": "Series.youtubePlaylistId"
+          "itemCount": 1
         }
       ],
       "pageInfo": {
@@ -177,12 +176,8 @@
         "wallet": true
       },
       "home": {
-        "sections": [
-          "HomeConfig.sections"
-        ],
         "shortcuts": [
           {
-            "icon": "HomeShortcut.icon",
             "link": "https://example.org/homeshortcut/link",
             "label": {
               "es": "LocalizedText.es",
@@ -193,17 +188,8 @@
       },
       "texts": {
         "privacyUrl": "https://example.org/legaltexts/privacyUrl",
-        "termsUrl": "https://example.org/legaltexts/termsUrl",
-        "supportPhone": "LegalTexts.supportPhone"
-      },
-      "settings": [
-        {
-          "key": "AppSetting.key",
-          "value": {
-            "key": "value"
-          }
-        }
-      ]
+        "termsUrl": "https://example.org/legaltexts/termsUrl"
+      }
     }
   }
 }

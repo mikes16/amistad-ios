@@ -486,7 +486,7 @@ private struct DoorResultView: View {
                         )) {
                             line(person)
                         }
-                        .tint(palette.inverse)
+                        .amistadSwitch()
                     } else {
                         line(person)
                             .opacity(person.selectable ? 1 : 0.75)
@@ -564,19 +564,21 @@ private struct DoorResultView: View {
         .buttonStyle(.plain)
     }
 
+    /// Los veredictos tienen su propio par opaco de fondo y texto (`door-*` en los tokens): van encima de la cámara y se
+    /// leen a un brazo de distancia, así que no dependen de los tintes de aviso (que en Servidores son translúcidos).
     private var background: Color {
         switch result.tone {
-        case .pass: palette.success
-        case .caution: palette.warningTint
-        case .stop: palette.accent
+        case .pass: palette.doorPass
+        case .caution: palette.doorCaution
+        case .stop: palette.doorStop
         }
     }
 
     private var foreground: Color {
         switch result.tone {
-        case .pass: palette.onBrand
-        case .caution: palette.warningText
-        case .stop: palette.onAccent
+        case .pass: palette.onDoorPass
+        case .caution: palette.onDoorCaution
+        case .stop: palette.onDoorStop
         }
     }
 }

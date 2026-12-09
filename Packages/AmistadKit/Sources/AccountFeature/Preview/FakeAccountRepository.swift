@@ -5,7 +5,7 @@ import Observation
 /// Mi cuenta sin red, para vistas previas y pruebas. Guarda en memoria lo que se cambia.
 public actor FakeAccountRepository: AccountRepository {
     private var account: Me
-    private var error: AppError?
+    private var error: (any Error)?
     private let deletion: AccountDeletion
 
     /// Cuántas veces se pidió `me`.
@@ -24,7 +24,7 @@ public actor FakeAccountRepository: AccountRepository {
     }
 
     /// Desde ahora falla (`nil`: ya no falla).
-    public func setFailure(_ error: AppError?) {
+    public func setFailure(_ error: (any Error)?) {
         self.error = error
     }
 
@@ -56,10 +56,7 @@ extension Me {
             name: changes.name ?? name,
             email: email,
             phone: changes.phone.applied(to: phone),
-            birthDate: changes.birthDate.applied(to: birthDate),
-            language: changes.language ?? language,
-            hasStaffAccess: hasStaffAccess,
-            hasPanelAccess: hasPanelAccess
+            birthDate: changes.birthDate.applied(to: birthDate)
         )
     }
 }
@@ -222,10 +219,7 @@ public extension CompleteProfileViewModel {
             personId: Me.sample.personId,
             name: "",
             email: Me.sample.email,
-            phone: nil,
-            language: .es,
-            hasStaffAccess: false,
-            hasPanelAccess: false
+            phone: nil
         )
         return CompleteProfileViewModel(
             repository: FakeAccountRepository(me: me),

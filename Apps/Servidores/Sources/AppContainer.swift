@@ -18,6 +18,8 @@ final class AppContainer {
     let siteURL: URL
     /// «Completar perfil» y los avisos de la sesión, encima de toda la app.
     let profile: CompleteProfileViewModel
+    /// Mantenimiento y versión: encima de la app, salvo del escáner con el turno abierto y de la cola de entradas.
+    let gate: ServiceGateViewModel
     /// La entrada: sin sesión, sin permisos o con permisos. Vive lo que vive la app; Hoy, Eventos y cada evento leen de
     /// ella mis permisos.
     let entry: StaffEntryViewModel
@@ -32,6 +34,9 @@ final class AppContainer {
     /// Los cobros en puerta (ventas y pagos) que salieron sin respuesta, por cuenta y evento: mientras haya uno en un
     /// evento, ahí no se cobra otra cosa, desde ninguna pantalla y tampoco después de reiniciar. No se borran al salir.
     let charges: PendingCharges
+    /// Lo que otra cuenta dejó pendiente en este teléfono: pasados 30 días sin que entre, se descarta a mano. La raíz lo
+    /// pone al día al arrancar, al cambiar la sesión, al volver al frente y al irse al fondo.
+    let others: OthersPendingViewModel
     /// Si hay red: la raíz lo pone al día (`NetworkWatch`); el escáner lo lee al marcar cada entrada.
     let connectivity = Connectivity()
 
@@ -47,11 +52,15 @@ final class AppContainer {
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         account: any AccountRepository,
+        serviceStatus: any ServiceStatusRepository,
+        updateReminders: any UpdateReminders,
+        storeURL: URL?,
         staff: any StaffAPI,
         rosterStore: any RosterStore,
         profileStore: any StaffProfileStore,
         scanStore: any ScanStore,
         chargeStore: any PendingChargeStore,
+        presenceStore: any AccountPresenceStore,
         crypto: any TicketCrypto,
         deviceId: String?,
         siteURL: URL,
@@ -74,6 +83,16 @@ final class AppContainer {
         self.scans = scans
         self.crypto = crypto
         profile = CompleteProfileViewModel(repository: account, session: session)
+        // Al terminar el mantenimiento (o aceptarse la versión), lo marcado en la puerta se sube sin esperar.
+        gate = ServiceGateViewModel(
+            check: { try await serviceStatus.serviceStatus() },
+            reminders: updateReminders,
+            reopened: { [scans] in Task { await scans.uploadAll() } },
+            fallbackStoreURL: storeURL,
+            appName: "Servidores",
+            maintenanceBanner: "En mantenimiento: lo que escanees se sube al terminar.",
+            updateBanner: "Actualiza la app: lo que escanees se sube cuando actualices."
+        )
         // El plazo de un cobro sin confirmar se mide con la hora de la entrada, que no va hacia atrás (la entrada se
         // arma después: la caja la tiene en cuanto existe).
         let permissionTime = PermissionTime()
@@ -81,6 +100,10 @@ final class AppContainer {
             store: chargeStore, session: staffSession, repository: staff, rosters: rosters, now: { [permissionTime] in permissionTime.now() }
         )
         self.charges = charges
+        others = OthersPendingViewModel(
+            presence: presenceStore, scans: scans, charges: charges, session: staffSession,
+            now: { [permissionTime] in permissionTime.now() }
+        )
         let entry = StaffEntryViewModel(
             repository: staff,
             account: StaffAccount(account: account),
@@ -115,22 +138,28 @@ final class AppContainer {
             nonces: services.nonces,
             notifications: services.push,
             account: AccountFeature.liveRepository(api: services.api),
+            serviceStatus: AccountFeature.liveServiceStatus(api: services.api),
+            updateReminders: AccountFeature.updateReminders(defaults: .standard),
+            storeURL: AppInfo.storeURL,
             staff: StaffFeature.liveRepository(api: services.api),
             rosterStore: StaffFeature.rosterStore(directory: support.appendingPathComponent("Rosters", isDirectory: true)),
             profileStore: StaffFeature.profileStore(directory: support.appendingPathComponent("Staff", isDirectory: true)),
             scanStore: StaffFeature.scanStore(directory: support.appendingPathComponent("Scans", isDirectory: true)),
             chargeStore: StaffFeature.chargeStore(directory: support.appendingPathComponent("Charges", isDirectory: true)),
+            presenceStore: StaffFeature.accountPresence(defaults: .standard),
             crypto: StaffFeature.ticketCrypto,
             deviceId: Installation.id,
             siteURL: AppInfo.siteURL,
             allowsDevToken: AppInfo.allowsDevToken
         )
+        services.gates.gate = gate
         // Lo guardado sin sesión era de una sesión que ya terminó (salvo antes del primer desbloqueo). De las entradas
         // marcadas solo se borra lo que ya tiene respuesta: lo pendiente espera a su cuenta.
         let rosters = rosters
         let savedProfile = savedProfile
         let scans = scans
         let charges = charges
+        let others = others
         let protectedData = services.isProtectedDataAvailable
         Task {
             await rosters.launched(protectedDataAvailable: protectedData)
@@ -139,6 +168,8 @@ final class AppContainer {
             await scans.refreshCounts()
             // Los cobros sin confirmar de esta cuenta, para contarlos en «Mi cuenta».
             await charges.loadAll()
+            // Esta cuenta está en el teléfono; lo de otra que ya no entra se puede descartar.
+            if protectedData { await others.refresh() }
         }
     }
 
@@ -149,11 +180,15 @@ final class AppContainer {
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(.notDetermined),
             account: FakeAccountRepository(),
+            serviceStatus: FakeServiceStatusRepository(),
+            updateReminders: MemoryUpdateReminders(),
+            storeURL: nil,
             staff: FakeStaffRepository(),
             rosterStore: MemoryRosterStore(),
             profileStore: MemoryProfileStore(),
             scanStore: MemoryScanStore(),
             chargeStore: MemoryPendingChargeStore(),
+            presenceStore: MemoryAccountPresence(),
             crypto: PreviewTicketCrypto(),
             deviceId: nil,
             siteURL: URL(string: "https://somosamistad.org")!,
@@ -309,14 +344,24 @@ final class AppContainer {
     }
 
     func makeAccount() -> AccountViewModel {
-        AccountViewModel(repository: account, session: session, signOutWarning: { [scans, charges] in
-            _ = scans.version
-            let parts = [
-                ScanText.unsentBeforeSignOut(scans.pendingTotal, setAside: scans.hasSetAside),
-                ChargeText.unconfirmedBeforeSignOut(charges.count),
-            ].compactMap { $0 }
-            return parts.isEmpty ? nil : parts.joined(separator: " ")
-        })
+        AccountViewModel(
+            repository: account,
+            session: session,
+            signOutWarning: { [scans, charges] in
+                _ = scans.version
+                let parts = [
+                    ScanText.unsentBeforeSignOut(scans.pendingTotal, setAside: scans.hasSetAside),
+                    ChargeText.unconfirmedBeforeSignOut(charges.count),
+                ].compactMap { $0 }
+                return parts.isEmpty ? nil : parts.joined(separator: " ")
+            },
+            // Cada evento con un cobro sin confirmar: «Mi cuenta» lleva a él.
+            pendingReviews: { [charges, entry] in
+                charges.eventIds.map { eventId in
+                    PendingReview(id: eventId, label: ChargeText.review(eventTitle: entry.profile?.event(eventId)?.title.localized))
+                }
+            }
+        )
     }
 }
 

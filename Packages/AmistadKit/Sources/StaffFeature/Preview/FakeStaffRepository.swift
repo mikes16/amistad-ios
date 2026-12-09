@@ -490,6 +490,10 @@ public actor MemoryPendingChargeStore: PendingChargeStore {
         }.sorted()
     }
 
+    public func owners() async -> [String] {
+        Array(Set(files.keys.compactMap { $0.split(separator: "|", maxSplits: 1).first.map(String.init) })).sorted()
+    }
+
     public func save(_ charge: PendingCharge) async -> Bool {
         guard !failsSave else { return false }
         saves += 1
@@ -804,5 +808,21 @@ public extension TeamViewModel {
             profile: { .everything },
             now: { CalendarDay(year: 2026, month: 12, day: 12).date ?? Date() }
         )
+    }
+}
+
+/// Cuándo entró cada cuenta, en memoria: para vistas previas y pruebas.
+public actor MemoryAccountPresence: AccountPresenceStore {
+    private var seen: [String: Date]
+
+    public init(_ seen: [String: Date] = [:]) {
+        self.seen = seen
+    }
+
+    public func load() async -> [String: Date] { seen }
+
+    public func save(_ seen: [String: Date]) async -> Bool {
+        self.seen = seen
+        return true
     }
 }

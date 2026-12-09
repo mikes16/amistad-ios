@@ -1,4 +1,5 @@
 import AmistadAPI
+import AmistadCore
 import Foundation
 
 /// Lo que cada app declara en su Info.plist (lo llena `project.yml`).
@@ -23,6 +24,12 @@ enum AppInfo {
     /// El sitio público: lo que se comparte al invitar.
     static var siteURL: URL {
         url(forKey: "AmistadSiteURL") ?? URL(string: "https://somosamistad.org")!
+    }
+
+    /// La página de la app en la tienda (`AMISTAD_STORE_URL`), para «Actualiza la app» cuando el servidor no manda la
+    /// suya. Vacía hasta que la app tenga su ficha: entonces la pantalla dice dónde buscarla.
+    static var storeURL: URL? {
+        nonEmpty(forKey: "AmistadStoreURL").flatMap(AppUpdate.storeLink)
     }
 
     /// En compilaciones de desarrollo se puede entrar con un token `dev:<uuid>` contra una API local que

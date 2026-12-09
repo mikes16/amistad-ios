@@ -2,8 +2,8 @@ import Foundation
 
 /// La configuración remota de la app. La trae Inicio y la usa toda la app (funciones encendidas, textos legales).
 ///
-/// La API también manda `settings` (ajustes libres en JSON); la app todavía no usa ninguno, así que el
-/// dominio no los lleva. Cuando una pantalla necesite uno, se agrega aquí con su tipo.
+/// La API también manda `settings` (ajustes libres en JSON), el orden de las secciones de Inicio y el teléfono de
+/// soporte; la app no usa ninguno, así que no se piden. Cuando una pantalla necesite uno, se pide y se agrega aquí.
 public struct RemoteConfig: Hashable, Sendable {
     /// Huella de la configuración: cambia cuando cambia algo.
     public let version: Int
@@ -41,6 +41,23 @@ public struct Maintenance: Hashable, Sendable {
     }
 }
 
+/// Lo que la API dice de toda la app: mantenimiento y la regla de versión. Lo trae la configuración (Inicio en Amistad,
+/// y la operación propia y pequeña `ServiceStatus` de las dos apps).
+public struct ServiceStatus: Hashable, Sendable {
+    public let maintenance: Maintenance
+    /// `nil` si la llamada no trae app y plataforma válidas.
+    public let update: AppUpdate?
+
+    public init(maintenance: Maintenance, update: AppUpdate?) {
+        self.maintenance = maintenance
+        self.update = update
+    }
+}
+
+public extension RemoteConfig {
+    var serviceStatus: ServiceStatus { ServiceStatus(maintenance: maintenance, update: update) }
+}
+
 public struct AppUpdate: Hashable, Sendable {
     public let required: Bool
     public let recommended: Bool
@@ -70,6 +87,20 @@ public struct AppUpdate: Hashable, Sendable {
         self.storeUrl = storeUrl
         self.message = message
     }
+
+    /// El enlace a la tienda, si es una dirección que se puede abrir sin riesgo.
+    public var storeLink: URL? { storeUrl.flatMap(Self.storeLink) }
+
+    /// Un enlace a la tienda como lo escribió el panel o la llave de la app: solo `https` (o `itms-apps`) a un servidor
+    /// de Apple (`apps.apple.com`, `itunes.apple.com`, `testflight.apple.com`); cualquier otra cosa no se abre.
+    public static func storeLink(_ text: String) -> URL? {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme?.lowercased(), ["https", "itms-apps"].contains(scheme),
+              let host = url.host?.lowercased(), host == "apple.com" || host.hasSuffix(".apple.com") else {
+            return nil
+        }
+        return url
+    }
 }
 
 /// Funciones encendidas. Una función apagada desaparece de la app.
@@ -91,25 +122,23 @@ public struct Features: Hashable, Sendable {
     }
 }
 
+/// Un atajo de «Conoce Amistad»: a dónde lleva y cómo se llama.
 public struct HomeShortcut: Hashable, Sendable {
-    public let icon: String
+    /// Una dirección (con o sin esquema) o una ruta del sitio, como la escribió el panel.
     public let link: String
     public let label: LocalizedText
 
-    public init(icon: String, link: String, label: LocalizedText) {
-        self.icon = icon
+    public init(link: String, label: LocalizedText) {
         self.link = link
         self.label = label
     }
 }
 
+/// Lo que el panel fija de Inicio. La API también manda el orden de las secciones; esta versión usa el suyo.
 public struct HomeConfig: Hashable, Sendable {
-    /// Secciones de Inicio, en el orden que fijó el panel.
-    public let sections: [String]
     public let shortcuts: [HomeShortcut]
 
-    public init(sections: [String], shortcuts: [HomeShortcut]) {
-        self.sections = sections
+    public init(shortcuts: [HomeShortcut]) {
         self.shortcuts = shortcuts
     }
 }
@@ -117,11 +146,9 @@ public struct HomeConfig: Hashable, Sendable {
 public struct LegalTexts: Hashable, Sendable {
     public let privacyUrl: String?
     public let termsUrl: String?
-    public let supportPhone: String?
 
-    public init(privacyUrl: String?, termsUrl: String?, supportPhone: String?) {
+    public init(privacyUrl: String?, termsUrl: String?) {
         self.privacyUrl = privacyUrl
         self.termsUrl = termsUrl
-        self.supportPhone = supportPhone
     }
 }

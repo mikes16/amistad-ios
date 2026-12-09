@@ -37,8 +37,7 @@ struct GraphQLAccountRepositoryTests {
         let me = try await repository.updateMe(ProfileChanges(
             name: "Ana Torres",
             phone: .set("8441234567"),
-            birthDate: .set(CalendarDay(year: 1990, month: 5, day: 4)),
-            language: .en
+            birthDate: .set(CalendarDay(year: 1990, month: 5, day: 4))
         ))
         _ = try await repository.updateMe(ProfileChanges(phone: .clear, birthDate: .clear))
         _ = try await repository.updateMe(ProfileChanges(name: "Ana"))
@@ -52,8 +51,7 @@ struct GraphQLAccountRepositoryTests {
             "name": .string("Ana Torres"),
             "phone": .string("8441234567"),
             "birthDate": .string("1990-05-04"),
-            "language": .string("en"),
-        ])])
+        ])], "Sin idioma: el de la cuenta se queda como está en la API")
         // `null` borra; lo que no va no cambia.
         #expect(requests[1].variables == ["input": .object(["phone": .null, "birthDate": .null])])
         #expect(requests[2].variables == ["input": .object(["name": .string("Ana")])])

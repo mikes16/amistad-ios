@@ -5,8 +5,5 @@ mutation UpdateMe($input: UpdateMeInput!) {
     email
     phone
     birthDate
-    language
-    hasStaffAccess
-    hasPanelAccess
   }
 }

@@ -59,7 +59,9 @@ public struct MyEventsScreen: View {
                     // Con lugares en listas de espera y sin registros, no se dice «Aún no tienes registros».
                     ListStatus(
                         isLoading: model.state.isLoading,
+                        errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
+                        errorSymbol: model.state.error?.symbol,
                         emptyTitle: model.scope == .upcoming ? "Aún no tienes registros" : "Sin eventos anteriores",
                         emptySymbol: "ticket"
                     ) {

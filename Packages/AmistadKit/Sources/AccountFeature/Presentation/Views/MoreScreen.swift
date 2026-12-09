@@ -4,15 +4,18 @@ import SwiftUI
 
 /// «Más»: mi cuenta, mi familia, avisos y notificaciones, y los textos legales.
 ///
-/// «Mi cuenta», «Mi familia», «Avisos» y «Notificaciones» son filas de navegación del sistema. La pantalla no sabe a
-/// dónde llevan: la app le da el valor de ruta de cada una (`Route`) y su `NavigationStack` decide qué abrir.
-/// Sin sesión, la fila de la cuenta abre «Iniciar sesión» y «Mi familia» no aparece.
+/// «Mi cuenta», «Mi familia», «Mis eventos», «Mis boletos», «Avisos» y «Notificaciones» son filas de navegación del
+/// sistema. La pantalla no sabe a dónde llevan: la app le da el valor de ruta de cada una (`Route`) y su
+/// `NavigationStack` decide qué abrir. Sin sesión, la fila de la cuenta abre «Iniciar sesión» y «Mi familia», «Mis
+/// eventos» y «Mis boletos» no aparecen.
 public struct MoreScreen<Route: Hashable>: View {
     @Environment(\.palette) private var palette
     @State private var model: MoreViewModel
     @State private var isSigningIn = false
     private let accountRoute: Route
     private let familyRoute: Route?
+    private let myEventsRoute: Route?
+    private let myTicketsRoute: Route?
     private let announcementsRoute: Route
     private let notificationsRoute: Route
     private let makeSignIn: () -> SignInViewModel
@@ -21,6 +24,8 @@ public struct MoreScreen<Route: Hashable>: View {
         model: MoreViewModel,
         accountRoute: Route,
         familyRoute: Route? = nil,
+        myEventsRoute: Route? = nil,
+        myTicketsRoute: Route? = nil,
         announcementsRoute: Route,
         notificationsRoute: Route,
         makeSignIn: @escaping () -> SignInViewModel
@@ -28,6 +33,8 @@ public struct MoreScreen<Route: Hashable>: View {
         _model = State(initialValue: model)
         self.accountRoute = accountRoute
         self.familyRoute = familyRoute
+        self.myEventsRoute = myEventsRoute
+        self.myTicketsRoute = myTicketsRoute
         self.announcementsRoute = announcementsRoute
         self.notificationsRoute = notificationsRoute
         self.makeSignIn = makeSignIn
@@ -50,6 +57,17 @@ public struct MoreScreen<Route: Hashable>: View {
                 } else {
                     Button("Iniciar sesión") {
                         isSigningIn = true
+                    }
+                }
+            }
+
+            if model.showsMyRegistrations, myEventsRoute != nil || myTicketsRoute != nil {
+                Section {
+                    if let myEventsRoute {
+                        NavigationLink("Mis eventos", value: myEventsRoute)
+                    }
+                    if let myTicketsRoute {
+                        NavigationLink("Mis boletos", value: myTicketsRoute)
                     }
                 }
             }

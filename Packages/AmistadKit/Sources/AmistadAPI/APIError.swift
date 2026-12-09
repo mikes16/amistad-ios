@@ -13,6 +13,12 @@ public struct ServerError: Decodable, Hashable, Sendable {
     /// la ruta del argumento como lo escribió la app (`input.name`, `personId`); el mensaje es para mostrar junto a
     /// ese dato.
     public let fields: [FieldError]
+    /// Con mantenimiento y versión obligatoria: el mensaje que escribió el panel (`extensions.localizedMessage`).
+    public let localizedMessage: LocalizedText?
+    /// Con versión obligatoria: la página de la app en la tienda (`extensions.storeUrl`).
+    public let storeUrl: String?
+    /// Cuántos segundos pidió esperar el servidor (encabezado `Retry-After` de la respuesta, con `rate_limited`).
+    public internal(set) var retryAfter: Int?
 
     /// Un dato que la API no aceptó.
     public struct FieldError: Decodable, Hashable, Sendable {
@@ -30,14 +36,25 @@ public struct ServerError: Decodable, Hashable, Sendable {
     }
 
     private enum ExtensionKeys: String, CodingKey {
-        case code, requestId, fields
+        case code, requestId, fields, localizedMessage, storeUrl
     }
 
-    public init(message: String, code: String?, requestId: String? = nil, fields: [FieldError] = []) {
+    public init(
+        message: String,
+        code: String?,
+        requestId: String? = nil,
+        fields: [FieldError] = [],
+        localizedMessage: LocalizedText? = nil,
+        storeUrl: String? = nil,
+        retryAfter: Int? = nil
+    ) {
         self.message = message
         self.code = code
         self.requestId = requestId
         self.fields = fields
+        self.localizedMessage = localizedMessage
+        self.storeUrl = storeUrl
+        self.retryAfter = retryAfter
     }
 
     public init(from decoder: Decoder) throws {
@@ -48,10 +65,27 @@ public struct ServerError: Decodable, Hashable, Sendable {
             requestId = try? extensions.decode(String.self, forKey: .requestId)
             // Uno que no se entienda no tumba el error: sin campos, la pantalla muestra el error general.
             fields = (try? extensions.decode([LossyFieldError].self, forKey: .fields))?.compactMap(\.value) ?? []
+            localizedMessage = (try? extensions.decode(WireText.self, forKey: .localizedMessage))?.text
+            storeUrl = try? extensions.decode(String.self, forKey: .storeUrl)
         } else {
             code = nil
             requestId = nil
             fields = []
+            localizedMessage = nil
+            storeUrl = nil
+        }
+        retryAfter = nil
+    }
+
+    /// Un texto en dos idiomas como lo manda el error: cualquiera de los dos puede faltar.
+    private struct WireText: Decodable {
+        let es: String?
+        let en: String?
+
+        var text: LocalizedText? {
+            let es = es ?? ""
+            guard !es.isEmpty || en?.isEmpty == false else { return nil }
+            return LocalizedText(es: es, en: en)
         }
     }
 
@@ -121,6 +155,12 @@ public extension APIError {
     /// Esta versión de la app ya no se acepta: hay que actualizar.
     var isUpdateRequired: Bool { code == "update_required" }
 
+    /// El primer error del servidor, si contestó con errores.
+    var firstServerError: ServerError? {
+        if case .server(let errors) = self { return errors.first(where: { $0.code != nil }) ?? errors.first }
+        return nil
+    }
+
     /// Sin conexión: vale la pena reintentar.
     var isOffline: Bool {
         if case .transport = self { return true }
@@ -140,11 +180,17 @@ extension APIError: AppErrorConvertible {
             // No se pudo verificar la sesión, y la sesión sigue: lo mismo que un token que no se pudo confirmar.
             return AppError(.sessionUnverified, code: code)
         case .server where isMaintenance:
-            return AppError(.maintenance, code: code)
+            return AppError(.maintenance, code: code, serverMessage: firstServerError?.localizedMessage?.localized)
         case .server where isUpdateRequired:
-            return AppError(.updateRequired, code: code)
+            let server = firstServerError
+            return AppError(
+                .updateRequired,
+                code: code,
+                serverMessage: server?.localizedMessage?.localized,
+                storeURL: server?.storeUrl.flatMap(AppUpdate.storeLink)
+            )
         case .server:
-            return AppError(.failed, code: code)
+            return AppError(.failed, code: code, retryAfter: firstServerError?.retryAfter)
         case .sessionUnverified:
             return AppError(.sessionUnverified, code: "unauthenticated")
         case .missingDocument, .http, .emptyResponse, .decoding, .invalidPath:

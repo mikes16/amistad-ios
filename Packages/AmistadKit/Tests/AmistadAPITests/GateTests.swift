@@ -6,10 +6,16 @@ import Testing
 @Suite("Pruebas: la compuerta")
 struct GateTests {
     @Test func requestedWakesUpWhenTheRequestArrivesWhateverThePriority() async throws {
-        // La tarea que llega a `wait()` tiene menos prioridad que la prueba que espera: igual entra.
+        // La tarea que llega a `wait()` tiene menos prioridad que la prueba que espera: igual entra (`requested()` se
+        // suspende y no ocupa el actor).
+        //
+        // `.low` y no `.background`: en el simulador el sistema estrangula `.background`, y con unas 1 400 pruebas en
+        // paralelo la tarea tardó 37 s en llegar a `wait()` (corrida 48181701562 del CI): la espera de 30 s venció sin
+        // que nada se perdiera. Lo que se prueba es la diferencia de prioridad (`.low` contra `.high`), no cuánto tarda
+        // el planificador en atender una tarea de fondo bajo carga.
         for _ in 0 ..< 50 {
             let gate = Gate<Int>()
-            let waiting = Task(priority: .background) {
+            let waiting = Task(priority: .low) {
                 for _ in 0 ..< 20 { await Task.yield() }
                 return try await gate.wait()
             }

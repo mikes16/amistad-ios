@@ -56,11 +56,14 @@ private struct AmistadButtonBody: View {
     let fullWidth: Bool
 
     var body: some View {
+        // Con letra grande el texto crece en más renglones y el botón con él: nunca se corta.
         configuration.label
             .textStyle(height == .small ? .label : .button)
-            .lineLimit(1)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(labelColor)
             .padding(.horizontal, height == .small ? 18 : Space.s20)
+            .padding(.vertical, Space.s8)
             .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height.value)
             .background(fillColor, in: Capsule())
             .overlay {
@@ -129,6 +132,9 @@ public struct LinkLabel: View {
 /// Círculo de 44 pt con un icono del sistema. Ver la ficha `IconButton`.
 public struct IconCircle: View {
     @Environment(\.palette) private var palette
+    /// El icono y el círculo crecen con el tamaño de letra.
+    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 17
+    @ScaledMetric(relativeTo: .body) private var diameter: CGFloat = Size.touchMin
     private let systemName: String
     private let floating: Bool
 
@@ -139,9 +145,9 @@ public struct IconCircle: View {
 
     public var body: some View {
         Image(systemName: systemName)
-            .font(.system(size: 17, weight: .medium))
+            .font(.system(size: iconSize, weight: .medium))
             .foregroundStyle(palette.ink)
-            .frame(width: Size.touchMin, height: Size.touchMin)
+            .frame(width: diameter, height: diameter)
             .background(floating ? palette.surface : palette.surfaceTile, in: Circle())
             .shadow(color: .black.opacity(floating ? 0.2 : 0), radius: 2, y: 1)
     }

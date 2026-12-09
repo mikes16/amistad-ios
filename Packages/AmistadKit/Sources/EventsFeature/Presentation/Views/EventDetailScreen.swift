@@ -50,7 +50,7 @@ public struct EventDetailScreen<Registration: View>: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let error):
-            ListStatus(isLoading: false, errorMessage: error.message, emptyTitle: "", emptySymbol: "calendar") {
+            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "calendar") {
                 Task { await model.load() }
             }
         case .loaded(let detail):

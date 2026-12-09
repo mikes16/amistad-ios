@@ -18,7 +18,6 @@ public struct ProfileForm: Hashable, Sendable {
     public var name = ""
     public var phone = ""
     public var birthDate: CalendarDay?
-    public var language: Language = .es
     /// El celular como estaba guardado.
     public private(set) var savedPhone: String?
 
@@ -34,7 +33,6 @@ public struct ProfileForm: Hashable, Sendable {
         phone = me.phone ?? ""
         savedPhone = me.phone
         birthDate = me.birthDate
-        language = me.language
     }
 
     /// Lo que está mal, por dato, con el texto que va debajo del campo. Vacío si se puede guardar.
@@ -72,9 +70,6 @@ public struct ProfileForm: Hashable, Sendable {
         if birthDate != me?.birthDate {
             changes.birthDate = birthDate.map { .set($0) } ?? .clear
         }
-        if let me, language != me.language {
-            changes.language = language
-        }
         return changes
     }
 
@@ -94,6 +89,6 @@ func saveFailureMessage(_ error: any Error) -> String {
     case .offline, .maintenance, .updateRequired, .unauthenticated, .sessionUnverified:
         return error.message
     case .failed:
-        return "No pudimos guardar tus datos. Inténtalo de nuevo."
+        return error.codeMessage ?? "No pudimos guardar tus datos. Inténtalo de nuevo."
     }
 }

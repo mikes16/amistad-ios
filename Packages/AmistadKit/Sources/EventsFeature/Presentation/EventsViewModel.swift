@@ -26,7 +26,8 @@ public final class EventsViewModel {
         do {
             state.replace(with: try await repository.events(after: nil, from: CalendarDay(now())))
         } catch {
-            state.fail(with: error)
+            // Cancelada: no es un error ni cuenta como hecha (al volver se pide de nuevo).
+            if !isCancellation(error) { state.fail(with: error) }
         }
     }
 

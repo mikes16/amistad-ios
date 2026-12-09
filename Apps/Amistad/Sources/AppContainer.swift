@@ -33,6 +33,7 @@ final class AppContainer {
         var groups: any GroupsRepository
         var family: any FamilyRepository
         var account: any AccountRepository
+        var serviceStatus: any ServiceStatusRepository
     }
 
     let session: any AccountSession
@@ -43,6 +44,8 @@ final class AppContainer {
     let home: HomeViewModel
     /// «Completar perfil» y los avisos de la sesión, encima de toda la app.
     let profile: CompleteProfileViewModel
+    /// Mantenimiento y versión, encima de toda la app.
+    let gate: ServiceGateViewModel
     /// La hoja de pago con tarjeta (Stripe). La raíz la presenta (`stripeCardSheet(_:)`).
     let cardSheet: any CardPaymentSheet
     /// Mis boletos guardados en el teléfono, para abrirlos sin señal. La raíz avisa cada cambio de sesión.
@@ -73,6 +76,8 @@ final class AppContainer {
         ticketStore: any TicketStore,
         watchStore: any WatchProgressStore,
         featuresMemory: any FeaturesMemory,
+        updateReminders: any UpdateReminders,
+        storeURL: URL?,
         nonces: any AppleNonceProviding,
         notifications: any PushNotifications,
         repositories: Repositories,
@@ -90,7 +95,8 @@ final class AppContainer {
         self.remoteConfig = remoteConfig
         self.registrationChanges = registrationChanges
         self.cardSheet = cardSheet
-        offlineTickets = OfflineTickets(store: ticketStore, session: session)
+        let offlineTickets = OfflineTickets(store: ticketStore, session: session)
+        self.offlineTickets = offlineTickets
         let watchHistory = WatchHistory(store: watchStore, session: session)
         self.watchHistory = watchHistory
         continueWatching = ContinueWatchingViewModel(repository: repositories.messages, history: watchHistory)
@@ -104,12 +110,29 @@ final class AppContainer {
         self.version = version
         self.allowsDevToken = allowsDevToken
         profile = CompleteProfileViewModel(repository: repositories.account, session: session)
+        let serviceStatus = repositories.serviceStatus
+        let gate = ServiceGateViewModel(
+            check: { try await serviceStatus.serviceStatus() },
+            reminders: updateReminders,
+            fallbackStoreURL: storeURL,
+            appName: "Amistad",
+            // En la puerta, sin servidor: los boletos guardados de la cuenta con sesión se ofrecen desde la compuerta.
+            savedTickets: { await offlineTickets.saved()?.tickets.isEmpty == false },
+            maintenanceBanner: "En mantenimiento: tus boletos guardados abren sin conexión.",
+            updateBanner: "Actualiza la app para seguir: tus boletos guardados abren sin conexión."
+        )
+        self.gate = gate
         home = HomeViewModel(
             repository: repositories.home,
             session: session,
             registrationChanges: registrationChanges,
             inviteURL: siteURL,
-            onConfig: { remoteConfig.received($0) }
+            onConfig: { config in
+                remoteConfig.received(config)
+                gate.received(config.serviceStatus)
+            },
+            // Sin red en la puerta: desde el error de Inicio se llega a los boletos guardados.
+            hasSavedTickets: { await offlineTickets.saved()?.tickets.isEmpty == false }
         )
     }
 
@@ -124,6 +147,8 @@ final class AppContainer {
             ticketStore: RegistrationFeature.ticketStore(directory: support.appendingPathComponent("Tickets", isDirectory: true)),
             watchStore: MessagesFeature.watchProgressStore(defaults: .standard),
             featuresMemory: HomeFeature.featuresMemory(defaults: .standard),
+            updateReminders: AccountFeature.updateReminders(defaults: .standard),
+            storeURL: AppInfo.storeURL,
             nonces: services.nonces,
             notifications: services.push,
             repositories: Repositories(
@@ -139,12 +164,14 @@ final class AppContainer {
                 messages: MessagesFeature.liveRepository(api: api),
                 groups: GroupsFeature.liveRepository(api: api),
                 family: FamilyFeature.liveRepository(api: api),
-                account: AccountFeature.liveRepository(api: api)
+                account: AccountFeature.liveRepository(api: api),
+                serviceStatus: AccountFeature.liveServiceStatus(api: api)
             ),
             siteURL: AppInfo.siteURL,
             version: AppInfo.version,
             allowsDevToken: AppInfo.allowsDevToken
         )
+        services.gates.gate = gate
         // Lo guardado sin sesión era de una sesión que ya terminó (salvo antes del primer desbloqueo).
         let offlineTickets = offlineTickets
         let protectedData = services.isProtectedDataAvailable
@@ -161,6 +188,8 @@ final class AppContainer {
             ticketStore: MemoryTicketStore(),
             watchStore: MemoryWatchProgressStore(),
             featuresMemory: MemoryFeaturesMemory(),
+            updateReminders: MemoryUpdateReminders(),
+            storeURL: nil,
             nonces: FixedAppleNonces(),
             notifications: PreviewNotifications(),
             repositories: Repositories(
@@ -176,7 +205,8 @@ final class AppContainer {
                 messages: FakeMessagesRepository(),
                 groups: FakeGroupsRepository(),
                 family: FakeFamilyRepository(),
-                account: FakeAccountRepository()
+                account: FakeAccountRepository(),
+                serviceStatus: FakeServiceStatusRepository()
             ),
             siteURL: URL(string: "https://somosamistad.org")!,
             version: "0.1.0",
@@ -387,7 +417,8 @@ final class AppContainer {
             id: id,
             announcement: announcement,
             repository: repositories.announcements,
-            session: session
+            session: session,
+            site: siteURL
         )
     }
 

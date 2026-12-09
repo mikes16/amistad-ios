@@ -5,10 +5,7 @@
       "name": "Me.name",
       "email": "Me.email",
       "phone": "Me.phone",
-      "birthDate": "2026-12-13",
-      "language": "en",
-      "hasStaffAccess": true,
-      "hasPanelAccess": true
+      "birthDate": "2026-12-13"
     }
   }
 }

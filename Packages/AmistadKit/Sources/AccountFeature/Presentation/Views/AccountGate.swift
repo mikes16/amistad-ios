@@ -54,7 +54,7 @@ private struct AccountGate: ViewModifier {
             ) {
                 CompleteProfileScreen(model: model)
                     .environment(\.palette, palette)
-                    .tint(palette.brand)
+                    .tint(palette.tint)
                     .preferredColorScheme(colorScheme)
             }
             .onChange(of: model.isRequired, initial: true) { _, isRequired in

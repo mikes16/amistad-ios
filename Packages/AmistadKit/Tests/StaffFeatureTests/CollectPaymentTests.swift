@@ -265,6 +265,19 @@ struct CollectPaymentTests {
         #expect(model.canEdit, "Y sigue el cobro de este registro")
     }
 
+    /// Lo que la API rechaza antes de correr el cobro: no se cobró, y así se dice.
+    @Test(arguments: ["unknown_operation", "invalid_operation", "feature_disabled", "not_configured"])
+    func aRejectionBeforeRunningSaysNothingWasCharged(code: String) async {
+        let model = model()
+        let paying = Task { await model.pay() }
+        await repository.payments.requested()
+        await repository.payments.fail(AppError(.failed, code: code))
+        await paying.value
+        #expect(model.pending == nil)
+        #expect(model.problem?.hasSuffix("No se cobró nada.") == true, "\(model.problem ?? "")")
+        #expect(await chargeStore.contents(owner: "cuenta-1", eventId: "ev_1") == .none, "Nada guardado: no bloquea el evento")
+    }
+
     @Test func withoutSignalNothingIsSent() async {
         online.value = false
         let model = model()

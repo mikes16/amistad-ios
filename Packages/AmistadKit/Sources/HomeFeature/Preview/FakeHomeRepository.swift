@@ -5,7 +5,7 @@ import Foundation
 public actor FakeHomeRepository: HomeRepository {
     private let homeFeed: HomeFeed
     private let homeMine: HomeMine
-    private var error: AppError?
+    private var error: (any Error)?
 
     /// Cuántas veces se pidió cada parte.
     public private(set) var feedRequests: [CalendarDay] = []
@@ -19,7 +19,7 @@ public actor FakeHomeRepository: HomeRepository {
     }
 
     /// Desde ahora las dos llamadas fallan con esto (`nil`: ya no fallan).
-    public func setFailure(_ error: AppError?) {
+    public func setFailure(_ error: (any Error)?) {
         self.error = error
     }
 
@@ -96,8 +96,7 @@ public extension SeriesSummary {
         id: "se_1",
         title: "Amistad con Dios",
         coverUrl: nil,
-        itemCount: 6,
-        youtubePlaylistId: "PL0000000000"
+        itemCount: 6
     )
 }
 

@@ -19,6 +19,16 @@ struct HomeOperationTests {
         #expect(try Operations.homeMine.document().hasPrefix("query HomeMine {"))
     }
 
+    @Test func whatTheAppDoesNotUseIsNotAsked() throws {
+        let home = try Operations.home.document()
+        for field in ["sections", "settings", "supportPhone", "youtubePlaylistId", "icon"] {
+            #expect(!home.contains(field), "Inicio no pide \(field): la app no lo usa")
+        }
+        for field in ["language", "hasStaffAccess", "hasPanelAccess"] {
+            #expect(try !Operations.homeMine.document().contains(field))
+        }
+    }
+
     @Test func fullHomeResponseMaps() throws {
         let feed = try response("Home.full", as: HomeDTO.self).toDomain()
         #expect(feed.live.nextGathering != nil)
@@ -98,15 +108,13 @@ final class DecodingTests: XCTestCase {
         XCTAssertEqual(event.location?.mapsUrl, "https://maps.example.org/amistad")
 
         XCTAssertEqual(feed.groups.nodes.first?.type, .smallGroup)
-        XCTAssertEqual(feed.config.home.sections, ["announcement", "nextGathering"])
+        XCTAssertEqual(feed.config.home.shortcuts.map(\.link), ["https://somosamistad.org/dar"])
         XCTAssertEqual(feed.config.update?.required, false)
-        // Los ajustes llegan con la operación pero la app todavía no los usa: se quedan en el DTO.
-        XCTAssertEqual(dto.config.settings.first { $0.key == "giving" }?.value["clabe"], .string("012345678901234567"))
     }
 
     func testHomeMinePicksTheNextConfirmedOrHeldRegistration() throws {
         let json = #"""
-        {"data":{"me":{"personId":"p1","name":"Ana Lucía Torres","email":null,"phone":null,"language":"es","hasStaffAccess":false,"hasPanelAccess":false},
+        {"data":{"me":{"personId":"p1","name":"Ana Lucía Torres","email":null,"phone":null},
         "registrations":[
           {"id":"rc","status":"pending_payment","balanceDue":5000,"payBy":null,"event":{"id":"ec","startsOn":"2026-12-09","endsOn":"2026-12-09","cancelled":true,"title":{"es":"Cancelado","en":null}},"tickets":[]},
           {"id":"rx","status":"expired","balanceDue":0,"payBy":null,"event":{"id":"ex","startsOn":"2026-12-09","endsOn":"2026-12-09","cancelled":false,"title":{"es":"Vencido","en":null}},"tickets":[]},

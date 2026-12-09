@@ -5,10 +5,7 @@
       "name": "Me.name",
       "email": null,
       "phone": null,
-      "birthDate": null,
-      "language": "en",
-      "hasStaffAccess": true,
-      "hasPanelAccess": true
+      "birthDate": null
     }
   }
 }

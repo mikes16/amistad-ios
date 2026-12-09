@@ -92,7 +92,7 @@ Por ahora los textos usan la fuente del sistema. Para empaquetar Inter, Inter Ti
 
 La compilación automática falla si el manifiesto no está al día.
 
-**Direcciones.** `AMISTAD_API_URL` y `AMISTAD_SITE_URL` están en `project.yml`. Para probar contra una API local cámbialas ahí y vuelve a generar el proyecto.
+**Direcciones.** `AMISTAD_API_URL` y `AMISTAD_SITE_URL` están en `project.yml`. Para probar contra una API local cámbialas ahí y vuelve a generar el proyecto. `AMISTAD_STORE_URL` (una por app, en los ajustes de cada target) es la página de la app en la tienda para «Actualiza la app» cuando la regla de versión del panel no trae `storeUrl`; se llena cuando la app tenga su ficha (solo `https://apps.apple.com/…`). Vacía, la pantalla dice dónde buscarla.
 
 ### Sesión
 

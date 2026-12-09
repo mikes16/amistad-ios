@@ -182,7 +182,7 @@ struct HomeViewModelTests {
             groups: Page(nodes: GroupSummary.samples, pageInfo: PageInfo(endCursor: "c", hasNextPage: true)),
             config: .sample
         )
-        let content = HomeContent(feed: feed, mine: nil, now: Sample.now)
+        let content = HomeContent(feed: feed, mine: nil, now: Sample.now, site: URL(string: "https://somosamistad.org")!, isSignedIn: true)
 
         #expect(content.announcement == nil, "Un aviso leído de hace más de una semana no se destaca")
         #expect(content.gathering?.title == "Estamos en vivo")

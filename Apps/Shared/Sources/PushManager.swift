@@ -15,8 +15,9 @@ import FirebaseMessaging
 /// Lo implementa `PushManager`; las vistas previas usan `PreviewNotifications`.
 @MainActor
 protocol PushNotifications: NotificationPermissions {
-    /// La notificación que se acaba de tocar; la pantalla raíz la abre y la limpia.
-    var opened: PushDestination? { get set }
+    /// Las notificaciones que se tocan: la raíz escucha (`listen`) y recibe también la que abrió la app antes de
+    /// dibujarse.
+    var inbox: NotificationInbox { get }
 }
 
 /// Notificaciones: permiso, token y registro del teléfono en la API.
@@ -31,7 +32,7 @@ protocol PushNotifications: NotificationPermissions {
 @Observable
 final class PushManager: NSObject, PushNotifications, SessionDevice {
     private(set) var permission: NotificationPermission = .notDetermined
-    var opened: PushDestination?
+    @ObservationIgnored let inbox = NotificationInbox()
 
     @ObservationIgnored private let devices: any DeviceRegistry
     @ObservationIgnored private let session: any SessionStatus
@@ -146,7 +147,7 @@ extension PushManager: UNUserNotificationCenterDelegate {
     ) {
         let destination = PushDestination(userInfo: response.notification.request.content.userInfo)
         Task { @MainActor in
-            self.opened = destination
+            if let destination { self.inbox.received(destination) }
         }
         completionHandler()
     }
@@ -167,7 +168,7 @@ extension PushManager: MessagingDelegate {
 @Observable
 final class PreviewNotifications: PushNotifications {
     var permission: NotificationPermission
-    var opened: PushDestination?
+    @ObservationIgnored let inbox = NotificationInbox()
 
     init(_ permission: NotificationPermission = .authorized) {
         self.permission = permission

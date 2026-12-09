@@ -21,7 +21,10 @@ de una capa no se permite ahí), y cada funcionalidad tiene la misma forma: `Dom
 - los tipos declarados en `Data/` de una funcionalidad no aparecen en su `Domain/` ni en su
   `Presentation/` (`<Funcionalidad>.swift` y `Preview/` sí pueden nombrarlos);
 - ningún archivo de `Presentation/Views/` nombra un tipo `…Repository`: la vista habla con su view model;
-- la carpeta de pruebas de cada funcionalidad tiene al menos una prueba (`@Test` o `func test…`).
+- la carpeta de pruebas de cada funcionalidad tiene al menos una prueba (`@Test` o `func test…`);
+- dentro de un mismo módulo (cada carpeta de `Sources/` y de `Tests/`, y cada app con `Apps/Shared/Sources`) no hay
+  dos archivos `.swift` con el mismo nombre, estén en la carpeta que estén: Xcode no compila ese módulo («Filename
+  used twice») y en Linux no se ve, porque ahí las vistas no se compilan.
 
 Los comentarios y el texto entre comillas no cuentan para ninguna regla.
 
@@ -442,6 +445,31 @@ def check_test_folders(layout: Layout, all_features: list[str], problems: list[s
             problems.append(f"{layout.name(folder)}: no tiene ninguna prueba (@Test o func test…)")
 
 
+def check_file_names(layout: Layout, problems: list[str]) -> None:
+    """Xcode compila cada archivo de un módulo a un objeto con su nombre: dos con el mismo nombre no compilan."""
+    modules: dict[str, list[pathlib.Path]] = {}
+    for root in (layout.sources, layout.tests):
+        if root.is_dir():
+            for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+                modules[layout.name(folder)] = layout.swift(folder)
+    # Cada app compila sus fuentes junto con las compartidas (`project.yml`).
+    shared = layout.swift(layout.apps / "Shared" / "Sources")
+    if layout.apps.is_dir():
+        for app in sorted(p for p in layout.apps.iterdir() if p.is_dir() and p.name != "Shared"):
+            modules[f"{layout.name(app)} (con Apps/Shared)"] = layout.swift(app / "Sources") + shared
+    for module, paths in modules.items():
+        by_name: dict[str, list[pathlib.Path]] = {}
+        for path in paths:
+            by_name.setdefault(path.name.lower(), []).append(path)
+        for repeated in sorted(by_name.values()):
+            if len(repeated) > 1:
+                names = ", ".join(layout.name(path) for path in repeated)
+                problems.append(
+                    f"{module}: el nombre {repeated[0].name} se repite en el módulo ({names}); "
+                    "Xcode no compila dos archivos con el mismo nombre en un módulo, aunque estén en otra carpeta"
+                )
+
+
 def run(layout: Layout) -> tuple[list[str], list[str]]:
     all_features = features(layout)
     problems: list[str] = []
@@ -455,6 +483,7 @@ def run(layout: Layout) -> tuple[list[str], list[str]]:
     check_data_types(layout, all_features, problems)
     check_views(layout, all_features, problems)
     check_test_folders(layout, all_features, problems)
+    check_file_names(layout, problems)
     return all_features, problems
 
 
@@ -677,6 +706,19 @@ CASES = [
     ("una prueba de XCTest cuenta", replace(
         DEMO_TESTS, "import XCTest\n\nfinal class ThingsTests: XCTestCase {\n    func testThings() {}\n}\n"), None),
     ("falta la carpeta de pruebas", lambda tree: tree.pop(DEMO_TESTS), "falta Packages/AmistadKit/Tests/DemoFeatureTests"),
+    # Un nombre de archivo por módulo (Xcode: «Filename used twice»).
+    ("dos archivos con el mismo nombre en un módulo", lambda tree: tree.__setitem__(
+        f"{SOURCES}/DemoFeature/Presentation/Views/Thing.swift", "import SwiftUI\n"), "el nombre Thing.swift se repite en el módulo"),
+    ("el mismo nombre solo cambia mayúsculas", lambda tree: tree.__setitem__(
+        f"{SOURCES}/DemoFeature/Preview/thing.swift", "import AmistadCore\n"), "se repite en el módulo"),
+    ("el mismo nombre en dos módulos sí se puede", lambda tree: tree.__setitem__(
+        f"{SOURCES}/OtherFeature/Domain/Thing.swift", "import Foundation\n"), None),
+    ("en las pruebas de un módulo", lambda tree: tree.__setitem__(
+        f"{TESTS}/DemoFeatureTests/Sub/ThingsTests.swift", "import Testing\n"), "el nombre ThingsTests.swift se repite"),
+    ("una app y lo compartido", lambda tree: tree.__setitem__(
+        "Apps/Amistad/Sources/Navigation/PushManager.swift", "import SwiftUI\n"), "el nombre PushManager.swift se repite"),
+    ("dos apps con el mismo nombre sí se puede", lambda tree: tree.__setitem__(
+        "Apps/Servidores/Sources/AmistadApp.swift", "import SwiftUI\n"), None),
     # La anatomía.
     ("falta Preview/", lambda tree: tree.pop(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift"), "falta la carpeta Preview/"),
 ]

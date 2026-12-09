@@ -150,7 +150,7 @@ public struct RegistrationFlowScreen: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, Space.s28)
         case .failed(let error):
-            ListStatus(isLoading: false, errorMessage: error.message, emptyTitle: "", emptySymbol: "person.2") {
+            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "person.2") {
                 Task { await model.loadFamily() }
             }
         case .empty:
@@ -244,7 +244,7 @@ public struct RegistrationFlowScreen: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, Space.s28)
         case .failed(let error):
-            ListStatus(isLoading: false, errorMessage: error.message, emptyTitle: "", emptySymbol: "ticket") {
+            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "ticket") {
                 Task { await model.loadQuote() }
             }
         case .loaded(let quote):

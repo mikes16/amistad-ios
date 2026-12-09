@@ -1,3 +1,4 @@
+import AmistadCore
 import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
@@ -63,15 +64,23 @@ public final class GraphQLClient: @unchecked Sendable {
     public let configuration: APIConfiguration
     private let session: URLSession
     private let tokenProvider: AccessTokenProviding?
+    private let gateObserver: (@Sendable (GateSignal) -> Void)?
+    private let sequence = RequestSequence()
 
+    /// - Parameter gateObserver: se entera de lo que dicen las compuertas de la API en cada respuesta: el error con
+    ///   mantenimiento (`maintenance`) o con versión obligatoria (`update_required`), o que la respuesta pasó, con el
+    ///   orden en que salió su petición. Sin respuesta (sin red) no se entera de nada. Se llama desde la tarea que hizo
+    ///   la petición.
     public init(
         configuration: APIConfiguration,
         session: URLSession = .shared,
-        tokenProvider: AccessTokenProviding? = nil
+        tokenProvider: AccessTokenProviding? = nil,
+        gateObserver: (@Sendable (GateSignal) -> Void)? = nil
     ) {
         self.configuration = configuration
         self.session = session
         self.tokenProvider = tokenProvider
+        self.gateObserver = gateObserver
     }
 
     /// Ejecuta una operación.
@@ -128,6 +137,26 @@ public final class GraphQLClient: @unchecked Sendable {
         makeRequest: (AccessToken) throws -> URLRequest,
         send: (URLRequest) async throws -> Result
     ) async throws -> Result {
+        let sent = sequence.next()
+        do {
+            let result = try await withToken(makeRequest: makeRequest, send: send)
+            gateObserver?(GateSignal(error: nil, sent: sent))
+            return result
+        } catch let error as APIError {
+            if error.isMaintenance || error.isUpdateRequired {
+                gateObserver?(GateSignal(error: error.appError, sent: sent))
+            } else if case .server = error {
+                // El servidor contestó la llamada: pasó las compuertas.
+                gateObserver?(GateSignal(error: nil, sent: sent))
+            }
+            throw error
+        }
+    }
+
+    private func withToken<Result>(
+        makeRequest: (AccessToken) throws -> URLRequest,
+        send: (URLRequest) async throws -> Result
+    ) async throws -> Result {
         let token = await tokenProvider?.accessToken() ?? .signedOut
         var request = try makeRequest(token)
         do {
@@ -165,8 +194,13 @@ public final class GraphQLClient: @unchecked Sendable {
         } catch let error as URLError {
             throw APIError.transport(error)
         }
-        let status = (result.1 as? HTTPURLResponse)?.statusCode ?? 200
-        return try Self.decode(Response.self, from: result.0, status: status)
+        let response = result.1 as? HTTPURLResponse
+        return try Self.decode(
+            Response.self,
+            from: result.0,
+            status: response?.statusCode ?? 200,
+            retryAfter: response.flatMap { Self.retryAfter($0.value(forHTTPHeaderField: "Retry-After")) }
+        )
     }
 
     private func sendFile(_ request: URLRequest) async throws -> APIFile {
@@ -182,9 +216,16 @@ public final class GraphQLClient: @unchecked Sendable {
             return APIFile(data: result.0, contentType: response?.value(forHTTPHeaderField: "Content-Type"))
         }
         if let failure = try? JSONDecoder().decode(ErrorEnvelope.self, from: result.0), let errors = failure.errors, !errors.isEmpty {
-            throw APIError.server(errors)
+            let retryAfter = Self.retryAfter(response?.value(forHTTPHeaderField: "Retry-After"))
+            throw APIError.server(errors.map { $0.waiting(retryAfter) })
         }
         throw APIError.http(status: status)
+    }
+
+    /// Los segundos de `Retry-After`. Solo la forma en segundos: es la que manda la API.
+    static func retryAfter(_ header: String?) -> Int? {
+        guard let header, let seconds = Int(header.trimmingCharacters(in: .whitespaces)), seconds >= 0 else { return nil }
+        return seconds
     }
 
     func makeFileRequest(path: String, token: AccessToken) throws -> URLRequest {
@@ -257,13 +298,18 @@ public final class GraphQLClient: @unchecked Sendable {
         }
     }
 
-    static func decode<Response: Decodable>(_ type: Response.Type, from data: Data, status: Int) throws -> Response {
+    static func decode<Response: Decodable>(
+        _ type: Response.Type,
+        from data: Data,
+        status: Int,
+        retryAfter: Int? = nil
+    ) throws -> Response {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { try APIDate.decode($0) }
 
         // Los errores tienen la misma forma en GraphQL y en las respuestas HTTP previas a ejecutar.
         if let failure = try? decoder.decode(ErrorEnvelope.self, from: data), let errors = failure.errors, !errors.isEmpty {
-            throw APIError.server(errors)
+            throw APIError.server(errors.map { $0.waiting(retryAfter) })
         }
         guard (200..<300).contains(status) else {
             throw APIError.http(status: status)
@@ -323,5 +369,27 @@ public struct APIFile: Sendable {
     public init(data: Data, contentType: String?) {
         self.data = data
         self.contentType = contentType
+    }
+}
+
+private extension ServerError {
+    /// El mismo error con el `Retry-After` de su respuesta.
+    func waiting(_ seconds: Int?) -> ServerError {
+        var copy = self
+        copy.retryAfter = seconds
+        return copy
+    }
+}
+
+/// El orden en que salen las peticiones de un cliente: uno más cada vez, sin repetirse entre tareas.
+private final class RequestSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last: UInt64 = 0
+
+    func next() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        last += 1
+        return last
     }
 }

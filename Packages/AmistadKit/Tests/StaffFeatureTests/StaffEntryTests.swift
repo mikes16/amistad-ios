@@ -9,7 +9,7 @@ import Testing
 private actor FixedAccount: StaffAccountRepository {
     private let me: Me?
     init(email: String?) {
-        me = email.map { Me(personId: "p_1", name: "Daniel", email: $0, phone: nil, language: .es, hasStaffAccess: true, hasPanelAccess: false) }
+        me = email.map { Me(personId: "p_1", name: "Daniel", email: $0, phone: nil) }
     }
 
     func me() async throws -> Me {
@@ -472,6 +472,35 @@ struct StaffEntryOfflineTests {
         }
     }
 
+    /// Mantenimiento y versión obligatoria no tapan lo que funciona sin red: se entra con lo guardado y la compuerta
+    /// avisa arriba. Sin nada guardado, no hay con qué trabajar: se tapa.
+    @Test func maintenanceAndARequiredVersionEnterWithWhatIsSaved() async {
+        await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: .sample, savedAt: december12))
+        for error in [AppError(.maintenance, code: "maintenance"), AppError(.updateRequired, code: "update_required")] {
+            let repository = FakeStaffRepository()
+            await repository.setFailure(error)
+            let model = entry(repository)
+            await model.load()
+            #expect(model.stage == .ready, "\(error)")
+            #expect(model.worksWithoutServer, "\(error)")
+            #expect(model.offlineNotice?.hasPrefix("Permisos guardados de") == true, "Sin «Sin conexión»: la compuerta dice qué pasa")
+        }
+        let offline = FakeStaffRepository()
+        await offline.setFailure(AppError(.offline))
+        let withoutSignal = entry(offline)
+        await withoutSignal.load()
+        #expect(withoutSignal.offlineNotice?.hasPrefix("Sin conexión") == true)
+    }
+
+    @Test func withNothingSavedThereIsNothingToWorkWith() async {
+        let repository = FakeStaffRepository()
+        await repository.setFailure(AppError(.maintenance, code: "maintenance"))
+        let model = entry(repository)
+        await model.load()
+        #expect(model.stage == .failed(AppError(.maintenance, code: "maintenance")))
+        #expect(!model.worksWithoutServer, "Sin perfil guardado: la compuerta tapa")
+    }
+
     @Test func authUnavailableIsAServerThatDidNotAnswer() async {
         // HTTP 503 `auth_unavailable`: la API no pudo comprobar el token. No dice nada de mis permisos ni de la sesión:
         // se entra con lo guardado, como sin red.
@@ -489,7 +518,7 @@ struct StaffEntryOfflineTests {
 
     @Test func anAnswerThatSaysSomethingDoesNotUseWhatIsSaved() async {
         await _ = profiles.save(StoredStaffProfile(owner: "cuenta-1", profile: .sample, savedAt: december12))
-        for error in [AppError(.unauthenticated, code: "unauthenticated"), AppError(.updateRequired, code: "update_required"), AppError(.failed, code: "permission_denied")] {
+        for error in [AppError(.unauthenticated, code: "unauthenticated"), AppError(.failed, code: "permission_denied")] {
             let repository = FakeStaffRepository()
             await repository.setFailure(error)
             let model = entry(repository)

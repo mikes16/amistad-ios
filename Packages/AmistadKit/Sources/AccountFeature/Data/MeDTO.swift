@@ -18,22 +18,9 @@ struct MeDTO: Decodable, Sendable {
     let email: String?
     let phone: String?
     let birthDate: DayDTO?
-    let language: String
-    let hasStaffAccess: Bool
-    let hasPanelAccess: Bool
 
     func toDomain() -> Me {
-        Me(
-            personId: personId,
-            name: name,
-            email: email,
-            phone: phone,
-            birthDate: birthDate?.value,
-            // Un idioma que la app todavía no conoce cuenta como español, el de la iglesia.
-            language: Language(rawValue: language) ?? .es,
-            hasStaffAccess: hasStaffAccess,
-            hasPanelAccess: hasPanelAccess
-        )
+        Me(personId: personId, name: name, email: email, phone: phone, birthDate: birthDate?.value)
     }
 }
 

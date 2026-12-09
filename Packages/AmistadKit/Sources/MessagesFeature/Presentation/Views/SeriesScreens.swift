@@ -50,7 +50,9 @@ public struct SeriesListScreen: View {
                 } else {
                     ListStatus(
                         isLoading: model.state.isLoading,
+                        errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
+                        errorSymbol: model.state.error?.symbol,
                         emptyTitle: "Todavía no hay series",
                         emptySymbol: "rectangle.stack",
                         retry: { Task { await model.load() } }
@@ -115,7 +117,9 @@ public struct SeriesScreen: View {
                 } else {
                     ListStatus(
                         isLoading: model.state.isLoading,
+                        errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
+                        errorSymbol: model.state.error?.symbol,
                         emptyTitle: "",
                         emptySymbol: "rectangle.stack",
                         retry: { Task { await model.load() } }

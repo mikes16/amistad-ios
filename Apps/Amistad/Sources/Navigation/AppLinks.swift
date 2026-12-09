@@ -44,7 +44,16 @@ enum AppLinks {
         return destination(for: url, site: site, isSignedIn: isSignedIn)
     }
 
-    private static func destination(_ target: LinkTarget) -> Destination {
+    /// La ruta de algo que la app tiene; `nil` si es del navegador.
+    static func route(for target: LinkTarget) -> AppRoute? {
+        switch destination(target) {
+        case .home(let route), .sheet(let route): return route
+        case .web: return nil
+        }
+    }
+
+    /// Lo que se abre y dónde, para algo que ya se decidió (`LinkTarget`).
+    static func destination(_ target: LinkTarget) -> Destination {
         let route: AppRoute
         switch target {
         case .announcement(let id):

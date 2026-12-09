@@ -24,7 +24,9 @@ public struct AnnouncementsScreen: View {
                 if model.state.value == nil {
                     ListStatus(
                         isLoading: model.state.isLoading,
+                        errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
+                        errorSymbol: model.state.error?.symbol,
                         emptyTitle: "Todavía no hay avisos",
                         emptySymbol: "bell",
                         retry: { Task { await model.load() } }

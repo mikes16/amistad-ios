@@ -34,9 +34,6 @@ struct GraphQLAccountRepository: AccountRepository {
         case .set(let day): input["birthDate"] = .string(day.iso)
         case .clear: input["birthDate"] = .null
         }
-        if let language = changes.language {
-            input["language"] = .string(language.rawValue)
-        }
         return ["input": .object(input)]
     }
 }
@@ -46,4 +43,5 @@ enum Operations {
     static let me = GraphQLOperation<MeResponse>("Me", bundle: .module)
     static let updateMe = GraphQLOperation<UpdateMeResponse>("UpdateMe", bundle: .module)
     static let deleteMe = GraphQLOperation<DeleteMeResponse>("DeleteMe", bundle: .module)
+    static let serviceStatus = GraphQLOperation<ServiceStatusResponse>("ServiceStatus", bundle: .module)
 }

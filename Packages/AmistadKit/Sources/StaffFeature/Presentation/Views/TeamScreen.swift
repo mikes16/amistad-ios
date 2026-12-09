@@ -170,7 +170,7 @@ struct TeamMemberSheet: View {
                 }
             }
             Toggle("Vence", isOn: draft.expires)
-                .tint(palette.brand)
+                .amistadSwitch()
             if draft.wrappedValue.expires {
                 DatePicker("Vence el", selection: draft.expiresAt, in: Date()..., displayedComponents: [.date, .hourAndMinute])
                     .environment(\.locale, Fmt.locale)

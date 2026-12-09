@@ -2,8 +2,9 @@ import AmistadCore
 import AmistadDesign
 import SwiftUI
 
-/// «Mi cuenta»: mis datos, el idioma, cerrar sesión y borrar la cuenta. Se llega desde «Más» y, en
-/// Servidores, desde la entrada.
+/// «Mi cuenta»: mis datos, cerrar sesión y borrar la cuenta. Se llega desde «Más» y, en Servidores, desde la entrada
+/// y la pestaña «Yo». Lo pendiente que se revisa en otra pantalla (en Servidores, un cobro sin confirmar) lleva ahí
+/// (`openReview`).
 ///
 /// «Cerrar sesión» está siempre, también mientras cargan mis datos o si no se pudieron cargar; «Borrar mi
 /// cuenta» necesita mis datos.
@@ -13,9 +14,12 @@ public struct AccountScreen: View {
     @State private var model: AccountViewModel
     @State private var isConfirmingSignOut = false
     @State private var isConfirmingDeletion = false
+    private let openReview: ((String) -> Void)?
 
-    public init(model: AccountViewModel) {
+    /// - Parameter openReview: abre lo pendiente (`PendingReview.id`); sin él, no se ofrece.
+    public init(model: AccountViewModel, openReview: ((String) -> Void)? = nil) {
         _model = State(initialValue: model)
+        self.openReview = openReview
     }
 
     public var body: some View {
@@ -79,6 +83,7 @@ public struct AccountScreen: View {
             VStack(spacing: Space.s20) {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                reviews
                 signOutButton
             }
             .padding(Space.s20)
@@ -90,12 +95,26 @@ public struct AccountScreen: View {
                 }
                 .buttonStyle(.amistad(.outline, height: .medium))
                 Spacer()
+                reviews
                 signOutButton
             }
             .padding(Space.s20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         case .loaded(let me):
             form(me)
+        }
+    }
+
+    /// Lo pendiente que se revisa en otra pantalla: un botón a cada uno.
+    @ViewBuilder
+    private var reviews: some View {
+        if let openReview, !model.pendingReviews.isEmpty {
+            VStack(spacing: Space.s8) {
+                ForEach(model.pendingReviews) { review in
+                    Button(review.label) { openReview(review.id) }
+                        .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
+                }
+            }
         }
     }
 
@@ -136,16 +155,6 @@ public struct AccountScreen: View {
 
                 ProfileFields(form: $model.form, problems: model.problems)
 
-                FieldBox(title: "Idioma", problem: nil) {
-                    Picker("Idioma", selection: $model.form.language) {
-                        ForEach(Language.allCases, id: \.self) { language in
-                            Text(language.displayName).tag(language)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .tint(palette.ink)
-                }
-
                 VStack(spacing: Space.s8) {
                     if model.didSave && !model.hasChanges {
                         Banner("Guardamos tus datos.")
@@ -172,6 +181,7 @@ public struct AccountScreen: View {
                     .fill(palette.border)
                     .frame(height: 1)
 
+                reviews
                 signOutButton
 
                 VStack(alignment: .leading, spacing: Space.s6) {
