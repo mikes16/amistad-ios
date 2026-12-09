@@ -186,8 +186,8 @@ public struct PaymentRequest: Hashable, Sendable {
 /// El pago quedó registrado: cómo quedó el registro.
 public struct PaymentRecorded: Hashable, Sendable {
     public let registrationId: String
-    /// `confirmed` (pagado completo, boletos activos) o `pendingPayment` (falta). `cancelled` si se canceló después
-    /// del cobro: hoy la API no lo contesta (al repetir la llave da el estado de cuando se cobró).
+    /// `confirmed` (pagado completo, boletos activos) o `pendingPayment` (falta). Al repetir la llave, el estado de hoy:
+    /// `cancelled` si se canceló después del cobro (lo corrige la API: hoy todavía repite el de cuando se cobró).
     public let status: RegistrationStatus
     public let totalCents: Int
     public let amountPaidCents: Int

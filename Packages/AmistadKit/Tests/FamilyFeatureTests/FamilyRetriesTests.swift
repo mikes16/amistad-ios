@@ -1,3 +1,4 @@
+import AmistadAPI
 import AmistadCore
 import AmistadTestSupport
 import Foundation
@@ -285,31 +286,155 @@ struct FamilyRetriesTests {
         #expect(await send(.invite(personId: "p_2"), answered: false) == second, "La respuesta de K1 no gastó K2")
     }
 
-    @Test func anErrorWithWhichTheAPIAnsweredSpendsTheKeyAndOneWithoutAnswerDoesNot() async {
-        let lucia = NewMember(name: "Lucía", role: .child, relationship: .child, birthDate: nil)
-        let cases: [(any Error, Bool)] = [
-            (AppError(.offline), false),
-            (AppError(.failed), false),
-            (AppError(.failed, code: "idempotency_in_progress"), false),
-            (AppError(.failed, code: "internal_error"), false),
-            (AppError(.sessionUnverified, code: "unauthenticated"), false),
-            (AppError(.failed, code: "codigo_nuevo"), false),
-            (AppError(.failed, code: "feature_disabled"), true),
-            (AppError(.failed, code: "not_found"), true),
-            (AppError(.unauthenticated, code: "unauthenticated"), true),
-            (MemberRejected(fields: [.name: "Escribe su nombre."]), true),
-        ]
-        for (error, answers) in cases {
+    /// Errores con que puede terminar un envío, y si dicen que la API no hizo nada (los de la lista de `FamilyMutations`).
+    private static let errors: [(any Error, refused: Bool)] = [
+        (AppError(.offline), false),
+        (AppError(.failed), false),
+        (AppError(.failed, code: "idempotency_in_progress"), false),
+        (AppError(.failed, code: "internal_error"), false),
+        (AppError(.sessionUnverified, code: "unauthenticated"), false),
+        (AppError(.failed, code: "codigo_nuevo"), false),
+        (AppError(.maintenance, code: "maintenance"), true),
+        (AppError(.updateRequired, code: "update_required"), true),
+        (AppError(.failed, code: "rate_limited"), true),
+        (AppError(.unauthenticated, code: "unauthenticated"), true),
+        (AppError(.failed, code: "feature_disabled"), true),
+        (AppError(.failed, code: "not_found"), true),
+        (MemberRejected(fields: [.name: "Escribe su nombre."]), true),
+    ]
+
+    @Test func onAPersonAnErrorWithWhichTheAPISaysItDidNothingSpendsTheKey() async {
+        // Invitar (y lo demás que no es «Agregar»): gastar es inofensivo; repetir una llave vieja, no.
+        for (error, refused) in Self.errors {
             let mutations = FamilyMutations()
             var sent: [UUID] = []
             for _ in 0 ..< 2 {
-                _ = try? await mutations.run(.add(lucia)) { key -> Void in
+                _ = try? await mutations.run(.invite(personId: "p_2")) { key -> Void in
                     sent.append(key)
                     throw error
                 }
             }
-            #expect((sent[0] != sent[1]) == answers, "\(error)")
+            #expect((sent[0] != sent[1]) == refused, "\(error)")
         }
+    }
+
+    @Test func noErrorSpendsTheKeyOfAnAddition() async {
+        // Mantenimiento, versión, límite o sesión llegan antes de que la API mire la llave: no dicen nada del envío
+        // anterior. Solo una respuesta con datos gasta la llave de «Agregar».
+        let lucia = NewMember(name: "Lucía", role: .child, relationship: .child, birthDate: nil)
+        for (error, _) in Self.errors {
+            let mutations = FamilyMutations()
+            var sent: [UUID] = []
+            for _ in 0 ..< 2 {
+                _ = try? await mutations.add(lucia) { key -> Family.Member in
+                    sent.append(key)
+                    throw error
+                }
+            }
+            #expect(sent[0] == sent[1], "\(error)")
+        }
+    }
+
+    @Test(arguments: ["maintenance", "update_required", "rate_limited", "unauthenticated", "feature_disabled"])
+    func aRefusalToTheRetryOfALostAdditionDoesNotDuplicate(code: String) async throws {
+        // «Agregar» llega y su respuesta se pierde; el reintento recibe un código de antes de mirar la llave (un despliegue:
+        // mantenimiento); se reintenta otra vez. Lucía una sola vez.
+        let repository = FakeFamilyRepository()
+        let model = addLucia(repository)
+        await repository.loseNextAnswer()
+        await model.save()
+        await repository.setFailure(AppError(APIError.server([ServerError(message: "", code: code)])))
+        await model.save()
+        #expect(model.problem != nil, "Se dice el rechazo")
+        await repository.setFailure(nil)
+        await model.save()
+        #expect(model.isDone)
+        let added = await repository.keys.filter { $0.operation == "add" }.map(\.key)
+        #expect(Set(added).count == 1, "La misma llave después del rechazo")
+        #expect(await repository.added.count == 1)
+        #expect(try await repository.family()?.members.filter { $0.name == "Lucía" }.count == 1)
+    }
+
+    @Test func twoEqualAdditionsAtTheSameTimeAreOne() async throws {
+        // La primera hoja va en vuelo; otra hoja manda los mismos datos: no se manda otra vez, espera el resultado de la
+        // primera. Un solo envío, una persona, las dos con la misma respuesta.
+        let base = FakeFamilyRepository()
+        let repository = SlowAdd(base)
+        let first = addLucia(repository)
+        let second = addLucia(repository)
+        let one = Task { await first.save() }
+        await repository.release.requested()
+        let two = Task { await second.save() }
+        var tries = 0
+        while !second.isSaving, tries < 1000 {
+            await Task.yield()
+            tries += 1
+        }
+        #expect(second.isSaving)
+        await repository.release.answer(())
+        await one.value
+        await two.value
+        #expect(first.isDone)
+        #expect(second.isDone)
+        #expect(await base.keys.filter { $0.operation == "add" }.count == 1, "Un solo envío")
+        #expect(await base.added.count == 1)
+    }
+
+    @Test func twoEqualAdditionsAtTheSameTimeShareTheError() async throws {
+        // Si el primero falla sin respuesta, el que esperaba recibe el mismo error; el reintento repite la llave.
+        let base = FakeFamilyRepository()
+        let repository = SlowAdd(base)
+        let first = addLucia(repository)
+        let second = addLucia(repository)
+        let one = Task { await first.save() }
+        await repository.release.requested()
+        let two = Task { await second.save() }
+        var tries = 0
+        while !second.isSaving, tries < 1000 {
+            await Task.yield()
+            tries += 1
+        }
+        await repository.release.fail(AppError(.offline))
+        await one.value
+        await two.value
+        #expect(first.problem != nil)
+        #expect(second.problem == first.problem, "El mismo resultado")
+        #expect(await base.keys.isEmpty, "No llegó nada a la API")
+
+        let retry = Task { await second.save() }
+        await repository.release.requested()
+        await repository.release.answer(())
+        await retry.value
+        #expect(second.isDone)
+        #expect(await base.added.count == 1)
+        #expect(await repository.sent == [FamilyKeys.key(1), FamilyKeys.key(1)], "El reintento repite la llave")
+    }
+
+    @Test func theKeysAreOfTheAccount() async {
+        // A agrega a Lucía y la respuesta se pierde; entra B en el mismo teléfono y agrega los mismos datos (contesta);
+        // vuelve A y reintenta: su llave sigue ahí.
+        final class Current { var account: String? = "cuenta-A" }
+        let current = Current()
+        let keys = FamilyKeys()
+        let mutations = FamilyMutations(account: { current.account }, makeKey: { keys.next() })
+        let lucia = NewMember(name: "Lucía", role: .child, relationship: .child, birthDate: nil)
+        let member = Family.sample.members[2]
+        var sent: [String: [UUID]] = [:]
+        func add(answered: Bool) async {
+            _ = try? await mutations.add(lucia) { key -> Family.Member in
+                sent[current.account ?? "-", default: []].append(key)
+                if !answered { throw AppError(.offline) }
+                return member
+            }
+        }
+        await add(answered: false)
+        current.account = "cuenta-B"
+        await add(answered: true)
+        current.account = "cuenta-A"
+        await add(answered: true)
+        #expect(sent["cuenta-A"]?.count == 2)
+        #expect(sent["cuenta-A"]?[0] == sent["cuenta-A"]?[1], "La respuesta de B no gastó la llave de A")
+        #expect(sent["cuenta-B"]?[0] != sent["cuenta-A"]?[0], "Cada cuenta con la suya")
     }
 
     @Test func knownLimitAddingAgainAfterRemovingTheLostAdditionRepeatsTheKeyOnce() async throws {
@@ -424,6 +549,38 @@ struct FamilyRetriesTests {
         #expect(left.items.map(\.1) == [session.generation])
         #expect(model.notice?.message == "Tu cuenta quedó en una familia propia, con los registros donde solo vas tú. Los demás se quedaron en la familia.")
     }
+}
+
+/// Como `FakeFamilyRepository`, pero agregar espera a que la prueba lo suelte (o lo haga fallar sin llegar a la API);
+/// anota las llaves con que se mandó.
+private final class SlowAdd: FamilyRepository, @unchecked Sendable {
+    let base: FakeFamilyRepository
+    let release = Gate<Void>()
+    private let lock = NSLock()
+    private var keys: [UUID] = []
+
+    init(_ base: FakeFamilyRepository) {
+        self.base = base
+    }
+
+    /// Las llaves con que se mandó «Agregar», en orden.
+    var sent: [UUID] { lock.withLock { keys } }
+
+    func family() async throws -> Family? { try await base.family() }
+    func add(_ member: NewMember, idempotencyKey: UUID) async throws -> Family.Member {
+        lock.withLock { keys.append(idempotencyKey) }
+        try await release.wait()
+        return try await base.add(member, idempotencyKey: idempotencyKey)
+    }
+    func update(_ personId: String, changes: MemberChanges, idempotencyKey: UUID) async throws -> Family.Member {
+        try await base.update(personId, changes: changes, idempotencyKey: idempotencyKey)
+    }
+    func remove(_ personId: String, idempotencyKey: UUID) async throws -> MemberRemoval { try await base.remove(personId, idempotencyKey: idempotencyKey) }
+    func invite(_ personId: String, idempotencyKey: UUID) async throws -> CreatedInvitation { try await base.invite(personId, idempotencyKey: idempotencyKey) }
+    func cancelInvitation(id: String) async throws -> InvitationCancellation { try await base.cancelInvitation(id: id) }
+    func leave(idempotencyKey: UUID) async throws -> LeaveOutcome { try await base.leave(idempotencyKey: idempotencyKey) }
+    func invitation(token: String) async throws -> InvitationPreview? { try await base.invitation(token: token) }
+    func accept(token: String, idempotencyKey: UUID) async throws -> AcceptOutcome { try await base.accept(token: token, idempotencyKey: idempotencyKey) }
 }
 
 /// Como `FakeFamilyRepository`, pero invitar espera a que la prueba lo suelte: mientras, sigue en camino.

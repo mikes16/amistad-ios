@@ -87,10 +87,10 @@ struct CancelledByChurchDoorTests {
         #expect(model.canEdit, "Y sigue el cobro de este registro")
     }
 
-    func charges(_ store: MemoryPendingChargeStore, outcome: PaymentOutcome) -> PendingCharges {
+    func charges(_ store: MemoryPendingChargeStore, outcome: PaymentOutcome, lists: MemoryRosterStore? = nil) -> PendingCharges {
         PendingCharges(
             store: store, session: session, repository: ScriptedBoxOffice(outcome: outcome),
-            rosters: OfflineRosters(store: MemoryRosterStore([doorRoster([pending])]), session: session, repository: FakeStaffRepository()),
+            rosters: OfflineRosters(store: lists ?? MemoryRosterStore([doorRoster([pending])]), session: session, repository: FakeStaffRepository()),
             now: { doorNow }, makeKey: { KeyMaker.key(9) }
         )
     }
@@ -132,6 +132,17 @@ struct CancelledByChurchDoorTests {
         await elsewhere.open()
         await elsewhere.review()
         #expect(elsewhere.notice == "El cobro que estaba sin confirmar sí quedó registrado, pero después se canceló el registro: ese dinero se devuelve. Ya puedes cobrar aquí.")
+    }
+
+    @Test func aChargeRecordedOnARegistrationCancelledAfterwardTakesItOutOfTheSavedList() async throws {
+        // La respuesta trae el estado de hoy (`cancelled`): el registro sale de la lista guardada, como al aplicar
+        // cambios; no se queda como cancelado ni como pagado.
+        let lists = MemoryRosterStore([doorRoster([doorRegistration("r_1"), pending])])
+        let model = model(pending, charges: charges(MemoryPendingChargeStore([Self.unconfirmed]), outcome: Self.recordedThenCancelled, lists: lists))
+        await model.open()
+        await model.review()
+        let list = try #require(await lists.load(eventId: "ev_1"))
+        #expect(list.registrations.map(\.id) == ["r_1"])
     }
 
     @Test func withoutAnAnswerTheUnconfirmedChargeStays() async throws {

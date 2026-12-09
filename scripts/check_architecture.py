@@ -34,7 +34,8 @@ de una capa no se permite ahí), y cada funcionalidad tiene la misma forma: `Dom
 - `Packages/AmistadKit/Package.resolved` solo fija lo que usa Linux (`LINUX_PINS`): Xcode lo reescribe con todos los
   paquetes de las apps al resolverlas, y ese cambio no se commitea;
 - el cobro en línea es solo con tarjeta (Apple Pay cuenta como tarjeta): la hoja de pago de Stripe pone
-  `allowsDelayedPaymentMethods = false`, ningún archivo le asigna otra cosa que el literal `false`, y ningún texto
+  `allowsDelayedPaymentMethods = false`, ningún archivo le asigna otra cosa que el literal `false` (tampoco con
+  `toggle()` ni con un valor que sigue en el renglón siguiente; la escritura por key path queda fuera), y ningún texto
   entre comillas de las apps promete OXXO, SPEI, transferencia, depósito ni pago en tienda.
 
 Los comentarios y el texto entre comillas no cuentan para ninguna regla (salvo la última, que es de los textos).
@@ -675,8 +676,12 @@ def check_package_resolved(layout: Layout, problems: list[str]) -> None:
 
 # El cobro en línea es solo con tarjeta: un medio que confirma horas después no cabe en un apartado de minutos.
 CARD_SHEET_FILE = "Apps/Amistad/Sources/Payments/StripeCardSheet.swift"
-# Cada asignación (no `==`), con lo que se le asigna hasta el fin de la sentencia.
+# Cada asignación (no `==`), con lo que se le asigna hasta el fin del renglón; los renglones que siguen la expresión
+# (empiezan con un operador o con un punto: `|| x`) también cuentan. Y `toggle()`. La escritura por key path
+# (`configuration[keyPath: \.allowsDelayedPaymentMethods] = …`) queda fuera de la regla.
 DELAYED_SETTING = re.compile(r"\ballowsDelayedPaymentMethods\s*=(?!=)\s*([^\n;}]*)")
+DELAYED_CONTINUATION = re.compile(r"[ \t]*(?:\n[ \t]*)+([|&.?:+\-*/%<>=!^~][^\n;}]*)")
+DELAYED_TOGGLE = re.compile(r"\ballowsDelayedPaymentMethods\s*\.\s*toggle\s*\(")
 DELAYED_PAYMENTS = re.compile(r"\b(oxxo|spei|transferencias?|dep[oó]sitos?|pago en tienda)\b", re.IGNORECASE)
 
 
@@ -690,8 +695,16 @@ def check_card_only(layout: Layout, problems: list[str]) -> None:
         )
     for path in production(layout):
         source = code(path)
+        for match in DELAYED_TOGGLE.finditer(source):
+            number = source.count("\n", 0, match.start()) + 1
+            problems.append(
+                f"{layout.name(path)}:{number}: allowsDelayedPaymentMethods.toggle(): solo se le asigna el literal false "
+                "(el cobro en línea es solo con tarjeta)"
+            )
         for match in DELAYED_SETTING.finditer(source):
-            value = match.group(1).strip()
+            value, end = match.group(1).strip(), match.end()
+            while more := DELAYED_CONTINUATION.match(source, end):
+                value, end = f"{value} {more.group(1).strip()}", more.end()
             if value != "false":
                 number = source.count("\n", 0, match.start()) + 1
                 problems.append(
@@ -1067,6 +1080,17 @@ CASES = [
     ), "allowsDelayedPaymentMethods = offersCash: solo se le asigna el literal false"),
     ("encenderlo en otro archivo", after(VIEW_MODEL, "func sheet(_ c: inout Configuration) { c.allowsDelayedPaymentMethods = true }\n"),
      "allowsDelayedPaymentMethods = true: solo se le asigna el literal false"),
+    ("cambiarlo con toggle()", after(
+        CARD_SHEET, "func flip(_ c: inout PaymentSheet.Configuration) {\n    c.allowsDelayedPaymentMethods.toggle()\n}\n"
+    ), "StripeCardSheet.swift:11: allowsDelayedPaymentMethods.toggle(): solo se le asigna el literal false"),
+    ("un valor que sigue en el renglón siguiente", lambda tree: tree.__setitem__(
+        CARD_SHEET, tree[CARD_SHEET].replace("allowsDelayedPaymentMethods = false\n",
+                                             "allowsDelayedPaymentMethods = false\n        || offersCash\n")
+    ), "allowsDelayedPaymentMethods = false || offersCash: solo se le asigna el literal false"),
+    ("la sentencia del renglón siguiente no es parte del valor", lambda tree: tree.__setitem__(
+        CARD_SHEET, tree[CARD_SHEET].replace("allowsDelayedPaymentMethods = false\n",
+                                             "allowsDelayedPaymentMethods = false\n\n    configuration.returnURL = nil\n")
+    ), None),
     ("compararlo no es asignarlo", after(
         CARD_SHEET, "let delayed = PaymentSheet.Configuration().allowsDelayedPaymentMethods == false\n"
     ), None),
