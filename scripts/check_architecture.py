@@ -25,11 +25,14 @@ de una capa no se permite ahí), y cada funcionalidad tiene la misma forma: `Dom
 - dentro de un mismo módulo (cada carpeta de `Sources/` y de `Tests/`, y cada app con `Apps/Shared/Sources`) no hay
   dos archivos `.swift` con el mismo nombre, estén en la carpeta que estén: Xcode no compila ese módulo («Filename
   used twice») y en Linux no se ve, porque ahí las vistas no se compilan;
-- `UserDefaults` y `FileManager` solo aparecen en los almacenes (`STORES`, la tabla de lo que se guarda en el
+- `UserDefaults`, `FileManager` y lo demás que guarda en el teléfono (`STORAGE`: archivos, `OutputStream`, `fopen`, la
+  caché en disco de `URLCache`, iCloud) solo aparecen en los almacenes (`STORES`, la tabla de lo que se guarda en el
   teléfono): lo que se guarda tiene dueño y reglas, y un archivo nuevo que guarda algo se agrega a la lista a
   propósito (y a la tabla de privacidad);
 - ningún archivo de producción (el paquete y las apps, fuera de una carpeta `Preview/`) nombra un tipo declarado en
-  una carpeta `Preview/`: los falsos y los ejemplos son solo para vistas previas y pruebas.
+  una carpeta `Preview/`: los falsos y los ejemplos son solo para vistas previas y pruebas;
+- `Packages/AmistadKit/Package.resolved` solo fija lo que usa Linux (`LINUX_PINS`): Xcode lo reescribe con todos los
+  paquetes de las apps al resolverlas, y ese cambio no se commitea.
 
 Los comentarios y el texto entre comillas no cuentan para ninguna regla.
 
@@ -39,6 +42,7 @@ Los comentarios y el texto entre comillas no cuentan para ninguna regla.
 from __future__ import annotations
 
 import dataclasses
+import json
 import pathlib
 import re
 import sys
@@ -103,11 +107,13 @@ STORES = {
     "Apps/Shared/Sources/SupabaseAuthenticator.swift",
 }
 # Lo que lee o escribe en el teléfono: `UserDefaults` (también por `@AppStorage`/`@SceneStorage`), archivos y sus
-# carpetas (`FileManager`, `FileHandle`, `NSTemporaryDirectory()`, `URL.documentsDirectory`…, `write(to:)`).
+# carpetas (`FileManager`, `FileHandle`, `OutputStream`, `fopen`, `NSTemporaryDirectory()`, `URL.documentsDirectory`…,
+# `write(to:)`), la caché de `URLSession` en disco (`URLCache`) e iCloud (`NSUbiquitousKeyValueStore`, CloudKit).
 STORAGE = re.compile(
     r"\b(UserDefaults|FileManager|AppStorage|SceneStorage|FileHandle|NSTemporaryDirectory|NSHomeDirectory|"
     r"NSKeyedArchiver|documentsDirectory|cachesDirectory|applicationSupportDirectory|temporaryDirectory|"
-    r"homeDirectory|createFile)\b|(\.write\((?:to|toFile|atomically):)"
+    r"homeDirectory|createFile|OutputStream|fopen|fwrite|URLCache|NSUbiquitousKeyValueStore|ubiquityIdentityToken|"
+    r"CKContainer|CKDatabase)\b|(\.write\((?:to|toFile|atomically):)"
 )
 # Un `extension` al principio de una línea, y un miembro estático de un tipo (los de Preview/: `.preview`, `.sample`…).
 EXTENSION = re.compile(r"^(?:(?:public|package|internal|fileprivate|private)\s+)?extension\s+([A-Za-z_][\w.]*)")
@@ -611,6 +617,31 @@ def check_preview_types(layout: Layout, problems: list[str]) -> None:
                     )
 
 
+# Lo único que fija el `Package.resolved` del paquete: lo que usa en Linux. Xcode lo reescribe con todos los paquetes de
+# las apps al resolverlas; ese cambio no se commitea (README, «Antes de publicar», paso 19).
+LINUX_PINS = {"swift-crypto", "swift-asn1"}
+PACKAGE_RESOLVED = "Packages/AmistadKit/Package.resolved"
+
+
+def check_package_resolved(layout: Layout, problems: list[str]) -> None:
+    """El `Package.resolved` del paquete solo fija lo que usa Linux (`LINUX_PINS`)."""
+    path = layout.root / PACKAGE_RESOLVED
+    if not path.is_file():
+        return
+    try:
+        pins = json.loads(path.read_text(encoding="utf-8")).get("pins", [])
+        names = {str(pin.get("identity", "")) for pin in pins}
+    except (ValueError, AttributeError):
+        problems.append(f"{PACKAGE_RESOLVED} no se puede leer")
+        return
+    for extra in sorted(names - LINUX_PINS):
+        problems.append(
+            f"{PACKAGE_RESOLVED} fija {extra}: es lo que Xcode escribe al resolver las apps, y no se commitea. El del "
+            f"paquete solo lleva lo de Linux ({', '.join(sorted(LINUX_PINS))}): deshaz ese cambio con "
+            f"git checkout -- {PACKAGE_RESOLVED}"
+        )
+
+
 def run(layout: Layout) -> tuple[list[str], list[str]]:
     all_features = features(layout)
     problems: list[str] = []
@@ -627,6 +658,7 @@ def run(layout: Layout) -> tuple[list[str], list[str]]:
     check_file_names(layout, problems)
     check_storage(layout, problems)
     check_preview_types(layout, problems)
+    check_package_resolved(layout, problems)
     return all_features, problems
 
 
@@ -775,6 +807,15 @@ SELF_TEST_STORES = frozenset({
     "Apps/Shared/Sources/AppInfo.swift",
 })
 
+def resolved(*names: str) -> str:
+    pins = [{"identity": name, "kind": "remoteSourceControl", "location": f"https://github.com/x/{name}.git",
+             "state": {"revision": "0" * 40, "version": "1.0.0"}} for name in names]
+    return json.dumps({"pins": pins, "version": 3}, indent=2)
+
+
+RESOLVED_LINUX = resolved("swift-asn1", "swift-crypto")
+RESOLVED_XCODE = resolved("swift-asn1", "swift-crypto", "firebase-ios-sdk", "supabase-swift")
+
 # (qué se prueba, cambio sobre el árbol base, texto que debe aparecer en algún problema; None = ninguno).
 CASES = [
     ("el árbol base está en orden", lambda tree: None, None),
@@ -900,6 +941,14 @@ CASES = [
      ".write(to: fuera de un almacén"),
     ("FileHandle en la temporal", after(APP, "let handle = FileHandle(forWritingAtPath: NSTemporaryDirectory() + \"x\")\n"),
      "FileHandle fuera de un almacén"),
+    ("un OutputStream a un archivo", after(VIEW_MODEL, "let stream = OutputStream(url: URL(fileURLWithPath: \"/x\"), append: true)\n"),
+     "OutputStream fuera de un almacén"),
+    ("fopen de C", after(DOMAIN, "let file = fopen(\"/tmp/x\", \"w\")\n"), "fopen fuera de un almacén"),
+    ("una caché de URLSession en disco", after(APP, "let cache = URLCache(memoryCapacity: 0, diskCapacity: 50_000_000)\n"),
+     "URLCache fuera de un almacén"),
+    ("iCloud con la llave y el valor", after(VIEW_MODEL, "func keep() { NSUbiquitousKeyValueStore.default.set(1, forKey: \"x\") }\n"),
+     "NSUbiquitousKeyValueStore fuera de un almacén"),
+    ("iCloud con CloudKit", after(SERVIDORES, "let cloud = CKContainer.default()\n"), "CKContainer fuera de un almacén"),
     ("STORES nombra un archivo que ya no existe", lambda tree: tree.pop(f"{SOURCES}/AccountFeature/Data/DefaultsUpdateReminders.swift"),
      "STORES nombra Packages/AmistadKit/Sources/AccountFeature/Data/DefaultsUpdateReminders.swift, que no existe"),
     # Lo de Preview/ no entra a producción.
@@ -929,6 +978,11 @@ CASES = [
         after(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift", "@MainActor public final class CounterBox {}\n")(tree),
         after(DOMAIN, "let box: CounterBox? = nil\n")(tree),
     ), "usa CounterBox, que es de Preview/"),
+    # El Package.resolved del paquete: solo lo de Linux.
+    ("el Package.resolved del paquete con lo de Linux", lambda tree: tree.__setitem__(PACKAGE_RESOLVED, RESOLVED_LINUX), None),
+    ("el Package.resolved del paquete reescrito por Xcode", lambda tree: tree.__setitem__(PACKAGE_RESOLVED, RESOLVED_XCODE),
+     f"{PACKAGE_RESOLVED} fija firebase-ios-sdk"),
+    ("un Package.resolved que no se entiende", lambda tree: tree.__setitem__(PACKAGE_RESOLVED, "{"), "no se puede leer"),
     # La anatomía.
     ("falta Preview/", lambda tree: tree.pop(f"{SOURCES}/DemoFeature/Preview/FakeThingsRepository.swift"), "falta la carpeta Preview/"),
 ]

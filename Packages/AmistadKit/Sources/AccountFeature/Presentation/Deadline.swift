@@ -6,9 +6,12 @@ import Foundation
 ///
 /// La sesión lo usa para no dejar a las pantallas esperando al servicio de inicio de sesión ni al registro
 /// del teléfono, y para que lo que se abandonó no actúe después sobre otra sesión.
+///
+/// - Parameter sleep: cómo se espera el tope; las pruebas ven que se suelta cuando gana la operación.
 func withDeadline<T: Sendable>(
     _ limit: Duration,
     fallback: T,
+    sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
     _ operation: @escaping @Sendable () async -> T
 ) async -> T {
     await withCheckedContinuation { continuation in
@@ -18,7 +21,7 @@ func withDeadline<T: Sendable>(
             race.finish(with: value)
         }
         let timer = Task {
-            try? await Task.sleep(for: limit)
+            try? await sleep(limit)
             guard !Task.isCancelled else { return }
             race.timeOut(with: fallback)
         }

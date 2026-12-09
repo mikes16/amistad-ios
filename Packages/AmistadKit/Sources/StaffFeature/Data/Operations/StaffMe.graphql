@@ -43,5 +43,6 @@ query StaffMe {
       pem
       current
     }
+    serverTime
   }
 }

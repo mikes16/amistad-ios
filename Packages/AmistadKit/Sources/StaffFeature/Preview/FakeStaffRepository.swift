@@ -257,10 +257,10 @@ public actor FakeStaffRepository: StaffAPI {
         }
     }
 
-    public func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> [CheckinOutcome] {
+    public func submitCheckins(eventId: String, deviceId: String?, scans: [DoorScan], idempotencyKey: UUID) async throws -> CheckinBatch {
         batches.append((idempotencyKey, scans))
         if let error { throw error }
-        return scans.flatMap { scan in
+        let outcomes = scans.flatMap { scan in
             scan.attendeeIds.map {
                 CheckinOutcome(
                     clientId: scan.id, attendeeId: $0, result: .accepted, checkinId: "ci_\(scan.id)_\($0)",
@@ -269,6 +269,7 @@ public actor FakeStaffRepository: StaffAPI {
                 )
             }
         }
+        return CheckinBatch(outcomes: outcomes, serverTime: serverTime)
     }
 
     public func roster(eventId: String, first: Int, after cursor: String?, since: Date?) async throws -> RosterPage {
@@ -281,7 +282,8 @@ public actor FakeStaffRepository: StaffAPI {
             registrations: Array(source[start ..< end]),
             endCursor: end < source.count ? String(end) : nil,
             hasNextPage: end < source.count,
-            serverTime: serverTime
+            serverTime: serverTime,
+            totalCount: source.count
         )
     }
 

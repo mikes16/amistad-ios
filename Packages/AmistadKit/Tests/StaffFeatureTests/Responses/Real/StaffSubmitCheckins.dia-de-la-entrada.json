@@ -1,0 +1,22 @@
+{
+  "data": {
+    "staffSubmitCheckins": {
+      "results": [
+        {
+          "clientId": "8f8fb866-7c1f-49d7-9e31-1c696d9ac8e8",
+          "attendeeId": "01a25a97-6775-7367-96c1-bffb4377b2e7",
+          "result": "accepted",
+          "checkinId": "01a25a97-68d9-7554-b4a8-47d793fec82f",
+          "message": "Entrada registrada.",
+          "firstScannedAt": null,
+          "firstScannedBy": null,
+          "replacedLaterScan": false,
+          "scannedAtAdjusted": false,
+          "sessionId": null,
+          "dayId": "01a25a97-66b2-726d-a0d1-8dfdcc866bdf"
+        }
+      ],
+      "serverTime": "2026-12-09T05:36:41-06:00"
+    }
+  }
+}

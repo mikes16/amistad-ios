@@ -32,6 +32,7 @@
               "attendeeId": "staffrostercheckin_1",
               "sessionId": "staffrostercheckin_1",
               "dayId": "staffrostercheckin_1",
+              "mode": "per_day",
               "point": "StaffRosterCheckin.point",
               "scannedAt": "2026-12-13T11:00:00-06:00",
               "scannedBy": "StaffRosterCheckin.scannedBy"
@@ -50,7 +51,8 @@
         "endCursor": "PageInfo.endCursor",
         "hasNextPage": true
       },
-      "serverTime": "2026-12-13T11:00:00-06:00"
+      "serverTime": "2026-12-13T11:00:00-06:00",
+      "totalCount": 1
     }
   }
 }

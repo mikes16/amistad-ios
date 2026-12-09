@@ -55,6 +55,8 @@ struct PanelLinkTests {
         #expect(url("guia.pdf") == nil)
         #expect(url("foto.JPG") == nil)
         #expect(url("v1.2/notas") == nil, "un número no es dominio")
+        #expect(url("v1.20/notas") == nil, "tampoco con dos o más dígitos al final")
+        #expect(url("precio.450") == nil)
         // Sin lista de dominios: cualquier etiqueta de letras que no sea una extensión de archivo.
         #expect(url("bit.ly/amistad") == "https://bit.ly/amistad")
         #expect(url("forms.gle/abc") == "https://forms.gle/abc")

@@ -130,12 +130,17 @@ private extension NotificationPermission {
 }
 
 extension PushManager: UNUserNotificationCenterDelegate {
-    /// Con la app abierta, la notificación se muestra igual.
+    /// Con la app abierta, la notificación se muestra igual, y quien escucha lo que llega se entera (Servidores vuelve
+    /// a pedir mis permisos y solicitudes).
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        let destination = PushDestination(userInfo: notification.request.content.userInfo)
+        Task { @MainActor in
+            if let destination { self.inbox.arrived(destination) }
+        }
         completionHandler([.banner, .list, .sound])
     }
 

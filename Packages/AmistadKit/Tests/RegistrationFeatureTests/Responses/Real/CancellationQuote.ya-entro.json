@@ -1,0 +1,10 @@
+{
+  "data": {
+    "cancellationQuote": {
+      "allowed": false,
+      "reason": "checked_in",
+      "refund": 0,
+      "refundPercent": 0
+    }
+  }
+}

@@ -8,9 +8,12 @@ import Observation
 /// Nunca se descarta solo.
 ///
 /// Cada cuenta que entra queda anotada con la hora (`AccountPresenceStore`): al arrancar, al cambiar la sesión, al
-/// volver al frente y al irse al fondo. Una cuenta que no estaba anotada (lo de antes de esta versión) empieza a contar
-/// cuando se ve su pendiente. **La hora no va hacia atrás**: es la de la entrada de Servidores, y nunca antes de la más
-/// tarde que ya se anotó; atrasar el reloj no acerca el plazo ni lo reinicia.
+/// volver al frente, al irse al fondo y cuando contesta el servidor. Una cuenta que no estaba anotada (lo de antes de
+/// esta versión) empieza a contar cuando se ve su pendiente. **Solo con la hora del servidor** (`ServerClock`):
+/// «Descartar lo de otra cuenta» solo se ofrece con una hora del servidor medida en esta sesión de la app, y la marca
+/// guardada de «visto por última vez» solo avanza con hora confirmada por el servidor (nunca hacia atrás). Sin ella (al
+/// arrancar, antes de que conteste `staffMe`, o sin red) no se anota nada ni se ofrece descartar: el reloj del teléfono
+/// puede ir adelantado o atrasado.
 @MainActor
 @Observable
 public final class OthersPendingViewModel {
@@ -32,31 +35,37 @@ public final class OthersPendingViewModel {
     private let scans: ScanQueue
     private let charges: PendingCharges
     private let session: any SessionAccount
-    private let now: @MainActor () -> Date
+    private let serverNow: @MainActor () -> Date?
 
-    /// - Parameter now: la hora que no va hacia atrás (la de la entrada de Servidores).
+    /// - Parameter serverNow: la hora del servidor medida en esta sesión de la app (`ServerClock.serverNow`); `nil` si
+    ///   todavía no hay una reciente.
     public init(
         presence: any AccountPresenceStore,
         scans: ScanQueue,
         charges: PendingCharges,
         session: any SessionAccount,
-        now: @escaping @MainActor () -> Date
+        serverNow: @escaping @MainActor () -> Date?
     ) {
         self.presence = presence
         self.scans = scans
         self.charges = charges
         self.session = session
-        self.now = now
+        self.serverNow = serverNow
     }
 
-    /// Anota que la cuenta con sesión está en este teléfono y vuelve a ver qué se puede descartar.
+    /// Anota que la cuenta con sesión está en este teléfono y vuelve a ver qué se puede descartar. Solo con la hora del
+    /// servidor: sin ella no anota nada y no ofrece descartar.
     public func refresh() async {
         let generation = session.generation
+        guard let time = serverNow() else {
+            discardable = nil
+            return
+        }
         var seen = await presence.load()
         let before = seen
-        let time = max(now(), seen.values.max() ?? .distantPast)
         let mine = session.isSignedIn ? session.accountKey : nil
-        if let mine { seen[mine] = time }
+        // Solo avanza: una marca guardada más tarde (de antes de esta versión, con el reloj del teléfono) se queda.
+        if let mine { seen[mine] = max(seen[mine] ?? time, time) }
         var others = await scans.othersUnsent()
         for (owner, items) in await charges.othersUnconfirmed() {
             others[owner, default: OthersItems()].add(items)

@@ -9,7 +9,10 @@ import Testing
 struct SubmitCheckinsTests {
     @Test func theResultsOfABatch() throws {
         let full = try GraphQLClient.decode(StaffSubmitCheckinsResponse.self, from: sample("StaffSubmitCheckins.full"), status: 200).toDomain()
-        let outcome = try #require(full.first)
+        #expect(full.serverTime != nil, "La hora del servidor, para saber qué tan atrasado va el teléfono")
+        let outcome = try #require(full.outcomes.first)
+        #expect(outcome.sessionId != nil, "Dónde quedó la entrada, como lo decidió la API")
+        #expect(outcome.dayId != nil)
         #expect(outcome.attendeeId != nil)
         #expect(outcome.checkinId != nil)
         #expect(outcome.firstScannedAt != nil)
@@ -18,21 +21,22 @@ struct SubmitCheckinsTests {
         #expect(outcome.scannedAtAdjusted)
 
         let minimal = try GraphQLClient.decode(StaffSubmitCheckinsResponse.self, from: sample("StaffSubmitCheckins.minimal"), status: 200).toDomain()
-        #expect(minimal.first?.attendeeId == nil)
-        #expect(minimal.first?.checkinId == nil)
-        #expect(minimal.first?.firstScannedAt == nil)
+        #expect(minimal.outcomes.first?.attendeeId == nil)
+        #expect(minimal.outcomes.first?.checkinId == nil)
+        #expect(minimal.outcomes.first?.firstScannedAt == nil)
+        #expect(minimal.outcomes.first?.sessionId == nil)
     }
 
     @Test func theClientIdIsKeptInLowercaseAsThePhoneMakesIt() throws {
         // `UUID().uuidString` es en mayúsculas; el teléfono manda y guarda en minúsculas. Una respuesta que lo
         // devolviera de otra forma igual se reconoce.
-        let body = Data(#"{"data":{"staffSubmitCheckins":{"results":[{"clientId":"5E5B0C3A-1111-4222-8333-944455556666","attendeeId":"a1","result":"accepted","checkinId":"c1","message":"Entrada registrada.","firstScannedAt":null,"firstScannedBy":null,"replacedLaterScan":false,"scannedAtAdjusted":false}]}}}"#.utf8)
-        let outcome = try #require(try GraphQLClient.decode(StaffSubmitCheckinsResponse.self, from: body, status: 200).toDomain().first)
+        let body = Data(#"{"data":{"staffSubmitCheckins":{"results":[{"clientId":"5E5B0C3A-1111-4222-8333-944455556666","attendeeId":"a1","result":"accepted","checkinId":"c1","message":"Entrada registrada.","firstScannedAt":null,"firstScannedBy":null,"replacedLaterScan":false,"scannedAtAdjusted":false}],"serverTime":"2026-12-12T18:00:00.000Z"}}}"#.utf8)
+        let outcome = try #require(try GraphQLClient.decode(StaffSubmitCheckinsResponse.self, from: body, status: 200).toDomain().outcomes.first)
         #expect(outcome.clientId == "5e5b0c3a-1111-4222-8333-944455556666")
     }
 
     @Test func everyResultTheAPIKnowsAndOneItDoesNot() {
-        for value in ["accepted", "duplicate", "reentry", "wrong_session", "payment_pending", "void", "unknown"] {
+        for value in ["accepted", "duplicate", "reentry", "wrong_session", "payment_pending", "void", "unknown", "out_of_scope", "invalid"] {
             #expect(CheckinOutcome.Result(apiValue: value).rawValue == value)
         }
         #expect(CheckinOutcome.Result(apiValue: "algo_nuevo") == .other)

@@ -260,11 +260,15 @@ struct StoredScansDTO: Codable, Sendable {
         let targetSessionId: String?
         let targetDayId: String?
         let scannedBy: String
-        /// Retenida: por qué (`permission`, `disagreement`, `rejected`) y el motivo para mostrar.
+        /// Retenida: por qué (`permission`, `disagreement`, `out_of_scope`, `rejected`, `unrecognized`) y el motivo para
+        /// mostrar. Uno que esta versión no conoce se lee como `unrecognized` (retenida: nunca pendiente ni contestada).
         let held: String?
         let heldReason: String?
-        /// Retenida por desacuerdo: la huella de mi Entrada cuando se retuvo. Falta en los archivos de antes: `nil`.
+        /// Retenida por desacuerdo o fuera de alcance: la huella de mi Entrada cuando se retuvo. Falta en los archivos de
+        /// antes: `nil`.
         let heldFingerprint: String?
+        /// Retenida por permiso que ya se mandó una vez sin Entrada vigente (9a). Falta en los archivos de antes: `nil`.
+        let retriedWithoutEntry: Bool?
         /// Los resultados de la API; `nil` mientras no tiene respuesta.
         let outcomes: [SavedOutcome]?
         let answeredAt: Int64?
@@ -285,6 +289,9 @@ struct StoredScansDTO: Codable, Sendable {
         let firstScannedBy: String?
         let replacedLaterScan: Bool
         let scannedAtAdjusted: Bool
+        /// Dónde quedó la entrada, como lo dijo la API (9a). Falta en los archivos de antes: `nil`.
+        let sessionId: String?
+        let dayId: String?
     }
 
     struct SavedBatch: Codable, Sendable {
@@ -325,7 +332,8 @@ struct StoredScansDTO: Codable, Sendable {
                     SavedOutcome(
                         attendeeId: $0.attendeeId, result: $0.result.rawValue, checkinId: $0.checkinId, message: $0.message,
                         firstScannedAt: $0.firstScannedAt?.millisecondsSince1970, firstScannedBy: $0.firstScannedBy,
-                        replacedLaterScan: $0.replacedLaterScan, scannedAtAdjusted: $0.scannedAtAdjusted
+                        replacedLaterScan: $0.replacedLaterScan, scannedAtAdjusted: $0.scannedAtAdjusted,
+                        sessionId: $0.sessionId, dayId: $0.dayId
                     )
                 }
             }
@@ -336,6 +344,7 @@ struct StoredScansDTO: Codable, Sendable {
                 offline: scan.offline, registrationId: scan.registrationId,
                 contactName: scan.contactName, targetSessionId: scan.target.sessionId, targetDayId: scan.target.dayId,
                 scannedBy: scan.scannedBy, held: held?.kind, heldReason: held?.reason, heldFingerprint: scan.heldFingerprint,
+                retriedWithoutEntry: scan.retriedWithoutEntry ? true : nil,
                 outcomes: outcomes, answeredAt: scan.answeredAt?.millisecondsSince1970
             )
         }
@@ -384,16 +393,28 @@ struct StoredScansDTO: Codable, Sendable {
             scans: scans.map { scan in
                 let answer: ScanAnswer?
                 if let held = scan.held {
-                    answer = .held(ScanHold(rawValue: held) ?? .rejected, scan.heldReason ?? "")
+                    // Un motivo que esta versión no conoce: retenida como no reconocida (nunca pendiente ni contestada).
+                    answer = .held(ScanHold(rawValue: held) ?? .unrecognized, scan.heldReason ?? "")
                 } else if let outcomes = scan.outcomes {
-                    answer = .answered(outcomes.map {
+                    let results = outcomes.map {
                         CheckinOutcome(
                             clientId: scan.id, attendeeId: $0.attendeeId, result: CheckinOutcome.Result(apiValue: $0.result),
                             checkinId: $0.checkinId, message: $0.message,
                             firstScannedAt: $0.firstScannedAt.map(Date.init(milliseconds:)), firstScannedBy: $0.firstScannedBy,
-                            replacedLaterScan: $0.replacedLaterScan, scannedAtAdjusted: $0.scannedAtAdjusted
+                            replacedLaterScan: $0.replacedLaterScan, scannedAtAdjusted: $0.scannedAtAdjusted,
+                            sessionId: $0.sessionId, dayId: $0.dayId
                         )
-                    })
+                    }
+                    // La versión anterior daba por contestada una entrada con un resultado que no conocía (`other`, que
+                    // era `out_of_scope` o `invalid`): nunca quedó guardada en el servidor. Se lee como retenida, para
+                    // que no se pierda; ya sin su código (esa versión lo borró), se vuelve a mandar con sus personas.
+                    if let unknown = results.first(where: { $0.result == .other }) {
+                        answer = .held(.unrecognized, Sentences.join(unknown.message, CheckinOutcome.earlierVersionMessage))
+                    } else if let (kind, message) = CheckinOutcome.hold(for: results) {
+                        answer = .held(kind, message)
+                    } else {
+                        answer = .answered(results)
+                    }
                 } else {
                     answer = nil
                 }
@@ -407,7 +428,7 @@ struct StoredScansDTO: Codable, Sendable {
                     contactName: scan.contactName,
                     target: CheckinTarget(sessionId: scan.targetSessionId, dayId: scan.targetDayId),
                     scannedBy: scan.scannedBy, answer: answer, answeredAt: scan.answeredAt.map(Date.init(milliseconds:)),
-                    heldFingerprint: scan.heldFingerprint
+                    heldFingerprint: scan.heldFingerprint, retriedWithoutEntry: scan.retriedWithoutEntry ?? false
                 )
             },
             batch: parsedBatch

@@ -549,6 +549,31 @@ struct MessagePlaybackTests {
         return (MessageViewModel(messageId: id, summary: summary, seriesId: seriesId, repository: repository, history: history, now: { Sample.now }), history)
     }
 
+    @Test func aLinkToAMessageThatIsNoLongerThereSaysSo() async {
+        // Se retiró o se ocultó: `message(id)` contesta `not_found`. Abierto desde un enlace (sin lo de una lista).
+        let store = MemoryWatchProgressStore(entries: [
+            WatchProgress(messageId: "m_9", seconds: 100, duration: 2520, watchedAt: Sample.now, finished: false),
+        ])
+        let (model, history) = open(nil, id: "m_9", store: store)
+        await model.load()
+        #expect(model.unavailable == "Este mensaje ya no está disponible.")
+        #expect(model.state.error == nil, "No es un error")
+        #expect(await history.continueWatching().isEmpty, "Sale de «Seguir viendo»")
+    }
+
+    @Test func aRetiredMessageOpenedFromAnOldListSaysSoToo() async {
+        // La lista que se veía todavía lo traía; al abrirlo, la API contesta `not_found`.
+        let summary = message("m_9")
+        let (model, history) = open(summary, id: "m_9", repository: FakeMessagesRepository(messages: []))
+        await model.load()
+        #expect(model.unavailable == "Este mensaje ya no está disponible.")
+        #expect(model.state.value?.summary.id == "m_9", "Lo de la lista se queda, con el aviso")
+        await model.handle(.playing)
+        await model.handle(.time(100))
+        await model.disappear()
+        #expect(await history.continueWatching().isEmpty, "Su avance ya no se guarda")
+    }
+
     @Test func theSeriesChainGoesOn() async {
         let episodes = [message("m_1"), message("m_2"), message("m_3")]
         let repository = FakeMessagesRepository(messages: episodes, series: [Series(id: "se_1", title: "Serie", coverUrl: nil, episodes: episodes)])
@@ -867,7 +892,7 @@ struct MessagePlaybackTests {
         let (model, _) = open(nil, repository: FakeMessagesRepository(messages: []))
         #expect(model.showsPlayerPlaceholder)
         await model.load()
-        #expect(model.state.error != nil)
+        #expect(model.unavailable == "Este mensaje ya no está disponible.", "`not_found`: ya no está, no un error")
         #expect(!model.showsPlayerPlaceholder)
     }
 

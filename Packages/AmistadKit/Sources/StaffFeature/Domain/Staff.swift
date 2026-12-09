@@ -226,13 +226,37 @@ public struct StaffProfile: Hashable, Sendable {
     /// Las pendientes y las decididas en los últimos 30 días.
     public let accessRequests: [StaffAccessRequest]
     public let ticketKeys: [TicketKey]
+    /// La hora del servidor al contestar (`staffMe.serverTime`), para saber qué tan atrasado o adelantado va el
+    /// teléfono. No es parte de los permisos: no se guarda y no cuenta al comparar dos perfiles.
+    public let serverTime: Date?
 
-    public init(personId: String, name: String, events: [StaffEvent], accessRequests: [StaffAccessRequest], ticketKeys: [TicketKey]) {
+    public init(
+        personId: String,
+        name: String,
+        events: [StaffEvent],
+        accessRequests: [StaffAccessRequest],
+        ticketKeys: [TicketKey],
+        serverTime: Date? = nil
+    ) {
         self.personId = personId
         self.name = name
         self.events = events
         self.accessRequests = accessRequests
         self.ticketKeys = ticketKeys
+        self.serverTime = serverTime
+    }
+
+    public static func == (lhs: StaffProfile, rhs: StaffProfile) -> Bool {
+        lhs.personId == rhs.personId && lhs.name == rhs.name && lhs.events == rhs.events
+            && lhs.accessRequests == rhs.accessRequests && lhs.ticketKeys == rhs.ticketKeys
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(personId)
+        hasher.combine(name)
+        hasher.combine(events)
+        hasher.combine(accessRequests)
+        hasher.combine(ticketKeys)
     }
 
     /// Tengo algún permiso vigente: entro a la app.
@@ -301,7 +325,8 @@ public struct StaffProfile: Hashable, Sendable {
                 StaffEvent(id: event.id, title: event.title, startsOn: event.startsOn, endsOn: event.endsOn, grants: event.grants.map(transform))
             },
             accessRequests: accessRequests,
-            ticketKeys: ticketKeys
+            ticketKeys: ticketKeys,
+            serverTime: serverTime
         )
     }
 
@@ -312,7 +337,8 @@ public struct StaffProfile: Hashable, Sendable {
             name: name,
             events: events,
             accessRequests: [request] + accessRequests.filter { $0.id != request.id },
-            ticketKeys: ticketKeys
+            ticketKeys: ticketKeys,
+            serverTime: serverTime
         )
     }
 }

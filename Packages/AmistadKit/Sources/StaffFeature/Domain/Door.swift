@@ -172,13 +172,16 @@ public struct KnownCheckin: Hashable, Sendable {
     public let scannedBy: String
     /// La marcó este teléfono (todavía no está en la lista).
     public let isMine: Bool
+    /// El modo con que la guardó la API, si lo dijo (`RosterCheckin.mode`).
+    public let mode: CheckinMode?
 
-    public init(attendeeId: String, target: CheckinTarget, scannedAt: Date, scannedBy: String, isMine: Bool) {
+    public init(attendeeId: String, target: CheckinTarget, scannedAt: Date, scannedBy: String, isMine: Bool, mode: CheckinMode? = nil) {
         self.attendeeId = attendeeId
         self.target = target
         self.scannedAt = scannedAt.wholeMilliseconds
         self.scannedBy = scannedBy
         self.isMine = isMine
+        self.mode = mode
     }
 }
 
@@ -278,7 +281,7 @@ public struct Door: Sendable {
             registration.checkins.map {
                 KnownCheckin(
                     attendeeId: $0.attendeeId, target: CheckinTarget(sessionId: $0.sessionId, dayId: $0.dayId),
-                    scannedAt: $0.scannedAt, scannedBy: $0.scannedBy, isMine: false
+                    scannedAt: $0.scannedAt, scannedBy: $0.scannedBy, isMine: false, mode: $0.mode
                 )
             }
         } + marked
@@ -324,7 +327,7 @@ public struct Door: Sendable {
         door.known += registration.checkins.filter { !listed.contains($0.id) }.map {
             KnownCheckin(
                 attendeeId: $0.attendeeId, target: CheckinTarget(sessionId: $0.sessionId, dayId: $0.dayId),
-                scannedAt: $0.scannedAt, scannedBy: $0.scannedBy, isMine: false
+                scannedAt: $0.scannedAt, scannedBy: $0.scannedBy, isMine: false, mode: $0.mode
             )
         }
         return door.group(registration, ticket: nil, attendees: attendees, code: nil, at: scannedAt)
@@ -418,7 +421,7 @@ public struct Door: Sendable {
         guard attendee.isActive else { return make(.noPlace) }
         if ticket == nil, !hasTicket(registration) { return make(.noTicket) }
         guard let target else { return make(.canEnter(replacesLater: false)) }
-        let existing = known.filter { $0.attendeeId == attendee.id && counts($0.target, for: target) }
+        let existing = known.filter { $0.attendeeId == attendee.id && counts($0, for: target) }
             .min { $0.scannedAt < $1.scannedAt }
         guard let existing else { return make(.canEnter(replacesLater: false)) }
         if existing.scannedAt <= scannedAt.wholeMilliseconds {
@@ -431,13 +434,23 @@ public struct Door: Sendable {
     }
 
     /// Una entrada ya registrada cuenta para la de ahora: la misma función (una por función), el mismo día (una por
-    /// día) o cualquiera del evento (una sola). La lista no dice el modo con que se guardó cada entrada; se deduce de
-    /// lo que trae (función, día o nada), como lo guarda la API en cada modo.
-    private func counts(_ existing: CheckinTarget, for target: CheckinTarget) -> Bool {
+    /// día) o cualquiera del evento (una sola). Con el modo con que la guardó la API (`mode`, desde el 9a), como la API:
+    /// solo las del modo del evento (`c.mode`), y en ese modo su función, su día o cualquiera. Sin él (lo guardado
+    /// antes, lo marcado aquí) se deduce de lo que trae (función, día o nada), como la API guarda cada modo.
+    private func counts(_ existing: KnownCheckin, for target: CheckinTarget) -> Bool {
+        let place = existing.target
+        if let mode = existing.mode, mode != .unknown {
+            guard mode == rules.checkinMode else { return false }
+            switch mode {
+            case .perSession: return place.sessionId != nil && place.sessionId == target.sessionId
+            case .perDay: return place.dayId != nil && place.dayId == target.dayId
+            case .singleUse, .unknown: return true
+            }
+        }
         switch rules.checkinMode {
-        case .perSession: return existing.sessionId != nil && existing.sessionId == target.sessionId
-        case .perDay: return existing.dayId != nil && existing.dayId == target.dayId
-        case .singleUse, .unknown: return existing.sessionId == nil && existing.dayId == nil
+        case .perSession: return place.sessionId != nil && place.sessionId == target.sessionId
+        case .perDay: return place.dayId != nil && place.dayId == target.dayId
+        case .singleUse, .unknown: return place.sessionId == nil && place.dayId == nil
         }
     }
 

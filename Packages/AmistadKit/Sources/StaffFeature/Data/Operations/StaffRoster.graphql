@@ -25,6 +25,7 @@ query StaffRoster($eventId: ID!, $first: Int!, $after: String, $since: DateTime)
         attendeeId
         sessionId
         dayId
+        mode
         point
         scannedAt
         scannedBy
@@ -40,5 +41,6 @@ query StaffRoster($eventId: ID!, $first: Int!, $after: String, $since: DateTime)
       hasNextPage
     }
     serverTime
+    totalCount
   }
 }

@@ -58,8 +58,20 @@ public struct RosterCheckin: Identifiable, Hashable, Sendable {
     public let scannedAt: Date
     /// Quién escaneó.
     public let scannedBy: String
+    /// Con qué modo de entrada se guardó (el del evento en ese momento): si cuenta por función, por día o una vez en
+    /// todo el evento. `nil` en lo que se guardó antes de que la API lo diera (y en lo que marcó este teléfono).
+    public let mode: CheckinMode?
 
-    public init(id: String, attendeeId: String, sessionId: String?, dayId: String?, point: String?, scannedAt: Date, scannedBy: String) {
+    public init(
+        id: String,
+        attendeeId: String,
+        sessionId: String?,
+        dayId: String?,
+        point: String?,
+        scannedAt: Date,
+        scannedBy: String,
+        mode: CheckinMode? = nil
+    ) {
         self.id = id
         self.attendeeId = attendeeId
         self.sessionId = sessionId
@@ -67,6 +79,7 @@ public struct RosterCheckin: Identifiable, Hashable, Sendable {
         self.point = point
         self.scannedAt = scannedAt.wholeMilliseconds
         self.scannedBy = scannedBy
+        self.mode = mode
     }
 }
 
@@ -142,12 +155,15 @@ public struct RosterPage: Sendable {
     public let hasNextPage: Bool
     /// La hora del servidor para el siguiente `since` (con margen hacia atrás: puede repetir registros).
     public let serverTime: Date
+    /// Cuántos registros trae la lista completa (o la actualización), en todas sus páginas: cuánto falta por bajar.
+    public let totalCount: Int?
 
-    public init(registrations: [RosterRegistration], endCursor: String?, hasNextPage: Bool, serverTime: Date) {
+    public init(registrations: [RosterRegistration], endCursor: String?, hasNextPage: Bool, serverTime: Date, totalCount: Int? = nil) {
         self.registrations = registrations
         self.endCursor = endCursor
         self.hasNextPage = hasNextPage
         self.serverTime = serverTime
+        self.totalCount = totalCount
     }
 }
 

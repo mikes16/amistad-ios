@@ -1,0 +1,45 @@
+{
+  "data": {
+    "staffMe": {
+      "person": {
+        "id": "01a25a97-686e-7408-b7ab-0fd7132dbe34",
+        "name": "Tere Servidora"
+      },
+      "events": [
+        {
+          "eventId": "01a25a97-66b1-7058-bfea-68e91bfce951",
+          "title": {
+            "es": "Congreso de prueba",
+            "en": null
+          },
+          "startsOn": "2026-12-09",
+          "endsOn": "2026-12-10",
+          "grants": [
+            {
+              "id": "01a25a97-6897-71dd-8bf3-60f4a98dd269",
+              "permission": "checkin",
+              "dayId": null,
+              "sessionId": null,
+              "expiresAt": null,
+              "grantedBy": {
+                "id": "01a25a97-6653-7746-b73f-8c6cf1879af2",
+                "name": ""
+              }
+            }
+          ]
+        }
+      ],
+      "accessRequests": [],
+      "ticketKeys": [
+        {
+          "keyId": "dev",
+          "algorithm": "Ed25519",
+          "publicKey": "SXrOILlAGt3rbeqDjTTtHJ-hNZLiMjPXzJbqH6HTWVw",
+          "pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEASXrOILlAGt3rbeqDjTTtHJ+hNZLiMjPXzJbqH6HTWVw=\n-----END PUBLIC KEY-----\n",
+          "current": true
+        }
+      ],
+      "serverTime": "2026-12-09T05:36:41-06:00"
+    }
+  }
+}

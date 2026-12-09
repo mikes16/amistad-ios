@@ -142,6 +142,21 @@ struct OfflineTicketsTests {
         #expect(await offline.saved()?.savedAt == Sample.now)
     }
 
+    @Test func leavingTheFamilyDropsTheSavedTicketsOfRegistrationsThatStayed() async {
+        let store = MemoryTicketStore()
+        let offline = OfflineTickets(store: store, session: session)
+        let mine = [Ticket.Holder(attendeeId: "a_1", name: "Ana López", personId: "p_1")]
+        await offline.save([
+            ticket("t_shared"),
+            ticket("t_mine", registrationId: "r_2", holders: mine),
+            ticket("t_link", registrationId: "r_3", shared: true),
+        ], at: Sample.now, generation: session.generation)
+
+        // Salí: se fueron conmigo los registros donde solo voy yo; de los demás dejo de ver los boletos.
+        await offline.leftFamily(personId: "p_1", generation: session.generation)
+        #expect(await offline.saved()?.tickets.map(\.id) == ["t_mine", "t_link"])
+    }
+
     @Test func whatWasAskedWithAnotherSessionIsNotSaved() async {
         let store = MemoryTicketStore()
         let offline = OfflineTickets(store: store, session: session)

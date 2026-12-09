@@ -69,14 +69,17 @@ final class GatedFamily: FamilyRepository, Sendable {
     let calls = CallLog()
 
     func family() async throws -> Family? { try await family.wait() }
-    func add(_ member: NewMember) async throws -> Family.Member { await calls.add("add"); return try await add.wait() }
-    func update(_ personId: String, changes: MemberChanges) async throws -> Family.Member { await calls.add("update"); return try await update.wait() }
-    func remove(_ personId: String) async throws -> MemberRemoval { await calls.add("remove"); return try await remove.wait() }
-    func invite(_ personId: String) async throws -> CreatedInvitation { await calls.add("invite"); return try await invite.wait() }
+    func add(_ member: NewMember, idempotencyKey: UUID) async throws -> Family.Member { await calls.add("add"); return try await add.wait() }
+    func update(_ personId: String, changes: MemberChanges, idempotencyKey: UUID) async throws -> Family.Member {
+        await calls.add("update")
+        return try await update.wait()
+    }
+    func remove(_ personId: String, idempotencyKey: UUID) async throws -> MemberRemoval { await calls.add("remove"); return try await remove.wait() }
+    func invite(_ personId: String, idempotencyKey: UUID) async throws -> CreatedInvitation { await calls.add("invite"); return try await invite.wait() }
     func cancelInvitation(id: String) async throws -> InvitationCancellation { await calls.add("cancel"); return try await cancel.wait() }
-    func leave() async throws -> LeaveOutcome { await calls.add("leave"); return try await leave.wait() }
+    func leave(idempotencyKey: UUID) async throws -> LeaveOutcome { await calls.add("leave"); return try await leave.wait() }
     func invitation(token: String) async throws -> InvitationPreview? { try await preview.wait() }
-    func accept(token: String) async throws -> AcceptOutcome { await calls.add("accept"); return try await accept.wait() }
+    func accept(token: String, idempotencyKey: UUID) async throws -> AcceptOutcome { await calls.add("accept"); return try await accept.wait() }
 }
 
 /// Mis registros próximos que contestan cuando la prueba quiere.
@@ -112,3 +115,20 @@ let december8: @Sendable () -> Date = { CalendarDay(year: 2026, month: 12, day: 
 
 /// Una vigencia que no ha pasado el 8 de diciembre de 2026.
 let nextWeek = CalendarDay(year: 2026, month: 12, day: 15).date ?? Date.distantFuture
+
+/// Llaves de idempotencia fijas, en orden: 00000000-0000-0000-0000-000000000001, …02…
+final class FamilyKeys: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func next() -> UUID {
+        lock.withLock {
+            count += 1
+            return Self.key(count)
+        }
+    }
+
+    static func key(_ n: Int) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-0000-0000-%012d", n))!
+    }
+}

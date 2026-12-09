@@ -58,6 +58,8 @@ struct StaffMeResponse: Decodable, Sendable {
         let events: [EventDTO]
         let accessRequests: [AccessRequestDTO]
         let ticketKeys: [TicketKeyDTO]
+        /// Opcional aquí aunque la API siempre lo manda (9a): las respuestas guardadas de antes no lo traen.
+        let serverTime: Date?
     }
 
     struct EventDTO: Decodable, Sendable {
@@ -93,7 +95,8 @@ struct StaffMeResponse: Decodable, Sendable {
             accessRequests: me.accessRequests.map { $0.toDomain() },
             ticketKeys: me.ticketKeys.map {
                 TicketKey(keyId: $0.keyId, algorithm: $0.algorithm, publicKey: $0.publicKey, pem: $0.pem, isCurrent: $0.current)
-            }
+            },
+            serverTime: me.serverTime
         )
     }
 }
@@ -195,6 +198,8 @@ struct RosterRegistrationDTO: Decodable, Sendable {
         let attendeeId: String
         let sessionId: String?
         let dayId: String?
+        /// Opcional aquí aunque la API siempre lo manda (9a): las respuestas guardadas de antes no lo traen.
+        let mode: String?
         let point: String?
         let scannedAt: Date
         let scannedBy: String
@@ -233,7 +238,8 @@ struct RosterRegistrationDTO: Decodable, Sendable {
                     dayId: $0.dayId,
                     point: $0.point,
                     scannedAt: $0.scannedAt,
-                    scannedBy: $0.scannedBy
+                    scannedBy: $0.scannedBy,
+                    mode: $0.mode.map(CheckinMode.init(apiValue:))
                 )
             },
             credentials: credentials.map {
@@ -251,6 +257,8 @@ struct StaffRosterResponse: Decodable, Sendable {
         let nodes: [RosterRegistrationDTO]
         let pageInfo: PageInfoDTO
         let serverTime: Date
+        /// Opcional aquí aunque la API siempre lo manda (9a): las respuestas guardadas de antes no lo traen.
+        let totalCount: Int?
     }
 
     func toDomain() -> RosterPage {
@@ -258,7 +266,8 @@ struct StaffRosterResponse: Decodable, Sendable {
             registrations: staffRoster.nodes.map { $0.toDomain() },
             endCursor: staffRoster.pageInfo.endCursor,
             hasNextPage: staffRoster.pageInfo.hasNextPage,
-            serverTime: staffRoster.serverTime
+            serverTime: staffRoster.serverTime,
+            totalCount: staffRoster.totalCount
         )
     }
 }
@@ -273,6 +282,8 @@ struct StaffSubmitCheckinsResponse: Decodable, Sendable {
 
     struct PayloadDTO: Decodable, Sendable {
         let results: [OutcomeDTO]
+        /// Opcional aquí aunque la API siempre lo manda (9a): las respuestas guardadas de antes no lo traen.
+        let serverTime: Date?
     }
 
     struct OutcomeDTO: Decodable, Sendable {
@@ -285,6 +296,8 @@ struct StaffSubmitCheckinsResponse: Decodable, Sendable {
         let firstScannedBy: String?
         let replacedLaterScan: Bool
         let scannedAtAdjusted: Bool
+        let sessionId: String?
+        let dayId: String?
 
         func toDomain() -> CheckinOutcome {
             CheckinOutcome(
@@ -297,12 +310,14 @@ struct StaffSubmitCheckinsResponse: Decodable, Sendable {
                 firstScannedAt: firstScannedAt,
                 firstScannedBy: firstScannedBy,
                 replacedLaterScan: replacedLaterScan,
-                scannedAtAdjusted: scannedAtAdjusted
+                scannedAtAdjusted: scannedAtAdjusted,
+                sessionId: sessionId,
+                dayId: dayId
             )
         }
     }
 
-    func toDomain() -> [CheckinOutcome] {
-        staffSubmitCheckins.results.map { $0.toDomain() }
+    func toDomain() -> CheckinBatch {
+        CheckinBatch(outcomes: staffSubmitCheckins.results.map { $0.toDomain() }, serverTime: staffSubmitCheckins.serverTime)
     }
 }

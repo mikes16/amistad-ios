@@ -83,6 +83,11 @@ public final class MemberFormViewModel: Identifiable {
     ///   - upcoming: mis registros próximos, para decir qué eventos impiden quitarlo.
     ///   - saved: se guardó: cómo quedó la persona (la nueva, al agregar).
     ///   - removed: se quitó a la persona.
+    /// Agregar, editar y quitar con su `Idempotency-Key` (compartida con las demás pantallas de la familia): un reintento
+    /// tras una falla sin respuesta no lo hace dos veces.
+    private let mutations: FamilyMutations
+
+    /// - Parameter mutations: las llaves de idempotencia de la familia, las mismas de las otras pantallas.
     public init(
         member: Family.Member? = nil,
         repository: any FamilyRepository,
@@ -91,9 +96,11 @@ public final class MemberFormViewModel: Identifiable {
         upcoming: (any UpcomingRegistrationsRepository)? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
         saved: @escaping @MainActor (Family.Member) -> Void = { _ in },
-        removed: @escaping @MainActor (String) -> Void = { _ in }
+        removed: @escaping @MainActor (String) -> Void = { _ in },
+        mutations: FamilyMutations = FamilyMutations()
     ) {
         original = member
+        self.mutations = mutations
         self.repository = repository
         self.session = session
         self.changes = changes
@@ -212,14 +219,19 @@ public final class MemberFormViewModel: Identifiable {
         do {
             let member: Family.Member
             if let original {
-                member = try await repository.update(original.personId, changes: changesToSend)
+                let personId = original.personId
+                let changes = changesToSend
+                member = try await mutations.run(.update(personId: personId, changes: changes)) { [repository] key in
+                    try await repository.update(personId, changes: changes, idempotencyKey: key)
+                }
             } else {
-                member = try await repository.add(NewMember(
+                let new = NewMember(
                     name: name.trimmingCharacters(in: .whitespacesAndNewlines),
                     role: role,
                     relationship: relationship,
                     birthDate: birthDate
-                ))
+                )
+                member = try await mutations.run(.add(new)) { [repository] key in try await repository.add(new, idempotencyKey: key) }
             }
             guard !sessionChanged else { return }
             isDone = true
@@ -239,7 +251,8 @@ public final class MemberFormViewModel: Identifiable {
         isRemoving = true
         defer { isRemoving = false }
         do {
-            switch try await repository.remove(original.personId) {
+            let personId = original.personId
+            switch try await mutations.run(.remove(personId: personId), { [repository] key in try await repository.remove(personId, idempotencyKey: key) }) {
             case .removed:
                 guard !sessionChanged else { return }
                 isDone = true

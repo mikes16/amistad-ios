@@ -297,12 +297,13 @@ struct FamilyViewModelTests {
         #expect(!Self.holds(model, link.url.absoluteString))
     }
 
-    /// Si algo dentro del view model (a cualquier profundidad) guarda ese texto.
+    /// Si algo dentro del view model (a cualquier profundidad) guarda ese texto. El repositorio no cuenta: es la API
+    /// (el falso guarda lo que contestó con cada llave de idempotencia, como ella).
     private static func holds(_ value: Any, _ text: String, depth: Int = 0) -> Bool {
         guard depth < 8 else { return false }
         if let string = value as? String, string.contains(text) { return true }
         if let url = value as? URL, url.absoluteString.contains(text) { return true }
-        return Mirror(reflecting: value).children.contains { holds($0.value, text, depth: depth + 1) }
+        return Mirror(reflecting: value).children.contains { $0.label != "repository" && holds($0.value, text, depth: depth + 1) }
     }
 
     @Test func reinvitingMakesANewLinkAndADoubleTapMakesOnlyOne() async {

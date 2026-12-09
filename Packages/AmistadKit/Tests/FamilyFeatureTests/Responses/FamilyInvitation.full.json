@@ -3,7 +3,8 @@
     "familyInvitation": {
       "inviterName": "FamilyInvitationPreview.inviterName",
       "invitedName": "FamilyInvitationPreview.invitedName",
-      "expiresAt": "2026-12-13T11:00:00-06:00"
+      "expiresAt": "2026-12-13T11:00:00-06:00",
+      "registrationsToShare": 1
     }
   }
 }

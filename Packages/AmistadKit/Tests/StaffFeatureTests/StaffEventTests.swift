@@ -376,6 +376,19 @@ struct StaffEventTests {
         #expect(model.rosterSummary == "2 registros · 2 personas")
     }
 
+    @Test func withTheTotalOfTheAPIItSaysHowMuchIsLeft() async {
+        let gated = GatedRoster()
+        let model = screen([staffEvent(grants: [grant(.checkin)])], roster: gated)
+        let opening = Task { await model.open() }
+        await gated.pages.requested()
+        await gated.pages.answer(page([registration("r1")], next: "c1", total: 250))
+        await gated.pages.requested()
+        #expect(model.rosterNotice(at: december12) == .init(text: "Descargando la lista… 1 de 250 registros.", isWarning: false))
+        await gated.pages.answer(page([registration("r2", "Luis Gómez")], total: 250))
+        await opening.value
+        #expect(model.rosterNotice(at: december12) == nil)
+    }
+
     @Test func withoutConnectionTheSavedListIsUsedAndItsAgeIsSaid() async {
         let repository = FakeStaffRepository(failing: true)
         let model = screen([staffEvent(grants: [grant(.checkin)])], roster: repository)

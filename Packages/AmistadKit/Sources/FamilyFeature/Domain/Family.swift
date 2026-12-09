@@ -188,11 +188,15 @@ public struct InvitationPreview: Hashable, Sendable {
     /// Con qué nombre me dio de alta en su familia.
     public let invitedName: String
     public let expiresAt: Date
+    /// Con sesión: cuántos registros vigentes de mi familia de ahora pasarían a verse en la que invita si acepto (0 si
+    /// mi familia tiene más miembros: así no se puede aceptar). Sin sesión, `nil`.
+    public let registrationsToShare: Int?
 
-    public init(inviterName: String, invitedName: String, expiresAt: Date) {
+    public init(inviterName: String, invitedName: String, expiresAt: Date, registrationsToShare: Int? = nil) {
         self.inviterName = inviterName
         self.invitedName = invitedName
         self.expiresAt = expiresAt
+        self.registrationsToShare = registrationsToShare
     }
 }
 

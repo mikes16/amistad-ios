@@ -86,3 +86,25 @@ struct GraphQLMessagesRepositoryTests {
         #expect(response.message.toDomain().views == nil)
     }
 }
+
+/// La respuesta real de un mensaje que ya no existe (retirado u oculto): `not_found`.
+@MainActor
+@Suite("Mensajes: respuesta real del paso 9a")
+struct RealMessageResponseTests {
+    @Test func aMessageThatIsNoLongerThereIsNotFoundAndTheScreenSaysSo() async throws {
+        let api = RecordingAPI(responding: try sample("Real/Message.no-existe"))
+        let repository = MessagesFeature.liveRepository(api: api.client)
+        do {
+            _ = try await repository.message(id: "m_9")
+            Issue.record("Debía fallar")
+        } catch {
+            #expect(AppError(error).code == "not_found")
+        }
+        let model = MessageViewModel(
+            messageId: "m_9", summary: nil, seriesId: nil, repository: repository,
+            history: WatchHistory(store: MemoryWatchProgressStore(), session: FixedSession(isSignedIn: false), now: { Date() }), now: { Date() }
+        )
+        await model.load()
+        #expect(model.unavailable == "Este mensaje ya no está disponible.")
+    }
+}

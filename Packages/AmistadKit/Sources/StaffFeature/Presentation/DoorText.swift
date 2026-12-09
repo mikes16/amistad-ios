@@ -13,6 +13,10 @@ enum DoorText {
         case checked
         /// Con red, pero no contestó a tiempo (o se dejó de esperar).
         case timedOut
+
+        /// Se decidió sin que el servidor pudiera contestar (sin señal, o no contestó a tiempo): así va `offline` en la
+        /// entrada, aunque se confirme o se suba después con red.
+        var decidedWithoutServer: Bool { self != .checked }
     }
 
     /// Pueden pasar: «Boleto válido», con quiénes entran para elegir.

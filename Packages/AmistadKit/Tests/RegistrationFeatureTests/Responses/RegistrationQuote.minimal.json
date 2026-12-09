@@ -19,7 +19,9 @@
       "payLaterAllowed": true,
       "payBy": null,
       "placesLeft": null,
-      "open": true
+      "open": true,
+      "blockedReason": null,
+      "maxPartySize": null
     }
   }
 }

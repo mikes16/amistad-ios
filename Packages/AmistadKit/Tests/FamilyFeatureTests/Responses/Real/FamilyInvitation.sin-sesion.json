@@ -1,0 +1,10 @@
+{
+  "data": {
+    "familyInvitation": {
+      "inviterName": "Ana Prueba",
+      "invitedName": "Bruno P.",
+      "expiresAt": "2026-12-16T05:36:41-06:00",
+      "registrationsToShare": null
+    }
+  }
+}

@@ -40,8 +40,8 @@ struct InvitationTests {
         await model.load()
         #expect(model.title == "Daniel te agregó a su familia")
         #expect(model.question == "¿Eres Ana Torres?")
-        #expect(model.nameNote == "Tu cuenta toma el lugar de «Ana Torres» en la familia de Daniel Ramírez, y ese pasa a ser el "
-            + "nombre de tu perfil en todos lados: «Mi cuenta», tus registros y tus solicitudes. Después puedes cambiarlo en «Mi cuenta».")
+        #expect(model.nameNote == "Tu cuenta toma el lugar de «Ana Torres» en la familia de Daniel Ramírez. El nombre de tu perfil se "
+            + "queda como está; si todavía no tienes uno, «Ana Torres» pasa a ser tu nombre en «Mi cuenta», tus registros y tus solicitudes.")
         #expect(model.expiry?.hasPrefix("La invitación vence el ") == true)
         #expect(model.canAccept, "Se ve sin sesión: aceptar pide entrar después")
     }
@@ -288,8 +288,16 @@ struct InvitationTests {
 
     // MARK: - Aceptar sin sesión: «Entrar» y la marca de «seguir»
 
+    /// La vista previa otra vez, ya con sesión (la pantalla la pide al entrar).
+    private func reload(_ model: InvitationViewModel, _ gated: GatedFamily) async {
+        let reload = Task { await model.load() }
+        await gated.preview.requested()
+        await gated.preview.answer(.sample)
+        await reload.value
+    }
+
     @Test func withoutSessionItSignsInAndContinuesWhenTheAccountIsReady() async {
-        let (model, _) = await loaded()
+        let (model, gated) = await loaded()
         model.requestAccept()
         #expect(model.sheet == .signIn)
         #expect(!model.isConfirming)
@@ -298,6 +306,8 @@ struct InvitationTests {
         model.sheet = nil
         #expect(!model.isConfirming, "Falta que la cuenta quede lista (perfil completo, sin hojas encima)")
         model.accountReadinessChanged(true)
+        #expect(!model.isConfirming, "Falta la vista previa con la sesión nueva")
+        await reload(model, gated)
         #expect(model.isConfirming)
 
         // La marca ya se usó: otro aviso no vuelve a abrir.
@@ -308,13 +318,40 @@ struct InvitationTests {
     }
 
     @Test func theAccountCanBeReadyBeforeTheSheetCloses() async {
-        let (model, _) = await loaded()
+        let (model, gated) = await loaded()
         model.requestAccept()
         session.isSignedIn = true
         model.accountReadinessChanged(true)
         #expect(!model.isConfirming, "Con «Entrar» abierta no se abre otra cosa encima")
+        await reload(model, gated)
+        #expect(!model.isConfirming)
         model.sheet = nil
         #expect(model.isConfirming)
+    }
+
+    @Test func afterSigningInTheConfirmationWaitsForThePreviewThatSaysWhatIsShared() async {
+        // Sin sesión la API no dice cuántos registros se comparten; con ella, sí.
+        let gated = GatedFamily()
+        let model = open(gated)
+        let first = Task { await model.load() }
+        await gated.preview.requested()
+        await gated.preview.answer(.sample)
+        await first.value
+        model.requestAccept()
+        session.isSignedIn = true
+        model.sheet = nil
+        model.accountReadinessChanged(true)
+        #expect(!model.isConfirming, "La vista previa de antes de entrar no dice cuántos registros")
+
+        let again = Task { await model.load() }
+        await gated.preview.requested()
+        #expect(!model.isConfirming)
+        await gated.preview.answer(InvitationPreview(
+            inviterName: "Daniel Ramírez", invitedName: "Ana Torres", expiresAt: InvitationPreview.sample.expiresAt, registrationsToShare: 2
+        ))
+        await again.value
+        #expect(model.isConfirming)
+        #expect(model.registrationsNote == "2 registros vigentes tuyos pasan a verse en la familia de Daniel Ramírez.")
     }
 
     @Test func closingSignInWithoutEnteringDropsTheMark() async {

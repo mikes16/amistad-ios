@@ -133,12 +133,17 @@ enum RosterText {
         roster: StoredRoster?,
         status: OfflineRosters.Status?,
         isSyncing: Bool,
-        downloading: Int?,
+        downloading: RosterDownload?,
         at date: Date
     ) -> RosterNotice? {
         if isSyncing, roster == nil {
-            let count = downloading ?? 0
-            let text = count > 0 ? "Descargando la lista… \(StaffText.registrations(count))." : "Descargando la lista…"
+            let count = downloading?.count ?? 0
+            let text: String
+            if let total = downloading?.total, total > 0 {
+                text = "Descargando la lista… \(min(count, total)) de \(StaffText.registrations(total))."
+            } else {
+                text = count > 0 ? "Descargando la lista… \(StaffText.registrations(count))." : "Descargando la lista…"
+            }
             return RosterNotice(text: text, isWarning: false)
         }
         let isStale = roster.map { date.timeIntervalSince($0.syncedAt) > staleAfter } ?? false

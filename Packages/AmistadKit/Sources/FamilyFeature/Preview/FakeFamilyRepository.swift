@@ -69,6 +69,12 @@ public actor FakeFamilyRepository: FamilyRepository {
     private var leaveOutcome: LeaveOutcome = .left
     /// Lo que contesta aceptar.
     private var acceptOutcome: AcceptOutcome?
+    /// Las llaves de idempotencia que llegaron, en orden, con la operación.
+    public private(set) var keys: [(operation: String, key: UUID)] = []
+    /// Lo que se contestó con cada llave: con la misma, la misma respuesta sin volver a hacerlo (como la API).
+    private var answers: [UUID: any Sendable] = [:]
+    /// La siguiente operación se hace, pero su respuesta se pierde (sin conexión).
+    private var losesNextAnswer = false
 
     /// - Parameter failing: si es `true`, todo falla sin conexión.
     public init(family: Family? = .sample, invitation: InvitationPreview? = .sample, failing: Bool = false) {
@@ -95,15 +101,37 @@ public actor FakeFamilyRepository: FamilyRepository {
         acceptOutcome = outcome
     }
 
+    /// La siguiente mutación se hace, pero su respuesta no llega.
+    public func loseNextAnswer() {
+        losesNextAnswer = true
+    }
+
+    /// Como la API: la misma llave contesta lo mismo sin hacerlo otra vez; la respuesta que se pierde ya se hizo.
+    private func idempotent<Value: Sendable>(_ operation: String, _ key: UUID, _ body: () throws -> Value) throws -> Value {
+        keys.append((operation, key))
+        if let stored = answers[key] as? Value { return stored }
+        let value = try body()
+        answers[key] = value
+        if losesNextAnswer {
+            losesNextAnswer = false
+            throw AppError(.offline)
+        }
+        return value
+    }
+
     public func family() async throws -> Family? {
         familyRequests += 1
         if let error { throw error }
         return current
     }
 
-    public func add(_ member: NewMember) async throws -> Family.Member {
-        added.append(member)
+    public func add(_ member: NewMember, idempotencyKey: UUID) async throws -> Family.Member {
         if let error { throw error }
+        return try idempotent("add", idempotencyKey) { try addNow(member) }
+    }
+
+    private func addNow(_ member: NewMember) throws -> Family.Member {
+        added.append(member)
         nextId += 1
         let new = Family.Member(
             person: FamilyMember(
@@ -119,9 +147,13 @@ public actor FakeFamilyRepository: FamilyRepository {
         return new
     }
 
-    public func update(_ personId: String, changes: MemberChanges) async throws -> Family.Member {
+    public func update(_ personId: String, changes: MemberChanges, idempotencyKey: UUID) async throws -> Family.Member {
         updates.append((personId, changes))
         if let error { throw error }
+        return try idempotent("update", idempotencyKey) { try updateNow(personId, changes: changes) }
+    }
+
+    private func updateNow(_ personId: String, changes: MemberChanges) throws -> Family.Member {
         let member = try editable(personId)
         let person = member.person
         let role = changes.role ?? person.role
@@ -144,9 +176,13 @@ public actor FakeFamilyRepository: FamilyRepository {
         return updated
     }
 
-    public func remove(_ personId: String) async throws -> MemberRemoval {
+    public func remove(_ personId: String, idempotencyKey: UUID) async throws -> MemberRemoval {
         removals.append(personId)
         if let error { throw error }
+        return try idempotent("remove", idempotencyKey) { try removeNow(personId) }
+    }
+
+    private func removeNow(_ personId: String) throws -> MemberRemoval {
         _ = try editable(personId)
         if let places = placesOf[personId] { return .blocked(places) }
         if let family = current {
@@ -155,9 +191,13 @@ public actor FakeFamilyRepository: FamilyRepository {
         return .removed
     }
 
-    public func invite(_ personId: String) async throws -> CreatedInvitation {
+    public func invite(_ personId: String, idempotencyKey: UUID) async throws -> CreatedInvitation {
         invitations.append(personId)
         if let error { throw error }
+        return try idempotent("invite", idempotencyKey) { try inviteNow(personId) }
+    }
+
+    private func inviteNow(_ personId: String) throws -> CreatedInvitation {
         let member = try editable(personId)
         guard member.person.role == .adult else {
             throw MemberRejected(fields: [.person: "Solo se invita a un adulto; un hijo no tiene cuenta."])
@@ -179,9 +219,13 @@ public actor FakeFamilyRepository: FamilyRepository {
         return .cancelled
     }
 
-    public func leave() async throws -> LeaveOutcome {
+    public func leave(idempotencyKey: UUID) async throws -> LeaveOutcome {
         leaves += 1
         if let error { throw error }
+        return try idempotent("leave", idempotencyKey) { leaveNow() }
+    }
+
+    private func leaveNow() -> LeaveOutcome {
         if case .left = leaveOutcome, let me = current?.members.first(where: \.isMe) {
             current = Family(id: "f_solo", members: [me])
         }
@@ -193,11 +237,10 @@ public actor FakeFamilyRepository: FamilyRepository {
         return preview
     }
 
-    public func accept(token: String) async throws -> AcceptOutcome {
+    public func accept(token: String, idempotencyKey: UUID) async throws -> AcceptOutcome {
         accepted.append(token)
         if let error { throw error }
-        if let acceptOutcome { return acceptOutcome }
-        return .joined(.sample)
+        return try idempotent("accept", idempotencyKey) { acceptOutcome ?? .joined(.sample) }
     }
 
     /// Alguien de la familia sin cuenta que no soy yo, como lo pide la API.
