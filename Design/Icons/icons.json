@@ -1,106 +1,1639 @@
 {
-  "about": "Los iconos propios de Amistad: un SVG por icono en esta carpeta (<nombre>.svg el contorno, <nombre>-relleno.svg el relleno). Aquí, por icono: su nombre en el código (un caso de AmistadIcon), qué significa y qué símbolo del sistema reemplaza en las apps de iPhone. Al cambiar algo corre python3 scripts/generate_icons.py.",
+  "about": "El juego de iconos de Amistad SLW: un SVG por icono en esta carpeta (<nombre>.svg el contorno, <nombre>-relleno.svg el relleno) y esta tabla, la única del juego. Por icono: su caso en el código (AmistadIcon), su familia y su tanda, qué significa, si tiene relleno y cuándo va, dónde se usa y qué reemplaza. La geometría que dibuja los SVG está en tools/ (ver tools/README.md). Al cambiar algo: python3 Design/Icons/tools/iconos.py --check y python3 scripts/generate_icons.py.",
+  "fields": {
+    "name": "el nombre del icono y de su SVG, en español, minúsculas con guion (el mismo en el panel y en Android)",
+    "code": "su caso en el código de las apps de iPhone (AmistadIcon), en inglés",
+    "family": "areas (áreas y destinos), senales (señales de interfaz), estado u objetos (objetos y acciones)",
+    "batch": "la tanda en que se dibujó (hoy 1, 2 o 3); un icono nuevo va en una tanda nueva: 4, 5…",
+    "meaning": "qué quiere decir",
+    "fill": "si tiene versión rellena (<nombre>-relleno.svg)",
+    "fillWhen": "cuándo va la versión rellena (solo si la tiene)",
+    "uses": "dónde se usa o se va a usar: panel, Amistad, Servidores, sitio",
+    "replaces": "los símbolos del sistema (SF Symbols) que reemplazó en las apps de iPhone: los que usaban las pantallas",
+    "wouldReplace": "la equivalencia propuesta con SF Symbols para un icono que todavía no usa ninguna pantalla de iPhone: una propuesta para cuando se use, no un reemplazo hecho",
+    "replacesDrawings": "los dibujos del panel o de los tableros de diseño que reemplaza",
+    "note": "lo que conviene saber"
+  },
   "icons": [
-    { "name": "inicio", "code": "home", "meaning": "Inicio: la pestaña de Amistad.", "replaces": ["house"] },
-    { "name": "eventos", "code": "events", "meaning": "Eventos y fechas: la pestaña, un campo de fecha, el horario de un grupo.", "replaces": ["calendar"] },
-    { "name": "boletos", "code": "tickets", "meaning": "Boletos y registros.", "replaces": ["ticket"] },
-    { "name": "avisos", "code": "announcements", "meaning": "Avisos (el megáfono).", "replaces": ["bell"] },
-    { "name": "formularios", "code": "forms", "meaning": "Formularios (panel).", "replaces": [] },
-    { "name": "grupos", "code": "groups", "meaning": "Grupos: la pestaña y la lista.", "replaces": ["person.2"] },
-    { "name": "contenido", "code": "content", "meaning": "Contenido (panel).", "replaces": [] },
-    { "name": "mensajes", "code": "messages", "meaning": "Mensajes: la pestaña y la lista.", "replaces": ["play.rectangle"] },
-    { "name": "personas", "code": "person", "meaning": "Una persona: la cuenta, la pestaña Yo, quien dirige un grupo.", "replaces": ["person.crop.circle", "person", "person.2"] },
-    { "name": "familia", "code": "family", "meaning": "Mi familia y sus invitaciones.", "replaces": ["person.2"] },
-    { "name": "bitacora", "code": "auditLog", "meaning": "Bitácora (panel).", "replaces": [] },
-    { "name": "ajustes", "code": "settings", "meaning": "Ajustes (panel).", "replaces": [] },
-    { "name": "en-vivo", "code": "live", "meaning": "En vivo.", "replaces": [] },
-    { "name": "escanear", "code": "scan", "meaning": "Escanear boletos.", "replaces": ["qrcode.viewfinder"] },
-    { "name": "dar", "code": "give", "meaning": "Dar (atajo de Inicio).", "replaces": [] },
-    { "name": "soy-nuevo", "code": "newHere", "meaning": "Soy nuevo (atajo de Inicio).", "replaces": [] },
-    { "name": "mas", "code": "add", "meaning": "Agregar, nuevo. En las filas «Agregar a alguien» y «Agregar a otra persona» el círculo lo pone la fila (IconCircle con aro), no el icono.", "replaces": ["plus.circle", "plus"] },
-    { "name": "cerrar", "code": "close", "meaning": "Cerrar un diálogo o quitar una selección.", "replaces": [] },
-    { "name": "palomita", "code": "checkmark", "meaning": "Listo, guardado, incluido.", "replaces": ["checkmark"] },
-    { "name": "flecha-arriba", "code": "arrowUp", "meaning": "Subir de lugar en una lista ordenada.", "replaces": [] },
-    { "name": "flecha-abajo", "code": "arrowDown", "meaning": "Bajar de lugar en una lista ordenada.", "replaces": [] },
-    { "name": "flecha-izquierda", "code": "arrowLeft", "meaning": "Regresar (panel).", "replaces": [] },
-    { "name": "flecha-derecha", "code": "arrowRight", "meaning": "Seguir, ir.", "replaces": ["arrow.right"] },
-    { "name": "galon-abajo", "code": "chevronDown", "meaning": "Abrir una sección plegable.", "replaces": [] },
-    { "name": "galon-izquierda", "code": "chevronLeft", "meaning": "Atrás, en un paso de un flujo.", "replaces": ["chevron.left"] },
-    { "name": "galon-derecha", "code": "chevronRight", "meaning": "Lleva a otra pantalla (al final de una fila).", "replaces": ["chevron.right"] },
-    { "name": "tres-puntos", "code": "ellipsis", "meaning": "Más acciones.", "replaces": ["ellipsis.circle"] },
-    { "name": "menu", "code": "menu", "meaning": "Menú; la pestaña Más (sin relleno: elegida usa el mismo dibujo).", "replaces": ["line.3.horizontal"] },
-    { "name": "buscar", "code": "search", "meaning": "Buscar.", "replaces": ["magnifyingglass"] },
-    { "name": "filtrar", "code": "filter", "meaning": "Filtros.", "replaces": [] },
-    { "name": "subir", "code": "upload", "meaning": "Subir un archivo (foto, imagen).", "replaces": [] },
-    { "name": "descargar", "code": "download", "meaning": "Bajar un archivo; actualizar la app.", "replaces": ["arrow.down.app"] },
-    { "name": "compartir", "code": "share", "meaning": "Compartir.", "replaces": ["square.and.arrow.up"] },
-    { "name": "recargar", "code": "reload", "meaning": "Reintentar, volver a traer.", "replaces": [] },
-    { "name": "intercambiar", "code": "swap", "meaning": "Intercambiar dos elementos.", "replaces": [] },
-    { "name": "enviar", "code": "send", "meaning": "Enviar un aviso ahora.", "replaces": [] },
-    { "name": "salir", "code": "signOut", "meaning": "Cerrar sesión; la sesión terminó.", "replaces": ["person.crop.circle.badge.exclamationmark"] },
-    { "name": "hecho", "code": "done", "meaning": "Hecho, confirmado; relleno: elegido.", "replaces": ["checkmark.circle.fill", "checkmark.circle"] },
-    { "name": "elegir", "code": "unselected", "meaning": "Opción sin elegir; al elegirla pasa a hecho con relleno.", "replaces": ["circle"] },
-    { "name": "alerta", "code": "warning", "meaning": "Atención, algo salió mal.", "replaces": ["exclamationmark.triangle"] },
-    { "name": "informacion", "code": "info", "meaning": "Información.", "replaces": ["info.circle"] },
-    { "name": "error", "code": "error", "meaning": "Error de un dato.", "replaces": [] },
-    { "name": "protegido", "code": "protected", "meaning": "Permiso concedido.", "replaces": ["checkmark.shield"] },
-    { "name": "candado", "code": "lock", "meaning": "Privado, sin acceso.", "replaces": ["lock"] },
-    { "name": "reloj", "code": "clock", "meaning": "Hora.", "replaces": ["clock"] },
-    { "name": "reloj-de-arena", "code": "hourglass", "meaning": "En espera, pendiente.", "replaces": ["hourglass"] },
-    { "name": "vencido", "code": "expired", "meaning": "Oferta vencida (reloj con insignia de equis).", "replaces": ["clock.badge.xmark"] },
-    { "name": "sin-conexion", "code": "offline", "meaning": "Sin internet.", "replaces": ["wifi.exclamationmark", "wifi.slash"] },
-    { "name": "estrella", "code": "star", "meaning": "Lugar ofrecido (lista de espera).", "replaces": ["star.circle.fill"] },
-    { "name": "no-disponible", "code": "unavailable", "meaning": "Función no disponible.", "replaces": ["nosign"] },
-    { "name": "mantenimiento", "code": "maintenance", "meaning": "En mantenimiento.", "replaces": ["wrench.and.screwdriver"] },
-    { "name": "basura", "code": "trash", "meaning": "Quitar, borrar.", "replaces": [] },
-    { "name": "documento", "code": "document", "meaning": "Solicitud, documento.", "replaces": ["doc.text"] },
-    { "name": "imagen", "code": "image", "meaning": "Bloque de imagen (panel).", "replaces": [] },
-    { "name": "enlace", "code": "link", "meaning": "Enlace (el bloque Botón del panel).", "replaces": [] },
-    { "name": "titulo", "code": "title", "meaning": "Bloque de título (panel).", "replaces": [] },
-    { "name": "texto", "code": "text", "meaning": "Bloque de texto (panel).", "replaces": [] },
-    { "name": "lugar", "code": "place", "meaning": "Lugar, dirección.", "replaces": ["mappin.and.ellipse"] },
-    { "name": "telefono", "code": "phone", "meaning": "Llamar; el celular.", "replaces": ["phone"] },
-    { "name": "sobre", "code": "envelope", "meaning": "Correo, invitación (la base de su insignia).", "replaces": [] },
-    { "name": "sobre-insignia", "code": "envelopeBadge", "meaning": "Invitación que ya no sirve.", "replaces": ["envelope.badge"] },
-    { "name": "campana", "code": "bell", "meaning": "Notificación del teléfono.", "replaces": [] },
-    { "name": "campana-insignia", "code": "bellBadge", "meaning": "Ajustes de notificaciones.", "replaces": ["bell.badge"] },
-    { "name": "billete", "code": "cash", "meaning": "Efectivo, vender en puerta, pagos.", "replaces": ["banknote"] },
-    { "name": "credencial", "code": "credential", "meaning": "Pase con nombre; acceso de Servidores.", "replaces": ["person.text.rectangle"] },
-    { "name": "linterna", "code": "flashlight", "meaning": "Linterna apagada (el botón para prenderla).", "replaces": ["flashlight.off.fill"] },
-    { "name": "linterna-encendida", "code": "flashlightOn", "meaning": "Linterna prendida.", "replaces": ["flashlight.on.fill"] },
-    { "name": "sol", "code": "sun", "meaning": "Hoy: la pestaña de Servidores.", "replaces": ["sun.max"] },
-    { "name": "series", "code": "series", "meaning": "Series de mensajes.", "replaces": ["rectangle.stack"] },
-    { "name": "reproducir", "code": "play", "meaning": "Reproducir (sobre una miniatura).", "replaces": ["play.fill"] },
-    { "name": "reproducir-circulo", "code": "playCircle", "meaning": "Reproducir un episodio o un video.", "replaces": ["play.circle.fill", "play.circle"] },
-    { "name": "video", "code": "video", "meaning": "Bloque de video (panel).", "replaces": [] },
-    { "name": "persona-mas", "code": "addPerson", "meaning": "Gente nueva, invitar a alguien.", "replaces": [] },
-    { "name": "eventos-hecho", "code": "eventsDone", "meaning": "Evento que ya terminó (calendario con insignia de palomita).", "replaces": ["calendar.badge.checkmark"] },
-    { "name": "interruptor", "code": "toggle", "meaning": "Funciones encendidas (panel).", "replaces": [] }
+    {
+      "name": "inicio",
+      "code": "home",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "La pantalla de Inicio; pestaña Inicio",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [
+        "house"
+      ],
+      "replacesDrawings": [
+        "panel 32",
+        "dibujo 5 del lienzo (casa dentro del marcador del mapa de un grupo)"
+      ],
+      "note": "También la casa dentro del marcador del mapa de un grupo (domicilio): no hay icono aparte de casa."
+    },
+    {
+      "name": "eventos",
+      "code": "events",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Eventos, fechas y campos de fecha; pestaña Eventos",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores",
+        "sitio"
+      ],
+      "replaces": [
+        "calendar"
+      ],
+      "replacesDrawings": [
+        "panel 6"
+      ]
+    },
+    {
+      "name": "boletos",
+      "code": "tickets",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Boletos y registros, Mis eventos",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel",
+        "Amistad",
+        "sitio"
+      ],
+      "replaces": [
+        "ticket"
+      ],
+      "replacesDrawings": [
+        "panel 33"
+      ]
+    },
+    {
+      "name": "avisos",
+      "code": "announcements",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Avisos de la iglesia (megáfono)",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [
+        "bell"
+      ],
+      "replacesDrawings": [
+        "panel 19"
+      ],
+      "note": "Megáfono inclinado 12°."
+    },
+    {
+      "name": "formularios",
+      "code": "forms",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Formularios e inscripciones",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 22"
+      ]
+    },
+    {
+      "name": "grupos",
+      "code": "groups",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Grupos de Amistad; pestaña Grupos",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [
+        "person.2"
+      ],
+      "replacesDrawings": [
+        "panel 18"
+      ],
+      "note": "Un techo sobre tres personas, no una casa con gente adentro."
+    },
+    {
+      "name": "contenido",
+      "code": "content",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Contenido y páginas del sitio",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 34"
+      ]
+    },
+    {
+      "name": "mensajes",
+      "code": "messages",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Mensajes en video; pestaña Mensajes",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [
+        "play.rectangle"
+      ],
+      "replacesDrawings": [
+        "panel 25"
+      ],
+      "note": "Rehecho después de la tanda 1: la Biblia con el canto de las hojas (variante C)."
+    },
+    {
+      "name": "personas",
+      "code": "person",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Una persona, la cuenta; pestaña Yo de Servidores, «Lo dirige»",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "person.crop.circle",
+        "person",
+        "person.2"
+      ],
+      "replacesDrawings": [
+        "panel 18",
+        "panel 21",
+        "panel 35"
+      ]
+    },
+    {
+      "name": "familia",
+      "code": "family",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Mi familia e invitaciones a la familia",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [
+        "person.2"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "bitacora",
+      "code": "auditLog",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Bitácora de cambios",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 36"
+      ]
+    },
+    {
+      "name": "ajustes",
+      "code": "settings",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Ajustes",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 37"
+      ]
+    },
+    {
+      "name": "en-vivo",
+      "code": "live",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Transmisión en vivo",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 25"
+      ]
+    },
+    {
+      "name": "escanear",
+      "code": "scan",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Escanear boletos y pases",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "qrcode.viewfinder"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "dar",
+      "code": "give",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Dar",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [],
+      "replacesDrawings": []
+    },
+    {
+      "name": "soy-nuevo",
+      "code": "newHere",
+      "family": "areas",
+      "batch": 1,
+      "meaning": "Soy nuevo, primeros pasos",
+      "fill": true,
+      "fillWhen": "elegido: el destino actual en la barra inferior o en el menú del panel",
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [],
+      "replacesDrawings": [],
+      "note": "Mano inclinada 12°."
+    },
+    {
+      "name": "mas",
+      "code": "add",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Agregar, nuevo",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores",
+        "sitio"
+      ],
+      "replaces": [
+        "plus.circle",
+        "plus"
+      ],
+      "replacesDrawings": [
+        "panel 1"
+      ],
+      "note": "En iPhone, en las filas «Agregar a alguien» y «Agregar a otra persona» el círculo lo pone la fila (IconCircle con aro), no el icono."
+    },
+    {
+      "name": "cerrar",
+      "code": "close",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Cerrar una hoja o un diálogo; quitar una selección o borrar lo escrito",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 2"
+      ]
+    },
+    {
+      "name": "palomita",
+      "code": "checkmark",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Listo, guardado, incluido",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores",
+        "sitio"
+      ],
+      "replaces": [
+        "checkmark"
+      ],
+      "replacesDrawings": [
+        "panel 29",
+        "panel 44",
+        "panel D1"
+      ]
+    },
+    {
+      "name": "flecha-arriba",
+      "code": "arrowUp",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Subir de lugar en una lista ordenada",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 5"
+      ]
+    },
+    {
+      "name": "flecha-abajo",
+      "code": "arrowDown",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Bajar de lugar",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 7",
+        "panel 13"
+      ]
+    },
+    {
+      "name": "flecha-izquierda",
+      "code": "arrowLeft",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Regresar en el panel y en el sitio, junto al texto («Volver a eventos»)",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores",
+        "sitio"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 8"
+      ]
+    },
+    {
+      "name": "flecha-derecha",
+      "code": "arrowRight",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Seguir, ir: al final de un botón",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "sitio"
+      ],
+      "replaces": [
+        "arrow.right"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "galon-abajo",
+      "code": "chevronDown",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Abrir una sección plegable",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 10"
+      ]
+    },
+    {
+      "name": "galon-izquierda",
+      "code": "chevronLeft",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Regresar en las apps (botón del encabezado)",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [
+        "chevron.left"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "galon-derecha",
+      "code": "chevronRight",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Lleva a otra pantalla",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "chevron.right"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "tres-puntos",
+      "code": "ellipsis",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Más acciones",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [
+        "ellipsis.circle"
+      ],
+      "replacesDrawings": [
+        "panel 11"
+      ]
+    },
+    {
+      "name": "menu",
+      "code": "menu",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Menú; pestaña Más",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [
+        "line.3.horizontal"
+      ],
+      "replacesDrawings": [
+        "panel 31"
+      ],
+      "note": "Sin relleno: la pestaña Más elegida usa el mismo dibujo y la distingue el tinte."
+    },
+    {
+      "name": "buscar",
+      "code": "search",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Buscar",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "magnifyingglass"
+      ],
+      "replacesDrawings": [
+        "panel 15"
+      ]
+    },
+    {
+      "name": "filtrar",
+      "code": "filter",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Filtros",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 20"
+      ]
+    },
+    {
+      "name": "subir",
+      "code": "upload",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Subir un archivo o lo pendiente",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Servidores"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 16"
+      ]
+    },
+    {
+      "name": "descargar",
+      "code": "download",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Bajar un archivo o una lista; actualizar la app",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores",
+        "sitio"
+      ],
+      "replaces": [
+        "arrow.down.app"
+      ],
+      "replacesDrawings": [
+        "panel 26"
+      ]
+    },
+    {
+      "name": "compartir",
+      "code": "share",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Compartir con la hoja del sistema",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [
+        "square.and.arrow.up"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "recargar",
+      "code": "reload",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Reintentar, volver a traer",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 28",
+        "panel 30"
+      ]
+    },
+    {
+      "name": "intercambiar",
+      "code": "swap",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Intercambiar dos elementos",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 46"
+      ]
+    },
+    {
+      "name": "enviar",
+      "code": "send",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Enviar un aviso ahora",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 23"
+      ]
+    },
+    {
+      "name": "salir",
+      "code": "signOut",
+      "family": "senales",
+      "batch": 2,
+      "meaning": "Cerrar sesión; la sesión terminó",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "person.crop.circle.badge.exclamationmark"
+      ],
+      "replacesDrawings": [
+        "panel 38"
+      ]
+    },
+    {
+      "name": "hecho",
+      "code": "done",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Hecho, confirmado",
+      "fill": true,
+      "fillWhen": "lo confirmado o ya registrado; la opción elegida",
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "checkmark.circle.fill",
+        "checkmark.circle"
+      ],
+      "replacesDrawings": [
+        "panel D4"
+      ]
+    },
+    {
+      "name": "elegir",
+      "code": "unselected",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Opción sin elegir (elegida pasa a hecho con relleno)",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "circle"
+      ],
+      "replacesDrawings": [],
+      "note": "Opción sin elegir; la elegida es hecho con relleno."
+    },
+    {
+      "name": "alerta",
+      "code": "warning",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Atención, algo salió mal",
+      "fill": true,
+      "fillWhen": "resultado del escáner",
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "exclamationmark.triangle"
+      ],
+      "replacesDrawings": [
+        "panel 4"
+      ]
+    },
+    {
+      "name": "informacion",
+      "code": "info",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Información",
+      "fill": true,
+      "fillWhen": "aviso destacado",
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "info.circle"
+      ],
+      "replacesDrawings": [
+        "panel 14"
+      ]
+    },
+    {
+      "name": "error",
+      "code": "error",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Error de un dato",
+      "fill": true,
+      "fillWhen": "resultado del escáner",
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 17"
+      ]
+    },
+    {
+      "name": "protegido",
+      "code": "protected",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Permiso concedido",
+      "fill": true,
+      "fillWhen": "permiso concedido",
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [
+        "checkmark.shield"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "candado",
+      "code": "lock",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Privado, sin acceso, pago seguro",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores",
+        "sitio"
+      ],
+      "replaces": [
+        "lock"
+      ],
+      "replacesDrawings": [
+        "panel 24"
+      ]
+    },
+    {
+      "name": "reloj",
+      "code": "clock",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Hora",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [
+        "clock"
+      ],
+      "replacesDrawings": [
+        "panel 3"
+      ]
+    },
+    {
+      "name": "reloj-de-arena",
+      "code": "hourglass",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "En espera, pendiente",
+      "fill": true,
+      "fillWhen": "en la lista de espera",
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "hourglass"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "vencido",
+      "code": "expired",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Oferta vencida (reloj con insignia de equis)",
+      "fill": true,
+      "fillWhen": "en la lista de espera",
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [
+        "clock.badge.xmark"
+      ],
+      "replacesDrawings": [],
+      "note": "Insignia de equis sobre el reloj."
+    },
+    {
+      "name": "sin-conexion",
+      "code": "offline",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Sin internet",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "wifi.exclamationmark",
+        "wifi.slash"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "estrella",
+      "code": "star",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Lugar ofrecido en la lista de espera",
+      "fill": true,
+      "fillWhen": "en la lista de espera",
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [
+        "star.circle.fill"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "no-disponible",
+      "code": "unavailable",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "Función no disponible",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "nosign"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "mantenimiento",
+      "code": "maintenance",
+      "family": "estado",
+      "batch": 2,
+      "meaning": "En mantenimiento",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "wrench.and.screwdriver"
+      ],
+      "replacesDrawings": [],
+      "note": "Inclinado 45°."
+    },
+    {
+      "name": "basura",
+      "code": "trash",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Quitar, borrar",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 9",
+        "panel 12"
+      ]
+    },
+    {
+      "name": "documento",
+      "code": "document",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Solicitud, documento",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "doc.text"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "imagen",
+      "code": "image",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Bloque de imagen de una página del sitio",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 42"
+      ]
+    },
+    {
+      "name": "enlace",
+      "code": "link",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Bloque «Botón» de una página del sitio (un enlace)",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 43"
+      ]
+    },
+    {
+      "name": "titulo",
+      "code": "title",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Bloque de título de una página del sitio",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 40"
+      ]
+    },
+    {
+      "name": "texto",
+      "code": "text",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Bloque de texto de una página del sitio",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 41"
+      ]
+    },
+    {
+      "name": "lugar",
+      "code": "place",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Lugar, dirección, cómo llegar",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "sitio"
+      ],
+      "replaces": [
+        "mappin.and.ellipse"
+      ],
+      "replacesDrawings": [
+        "panel 27"
+      ]
+    },
+    {
+      "name": "telefono",
+      "code": "phone",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Llamar",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [
+        "phone"
+      ],
+      "replacesDrawings": [
+        "panel 45"
+      ],
+      "note": "Inclinado 45°."
+    },
+    {
+      "name": "sobre",
+      "code": "envelope",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Correo; base de su insignia",
+      "fill": false,
+      "uses": [],
+      "replaces": [],
+      "replacesDrawings": [],
+      "note": "No se usa solo: es la base de sobre-insignia."
+    },
+    {
+      "name": "sobre-insignia",
+      "code": "envelopeBadge",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Invitación que ya no sirve",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [
+        "envelope.badge"
+      ],
+      "replacesDrawings": [],
+      "note": "Insignia sin marca."
+    },
+    {
+      "name": "campana",
+      "code": "bell",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Notificación del teléfono, recordatorio",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 19"
+      ]
+    },
+    {
+      "name": "campana-insignia",
+      "code": "bellBadge",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Elegir qué avisos recibir (ajustes de notificaciones)",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [
+        "bell.badge"
+      ],
+      "replacesDrawings": [],
+      "note": "Insignia sin marca: hay algo nuevo."
+    },
+    {
+      "name": "billete",
+      "code": "cash",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Efectivo, taquilla, pago pendiente",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores",
+        "sitio"
+      ],
+      "replaces": [
+        "banknote"
+      ],
+      "replacesDrawings": [
+        "panel 33"
+      ],
+      "note": "No admite el trazo de 2.25: solo va con 1.75."
+    },
+    {
+      "name": "credencial",
+      "code": "credential",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Pase con nombre, gafete; acceso de Servidores",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "person.text.rectangle"
+      ],
+      "replacesDrawings": [
+        "panel D3"
+      ]
+    },
+    {
+      "name": "linterna",
+      "code": "flashlight",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Linterna apagada (botón para prenderla)",
+      "fill": true,
+      "fillWhen": "botón de la linterna",
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [
+        "flashlight.off.fill"
+      ],
+      "replacesDrawings": [],
+      "note": "Inclinada 45°; la apagada y la encendida ocupan el mismo lugar."
+    },
+    {
+      "name": "linterna-encendida",
+      "code": "flashlightOn",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Linterna prendida",
+      "fill": true,
+      "fillWhen": "botón de la linterna",
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [
+        "flashlight.on.fill"
+      ],
+      "replacesDrawings": [],
+      "note": "Inclinada 45°; la apagada y la encendida ocupan el mismo lugar."
+    },
+    {
+      "name": "sol",
+      "code": "sun",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Hoy; pestaña de Servidores",
+      "fill": true,
+      "fillWhen": "destino actual (pestaña Hoy)",
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [
+        "sun.max"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "series",
+      "code": "series",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Series de mensajes",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [
+        "rectangle.stack"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "reproducir",
+      "code": "play",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Reproducir, sobre una miniatura",
+      "fill": true,
+      "fillWhen": "sobre una miniatura",
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [
+        "play.fill"
+      ],
+      "replacesDrawings": []
+    },
+    {
+      "name": "reproducir-circulo",
+      "code": "playCircle",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Reproducir un episodio o un video",
+      "fill": true,
+      "fillWhen": "sobre un video",
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [
+        "play.circle.fill",
+        "play.circle"
+      ],
+      "replacesDrawings": [
+        "panel 39"
+      ]
+    },
+    {
+      "name": "video",
+      "code": "video",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Bloque de video de una página del sitio",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 25"
+      ]
+    },
+    {
+      "name": "persona-mas",
+      "code": "addPerson",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Gente nueva; invitar a alguien",
+      "fill": false,
+      "uses": [
+        "panel",
+        "Amistad"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel D2"
+      ]
+    },
+    {
+      "name": "eventos-hecho",
+      "code": "eventsDone",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Evento que ya terminó",
+      "fill": false,
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [
+        "calendar.badge.checkmark"
+      ],
+      "replacesDrawings": [],
+      "note": "Insignia de palomita sobre el calendario."
+    },
+    {
+      "name": "interruptor",
+      "code": "toggle",
+      "family": "objetos",
+      "batch": 2,
+      "meaning": "Funciones encendidas",
+      "fill": false,
+      "uses": [
+        "panel"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "panel 47"
+      ]
+    },
+    {
+      "name": "menos",
+      "code": "subtract",
+      "family": "senales",
+      "batch": 3,
+      "meaning": "Quitar uno (contador de la taquilla)",
+      "fill": false,
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "minus"
+      ],
+      "replacesDrawings": [
+        "dibujo 53 del lienzo (raya)"
+      ]
+    },
+    {
+      "name": "cancelar",
+      "code": "cancel",
+      "family": "senales",
+      "batch": 3,
+      "meaning": "Cancelar un registro («No puedo ir: cancelar registro»)",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "xmark.circle"
+      ],
+      "replacesDrawings": [
+        "dibujo 25 del lienzo (equis en círculo)"
+      ]
+    },
+    {
+      "name": "abrir-fuera",
+      "code": "openExternal",
+      "family": "senales",
+      "batch": 3,
+      "meaning": "Abre otra app o el navegador (al final de un botón o enlace)",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "arrow.up.right"
+      ],
+      "replacesDrawings": [
+        "dibujos 42 y 89 del lienzo (flecha en diagonal)"
+      ]
+    },
+    {
+      "name": "copiar",
+      "code": "copyToClipboard",
+      "family": "senales",
+      "batch": 3,
+      "meaning": "Copiar un enlace o un número",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "doc.on.doc"
+      ],
+      "replacesDrawings": [
+        "dibujo 66 del lienzo"
+      ]
+    },
+    {
+      "name": "pantalla-completa",
+      "code": "fullScreen",
+      "family": "senales",
+      "batch": 3,
+      "meaning": "Ver en pantalla completa (el mapa de un grupo)",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "arrow.up.left.and.arrow.down.right"
+      ],
+      "replacesDrawings": [
+        "dibujo 44 del lienzo (dos flechas)"
+      ]
+    },
+    {
+      "name": "entrar",
+      "code": "enter",
+      "family": "senales",
+      "batch": 3,
+      "meaning": "Entrar a un lugar, acceso (pareja de salir)",
+      "fill": false,
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "dibujo 83 del lienzo (puerta con flecha que entra)"
+      ]
+    },
+    {
+      "name": "lista",
+      "code": "list",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "Lista: ver la agenda, inscritos",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "Servidores"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "list.bullet"
+      ],
+      "replacesDrawings": [
+        "dibujos 41 y 49 del lienzo (lista con viñetas)"
+      ]
+    },
+    {
+      "name": "celular",
+      "code": "smartphone",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "El teléfono como aparato: «este teléfono», «¿tienes la app?» (llamar es telefono)",
+      "fill": false,
+      "uses": [
+        "Servidores",
+        "sitio"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "iphone"
+      ],
+      "replacesDrawings": [
+        "dibujos 57 y 93 del lienzo"
+      ],
+      "note": "El mismo cuerpo que vibrar."
+    },
+    {
+      "name": "vibrar",
+      "code": "vibrate",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "Vibrar y sonar al escanear",
+      "fill": false,
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "iphone.radiowaves.left.and.right"
+      ],
+      "replacesDrawings": [
+        "dibujo 88 del lienzo"
+      ]
+    },
+    {
+      "name": "tarjeta",
+      "code": "creditCard",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "Pagar con tarjeta de crédito o débito",
+      "fill": false,
+      "uses": [
+        "Amistad",
+        "sitio"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "creditcard"
+      ],
+      "replacesDrawings": [
+        "dibujo 27 del lienzo"
+      ]
+    },
+    {
+      "name": "terminal",
+      "code": "cardTerminal",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "Cobro con terminal (taquilla)",
+      "fill": false,
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "dibujo 55 del lienzo"
+      ]
+    },
+    {
+      "name": "caja",
+      "code": "offeringBox",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "Dar en persona, en las cajas de la iglesia",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [],
+      "replacesDrawings": [
+        "dibujo 59 del lienzo (caja de archivo)"
+      ],
+      "note": "La caja de ofrendas con el corazón de dar."
+    },
+    {
+      "name": "libro",
+      "code": "book",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "Libro («El libro del pastor»)",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "book"
+      ],
+      "replacesDrawings": [
+        "dibujo 76 del lienzo"
+      ],
+      "note": "Abierto, para no confundirse con mensajes (la Biblia cerrada con el triángulo)."
+    },
+    {
+      "name": "guardar",
+      "code": "save",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "Guardar un mensaje; con relleno, guardado",
+      "fill": true,
+      "fillWhen": "ya guardado",
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "bookmark",
+        "bookmark.fill"
+      ],
+      "replacesDrawings": [
+        "dibujo 71 del lienzo (marcador)"
+      ]
+    },
+    {
+      "name": "idioma",
+      "code": "language",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "Elegir idioma",
+      "fill": false,
+      "uses": [
+        "Amistad"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "globe"
+      ],
+      "replacesDrawings": [
+        "dibujo 78 del lienzo (globo)"
+      ]
+    },
+    {
+      "name": "grafica",
+      "code": "chart",
+      "family": "objetos",
+      "batch": 3,
+      "meaning": "Totales: asistencia y pagos",
+      "fill": false,
+      "uses": [
+        "Servidores"
+      ],
+      "replaces": [],
+      "wouldReplace": [
+        "chart.bar"
+      ],
+      "replacesDrawings": [
+        "dibujo 86 del lienzo (gráfica de barras)"
+      ]
+    }
   ],
   "kept": [
     {
       "what": "El regreso de la navegación",
-      "symbols": ["chevron.backward"],
+      "symbols": [
+        "chevron.backward"
+      ],
       "why": "Lo dibuja NavigationStack en cada pantalla a la que se llega con regreso. Cambiarlo pide esconder el botón del sistema en todas y se pierden el gesto de deslizar para regresar y su menú."
     },
     {
       "what": "La lupa y el borrar de un campo de búsqueda",
-      "symbols": ["magnifyingglass", "xmark.circle.fill"],
+      "symbols": [
+        "magnifyingglass",
+        "xmark.circle.fill"
+      ],
       "why": "Los dibuja el campo del sistema (.searchable) en Mensajes y en la lista de Servidores; la app no los pinta."
     },
     {
       "what": "La flecha de las filas de «Más»",
-      "symbols": ["chevron.forward"],
+      "symbols": [
+        "chevron.forward"
+      ],
       "why": "La pone List en las filas NavigationLink de «Más» (Amistad): es la fila nativa, a propósito desde el paso 1."
     },
     {
       "what": "El selector «Alcance» del equipo de Servidores",
-      "symbols": ["chevron.up.chevron.down", "checkmark"],
+      "symbols": [
+        "chevron.up.chevron.down",
+        "checkmark"
+      ],
       "why": "Es un Picker sin estilo, que iOS dibuja como menú: la flecha doble del botón y la palomita de la opción elegida son suyas. El control se queda como está (los demás Picker son segmentados y no llevan símbolos)."
     },
     {
       "what": "El calendario de una fecha y el contador",
-      "symbols": ["chevron.left", "chevron.right", "plus", "minus"],
+      "symbols": [
+        "chevron.left",
+        "chevron.right",
+        "plus",
+        "minus"
+      ],
       "why": "Los dibujan DatePicker (las flechas del mes del calendario de «Vence», en el equipo de Servidores; las fechas de nacimiento van en rueda, sin símbolos) y Stepper (más y menos, al anotarse en la lista de espera)."
     },
     {

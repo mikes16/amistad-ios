@@ -53,10 +53,32 @@ struct IconTests {
         #expect(Set(sets.map { String($0.dropLast(".imageset".count)) }) == names)
     }
 
-    @Test func theSetHasSeventyFiveIconsAndTwentyNineFills() {
-        #expect(AmistadIcon.allCases.count == 75)
-        #expect(AmistadIcon.allCases.filter(\.hasFill).count == 29)
+    @Test func theSetHasNinetyOneIconsAndThirtyFills() {
+        #expect(AmistadIcon.allCases.count == 91)
+        #expect(AmistadIcon.allCases.filter(\.hasFill).count == 30)
+        #expect(AmistadIcon.allCases.count + AmistadIcon.allCases.filter(\.hasFill).count == 121)
         #expect(Set(AmistadIcon.allCases.map(\.assetName)).count == AmistadIcon.allCases.count)
+    }
+
+    /// La tabla del juego (`Design/Icons/icons.json`, la misma que lee el programa que dibuja los SVG) nombra los mismos
+    /// iconos que el tipo, con el mismo caso y el mismo relleno.
+    @Test func theTableOfTheSetListsTheSameIcons() throws {
+        let data = try Data(contentsOf: Self.design.appendingPathComponent("icons.json"))
+        let json = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let rows = try #require(json["icons"] as? [[String: Any]])
+        var table: [String: (code: String, fill: Bool)] = [:]
+        for row in rows {
+            let name = try #require(row["name"] as? String)
+            let code = try #require(row["code"] as? String)
+            let fill = try #require(row["fill"] as? Bool)
+            table[name] = (code: code, fill: fill)
+        }
+        #expect(table.count == AmistadIcon.allCases.count)
+        for icon in AmistadIcon.allCases {
+            let row = try #require(table[icon.assetName], "icons.json no tiene \(icon.assetName)")
+            #expect(row.code == "\(icon)", "\(icon.assetName): el caso en icons.json es \(row.code)")
+            #expect(row.fill == icon.hasFill, "\(icon.assetName): fill")
+        }
     }
 
     /// La pestaña elegida va en relleno: las de las dos apps lo tienen, menos «Más» (`menu`), que no lo tiene a propósito.

@@ -7,71 +7,71 @@
 /// `AmistadDesign`, con su conjunto del catálogo: `assetName` es el contorno (sin elegir) y `filledAssetName`, el
 /// relleno (elegido o estado), si lo tiene.
 public enum AmistadIcon: String, CaseIterable, Sendable {
-    /// Inicio: la pestaña de Amistad. Reemplaza a `house`.
+    /// La pantalla de Inicio; pestaña Inicio. También la casa dentro del marcador del mapa de un grupo (domicilio): no hay icono aparte de casa. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel. Equivale a `house` de SF Symbols.
     case home = "inicio"
-    /// Eventos y fechas: la pestaña, un campo de fecha, el horario de un grupo. Reemplaza a `calendar`.
+    /// Eventos, fechas y campos de fecha; pestaña Eventos. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel. Equivale a `calendar` de SF Symbols.
     case events = "eventos"
-    /// Boletos y registros. Reemplaza a `ticket`.
+    /// Boletos y registros, Mis eventos. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel. Equivale a `ticket` de SF Symbols.
     case tickets = "boletos"
-    /// Avisos (el megáfono). Reemplaza a `bell`.
+    /// Avisos de la iglesia (megáfono). Megáfono inclinado 12°. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel. Equivale a `bell` de SF Symbols.
     case announcements = "avisos"
-    /// Formularios (panel).
+    /// Formularios e inscripciones. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel.
     case forms = "formularios"
-    /// Grupos: la pestaña y la lista. Reemplaza a `person.2`.
+    /// Grupos de Amistad; pestaña Grupos. Un techo sobre tres personas, no una casa con gente adentro. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel. Equivale a `person.2` de SF Symbols.
     case groups = "grupos"
-    /// Contenido (panel).
+    /// Contenido y páginas del sitio. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel.
     case content = "contenido"
-    /// Mensajes: la pestaña y la lista. Reemplaza a `play.rectangle`.
+    /// Mensajes en video; pestaña Mensajes. Rehecho después de la tanda 1: la Biblia con el canto de las hojas (variante C). Relleno — elegido: el destino actual en la barra inferior o en el menú del panel. Equivale a `play.rectangle` de SF Symbols.
     case messages = "mensajes"
-    /// Una persona: la cuenta, la pestaña Yo, quien dirige un grupo. Reemplaza a `person.crop.circle`, `person` y `person.2`.
+    /// Una persona, la cuenta; pestaña Yo de Servidores, «Lo dirige» Relleno — elegido: el destino actual en la barra inferior o en el menú del panel. Equivale a `person.crop.circle`, `person` y `person.2` de SF Symbols.
     case person = "personas"
-    /// Mi familia y sus invitaciones. Reemplaza a `person.2`.
+    /// Mi familia e invitaciones a la familia. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel. Equivale a `person.2` de SF Symbols.
     case family = "familia"
-    /// Bitácora (panel).
+    /// Bitácora de cambios. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel.
     case auditLog = "bitacora"
-    /// Ajustes (panel).
+    /// Ajustes. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel.
     case settings = "ajustes"
-    /// En vivo.
+    /// Transmisión en vivo. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel.
     case live = "en-vivo"
-    /// Escanear boletos. Reemplaza a `qrcode.viewfinder`.
+    /// Escanear boletos y pases. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel. Equivale a `qrcode.viewfinder` de SF Symbols.
     case scan = "escanear"
-    /// Dar (atajo de Inicio).
+    /// Dar. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel.
     case give = "dar"
-    /// Soy nuevo (atajo de Inicio).
+    /// Soy nuevo, primeros pasos. Mano inclinada 12°. Relleno — elegido: el destino actual en la barra inferior o en el menú del panel.
     case newHere = "soy-nuevo"
-    /// Agregar, nuevo. En las filas «Agregar a alguien» y «Agregar a otra persona» el círculo lo pone la fila (IconCircle con aro), no el icono. Reemplaza a `plus.circle` y `plus`.
+    /// Agregar, nuevo. En iPhone, en las filas «Agregar a alguien» y «Agregar a otra persona» el círculo lo pone la fila (IconCircle con aro), no el icono. Equivale a `plus.circle` y `plus` de SF Symbols.
     case add = "mas"
-    /// Cerrar un diálogo o quitar una selección.
+    /// Cerrar una hoja o un diálogo; quitar una selección o borrar lo escrito.
     case close = "cerrar"
-    /// Listo, guardado, incluido. Reemplaza a `checkmark`.
+    /// Listo, guardado, incluido. Equivale a `checkmark` de SF Symbols.
     case checkmark = "palomita"
     /// Subir de lugar en una lista ordenada.
     case arrowUp = "flecha-arriba"
-    /// Bajar de lugar en una lista ordenada.
+    /// Bajar de lugar.
     case arrowDown = "flecha-abajo"
-    /// Regresar (panel).
+    /// Regresar en el panel y en el sitio, junto al texto («Volver a eventos»).
     case arrowLeft = "flecha-izquierda"
-    /// Seguir, ir. Reemplaza a `arrow.right`.
+    /// Seguir, ir: al final de un botón. Equivale a `arrow.right` de SF Symbols.
     case arrowRight = "flecha-derecha"
     /// Abrir una sección plegable.
     case chevronDown = "galon-abajo"
-    /// Atrás, en un paso de un flujo. Reemplaza a `chevron.left`.
+    /// Regresar en las apps (botón del encabezado). Equivale a `chevron.left` de SF Symbols.
     case chevronLeft = "galon-izquierda"
-    /// Lleva a otra pantalla (al final de una fila). Reemplaza a `chevron.right`.
+    /// Lleva a otra pantalla. Equivale a `chevron.right` de SF Symbols.
     case chevronRight = "galon-derecha"
-    /// Más acciones. Reemplaza a `ellipsis.circle`.
+    /// Más acciones. Equivale a `ellipsis.circle` de SF Symbols.
     case ellipsis = "tres-puntos"
-    /// Menú; la pestaña Más (sin relleno: elegida usa el mismo dibujo). Reemplaza a `line.3.horizontal`.
+    /// Menú; pestaña Más. Sin relleno: la pestaña Más elegida usa el mismo dibujo y la distingue el tinte. Equivale a `line.3.horizontal` de SF Symbols.
     case menu = "menu"
-    /// Buscar. Reemplaza a `magnifyingglass`.
+    /// Buscar. Equivale a `magnifyingglass` de SF Symbols.
     case search = "buscar"
     /// Filtros.
     case filter = "filtrar"
-    /// Subir un archivo (foto, imagen).
+    /// Subir un archivo o lo pendiente.
     case upload = "subir"
-    /// Bajar un archivo; actualizar la app. Reemplaza a `arrow.down.app`.
+    /// Bajar un archivo o una lista; actualizar la app. Equivale a `arrow.down.app` de SF Symbols.
     case download = "descargar"
-    /// Compartir. Reemplaza a `square.and.arrow.up`.
+    /// Compartir con la hoja del sistema. Equivale a `square.and.arrow.up` de SF Symbols.
     case share = "compartir"
     /// Reintentar, volver a traer.
     case reload = "recargar"
@@ -79,84 +79,116 @@ public enum AmistadIcon: String, CaseIterable, Sendable {
     case swap = "intercambiar"
     /// Enviar un aviso ahora.
     case send = "enviar"
-    /// Cerrar sesión; la sesión terminó. Reemplaza a `person.crop.circle.badge.exclamationmark`.
+    /// Cerrar sesión; la sesión terminó. Equivale a `person.crop.circle.badge.exclamationmark` de SF Symbols.
     case signOut = "salir"
-    /// Hecho, confirmado; relleno: elegido. Reemplaza a `checkmark.circle.fill` y `checkmark.circle`.
+    /// Hecho, confirmado. Relleno — lo confirmado o ya registrado; la opción elegida. Equivale a `checkmark.circle.fill` y `checkmark.circle` de SF Symbols.
     case done = "hecho"
-    /// Opción sin elegir; al elegirla pasa a hecho con relleno. Reemplaza a `circle`.
+    /// Opción sin elegir (elegida pasa a hecho con relleno). Opción sin elegir; la elegida es hecho con relleno. Equivale a `circle` de SF Symbols.
     case unselected = "elegir"
-    /// Atención, algo salió mal. Reemplaza a `exclamationmark.triangle`.
+    /// Atención, algo salió mal. Relleno — resultado del escáner. Equivale a `exclamationmark.triangle` de SF Symbols.
     case warning = "alerta"
-    /// Información. Reemplaza a `info.circle`.
+    /// Información. Relleno — aviso destacado. Equivale a `info.circle` de SF Symbols.
     case info = "informacion"
-    /// Error de un dato.
+    /// Error de un dato. Relleno — resultado del escáner.
     case error = "error"
-    /// Permiso concedido. Reemplaza a `checkmark.shield`.
+    /// Permiso concedido. Relleno — permiso concedido. Equivale a `checkmark.shield` de SF Symbols.
     case protected = "protegido"
-    /// Privado, sin acceso. Reemplaza a `lock`.
+    /// Privado, sin acceso, pago seguro. Equivale a `lock` de SF Symbols.
     case lock = "candado"
-    /// Hora. Reemplaza a `clock`.
+    /// Hora. Equivale a `clock` de SF Symbols.
     case clock = "reloj"
-    /// En espera, pendiente. Reemplaza a `hourglass`.
+    /// En espera, pendiente. Relleno — en la lista de espera. Equivale a `hourglass` de SF Symbols.
     case hourglass = "reloj-de-arena"
-    /// Oferta vencida (reloj con insignia de equis). Reemplaza a `clock.badge.xmark`.
+    /// Oferta vencida (reloj con insignia de equis). Insignia de equis sobre el reloj. Relleno — en la lista de espera. Equivale a `clock.badge.xmark` de SF Symbols.
     case expired = "vencido"
-    /// Sin internet. Reemplaza a `wifi.exclamationmark` y `wifi.slash`.
+    /// Sin internet. Equivale a `wifi.exclamationmark` y `wifi.slash` de SF Symbols.
     case offline = "sin-conexion"
-    /// Lugar ofrecido (lista de espera). Reemplaza a `star.circle.fill`.
+    /// Lugar ofrecido en la lista de espera. Relleno — en la lista de espera. Equivale a `star.circle.fill` de SF Symbols.
     case star = "estrella"
-    /// Función no disponible. Reemplaza a `nosign`.
+    /// Función no disponible. Equivale a `nosign` de SF Symbols.
     case unavailable = "no-disponible"
-    /// En mantenimiento. Reemplaza a `wrench.and.screwdriver`.
+    /// En mantenimiento. Inclinado 45°. Equivale a `wrench.and.screwdriver` de SF Symbols.
     case maintenance = "mantenimiento"
     /// Quitar, borrar.
     case trash = "basura"
-    /// Solicitud, documento. Reemplaza a `doc.text`.
+    /// Solicitud, documento. Equivale a `doc.text` de SF Symbols.
     case document = "documento"
-    /// Bloque de imagen (panel).
+    /// Bloque de imagen de una página del sitio.
     case image = "imagen"
-    /// Enlace (el bloque Botón del panel).
+    /// Bloque «Botón» de una página del sitio (un enlace).
     case link = "enlace"
-    /// Bloque de título (panel).
+    /// Bloque de título de una página del sitio.
     case title = "titulo"
-    /// Bloque de texto (panel).
+    /// Bloque de texto de una página del sitio.
     case text = "texto"
-    /// Lugar, dirección. Reemplaza a `mappin.and.ellipse`.
+    /// Lugar, dirección, cómo llegar. Equivale a `mappin.and.ellipse` de SF Symbols.
     case place = "lugar"
-    /// Llamar; el celular. Reemplaza a `phone`.
+    /// Llamar. Inclinado 45°. Equivale a `phone` de SF Symbols.
     case phone = "telefono"
-    /// Correo, invitación (la base de su insignia).
+    /// Correo; base de su insignia. No se usa solo: es la base de sobre-insignia.
     case envelope = "sobre"
-    /// Invitación que ya no sirve. Reemplaza a `envelope.badge`.
+    /// Invitación que ya no sirve. Insignia sin marca. Equivale a `envelope.badge` de SF Symbols.
     case envelopeBadge = "sobre-insignia"
-    /// Notificación del teléfono.
+    /// Notificación del teléfono, recordatorio.
     case bell = "campana"
-    /// Ajustes de notificaciones. Reemplaza a `bell.badge`.
+    /// Elegir qué avisos recibir (ajustes de notificaciones). Insignia sin marca: hay algo nuevo. Equivale a `bell.badge` de SF Symbols.
     case bellBadge = "campana-insignia"
-    /// Efectivo, vender en puerta, pagos. Reemplaza a `banknote`.
+    /// Efectivo, taquilla, pago pendiente. No admite el trazo de 2.25: solo va con 1.75. Equivale a `banknote` de SF Symbols.
     case cash = "billete"
-    /// Pase con nombre; acceso de Servidores. Reemplaza a `person.text.rectangle`.
+    /// Pase con nombre, gafete; acceso de Servidores. Equivale a `person.text.rectangle` de SF Symbols.
     case credential = "credencial"
-    /// Linterna apagada (el botón para prenderla). Reemplaza a `flashlight.off.fill`.
+    /// Linterna apagada (botón para prenderla). Inclinada 45°; la apagada y la encendida ocupan el mismo lugar. Relleno — botón de la linterna. Equivale a `flashlight.off.fill` de SF Symbols.
     case flashlight = "linterna"
-    /// Linterna prendida. Reemplaza a `flashlight.on.fill`.
+    /// Linterna prendida. Inclinada 45°; la apagada y la encendida ocupan el mismo lugar. Relleno — botón de la linterna. Equivale a `flashlight.on.fill` de SF Symbols.
     case flashlightOn = "linterna-encendida"
-    /// Hoy: la pestaña de Servidores. Reemplaza a `sun.max`.
+    /// Hoy; pestaña de Servidores. Relleno — destino actual (pestaña Hoy). Equivale a `sun.max` de SF Symbols.
     case sun = "sol"
-    /// Series de mensajes. Reemplaza a `rectangle.stack`.
+    /// Series de mensajes. Equivale a `rectangle.stack` de SF Symbols.
     case series = "series"
-    /// Reproducir (sobre una miniatura). Reemplaza a `play.fill`.
+    /// Reproducir, sobre una miniatura. Relleno — sobre una miniatura. Equivale a `play.fill` de SF Symbols.
     case play = "reproducir"
-    /// Reproducir un episodio o un video. Reemplaza a `play.circle.fill` y `play.circle`.
+    /// Reproducir un episodio o un video. Relleno — sobre un video. Equivale a `play.circle.fill` y `play.circle` de SF Symbols.
     case playCircle = "reproducir-circulo"
-    /// Bloque de video (panel).
+    /// Bloque de video de una página del sitio.
     case video = "video"
-    /// Gente nueva, invitar a alguien.
+    /// Gente nueva; invitar a alguien.
     case addPerson = "persona-mas"
-    /// Evento que ya terminó (calendario con insignia de palomita). Reemplaza a `calendar.badge.checkmark`.
+    /// Evento que ya terminó. Insignia de palomita sobre el calendario. Equivale a `calendar.badge.checkmark` de SF Symbols.
     case eventsDone = "eventos-hecho"
-    /// Funciones encendidas (panel).
+    /// Funciones encendidas.
     case toggle = "interruptor"
+    /// Quitar uno (contador de la taquilla). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `minus`.
+    case subtract = "menos"
+    /// Cancelar un registro («No puedo ir: cancelar registro»). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `xmark.circle`.
+    case cancel = "cancelar"
+    /// Abre otra app o el navegador (al final de un botón o enlace). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `arrow.up.right`.
+    case openExternal = "abrir-fuera"
+    /// Copiar un enlace o un número. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `doc.on.doc`.
+    case copyToClipboard = "copiar"
+    /// Ver en pantalla completa (el mapa de un grupo). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `arrow.up.left.and.arrow.down.right`.
+    case fullScreen = "pantalla-completa"
+    /// Entrar a un lugar, acceso (pareja de salir).
+    case enter = "entrar"
+    /// Lista: ver la agenda, inscritos. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `list.bullet`.
+    case list = "lista"
+    /// El teléfono como aparato: «este teléfono», «¿tienes la app?» (llamar es telefono). El mismo cuerpo que vibrar. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `iphone`.
+    case smartphone = "celular"
+    /// Vibrar y sonar al escanear. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `iphone.radiowaves.left.and.right`.
+    case vibrate = "vibrar"
+    /// Pagar con tarjeta de crédito o débito. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `creditcard`.
+    case creditCard = "tarjeta"
+    /// Cobro con terminal (taquilla).
+    case cardTerminal = "terminal"
+    /// Dar en persona, en las cajas de la iglesia. La caja de ofrendas con el corazón de dar.
+    case offeringBox = "caja"
+    /// Libro («El libro del pastor»). Abierto, para no confundirse con mensajes (la Biblia cerrada con el triángulo). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `book`.
+    case book = "libro"
+    /// Guardar un mensaje; con relleno, guardado. Relleno — ya guardado. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `bookmark` y `bookmark.fill`.
+    case save = "guardar"
+    /// Elegir idioma. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `globe`.
+    case language = "idioma"
+    /// Totales: asistencia y pagos. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `chart.bar`.
+    case chart = "grafica"
 
     /// Si tiene versión rellena (`<nombre>-relleno`). Las señales de interfaz (flechas, más, buscar…) no la
     /// tienen.
@@ -164,13 +196,14 @@ public enum AmistadIcon: String, CaseIterable, Sendable {
         switch self {
         case .home, .events, .tickets, .announcements, .forms, .groups, .content, .messages, .person, .family, .auditLog,
              .settings, .live, .scan, .give, .newHere, .done, .warning, .info, .error, .protected, .hourglass, .expired,
-             .star, .flashlight, .flashlightOn, .sun, .play, .playCircle:
+             .star, .flashlight, .flashlightOn, .sun, .play, .playCircle, .save:
             return true
         case .add, .close, .checkmark, .arrowUp, .arrowDown, .arrowLeft, .arrowRight, .chevronDown, .chevronLeft,
              .chevronRight, .ellipsis, .menu, .search, .filter, .upload, .download, .share, .reload, .swap, .send, .signOut,
              .unselected, .lock, .clock, .offline, .unavailable, .maintenance, .trash, .document, .image, .link, .title,
              .text, .place, .phone, .envelope, .envelopeBadge, .bell, .bellBadge, .cash, .credential, .series, .video,
-             .addPerson, .eventsDone, .toggle:
+             .addPerson, .eventsDone, .toggle, .subtract, .cancel, .openExternal, .copyToClipboard, .fullScreen, .enter,
+             .list, .smartphone, .vibrate, .creditCard, .cardTerminal, .offeringBox, .book, .language, .chart:
             return false
         }
     }
