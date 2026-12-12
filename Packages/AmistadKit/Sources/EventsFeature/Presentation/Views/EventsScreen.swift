@@ -43,9 +43,9 @@ public struct EventsScreen: View {
                         isLoading: model.state.isLoading,
                         errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
-                        errorSymbol: model.state.error?.symbol,
+                        errorIcon: model.state.error?.icon,
                         emptyTitle: "No hay eventos próximos",
-                        emptySymbol: "calendar",
+                        emptyIcon: .events,
                         retry: { Task { await model.load() } }
                     )
                 }

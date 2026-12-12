@@ -106,12 +106,12 @@ public struct TicketScreen: View {
                 StatusTag(shared)
             }
             if model.isOffline {
-                Label("Sin conexión: el boleto abre sin internet", systemImage: "wifi.slash")
+                Label("Sin conexión: el boleto abre sin internet", icon: .offline)
                     .textStyle(.caption)
                     .foregroundStyle(palette.inkMuted)
             }
             ForEach(content.entries, id: \.self) { entry in
-                Label(entry, systemImage: "checkmark.circle")
+                Label(entry, icon: .done)
                     .textStyle(.caption)
                     .foregroundStyle(palette.inkMuted)
             }
@@ -124,7 +124,7 @@ public struct TicketScreen: View {
     private var actions: some View {
         if model.showsWallet {
             if model.isInWallet {
-                Label("Ya está en tu Apple Wallet", systemImage: "checkmark.circle.fill")
+                Label("Ya está en tu Apple Wallet", icon: .done, filled: true)
                     .textStyle(.bodyStrong)
                     .foregroundStyle(palette.ink)
             } else {
@@ -140,7 +140,7 @@ public struct TicketScreen: View {
                 if model.isSharing {
                     ProgressView()
                 } else {
-                    Label("Compartir boleto", systemImage: "square.and.arrow.up")
+                    Label("Compartir boleto", icon: .share)
                 }
             }
             .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))

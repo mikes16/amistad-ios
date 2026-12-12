@@ -26,7 +26,7 @@ public struct MessagesScreen: View {
                         open(.seriesList)
                     } label: {
                         ListRow(title: "Series", subtitle: "Mensajes en orden, episodio por episodio") {
-                            Image(systemName: "rectangle.stack")
+                            IconImage(.series)
                                 .foregroundStyle(palette.brandText)
                         } trailing: {
                             RowChevron()
@@ -52,9 +52,9 @@ public struct MessagesScreen: View {
                         isLoading: model.state.isLoading,
                         errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
-                        errorSymbol: model.state.error?.symbol,
+                        errorIcon: model.state.error?.icon,
                         emptyTitle: model.emptyText,
-                        emptySymbol: "play.rectangle",
+                        emptyIcon: .messages,
                         retry: { Task { await model.load() } }
                     )
                 } else {
@@ -87,7 +87,7 @@ public struct MessagesScreen: View {
                 Menu {
                     Button("Borrar lo que vi", role: .destructive) { confirmsClear = true }
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    IconImage(.ellipsis, size: .toolbar)
                 }
                 .accessibilityLabel("Más opciones")
             }

@@ -26,7 +26,7 @@ public struct HomeScreen<ContinueWatching: View>: View {
                     sections(content)
                 } else if let error = model.state.error {
                     ContentUnavailableView {
-                        Label(error.title, systemImage: error.symbol)
+                        Label(error.title, icon: error.icon, size: .emptyState)
                     } description: {
                         Text(error.message)
                     } actions: {
@@ -65,8 +65,7 @@ public struct HomeScreen<ContinueWatching: View>: View {
                     if let name = model.accountName {
                         Avatar(name: name)
                     } else {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 24))
+                        IconImage(.person, size: .system(size: 24))
                             .foregroundStyle(palette.ink)
                     }
                 }

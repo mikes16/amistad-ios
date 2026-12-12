@@ -34,7 +34,7 @@ public struct WaitlistJoinSheet: View {
                                     model.selectSession(option.id)
                                 } label: {
                                     ListRow(title: option.title, subtitle: option.subtitle) {
-                                        Image(systemName: model.sessionId == option.id ? "checkmark.circle.fill" : "circle")
+                                        IconImage(model.sessionId == option.id ? .done : .unselected, filled: model.sessionId == option.id)
                                             .foregroundStyle(model.sessionId == option.id ? palette.brand : palette.borderStrong)
                                     } trailing: {
                                         EmptyView()

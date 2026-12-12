@@ -44,13 +44,13 @@ struct AppErrorTests {
     }
 
     @Test func theIconComesFromTheKindOfError() {
-        #expect(AppError(.offline).symbol == "wifi.exclamationmark")
+        #expect(AppError(.offline).icon == .offline)
         let others: [AppError] = [
             AppError(.failed), AppError(.failed, code: "rate_limited"), AppError(.failed, code: "feature_disabled"),
             AppError(.maintenance), AppError(.updateRequired), AppError(.unauthenticated), AppError(.sessionUnverified),
         ]
         for error in others {
-            #expect(error.symbol != "wifi.exclamationmark", "\(error)")
+            #expect(error.icon != .offline, "\(error)")
         }
         #expect(AppError(.offline).title == "Sin conexión")
         #expect(AppError(.failed).title == "No se pudo cargar")

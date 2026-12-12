@@ -56,7 +56,7 @@ public struct RegistrationBar: View {
                         .textStyle(.bodyStrong)
                         .foregroundStyle(palette.ink)
                 } icon: {
-                    Image(systemName: "checkmark.circle.fill")
+                    IconImage(.done, filled: true)
                         .foregroundStyle(palette.success)
                 }
                 HStack(spacing: Space.s10) {
@@ -94,13 +94,13 @@ public struct RegistrationBar: View {
                 Button("Anotarme en la lista de espera") { model.joinWaitlist() }
                     .buttonStyle(.amistad(.tonal, height: .medium, fullWidth: true))
             case .waiting(let text):
-                waitlistLine(text, symbol: "hourglass")
+                waitlistLine(text, icon: .hourglass)
             case .offered(let text):
-                waitlistLine(text, symbol: "star.circle.fill")
+                waitlistLine(text, icon: .star)
                 Button("Registrarme ahora") { model.acceptOffer() }
                     .buttonStyle(.amistad(.primary, height: .medium, fullWidth: true))
             case .offerExpired(let text):
-                waitlistLine(text, symbol: "clock.badge.xmark")
+                waitlistLine(text, icon: .expired)
             }
             ForEach(model.otherWaitlistEntries, id: \.self) { other in
                 Text(other)
@@ -115,14 +115,15 @@ public struct RegistrationBar: View {
         }
     }
 
-    private func waitlistLine(_ text: String, symbol: String) -> some View {
+    private func waitlistLine(_ text: String, icon: AmistadIcon) -> some View {
         HStack(spacing: Space.s10) {
             Label {
                 Text(text)
                     .textStyle(.bodyStrong)
                     .foregroundStyle(palette.ink)
             } icon: {
-                Image(systemName: symbol)
+                // Los tres de la lista de espera (en espera, ofrecido, vencido) van en relleno: comparten renglón.
+                IconImage(icon, filled: true)
                     .foregroundStyle(palette.brandText)
             }
             Spacer(minLength: 0)

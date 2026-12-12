@@ -53,7 +53,7 @@ public struct RegistrationFlowScreen: View {
                         Button {
                             model.back()
                         } label: {
-                            Label("Atrás", systemImage: "chevron.left")
+                            Label("Atrás", icon: .chevronLeft, size: .toolbar)
                         }
                     }
                 }
@@ -150,15 +150,15 @@ public struct RegistrationFlowScreen: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, Space.s28)
         case .failed(let error):
-            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "person.2") {
+            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorIcon: error.icon, emptyTitle: "", emptyIcon: .family) {
                 Task { await model.loadFamily() }
             }
         case .empty:
-            ContentUnavailableView(
-                "Tu cuenta todavía no tiene familia",
-                systemImage: "person.2",
-                description: Text("Para registrar a alguien desde la app, tu cuenta necesita su familia. Pide ayuda en la iglesia.")
-            )
+            ContentUnavailableView {
+                Label("Tu cuenta todavía no tiene familia", icon: .family, size: .emptyState)
+            } description: {
+                Text("Para registrar a alguien desde la app, tu cuenta necesita su familia. Pide ayuda en la iglesia.")
+            }
         case .loaded:
             VStack(alignment: .leading, spacing: Space.s10) {
                 if let added = model.addedMemberProblem {
@@ -224,7 +224,8 @@ public struct RegistrationFlowScreen: View {
         if let addPerson {
             Button(action: addPerson) {
                 ListRow(title: "Agregar a otra persona") {
-                    Image(systemName: "plus.circle")
+                    // El círculo de `plus.circle` lo pone la fila: un aro del tamaño del símbolo.
+                    IconCircle(.add, style: .ring)
                         .foregroundStyle(palette.brandText)
                 } trailing: {
                     EmptyView()
@@ -244,7 +245,7 @@ public struct RegistrationFlowScreen: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, Space.s28)
         case .failed(let error):
-            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "ticket") {
+            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorIcon: error.icon, emptyTitle: "", emptyIcon: .tickets) {
                 Task { await model.loadQuote() }
             }
         case .loaded(let quote):
@@ -326,7 +327,7 @@ public struct RegistrationFlowScreen: View {
                             .textStyle(.bodyStrong)
                             .foregroundStyle(palette.ink)
                     } icon: {
-                        Image(systemName: "clock")
+                        IconImage(.clock)
                             .foregroundStyle(palette.brandText)
                     }
                 }
@@ -368,7 +369,7 @@ public struct RegistrationFlowScreen: View {
             case .cancelled:
                 Banner("Cancelamos tu registro. Los lugares quedaron libres.", tone: .info)
             }
-            Label("Amistad no guarda los datos de tu tarjeta.", systemImage: "lock")
+            Label("Amistad no guarda los datos de tu tarjeta.", icon: .lock)
                 .textStyle(.caption)
                 .foregroundStyle(palette.inkMuted)
         }
@@ -384,7 +385,7 @@ public struct RegistrationFlowScreen: View {
                             .textStyle(.bodyStrong)
                             .foregroundStyle(palette.ink)
                     } icon: {
-                        Image(systemName: "checkmark.circle.fill")
+                        IconImage(.done, filled: true)
                             .foregroundStyle(palette.success)
                     }
                 } else {
@@ -528,8 +529,7 @@ private struct SelectionMark: View {
     let isSelected: Bool
 
     var body: some View {
-        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .font(.title3)
+        IconImage(isSelected ? .done : .unselected, filled: isSelected, size: .system(.title3))
             .foregroundStyle(isSelected ? palette.brand : palette.borderStrong)
             .accessibilityHidden(true)
     }

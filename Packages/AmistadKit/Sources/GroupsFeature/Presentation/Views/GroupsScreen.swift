@@ -49,9 +49,9 @@ public struct GroupsScreen: View {
                         isLoading: model.state.isLoading,
                         errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
-                        errorSymbol: model.state.error?.symbol,
+                        errorIcon: model.state.error?.icon,
                         emptyTitle: model.emptyText,
-                        emptySymbol: "person.2",
+                        emptyIcon: .groups,
                         retry: { Task { await model.load() } }
                     )
                 }

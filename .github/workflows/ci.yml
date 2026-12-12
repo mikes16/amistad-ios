@@ -49,6 +49,26 @@ jobs:
         run: |
           python3 scripts/generate_tokens.py
           git diff --exit-code -- Packages/AmistadKit/Sources/AmistadDesign/Tokens.generated.swift
+      # Los iconos propios (Design/Icons/): el catálogo de AmistadDesign, el tipo AmistadIcon y la tabla del README
+      # salen de los SVG. Con `git status` y no `git diff`: un conjunto nuevo sin commitear también cuenta.
+      - name: El generador de iconos se prueba a sí mismo
+        run: python3 scripts/generate_icons.py --self-test
+      - name: Los iconos generados están al día
+        run: |
+          python3 scripts/generate_icons.py
+          cambios=$(git status --porcelain -- Design/Icons Packages/AmistadKit/Sources/AmistadDesign/Resources Packages/AmistadKit/Sources/AmistadCore/Icons)
+          if [ -n "$cambios" ]; then
+            echo "$cambios"
+            git diff -- Design/Icons Packages/AmistadKit/Sources/AmistadDesign/Resources Packages/AmistadKit/Sources/AmistadCore/Icons
+            echo "::error::Los iconos generados no están al día: corre python3 scripts/generate_icons.py y commitea lo que cambie."
+            exit 1
+          fi
+      # Ningún símbolo del sistema nombrado fuera de la lista de los que se quedan, ningún conjunto del catálogo de
+      # iconos nombrado a mano, cada caso con su conjunto y el catálogo igual a los SVG.
+      - name: La revisión de iconos se prueba a sí misma
+        run: python3 scripts/check_icons.py --self-test
+      - name: Las apps usan los iconos propios
+        run: python3 scripts/check_icons.py
       # Sin el schema de la API (este repositorio es público) no se validan las operaciones: solo que cada
       # una tenga sus dos respuestas de ejemplo, que estas tengan la forma de su selección y que ninguna
       # traiga una lista vacía.

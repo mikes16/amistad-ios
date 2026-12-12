@@ -126,8 +126,7 @@ struct ServiceGateScreen: View {
     var body: some View {
         ScrollView {
             VStack(spacing: Space.s20) {
-                Image(systemName: symbol)
-                    .font(.system(.largeTitle))
+                IconImage(icon, size: .system(.largeTitle))
                     .foregroundStyle(palette.brandText)
                     .accessibilityHidden(true)
                 Text(title)
@@ -200,10 +199,10 @@ struct ServiceGateScreen: View {
         }
     }
 
-    private var symbol: String {
+    private var icon: AmistadIcon {
         switch block {
-        case .maintenance: AppError(.maintenance).symbol
-        case .updateRequired: AppError(.updateRequired).symbol
+        case .maintenance: AppError(.maintenance).icon
+        case .updateRequired: AppError(.updateRequired).icon
         }
     }
 }

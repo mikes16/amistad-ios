@@ -50,7 +50,7 @@ public struct EventDetailScreen<Registration: View>: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let error):
-            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "calendar") {
+            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorIcon: error.icon, emptyTitle: "", emptyIcon: .events) {
                 Task { await model.load() }
             }
         case .loaded(let detail):
@@ -121,7 +121,7 @@ public struct EventDetailScreen<Registration: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(detail.days) { day in
                 ListRow(title: day.title, subtitle: Self.subtitle(of: day)) {
-                    Image(systemName: "calendar")
+                    IconImage(.events)
                         .foregroundStyle(palette.inkMuted)
                 } trailing: {
                     EmptyView()
@@ -143,7 +143,7 @@ public struct EventDetailScreen<Registration: View>: View {
             }
             if let place = detail.place {
                 ListRow(title: place.title, subtitle: place.subtitle) {
-                    Image(systemName: "mappin.and.ellipse")
+                    IconImage(.place)
                         .foregroundStyle(palette.inkMuted)
                 } trailing: {
                     EmptyView()
@@ -223,7 +223,7 @@ public struct EventDetailScreen<Registration: View>: View {
                             .textStyle(.body)
                             .foregroundStyle(palette.ink)
                     } icon: {
-                        Image(systemName: "checkmark")
+                        IconImage(.checkmark)
                             .foregroundStyle(palette.brandText)
                     }
                 }
@@ -234,7 +234,7 @@ public struct EventDetailScreen<Registration: View>: View {
             VStack(spacing: 0) {
                 ForEach(sessions) { session in
                     ListRow(title: session.title, subtitle: session.subtitle) {
-                        Image(systemName: "clock")
+                        IconImage(.clock)
                             .foregroundStyle(palette.inkMuted)
                     } trailing: {
                         StatusTag(session.availability.text, tone: session.availability.tone.statusTone)

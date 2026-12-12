@@ -346,7 +346,8 @@ def allowed_for(layout: Layout, path: pathlib.Path, all_features: list[str]) -> 
     if module == "AmistadAPI":
         return "AmistadAPI (transporte)", {"Foundation", "FoundationNetworking", "AmistadCore"}
     if module == "AmistadDesign":
-        return "AmistadDesign (design system)", (INTERFACE - {"AmistadDesign"}) | PORTABLE
+        # AmistadCore, por el tipo de los iconos (`AmistadIcon`): lo guardan también los view models y el dominio.
+        return "AmistadDesign (design system)", (INTERFACE - {"AmistadDesign"}) | PORTABLE | {"AmistadCore"}
     if module in all_features:
         layer = relative.parts[1] if len(relative.parts) > 2 else None
         if layer is None:
@@ -922,6 +923,9 @@ CASES = [
     ("import en un comentario o en texto no cuenta", after(
         VIEW_MODEL, '// import AmistadAPI\n/* import AmistadAPI */\nlet sample = "import AmistadAPI"\n'), None),
     ("el dominio importa interfaz", before(DOMAIN, "import SwiftUI; import Foundation\n"), "el dominio importa SwiftUI"),
+    ("AmistadDesign importa AmistadCore (el tipo de los iconos)", before(f"{SOURCES}/AmistadDesign/Theme.swift", "import AmistadCore\n"), None),
+    ("AmistadDesign importa AmistadAPI", before(f"{SOURCES}/AmistadDesign/Theme.swift", "import AmistadAPI\n"),
+     "AmistadDesign (design system) no puede importar AmistadAPI"),
     ("una funcionalidad importa otra", before(VIEW_MODEL, "private import OtherFeature\n"), "una funcionalidad no depende de otra"),
     ("las pruebas importan otra funcionalidad", before(DEMO_TESTS, "@testable import OtherFeature\n"), "las pruebas de DemoFeature importan OtherFeature"),
     ("las pruebas importan interfaz", before(DEMO_TESTS, "@preconcurrency import SwiftUI\n"), "deben correr en Linux"),

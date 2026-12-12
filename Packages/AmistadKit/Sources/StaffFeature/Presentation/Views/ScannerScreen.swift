@@ -203,15 +203,15 @@ public struct ScannerScreen: View {
                 Button {
                     isSearching = true
                 } label: {
-                    Label("Buscar por nombre", systemImage: "magnifyingglass")
+                    Label("Buscar por nombre", icon: .search)
                 }
                 .buttonStyle(.amistad(.inverse, fullWidth: true))
                 if access == .authorized {
                     Button {
                         torch.toggle()
                     } label: {
-                        Image(systemName: torch ? "flashlight.on.fill" : "flashlight.off.fill")
-                            .accessibilityLabel(torch ? "Apagar la linterna" : "Prender la linterna")
+                        // El icono va solo: lleva su etiqueta.
+                        IconImage(torch ? .flashlightOn : .flashlight, filled: true, label: torch ? "Apagar la linterna" : "Prender la linterna")
                     }
                     .buttonStyle(.amistad(.tonal))
                 }
@@ -472,8 +472,7 @@ private struct DoorResultView: View {
                             HStack(spacing: Space.s12) {
                                 line(person)
                                 Spacer(minLength: 0)
-                                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                                    .font(.title2)
+                                IconImage(selected ? .done : .unselected, filled: selected, size: .system(.title2))
                                     .foregroundStyle(foreground)
                                     .accessibilityHidden(true)
                             }

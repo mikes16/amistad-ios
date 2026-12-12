@@ -100,15 +100,15 @@ public struct FamilyScreen: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let error):
-            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "person.2") {
+            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorIcon: error.icon, emptyTitle: "", emptyIcon: .family) {
                 Task { await model.load() }
             }
         case .empty:
-            ContentUnavailableView(
-                "Tu cuenta todavía no tiene familia",
-                systemImage: "person.2",
-                description: Text("Pide ayuda en la iglesia para darla de alta.")
-            )
+            ContentUnavailableView {
+                Label("Tu cuenta todavía no tiene familia", icon: .family, size: .emptyState)
+            } description: {
+                Text("Pide ayuda en la iglesia para darla de alta.")
+            }
         case .loaded:
             list
         }
@@ -130,7 +130,8 @@ public struct FamilyScreen: View {
                     form = model.makeForm()
                 } label: {
                     ListRow(title: "Agregar a alguien") {
-                        Image(systemName: "plus.circle")
+                        // El círculo de `plus.circle` lo pone la fila: un aro del tamaño del símbolo.
+                        IconCircle(.add, style: .ring)
                             .foregroundStyle(palette.brandText)
                             .frame(width: Size.avatar)
                     } trailing: {
@@ -211,7 +212,7 @@ public struct FamilyScreen: View {
                     Button("Editar") { form = model.makeForm(for: row.id) }
                 }
             } label: {
-                Label("Invitación de \(row.name)", systemImage: "ellipsis.circle")
+                Label("Invitación de \(row.name)", icon: .ellipsis)
                     .labelStyle(.iconOnly)
                     .frame(minWidth: Size.touchMin, minHeight: Size.touchMin)
             }

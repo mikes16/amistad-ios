@@ -61,7 +61,7 @@ final class GatesAndLimitsTests: XCTestCase {
         XCTAssertEqual(error.reason, .maintenance)
         XCTAssertEqual(error.serverMessage, "Volvemos a las 8")
         XCTAssertEqual(error.message, "Volvemos a las 8")
-        XCTAssertEqual(error.symbol, "wrench.and.screwdriver")
+        XCTAssertEqual(error.icon, .maintenance)
     }
 
     func testUpdateRequiredCarriesTheStoreAndTheMessage() async throws {
@@ -90,7 +90,7 @@ final class GatesAndLimitsTests: XCTestCase {
         XCTAssertEqual(error.code, "rate_limited")
         XCTAssertEqual(error.retryAfter, 30)
         XCTAssertEqual(error.message, "Demasiados intentos. Espera 30 segundos e inténtalo de nuevo.")
-        XCTAssertEqual(error.symbol, "hourglass")
+        XCTAssertEqual(error.icon, .hourglass)
     }
 
     func testRateLimitedWithoutHeaderAsksForAMoment() async throws {

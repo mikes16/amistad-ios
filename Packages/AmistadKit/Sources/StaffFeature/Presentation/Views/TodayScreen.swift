@@ -63,7 +63,7 @@ public struct TodayScreen: View {
             ProgressView()
                 .frame(maxWidth: .infinity, minHeight: 160)
         case .failed(let error):
-            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "calendar") {
+            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorIcon: error.icon, emptyTitle: "", emptyIcon: .events) {
                 Task { await model.load() }
             }
         case .empty:

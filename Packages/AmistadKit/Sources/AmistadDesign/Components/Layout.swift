@@ -1,3 +1,4 @@
+import AmistadCore
 import SwiftUI
 
 /// Título de una sección con un enlace opcional a la lista completa. Ver la ficha `SectionHeader`.
@@ -84,8 +85,8 @@ public struct RowChevron: View {
     public init() {}
 
     public var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.system(size: 13, weight: .semibold))
+        // 20, fijo: el galón mide 10 de alto, como el del sistema de 13 pt seminegrita que reemplaza.
+        IconImage(.chevronRight, size: .fixed(20))
             .foregroundStyle(palette.inkMuted)
             .accessibilityHidden(true)
     }

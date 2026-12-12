@@ -1,3 +1,4 @@
+import AmistadCore
 import SwiftUI
 
 /// Etiqueta corta en mono y mayúsculas que dice un estado. Ver la ficha `StatusTag`.
@@ -177,8 +178,7 @@ public struct MediaThumb: View {
             }
             .overlay { palette.scrim }
             .overlay {
-                Image(systemName: "play.fill")
-                    .font(.system(size: playSize * 0.36))
+                IconImage(.play, filled: true, size: .system(size: playSize * 0.36))
                     .foregroundStyle(palette.media)
                     .frame(width: playSize, height: playSize)
                     .background(palette.onMedia, in: Circle())
@@ -222,7 +222,7 @@ public struct Banner: View {
 
     public var body: some View {
         HStack(alignment: .top, spacing: Space.s12) {
-            Image(systemName: tone == .info ? "info.circle" : "exclamationmark.triangle")
+            IconImage(tone == .info ? .info : .warning)
                 .foregroundStyle(tone == .info ? palette.brandText : palette.warningText)
                 .accessibilityHidden(true)
             Text(text)

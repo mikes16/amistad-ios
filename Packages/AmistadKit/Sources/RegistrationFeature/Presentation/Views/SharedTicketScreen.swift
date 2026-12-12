@@ -26,7 +26,7 @@ public struct SharedTicketScreen: View {
                         Banner(notice, tone: .warning)
                     }
                     if let standing = model.standingText {
-                        Label(standing, systemImage: model.isSaved ? "checkmark.circle.fill" : "info.circle")
+                        Label(standing, icon: model.isSaved ? .done : .info, filled: model.isSaved)
                             .textStyle(.bodyStrong)
                             .foregroundStyle(palette.ink)
                         if model.isSaved || model.standing == .mine {

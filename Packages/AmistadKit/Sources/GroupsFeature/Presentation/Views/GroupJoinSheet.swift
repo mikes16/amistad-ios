@@ -67,7 +67,7 @@ public struct GroupJoinSheet: View {
                 }
                 if let phone = model.profilePhone {
                     ListRow(title: phone, subtitle: "Celular") {
-                        Image(systemName: "phone")
+                        IconImage(.phone)
                             .foregroundStyle(palette.inkMuted)
                             .frame(width: Size.avatar)
                             .accessibilityHidden(true)
@@ -96,9 +96,9 @@ public struct GroupJoinSheet: View {
                 isLoading: model.state.isLoading,
                 errorTitle: model.state.error?.title,
                 errorMessage: model.state.error?.message,
-                errorSymbol: model.state.error?.symbol,
+                errorIcon: model.state.error?.icon,
                 emptyTitle: "",
-                emptySymbol: "person",
+                emptyIcon: .person,
                 retry: { Task { await model.load() } }
             )
         }

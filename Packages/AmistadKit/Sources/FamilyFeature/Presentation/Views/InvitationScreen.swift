@@ -50,8 +50,7 @@ public struct InvitationScreen: View {
         if let outcome = model.outcome {
             switch outcome {
             case .joined(let members):
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 56))
+                IconImage(.done, filled: true, size: .system(size: 56))
                     .foregroundStyle(palette.successText)
                     .accessibilityHidden(true)
                 Text("Ya estás en la familia")
@@ -64,8 +63,7 @@ public struct InvitationScreen: View {
                     Banner(members)
                 }
             case .joinedBefore(let members):
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 56))
+                IconImage(.done, filled: true, size: .system(size: 56))
                     .foregroundStyle(palette.successText)
                     .accessibilityHidden(true)
                 Text("Ya eres parte de la familia")
@@ -84,11 +82,11 @@ public struct InvitationScreen: View {
                 Banner(message, tone: .warning)
             }
         } else if model.isUnavailable {
-            ContentUnavailableView(
-                "Las invitaciones a la familia no están disponibles",
-                systemImage: "person.2",
-                description: Text("Inténtalo más tarde.")
-            )
+            ContentUnavailableView {
+                Label("Las invitaciones a la familia no están disponibles", icon: .family, size: .emptyState)
+            } description: {
+                Text("Inténtalo más tarde.")
+            }
         } else {
             switch model.state {
             case .loading:
@@ -96,15 +94,15 @@ public struct InvitationScreen: View {
                     .frame(maxWidth: .infinity)
                     .padding(.top, Space.s28)
             case .failed(let error):
-                ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "person.2") {
+                ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorIcon: error.icon, emptyTitle: "", emptyIcon: .family) {
                     Task { await model.load() }
                 }
             case .empty:
-                ContentUnavailableView(
-                    "Esta invitación ya no sirve",
-                    systemImage: "envelope.badge",
-                    description: Text("Venció, se canceló o ya se usó. Pide una nueva a quien te invitó.")
-                )
+                ContentUnavailableView {
+                    Label("Esta invitación ya no sirve", icon: .envelopeBadge, size: .emptyState)
+                } description: {
+                    Text("Venció, se canceló o ya se usó. Pide una nueva a quien te invitó.")
+                }
             case .loaded(let preview):
                 invitation(preview)
             }
@@ -138,8 +136,8 @@ public struct InvitationScreen: View {
                 .textStyle(.body)
                 .foregroundStyle(palette.ink)
         }
-        list("Se comparte con la familia", InvitationViewModel.shared, symbol: "checkmark")
-        list("Queda solo tuyo", InvitationViewModel.own, symbol: "lock")
+        list("Se comparte con la familia", InvitationViewModel.shared, icon: .checkmark)
+        list("Queda solo tuyo", InvitationViewModel.own, icon: .lock)
         Text([InvitationViewModel.footnote, model.expiry].compactMap { $0 }.joined(separator: " "))
             .textStyle(.caption)
             .foregroundStyle(palette.inkMuted)
@@ -155,7 +153,7 @@ public struct InvitationScreen: View {
         }
     }
 
-    private func list(_ title: String, _ lines: [String], symbol: String) -> some View {
+    private func list(_ title: String, _ lines: [String], icon: AmistadIcon) -> some View {
         VStack(alignment: .leading, spacing: Space.s8) {
             Text(title)
                 .overlineStyle()
@@ -166,7 +164,7 @@ public struct InvitationScreen: View {
                         .textStyle(.callout)
                         .foregroundStyle(palette.ink)
                 } icon: {
-                    Image(systemName: symbol)
+                    IconImage(icon)
                         .foregroundStyle(palette.inkMuted)
                 }
             }

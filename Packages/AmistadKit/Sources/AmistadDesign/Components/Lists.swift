@@ -1,3 +1,4 @@
+import AmistadCore
 import SwiftUI
 
 /// Un evento en una lista: fecha, categoría, título y horario. La usan Inicio y Eventos.
@@ -61,36 +62,36 @@ public struct ListStatus: View {
     private let isLoading: Bool
     private let errorTitle: String?
     private let errorMessage: String?
-    private let errorSymbol: String?
+    private let errorIcon: AmistadIcon?
     private let emptyTitle: String
-    private let emptySymbol: String
+    private let emptyIcon: AmistadIcon
     private let retry: () -> Void
 
     /// - Parameters:
-    ///   - errorTitle, errorSymbol: el título y el icono del error (`AppError.title` y `.symbol`): salen del tipo de
+    ///   - errorTitle, errorIcon: el título y el icono del error (`AppError.title` y `.icon`): salen del tipo de
     ///     error. El de la red, solo sin conexión.
     public init(
         isLoading: Bool,
         errorTitle: String? = nil,
         errorMessage: String?,
-        errorSymbol: String? = nil,
+        errorIcon: AmistadIcon? = nil,
         emptyTitle: String,
-        emptySymbol: String,
+        emptyIcon: AmistadIcon,
         retry: @escaping () -> Void
     ) {
         self.isLoading = isLoading
         self.errorTitle = errorTitle
         self.errorMessage = errorMessage
-        self.errorSymbol = errorSymbol
+        self.errorIcon = errorIcon
         self.emptyTitle = emptyTitle
-        self.emptySymbol = emptySymbol
+        self.emptyIcon = emptyIcon
         self.retry = retry
     }
 
     public var body: some View {
         if let errorMessage {
             ContentUnavailableView {
-                Label(errorTitle ?? "No se pudo cargar", systemImage: errorSymbol ?? "exclamationmark.triangle")
+                Label(errorTitle ?? "No se pudo cargar", icon: errorIcon ?? .warning, size: .emptyState)
             } description: {
                 Text(errorMessage)
             } actions: {
@@ -101,7 +102,9 @@ public struct ListStatus: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, 48)
         } else {
-            ContentUnavailableView(emptyTitle, systemImage: emptySymbol)
+            ContentUnavailableView {
+                Label(emptyTitle, icon: emptyIcon, size: .emptyState)
+            }
         }
     }
 }
@@ -149,7 +152,7 @@ public struct ChoiceRow: View {
                     .foregroundStyle(palette.ink)
                     .multilineTextAlignment(.leading)
                 Spacer()
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                IconImage(isSelected ? .done : .unselected, filled: isSelected)
                     .foregroundStyle(isSelected ? palette.brandText : palette.inkMuted)
             }
             .frame(maxWidth: .infinity, minHeight: Size.touchMin, alignment: .leading)

@@ -77,7 +77,7 @@ public struct StaffEventScreen: View {
                     if model.canCheckIn {
                         if model.canScan {
                             Button(action: openScanner) {
-                                Label("Escanear boletos", systemImage: "qrcode.viewfinder")
+                                Label("Escanear boletos", icon: .scan)
                             }
                             .buttonStyle(.amistad(.primary, fullWidth: true))
                         }
@@ -88,7 +88,7 @@ public struct StaffEventScreen: View {
                     if let scope = model.scope(of: .boxOffice), model.canSell {
                         section("Taquilla", scope: scope, detail: "Vender a quien llega sin registro. Cobrar lo que le falta a un registro se hace desde su registro o desde el escáner.") {
                             Button { openBoxOffice(model.details?.sessions ?? []) } label: {
-                                Label("Vender en puerta", systemImage: "banknote")
+                                Label("Vender en puerta", icon: .cash)
                             }
                             .buttonStyle(.amistad(.inverse, fullWidth: true))
                             if !model.canCheckIn {
@@ -160,7 +160,7 @@ public struct StaffEventScreen: View {
             VStack(spacing: 0) {
                 ForEach(model.permissionRows) { row in
                     ListRow(title: row.title, subtitle: [row.scope, row.expiry].compactMap { $0 }.joined(separator: "\n")) {
-                        Image(systemName: "checkmark.shield")
+                        IconImage(.protected)
                             .foregroundStyle(palette.inkMuted)
                             .frame(width: Size.avatar)
                     } trailing: {

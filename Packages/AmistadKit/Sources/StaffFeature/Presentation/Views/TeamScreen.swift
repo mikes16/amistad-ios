@@ -160,7 +160,7 @@ struct TeamMemberSheet: View {
                     Button {
                         model.add()
                     } label: {
-                        Label("Dar otro permiso", systemImage: "plus")
+                        Label("Dar otro permiso", icon: .add)
                     }
                     .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
                     .disabled(model.scopeOptions.isEmpty || model.needsUpdate)

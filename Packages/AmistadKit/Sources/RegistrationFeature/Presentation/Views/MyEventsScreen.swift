@@ -61,9 +61,9 @@ public struct MyEventsScreen: View {
                         isLoading: model.state.isLoading,
                         errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
-                        errorSymbol: model.state.error?.symbol,
+                        errorIcon: model.state.error?.icon,
                         emptyTitle: model.scope == .upcoming ? "Aún no tienes registros" : "Sin eventos anteriores",
-                        emptySymbol: "ticket"
+                        emptyIcon: .tickets
                     ) {
                         Task { await model.load() }
                     }
@@ -79,7 +79,7 @@ public struct MyEventsScreen: View {
             ToolbarItem(placement: .topBarTrailing) {
                 if let openTickets {
                     Button(action: openTickets) {
-                        Label("Mis boletos", systemImage: "ticket")
+                        Label("Mis boletos", icon: .tickets, size: .toolbar)
                     }
                 }
             }

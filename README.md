@@ -50,10 +50,12 @@ Apps/
 Packages/AmistadKit/
   Sources/AmistadCore/             Dominio compartido: entidades, CalendarDay, LocalizedText, Page,
                                    ViewState, AppError, enlaces, formato de fechas y los archivos de
-                                   los almacenes (ProtectedFiles). Solo Foundation
+                                   los almacenes (ProtectedFiles) y el tipo de los iconos (AmistadIcon,
+                                   generado). Solo Foundation
   Sources/AmistadAPI/              Transporte de GraphQL: cliente, encabezados, errores y operaciones
                                    registradas. Sin modelos de negocio
-  Sources/AmistadDesign/           Tokens y componentes del design system
+  Sources/AmistadDesign/           Tokens, componentes y los iconos del design system (IconImage y el
+                                   catálogo Resources/Icons.xcassets, generado)
   Sources/<Funcionalidad>Feature/  Home, Announcements, Events, Registration, Messages, Groups, Family,
                                    Account y Staff (Servidores):
     Domain/                        Protocolos de repositorio y entidades propias
@@ -66,7 +68,10 @@ Packages/AmistadKit/
   Tests/                           Pruebas por módulo; Responses/ trae las respuestas de ejemplo
   Tests/AmistadTestSupport/        Cliente de la API sin red para probar los repositorios reales
 Design/tokens.json                 Copia de los tokens del design system
+Design/Icons/                      Los iconos propios: un SVG por icono, icons.json y su README
 scripts/generate_tokens.py         tokens.json → Tokens.generated.swift
+scripts/generate_icons.py          Design/Icons/ → catálogo de AmistadDesign, AmistadIcon y la tabla del README
+scripts/check_icons.py             Ningún símbolo del sistema fuera de la lista; el catálogo igual a los SVG
 scripts/trusted_documents.py       Data/Operations/*.graphql → trusted-documents/apps-ios.json
 scripts/check_architecture.py      Revisa las reglas del documento de arquitectura
 scripts/check_privacy.py           Revisa el manifiesto de privacidad de cada app contra su código
@@ -93,6 +98,16 @@ Eso reescribe `Tokens.generated.swift` con los colores de los dos temas (`Palett
 Los componentes siguen la regla del sistema, «nativo primero»: la barra inferior es `TabView`, la navegación es `NavigationStack`, los interruptores son `Toggle` y compartir es `ShareLink`. Solo se dibuja lo que el sistema no trae (`Shelf`, `Tile`, `MediaThumb`, `StatusTag`, `DateTile`, `Banner`).
 
 Por ahora los textos usan la fuente del sistema. Para empaquetar Inter, Inter Tight y JetBrains Mono solo cambia `TextStyle.font(size:)` en `Theme.swift`.
+
+### Iconos
+
+Las apps usan los iconos propios de Amistad, no los símbolos del sistema. La fuente es `Design/Icons/` (un SVG por icono e `icons.json`; las reglas del juego y la tabla de equivalencias están en su README). Después de cambiar algo ahí:
+
+```sh
+python3 scripts/generate_icons.py
+```
+
+Escribe el catálogo de `AmistadDesign` (`Resources/Icons.xcassets`, un conjunto por SVG, vector y plantilla), el tipo `AmistadIcon` (en `AmistadCore`, sin SwiftUI, para que lo guarden también los view models) y la tabla del README. Una pantalla pide el icono por su caso: `IconImage(.events)`, `IconImage(.done, filled: true)`, `Label("Compartir", icon: .share)`; en la barra de pestañas, `Image.tab(.home, selected:)`. El icono sigue al texto de al lado, como lo hacía el símbolo del sistema, y ocupa aproximadamente lo mismo; lo que sí se ve distinto (las pestañas en contorno con la elegida en relleno, `tres-puntos` sin círculo, el trazo fijo junto a letra gruesa, VoiceOver sin el nombre del símbolo) está en el README de `Design/Icons/`. `scripts/check_icons.py` falla si queda un símbolo del sistema fuera de la lista de los que se quedan (lo que dibuja iOS solo: el regreso, el campo de búsqueda…) o si el catálogo no es lo que sale de los SVG.
 
 ### API
 
@@ -209,7 +224,7 @@ Con su permiso en el evento, Servidores vende en puerta y cobra lo que le falta 
 
 Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 
-- **Reglas y archivos generados** (Linux, con Python 3.9, el de una Mac): `check_architecture.py` y `check_privacy.py` (antes, sus autopruebas), la autoprueba de `check_release.py` (que también lo corre como proceso), que el manifiesto y los tokens estén al día y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
+- **Reglas y archivos generados** (Linux, con Python 3.9, el de una Mac): `check_architecture.py` y `check_privacy.py` (antes, sus autopruebas), la autoprueba de `check_release.py` (que también lo corre como proceso), que el manifiesto, los tokens y los iconos generados estén al día, `check_icons.py` y la autoprueba de `generate_icons.py` (ver «Iconos») y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
 - **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI, con las versiones de su `Package.resolved`.
 - **Paquete en el simulador** (macOS, Xcode 27): las mismas pruebas, más las pantallas, en un iPhone del simulador.
 - **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner, con las versiones de `Apps/Package.resolved` (todas, también las transitivas) y sin resolver otras (`-disableAutomaticPackageResolution`); imprime y sube las que resolvió y falla si alguna versión o revisión difiere de las commiteadas (`scripts/package_versions.py`). Servidores se compila aunque Amistad falle, para ver los dos resultados.
@@ -229,6 +244,8 @@ python3 scripts/check_architecture.py --self-test && python3 scripts/check_archi
 python3 scripts/check_privacy.py --self-test && python3 scripts/check_privacy.py
 python3 scripts/check_release.py --self-test
 python3 scripts/trusted_documents.py --check
+python3 scripts/generate_icons.py --self-test && python3 scripts/generate_icons.py   # sin cambios en git
+python3 scripts/check_icons.py --self-test && python3 scripts/check_icons.py
 swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, con xcodebuild (ver CLAUDE.md)
 ```
 
