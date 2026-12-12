@@ -16,6 +16,9 @@ DerivedData/
 node_modules/
 __pycache__/
 
+# Lo que escriben las hojas de revisión de los iconos (Design/Icons/tools/revisar.js)
+Design/Icons/tools/revision/
+
 # Configuración de Firebase de cada app: se baja de la consola de Firebase
 GoogleService-Info.plist
 
