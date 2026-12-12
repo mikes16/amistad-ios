@@ -157,37 +157,37 @@ public enum AmistadIcon: String, CaseIterable, Sendable {
     case eventsDone = "eventos-hecho"
     /// Funciones encendidas.
     case toggle = "interruptor"
-    /// Quitar uno (contador de la taquilla). Equivale a `minus` de SF Symbols.
+    /// Quitar uno (contador de la taquilla). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `minus`.
     case subtract = "menos"
-    /// Cancelar un registro («No puedo ir: cancelar registro»). Equivale a `xmark.circle` de SF Symbols.
+    /// Cancelar un registro («No puedo ir: cancelar registro»). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `xmark.circle`.
     case cancel = "cancelar"
-    /// Abre otra app o el navegador (al final de un botón o enlace). Equivale a `arrow.up.right` de SF Symbols.
+    /// Abre otra app o el navegador (al final de un botón o enlace). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `arrow.up.right`.
     case openExternal = "abrir-fuera"
-    /// Copiar un enlace o un número. Equivale a `doc.on.doc` de SF Symbols.
+    /// Copiar un enlace o un número. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `doc.on.doc`.
     case copyToClipboard = "copiar"
-    /// Ver en pantalla completa (el mapa de un grupo). Equivale a `arrow.up.left.and.arrow.down.right` de SF Symbols.
+    /// Ver en pantalla completa (el mapa de un grupo). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `arrow.up.left.and.arrow.down.right`.
     case fullScreen = "pantalla-completa"
     /// Entrar a un lugar, acceso (pareja de salir).
     case enter = "entrar"
-    /// Lista: ver la agenda, inscritos. Equivale a `list.bullet` de SF Symbols.
+    /// Lista: ver la agenda, inscritos. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `list.bullet`.
     case list = "lista"
-    /// El teléfono como aparato: «este teléfono», «¿tienes la app?» (llamar es telefono). El mismo cuerpo que vibrar. Equivale a `iphone` de SF Symbols.
+    /// El teléfono como aparato: «este teléfono», «¿tienes la app?» (llamar es telefono). El mismo cuerpo que vibrar. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `iphone`.
     case smartphone = "celular"
-    /// Vibrar y sonar al escanear. Equivale a `iphone.radiowaves.left.and.right` de SF Symbols.
+    /// Vibrar y sonar al escanear. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `iphone.radiowaves.left.and.right`.
     case vibrate = "vibrar"
-    /// Pagar con tarjeta de crédito o débito. Equivale a `creditcard` de SF Symbols.
+    /// Pagar con tarjeta de crédito o débito. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `creditcard`.
     case creditCard = "tarjeta"
     /// Cobro con terminal (taquilla).
     case cardTerminal = "terminal"
     /// Dar en persona, en las cajas de la iglesia. La caja de ofrendas con el corazón de dar.
     case offeringBox = "caja"
-    /// Libro («El libro del pastor»). Abierto, para no confundirse con mensajes (la Biblia cerrada con el triángulo). Equivale a `book` de SF Symbols.
+    /// Libro («El libro del pastor»). Abierto, para no confundirse con mensajes (la Biblia cerrada con el triángulo). Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `book`.
     case book = "libro"
-    /// Guardar un mensaje; con relleno, guardado. Relleno — ya guardado. Equivale a `bookmark` y `bookmark.fill` de SF Symbols.
+    /// Guardar un mensaje; con relleno, guardado. Relleno — ya guardado. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `bookmark` y `bookmark.fill`.
     case save = "guardar"
-    /// Elegir idioma. Equivale a `globe` de SF Symbols.
+    /// Elegir idioma. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `globe`.
     case language = "idioma"
-    /// Totales: asistencia y pagos. Equivale a `chart.bar` de SF Symbols.
+    /// Totales: asistencia y pagos. Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `chart.bar`.
     case chart = "grafica"
 
     /// Si tiene versión rellena (`<nombre>-relleno`). Las señales de interfaz (flechas, más, buscar…) no la

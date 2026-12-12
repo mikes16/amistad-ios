@@ -226,7 +226,7 @@ Con su permiso en el evento, Servidores vende en puerta y cobra lo que le falta 
 
 Cada cambio corre en GitHub Actions (`.github/workflows/ci.yml`):
 
-- **Reglas y archivos generados** (Linux, con Python 3.9, el de una Mac): `check_architecture.py` y `check_privacy.py` (antes, sus autopruebas), la autoprueba de `check_release.py` (que también lo corre como proceso), que el manifiesto, los tokens y los iconos generados estén al día, que cada SVG de los iconos sea lo que dibuja su geometría (`Design/Icons/tools/iconos.py --check`), `check_icons.py` y la autoprueba de `generate_icons.py` (ver «Iconos») y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
+- **Reglas y archivos generados** (Linux, con Python 3.9, el de una Mac): `check_architecture.py` y `check_privacy.py` (antes, sus autopruebas), la autoprueba de `check_release.py` (que también lo corre como proceso), que el manifiesto, los tokens y los iconos generados estén al día, que cada SVG de los iconos sea lo que dibuja su geometría (`Design/Icons/tools/iconos.py --check`, antes su autoprueba), `check_icons.py` y la autoprueba de `generate_icons.py` (ver «Iconos») y que cada operación tenga sus respuestas de ejemplo con la forma de su selección y sin listas vacías. El schema de la API no está en este repositorio, así que ahí no se validan las operaciones contra él.
 - **Paquete en Linux**: compila y prueba `AmistadKit` sin SwiftUI, con las versiones de su `Package.resolved`.
 - **Paquete en el simulador** (macOS, Xcode 27): las mismas pruebas, más las pantallas, en un iPhone del simulador.
 - **Apps** (macOS, Xcode 27): compila Amistad y después Servidores para el simulador, en el mismo runner, con las versiones de `Apps/Package.resolved` (todas, también las transitivas) y sin resolver otras (`-disableAutomaticPackageResolution`); imprime y sube las que resolvió y falla si alguna versión o revisión difiere de las commiteadas (`scripts/package_versions.py`). Servidores se compila aunque Amistad falle, para ver los dos resultados.
@@ -246,7 +246,7 @@ python3 scripts/check_architecture.py --self-test && python3 scripts/check_archi
 python3 scripts/check_privacy.py --self-test && python3 scripts/check_privacy.py
 python3 scripts/check_release.py --self-test
 python3 scripts/trusted_documents.py --check
-python3 Design/Icons/tools/iconos.py --check
+python3 Design/Icons/tools/iconos.py --self-test && python3 Design/Icons/tools/iconos.py --check
 python3 scripts/generate_icons.py --self-test && python3 scripts/generate_icons.py   # sin cambios en git
 python3 scripts/check_icons.py --self-test && python3 scripts/check_icons.py
 swift test --package-path Packages/AmistadKit          # en Linux; en una Mac, con xcodebuild (ver CLAUDE.md)

@@ -12,10 +12,15 @@ del juego, icons.json. Uso (Python 3.9 o más nuevo, solo la biblioteca estánda
                                      La compilación automática del repositorio lo corre con Python 3.9.
   python3 iconos.py --comprobar      solo las comprobaciones, con la tabla por icono
   python3 iconos.py --solo n1 n2     con cualquiera de los anteriores: solo esos iconos (al escribir no borra)
-  python3 iconos.py --tanda 3        igual, solo los de una tanda (1, 2 o 3)
+  python3 iconos.py --tanda 3        igual, solo los de una tanda (1, 2, 3…)
   python3 iconos.py --svg CARPETA    escribe o compara contra otra carpeta
   python3 iconos.py --lista          nombre, familia, tanda y si lleva relleno
   python3 iconos.py --manifiesto     JSON con los SVG y los datos que usa revisar.js (las hojas con navegador)
+  python3 iconos.py --self-test      prueba que --check detecta lo que debe, en una carpeta temporal (no toca
+                                     Design/Icons/); también la corre la compilación automática
+  python3 iconos.py --help           esta ayuda
+
+Solo acepta esos argumentos: uno que no conoce (un `--chek` mal escrito) es un error, sale con 2 y no escribe nada.
 
 Reglas (con números en README.md, en esta carpeta): lienzo 24, área viva 20 (de 2 a 22); trazo W = 1.75 con remates y
 uniones redondos; rectas horizontales y verticales en coordenada entera; radio R = 3 en las formas de
@@ -55,7 +60,7 @@ DOT3 = 1.25  # los tres puntos, solos, un poco más grandes
 
 ICONS = {}  # nombre -> función
 FAMILIA = {}  # nombre -> "areas" | "senales" | "estado" | "objetos"
-TANDA = {}  # nombre -> 1, 2 o 3 (Mensajes es de la tanda 1, rehecho: la variante C)
+TANDA = {}  # nombre -> 1, 2, 3… (Mensajes es de la tanda 1, rehecho: la variante C); un icono nuevo va en una tanda nueva
 
 FAMILIAS = [("areas", "Áreas y destinos"), ("senales", "Señales de interfaz"), ("estado", "Estado"),
             ("objetos", "Objetos y acciones")]
@@ -1608,46 +1613,96 @@ def _comparar(files, carpeta, completo):
     return fallas
 
 
+USO = ("uso: python3 iconos.py [--check | --comprobar | --lista | --manifiesto | --self-test] "
+       "[--solo nombre…] [--tanda N] [--svg CARPETA]   (--help: la ayuda)")
+MODOS = {"--check": "check", "--comprobar": "comprobar", "--lista": "lista", "--manifiesto": "manifiesto",
+         "--self-test": "autoprueba"}
+
+
+class Uso(Exception):
+    """Un argumento que el programa no conoce o al que le falta su valor."""
+
+
+def leer_args(args):
+    """Los argumentos que conoce el programa. Cualquier otro es un error, antes de dibujar o escribir nada."""
+    op = {"modo": "escribir", "carpeta": None, "solo": None, "tanda": None}
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in MODOS:
+            if op["modo"] != "escribir":
+                raise Uso(f"un solo modo a la vez ({a})")
+            op["modo"] = MODOS[a]
+            i += 1
+        elif a == "--svg":
+            if i + 1 >= len(args) or args[i + 1].startswith("-"):
+                raise Uso("--svg pide una carpeta")
+            op["carpeta"] = os.path.abspath(args[i + 1])
+            i += 2
+        elif a == "--tanda":
+            if i + 1 >= len(args) or not args[i + 1].isdigit():
+                raise Uso("--tanda pide el número de una tanda (1, 2, 3…)")
+            op["tanda"] = int(args[i + 1])
+            i += 2
+        elif a == "--solo":
+            i += 1
+            nombres = []
+            while i < len(args) and not args[i].startswith("-"):
+                nombres.append(args[i])
+                i += 1
+            if not nombres:
+                raise Uso("--solo pide uno o más nombres de iconos")
+            op["solo"] = (op["solo"] or []) + nombres
+        else:
+            raise Uso(f"no se conoce «{a}»")
+    if op["modo"] == "autoprueba" and (op["carpeta"] or op["solo"] or op["tanda"] is not None):
+        raise Uso("--self-test va solo")
+    return op
+
+
 def main(args):
-    carpeta = os.path.normpath(os.path.join(AQUI, ".."))
+    if "--help" in args or "-h" in args:
+        print(__doc__.strip())
+        return 0
+    try:
+        op = leer_args(args)
+    except Uso as e:
+        print(f"iconos.py: {e}\n{USO}", file=sys.stderr)
+        return 2
+    if op["modo"] == "autoprueba":
+        return autoprueba()
+    carpeta = op["carpeta"] or os.path.normpath(os.path.join(AQUI, ".."))
     tabla = os.path.normpath(os.path.join(AQUI, "..", "icons.json"))
-    if "--svg" in args:
-        i = args.index("--svg")
-        carpeta = os.path.abspath(args[i + 1])
-        del args[i:i + 2]
-    sel = None
-    if "--solo" in args:
-        i = args.index("--solo")
-        sel = [a for a in args[i + 1:] if not a.startswith("--")]
-        args = args[:i] + [a for a in args[i + 1:] if a.startswith("--")]
+    sel = op["solo"]
+    if sel:
         malos = [n for n in sel if n not in ICONS]
         if malos:
-            print("no existen:", ", ".join(malos))
+            print("no existen:", ", ".join(malos), file=sys.stderr)
             return 2
-    if "--tanda" in args:
-        i = args.index("--tanda")
-        t = int(args[i + 1])
-        del args[i:i + 2]
-        sel = [n for n in orden() if TANDA[n] == t and (sel is None or n in sel)]
-    if "--lista" in args:
+    if op["tanda"] is not None:
+        sel = [n for n in orden() if TANDA[n] == op["tanda"] and (sel is None or n in sel)]
+        if not sel:
+            print(f"no hay iconos de la tanda {op['tanda']}", file=sys.stderr)
+            return 2
+    if op["modo"] == "lista":
         res = build(sel)
         for n, (o, f) in res.items():
             print(f"{n:20} {FAMILIA[n]:8} tanda {TANDA[n]}  {'con relleno' if f else ''}")
         print(f"{len(res)} iconos, {sum(2 if f else 1 for o, f in res.values())} archivos")
         return 0
-    if "--manifiesto" in args:
+    if op["modo"] == "manifiesto":
         json.dump(manifiesto(), sys.stdout, ensure_ascii=False)
         return 0
-    if "--comprobar" in args:
+    if op["modo"] == "comprobar":
         fallas = comprobar(sel)
         print("\nFALLAS:" if fallas else "\nsin fallas")
         for x in fallas:
             print(" -", x)
         return 1 if fallas else 0
-    if "--check" in args:
+    if op["modo"] == "check":
         files = archivos(build(sel))
         fallas = _comparar(files, carpeta, completo=not sel)
-        print(f"1. SVG: {len(files)} archivos comparados byte por byte con los de Design/Icons: "
+        print(f"1. SVG: {len(files)} archivos comparados byte por byte con los de {_nombre(carpeta)}: "
               + ("idénticos" if not fallas else f"{len(fallas)} diferencias"))
         if not sel:
             ft = revisar_tabla(tabla)
@@ -1672,6 +1727,162 @@ def main(args):
         with open(os.path.join(carpeta, f), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(t)
     print(f"{len(res)} iconos, {len(files)} archivos")
+    return 0
+
+
+def _nombre(carpeta):
+    """Cómo se nombra la carpeta en los mensajes: Design/Icons si es la del repositorio."""
+    return "Design/Icons" if carpeta == os.path.normpath(os.path.join(AQUI, "..")) else carpeta
+
+
+# =====================================================================================================
+# Autoprueba de --check: en una carpeta temporal, con la tabla armada desde el programa (no lee ni toca
+# Design/Icons/). Cada caso rompe una cosa y espera que --check la vea; el de base no debe ver nada.
+# =====================================================================================================
+
+def autoprueba():
+    import contextlib
+    import io
+    import shutil
+    import tempfile
+
+    files = archivos(build())
+    base_tabla = {"icons": [{"name": n, "family": FAMILIA[n], "batch": TANDA[n], "fill": f"{n}-relleno.svg" in files,
+                             "meaning": f"El icono {n}.", "uses": ["Amistad"]} for n in orden()]}
+    fallas, casos = [], 0
+
+    def armar(carpeta, tabla=None):
+        os.makedirs(carpeta)
+        for f, t in files.items():
+            with open(os.path.join(carpeta, f), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(t)
+        with open(os.path.join(carpeta, "icons.json"), "w", encoding="utf-8") as fh:
+            json.dump(tabla if tabla is not None else base_tabla, fh, ensure_ascii=False)
+
+    def revisar(carpeta):
+        return _comparar(files, carpeta, completo=True) + revisar_tabla(os.path.join(carpeta, "icons.json"))
+
+    def fila(n, **cambios):
+        t = json.loads(json.dumps(base_tabla))
+        for x in t["icons"]:
+            if x["name"] == n:
+                x.update(cambios)
+        return t
+
+    def sin(n):
+        t = json.loads(json.dumps(base_tabla))
+        t["icons"] = [x for x in t["icons"] if x["name"] != n]
+        return t
+
+    def con_otra():
+        t = json.loads(json.dumps(base_tabla))
+        t["icons"].append({"name": "borrador", "family": "objetos", "batch": 9, "fill": False, "meaning": "x",
+                           "uses": ["Amistad"]})
+        return t
+
+    def tocar(nombre, cambio):
+        def hacer(carpeta):
+            ruta = os.path.join(carpeta, nombre)
+            if cambio is None:
+                os.remove(ruta)
+            else:
+                texto = open(ruta, encoding="utf-8").read()
+                with open(ruta, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(cambio(texto))
+        return hacer
+
+    casos_archivos = [
+        ("los SVG que dibuja el programa y su tabla", None, None),
+        ("un SVG cambiado a mano", tocar("mas.svg", lambda t: t.replace("M12 5", "M12 6")), "mas.svg no es idéntico"),
+        ("un SVG sin el salto de línea final", tocar("mas.svg", lambda t: t.rstrip("\n")), "mas.svg no es idéntico"),
+        ("un SVG con CRLF", tocar("menu.svg", lambda t: t.replace("\n", "\r\n")), "menu.svg no es idéntico"),
+        ("un SVG que falta", tocar("inicio-relleno.svg", None), "falta inicio-relleno.svg"),
+        ("un SVG que sobra", lambda c: open(os.path.join(c, "borrador.svg"), "w").write(files["mas.svg"]),
+         "sobra borrador.svg"),
+    ]
+    casos_tabla = [
+        ("una fila con otra familia", fila("mas", family="objetos"), "mas dice familia objetos, el programa senales"),
+        ("una fila con otra tanda", fila("guardar", batch=1), "guardar dice tanda 1, el programa 3"),
+        ("una fila que niega el relleno que hay", fila("inicio", fill=False), "inicio dice fill False"),
+        ("una fila que dice un relleno que no hay", fila("mas", fill=True), "mas dice fill True"),
+        ("una fila sin significado", fila("mas", meaning=""), "mas sin significado"),
+        ("una fila con un uso que no existe", fila("mas", uses=["Android"]), "mas: uses debe ser una lista"),
+        ("una fila de un icono que no se dibuja", con_otra(), "borrador no lo dibuja el programa"),
+        ("un icono sin su fila", sin("guardar"), "falta guardar"),
+        ("una tabla que no es JSON", "{", "icons.json:"),
+        ("una tabla sin la lista de iconos", {"iconos": []}, "tiene que ser un objeto con la lista «icons»"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, (titulo, cambio, esperado) in enumerate(casos_archivos):
+            casos += 1
+            carpeta = os.path.join(tmp, f"a{i}")
+            armar(carpeta)
+            if cambio:
+                cambio(carpeta)
+            vistos = revisar(carpeta)
+            if esperado is None and vistos:
+                fallas.append(f"«{titulo}»: no debía ver nada y vio: {vistos}")
+            elif esperado is not None and not any(esperado in v for v in vistos):
+                fallas.append(f"«{titulo}»: se esperaba «{esperado}» y vio: {vistos or '(nada)'}")
+        for i, (titulo, tabla, esperado) in enumerate(casos_tabla):
+            casos += 1
+            carpeta = os.path.join(tmp, f"t{i}")
+            armar(carpeta)
+            ruta = os.path.join(carpeta, "icons.json")
+            with open(ruta, "w", encoding="utf-8") as fh:
+                fh.write(tabla if isinstance(tabla, str) else json.dumps(tabla, ensure_ascii=False))
+            vistos = revisar(carpeta)
+            if not any(esperado in v for v in vistos):
+                fallas.append(f"«{titulo}»: se esperaba «{esperado}» y vio: {vistos or '(nada)'}")
+
+        # La línea de órdenes: --check por la misma puerta que el CI (con --solo, sin las comprobaciones largas), y
+        # que un argumento desconocido o --help no escriban nada.
+        carpeta = os.path.join(tmp, "cli")
+        armar(carpeta)
+        foto = {f: open(os.path.join(carpeta, f), "rb").read() for f in os.listdir(carpeta)}
+        silencio = io.StringIO()
+        with contextlib.redirect_stdout(silencio), contextlib.redirect_stderr(silencio):
+            ordenes = [
+                ("--check en orden sale con 0", ["--svg", carpeta, "--check", "--solo", "mas", "menu"], 0),
+                ("un argumento desconocido sale con 2", ["--svg", carpeta, "--chek"], 2),
+                ("una opción desconocida junto a --check sale con 2", ["--svg", carpeta, "--check", "--rapido"], 2),
+                ("--svg sin carpeta sale con 2", ["--svg"], 2),
+                ("--tanda sin número sale con 2", ["--svg", carpeta, "--tanda", "x"], 2),
+                ("--solo sin nombres sale con 2", ["--svg", carpeta, "--solo"], 2),
+                ("--solo con un icono que no existe sale con 2", ["--svg", carpeta, "--solo", "nada"], 2),
+                ("dos modos a la vez salen con 2", ["--svg", carpeta, "--check", "--lista"], 2),
+                ("--help sale con 0", ["--svg", carpeta, "--help"], 0),
+                ("-h junto a un argumento desconocido sale con 0", ["--chek", "-h"], 0),
+            ]
+            resultados = [(t, main(list(a)), e) for t, a, e in ordenes]
+        for titulo, obtenido, esperado in resultados:
+            casos += 1
+            if obtenido != esperado:
+                fallas.append(f"«{titulo}»: salió con {obtenido}")
+        casos += 1
+        if foto != {f: open(os.path.join(carpeta, f), "rb").read() for f in os.listdir(carpeta)}:
+            fallas.append("«un argumento desconocido, --help o --check no escriben nada»: la carpeta cambió")
+        casos += 1
+        tocar("mas.svg", lambda t: t.replace("M12 5", "M12 6"))(carpeta)
+        with contextlib.redirect_stdout(io.StringIO()):
+            if main(["--svg", carpeta, "--check", "--solo", "mas"]) != 1:
+                fallas.append("«--check con un SVG cambiado sale con 1»: no salió con 1")
+
+        # Escribir: en una carpeta nueva quedan exactamente los SVG del juego.
+        casos += 1
+        nueva = os.path.join(tmp, "nueva")
+        with contextlib.redirect_stdout(io.StringIO()):
+            main(["--svg", nueva])
+        escritos = {f: open(os.path.join(nueva, f), encoding="utf-8", newline="").read() for f in os.listdir(nueva)}
+        if escritos != files:
+            fallas.append("«escribir deja los SVG que dibuja el programa»: no son los mismos")
+        shutil.rmtree(nueva)
+    if fallas:
+        for x in fallas:
+            print(x, file=sys.stderr)
+        print(f"autoprueba: {len(fallas)} de {casos} casos fallaron", file=sys.stderr)
+        return 1
+    print(f"autoprueba en orden: {casos} casos")
     return 0
 
 

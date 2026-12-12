@@ -84,8 +84,8 @@ KNOWN_FILES = {"icons.json", "README.md"}
 KNOWN_FOLDERS = {"tools"}
 # Las llaves de icons.json: una mal escrita (`replace` por `replaces`) no se ignora, es un error.
 MANIFEST_KEYS = ("about", "fields", "icons", "kept")
-ICON_KEYS = ("name", "code", "family", "batch", "meaning", "fill", "fillWhen", "uses", "replaces", "replacesDrawings",
-             "note")
+ICON_KEYS = ("name", "code", "family", "batch", "meaning", "fill", "fillWhen", "uses", "replaces", "wouldReplace",
+             "replacesDrawings", "note")
 KEPT_KEYS = ("what", "symbols", "why", "path")
 # Las familias del juego (las mismas claves que usa tools/iconos.py) y dónde puede usarse un icono.
 FAMILIES = {"areas": "Áreas", "senales": "Señales", "estado": "Estado", "objetos": "Objetos"}
@@ -125,6 +125,8 @@ class Icon:
     fill_when: str = ""
     uses: tuple = ()
     note: str = ""
+    # La equivalencia propuesta con SF Symbols de un icono que ninguna pantalla usa todavía (no un reemplazo hecho).
+    would_replace: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -258,6 +260,7 @@ def load(root: pathlib.Path) -> Spec:
         code = text_field(entry, "code", where, problems)
         meaning = text_field(entry, "meaning", where, problems)
         replaces = symbol_list(entry, "replaces", where, problems)
+        would_replace = symbol_list(entry, "wouldReplace", where, problems)
         family = entry.get("family")
         batch = entry.get("batch")
         fill = entry.get("fill")
@@ -285,6 +288,9 @@ def load(root: pathlib.Path) -> Spec:
             note = ""
         if not isinstance(drawings, list) or not all(isinstance(item, str) and item for item in drawings):
             problems.append(f"{where}: «replacesDrawings» es una lista de dibujos (puede ir vacía)")
+        if replaces and would_replace:
+            problems.append(f"{where}: «wouldReplace» es solo para un icono que todavía no reemplaza nada; este ya "
+                            "tiene «replaces»")
         if not NAME.match(name) or name.endswith(FILL_SUFFIX):
             problems.append(f"{where}: el nombre va en minúsculas con guiones y sin «{FILL_SUFFIX}»")
             continue
@@ -303,7 +309,7 @@ def load(root: pathlib.Path) -> Spec:
             problems.append(f"{where}: no tiene su SVG ({DESIGN}/{name}.svg)")
         icons.append(Icon(name, code, " ".join(meaning.split()), replaces, name + FILL_SUFFIX + ".svg" in svgs,
                           family if family in FAMILIES else "objetos", batch if isinstance(batch, int) else 0,
-                          " ".join(str(fill_when).split()), tuple(uses), " ".join(note.split())))
+                          " ".join(str(fill_when).split()), tuple(uses), " ".join(note.split()), would_replace))
     for file in svgs:
         base = file[: -len(".svg")]
         outline = base[: -len(FILL_SUFFIX)] if base.endswith(FILL_SUFFIX) else base
@@ -411,6 +417,9 @@ def swift(spec: Spec) -> str:
             note += " Relleno — " + sentence(icon.fill_when)
         if icon.replaces:
             note += f" Equivale a {symbols(icon.replaces)} de SF Symbols."
+        if icon.would_replace:
+            note += (f" Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es "
+                     f"{symbols(icon.would_replace)}.")
         out.append(f"    /// {note}")
         out.append(f'    case {icon.code} = "{icon.name}"')
     filled = [icon.code for icon in spec.icons if icon.has_fill]
@@ -453,11 +462,17 @@ def table(spec: Spec) -> str:
         f"**{len(spec.icons)} iconos, {filled} con relleno ({len(spec.svgs)} archivos).** Por familia: {by_family}. "
         f"Por tanda: {by_batch}.",
         "",
-        "| Icono | En el código | Familia | Qué significa | Relleno | Dónde | SF Symbols que reemplaza (o reemplazaría) |",
+        "La última columna dice los símbolos del sistema que el icono reemplazó en las pantallas de iPhone. Un icono que "
+        "ninguna pantalla usa todavía no reemplaza nada: entre paréntesis va la equivalencia propuesta (`wouldReplace`), "
+        "para cuando se use.",
+        "",
+        "| Icono | En el código | Familia | Qué significa | Relleno | Dónde | SF Symbols que reemplaza |",
         "|---|---|---|---|---|---|---|",
     ]
     for icon in spec.icons:
         replaces = ", ".join(f"`{name}`" for name in icon.replaces) or "—"
+        if icon.would_replace:
+            replaces = "— (sin usar; propuesta: " + ", ".join(f"`{name}`" for name in icon.would_replace) + ")"
         meaning = sentence(icon.meaning) + (" " + sentence(icon.note) if icon.note else "")
         fill = icon.fill_when if icon.has_fill else "—"
         uses = ", ".join(icon.uses) or "—"
@@ -691,6 +706,10 @@ ERROR_CASES = [
      "«uses» es una lista de panel, Amistad, Servidores, sitio"),
     ("dibujos que no son lista", with_icons(BASE_ICONS[:1] + [dict(BASE_ICONS[1], replacesDrawings="panel 1")]),
      "«replacesDrawings» es una lista de dibujos"),
+    ("una equivalencia propuesta en un icono que ya reemplaza", with_icons(BASE_ICONS[:1] + [
+        dict(BASE_ICONS[1], wouldReplace=["plus.square"])]), "«wouldReplace» es solo para un icono que todavía no reemplaza"),
+    ("una equivalencia propuesta que no es lista", with_icons(BASE_ICONS[:1] + [
+        dict(BASE_ICONS[1], replaces=[], wouldReplace="minus")]), "«wouldReplace» es una lista de símbolos"),
     ("icons.json con una llave desconocida arriba", setting(MANIFEST, json.dumps({"icons": BASE_ICONS, "kep": []})),
      "la llave «kep» no se conoce (son about, fields, icons, kept)"),
     ("icons.json con una llave mal escrita en lo que se queda", setting(MANIFEST, manifest(BASE_ICONS, [
@@ -768,6 +787,19 @@ def self_test() -> None:
                and "viejo" not in text, "la tabla dice nombre, caso, familia, significado, relleno, usos y lo que reemplaza", text)
         expect("| El regreso | `chevron.backward` | Lo dibuja el sistema. |" in text,
                "la tabla trae los símbolos que se quedan", text)
+
+        # Un icono que ninguna pantalla usa: su equivalencia propuesta se dice como propuesta, no como reemplazo.
+        propuesta = base / "propuesta"
+        tree = base_tree()
+        tree[MANIFEST] = manifest(BASE_ICONS[:1] + [dict(BASE_ICONS[1], replaces=[], wouldReplace=["plus.square"])])
+        build(propuesta, tree)
+        write(propuesta)
+        tabla = (propuesta / README).read_text(encoding="utf-8")
+        tipo = (propuesta / SWIFT).read_text(encoding="utf-8")
+        expect("| `mas` | `.add` | Señales | Agregar. | — | Amistad | — (sin usar; propuesta: `plus.square`) |" in tabla,
+               "la tabla dice la equivalencia propuesta como propuesta", tabla)
+        expect("Ninguna pantalla lo usa todavía; la equivalencia propuesta con SF Symbols es `plus.square`." in tipo
+               and "Equivale a `plus.square`" not in tipo, "el comentario la dice como propuesta", tipo)
 
         (root / CATALOG / "viejo.imageset").mkdir()
         (root / CATALOG / "viejo.imageset" / "viejo.svg").write_text(OUTLINE, encoding="utf-8")

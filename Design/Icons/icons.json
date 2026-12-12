@@ -4,12 +4,13 @@
     "name": "el nombre del icono y de su SVG, en español, minúsculas con guion (el mismo en el panel y en Android)",
     "code": "su caso en el código de las apps de iPhone (AmistadIcon), en inglés",
     "family": "areas (áreas y destinos), senales (señales de interfaz), estado u objetos (objetos y acciones)",
-    "batch": "la tanda en que se dibujó: 1, 2 o 3",
+    "batch": "la tanda en que se dibujó (hoy 1, 2 o 3); un icono nuevo va en una tanda nueva: 4, 5…",
     "meaning": "qué quiere decir",
     "fill": "si tiene versión rellena (<nombre>-relleno.svg)",
     "fillWhen": "cuándo va la versión rellena (solo si la tiene)",
     "uses": "dónde se usa o se va a usar: panel, Amistad, Servidores, sitio",
-    "replaces": "los símbolos del sistema (SF Symbols) que reemplaza en las apps de iPhone, o que reemplazaría donde todavía no se usa",
+    "replaces": "los símbolos del sistema (SF Symbols) que reemplazó en las apps de iPhone: los que usaban las pantallas",
+    "wouldReplace": "la equivalencia propuesta con SF Symbols para un icono que todavía no usa ninguna pantalla de iPhone: una propuesta para cuando se use, no un reemplazo hecho",
     "replacesDrawings": "los dibujos del panel o de los tableros de diseño que reemplaza",
     "note": "lo que conviene saber"
   },
@@ -1315,7 +1316,8 @@
       "uses": [
         "Servidores"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "minus"
       ],
       "replacesDrawings": [
@@ -1332,7 +1334,8 @@
       "uses": [
         "Amistad"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "xmark.circle"
       ],
       "replacesDrawings": [
@@ -1350,7 +1353,8 @@
         "Amistad",
         "Servidores"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "arrow.up.right"
       ],
       "replacesDrawings": [
@@ -1367,7 +1371,8 @@
       "uses": [
         "Amistad"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "doc.on.doc"
       ],
       "replacesDrawings": [
@@ -1384,7 +1389,8 @@
       "uses": [
         "Amistad"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "arrow.up.left.and.arrow.down.right"
       ],
       "replacesDrawings": [
@@ -1417,7 +1423,8 @@
         "Amistad",
         "Servidores"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "list.bullet"
       ],
       "replacesDrawings": [
@@ -1435,7 +1442,8 @@
         "Servidores",
         "sitio"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "iphone"
       ],
       "replacesDrawings": [
@@ -1453,7 +1461,8 @@
       "uses": [
         "Servidores"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "iphone.radiowaves.left.and.right"
       ],
       "replacesDrawings": [
@@ -1471,7 +1480,8 @@
         "Amistad",
         "sitio"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "creditcard"
       ],
       "replacesDrawings": [
@@ -1519,7 +1529,8 @@
       "uses": [
         "Amistad"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "book"
       ],
       "replacesDrawings": [
@@ -1538,7 +1549,8 @@
       "uses": [
         "Amistad"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "bookmark",
         "bookmark.fill"
       ],
@@ -1556,7 +1568,8 @@
       "uses": [
         "Amistad"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "globe"
       ],
       "replacesDrawings": [
@@ -1573,7 +1586,8 @@
       "uses": [
         "Servidores"
       ],
-      "replaces": [
+      "replaces": [],
+      "wouldReplace": [
         "chart.bar"
       ],
       "replacesDrawings": [

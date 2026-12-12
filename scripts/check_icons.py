@@ -365,6 +365,19 @@ def kept_in(path: str):
     return change
 
 
+def propose_and_mention(symbol: str):
+    """`mas` pasa a no usarse, con `symbol` como equivalencia propuesta, y un view model escribe ese texto."""
+    def change(folder: pathlib.Path) -> None:
+        manifest = json.loads((folder / generator.MANIFEST).read_text(encoding="utf-8"))
+        for icon in manifest["icons"]:
+            if icon["name"] == "mas":
+                icon["replaces"], icon["wouldReplace"] = [], [symbol]
+        (folder / generator.MANIFEST).write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+        generator.write(folder)
+        add(VIEW_MODEL, f"let proposal = \"{symbol}\"\n")(folder)
+    return change
+
+
 CATALOG = generator.CATALOG
 SYMBOL = "nombra un símbolo del sistema"
 NAMED = "nombra a mano el conjunto «"
@@ -408,6 +421,7 @@ CASES = [
      "DemoViewModel.swift:6: «checkmark.circle.fill» es un símbolo del sistema que el juego reemplaza"),
     ("un símbolo en un texto de varios renglones", add(VIEW_MODEL, 'let symbol = """\n    checkmark.circle.fill\n    """\n'),
      "«checkmark.circle.fill» es un símbolo del sistema que el juego reemplaza"),
+    ("la equivalencia propuesta de un icono sin usar no es un símbolo reemplazado", propose_and_mention("plus.square"), None),
     ("una palabra que también es símbolo no cuenta", add(VIEW_MODEL, "let key = \"phone\"\nlet plus = \"plus\"\n"), None),
     ("un símbolo que se queda, en su archivo y con su motivo", kept_in(KEPT_FILE), None),
     ("las pruebas no se revisan", add(TEST, "let image = \"Image(systemName:)\"\nlet b = UIImage.checkmark\n"), None),

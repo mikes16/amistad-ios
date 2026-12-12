@@ -23,7 +23,7 @@ Los SVG solo existen una vez, en `Design/Icons/`: el programa los escribe ahí y
   - **Señales de interfaz (27):** flechas, galones, más, menos, cerrar, buscar, compartir… Nunca llevan relleno.
   - **Estado (14):** hecho, alerta, información, error, en espera… La mayoría tiene relleno.
   - **Objetos y acciones (34):** documento, lugar, teléfono, billete, tarjeta, linterna, libro…
-- **Dónde se usa:** en el panel de administración, en las dos apps (Amistad y Servidores, en iPhone y Android) y en el sitio público. La tabla `Design/Icons/icons.json` dice dónde va cada uno (`uses`), qué símbolo del sistema reemplaza (`replaces`) y qué dibujo anterior (`replacesDrawings`).
+- **Dónde se usa:** en el panel de administración, en las dos apps (Amistad y Servidores, en iPhone y Android) y en el sitio público. La tabla `Design/Icons/icons.json` dice dónde va cada uno (`uses`), qué símbolo del sistema reemplazó en las apps de iPhone (`replaces`) o, si ninguna pantalla lo usa todavía, cuál se propone para cuando se use (`wouldReplace`), y qué dibujo anterior (`replacesDrawings`).
 - **Una sola fuente.** Las apps ya no usan los símbolos del sistema (SF Symbols ni Material Symbols). Cada concepto lleva el mismo icono en todas partes.
 
 ## 2. Cómo se llegó aquí
@@ -196,10 +196,12 @@ Lo que se sale de las reglas, a propósito y medido. El programa lo sabe y la co
 
 `python3 Design/Icons/tools/iconos.py --check` corre todas las que no necesitan navegador y sale con error si alguna falla. Hoy pasan todas, y la compilación automática del repositorio lo corre en cada cambio (con Python 3.9): nadie puede cambiar un SVG sin su geometría, ni la geometría sin volver a escribir los SVG. Para ver la tabla por icono (caja, centro, aire, tinta, relleno), usa `--comprobar`.
 
+Antes corre su autoprueba, `python3 Design/Icons/tools/iconos.py --self-test`: en una carpeta temporal (no toca `Design/Icons/`) revisa que `--check` detecte un SVG cambiado a mano, uno de más, uno de menos, una fila de la tabla que no corresponde, y que un argumento que no conoce (un `--chek` mal escrito) sea un error que sale con 2 sin escribir nada. `--help` solo imprime la ayuda.
+
 | Comprobación | Qué mira | Por qué existe |
 |---|---|---|
 | **SVG idénticos** | Vuelve a dibujar todo en memoria y compara byte por byte con los SVG de `Design/Icons/`. | Los SVG son una salida, no se editan a mano. Si alguien toca un archivo o cambia la geometría sin querer, se nota. |
-| **La tabla** | Que `Design/Icons/icons.json` nombre exactamente los iconos que se dibujan, con su familia (`family`), su tanda (`batch`), si llevan relleno (`fill`), su significado y dónde se usan. | Para que la tabla y los archivos no se separen. El resto de la tabla (el caso en el código, lo que reemplaza) lo revisa `scripts/generate_icons.py`. |
+| **La tabla** | Que `Design/Icons/icons.json` nombre exactamente los iconos que se dibujan, con su familia (`family`), su tanda (`batch`), si llevan relleno (`fill`), su significado y dónde se usan. | Para que la tabla y los archivos no se separen. El resto de la tabla (el caso en el código, `replaces` y `wouldReplace`) lo revisa `scripts/generate_icons.py`. |
 | **Área viva y centro** | La caja de lo que se ve, con el trazo incluido, dentro de 2–22, y el desvío del centro. | Un icono que se sale se corta o se ve más grande que sus vecinos en una fila. |
 | **Aire con 1.75 y con 2.25** | La distancia de borde a borde entre piezas sueltas, medida exacta sobre la geometría. | Las piezas que se acercan se funden a tamaño chico, y más con el trazo grueso del panel. |
 | **Rectas en píxel entero** | Que toda recta horizontal o vertical caiga en coordenada entera. | Nitidez: a 24 px la línea cae pareja sobre los píxeles. |
@@ -228,37 +230,52 @@ Lo que queda marcado hoy en la topología no cae en ningún uso real:
 
 ## 5. Cómo se hace un icono nuevo
 
-1. **Decide el concepto y su nombre.**
+1. **Decide el concepto, su nombre, su familia y su tanda.**
    - Un concepto es una sola cosa que el icono dice, como «guardar un mensaje», no «marcador».
    - Antes de dibujar, busca en `Design/Icons/icons.json` si ya hay uno que lo diga. Así quedó la casa del mapa con `inicio`. Si lo hay, se usa ese.
    - Si es una marca sobre otro icono, usa la regla de insignia.
    - El nombre va en español, en minúsculas y con guion (`pantalla-completa`), y no puede chocar con los que ya existen. Su caso en el código de las apps va en inglés, en camelCase (`fullScreen`).
-   - Decide también la familia y si de verdad necesita relleno. Solo lo lleva si va a decir «elegido» o «hecho».
+   - La familia es una de cuatro, con su nombre en el programa: `areas`, `senales`, `estado` u `objetos` (la lista `FAMILIAS` de `iconos.py`).
+   - **La tanda.** Las tres que hay están cerradas: lo que se dibuje ahora va en una tanda nueva, la 4 (y después la 5…). Los iconos que se dibujan y se aprueban juntos comparten tanda. El número va igual en el programa (`@icon`) y en la tabla (`batch`).
+   - Decide también si de verdad necesita relleno. Solo lo lleva si va a decir «elegido» o «hecho».
 2. **Explora variantes.**
    - Si el concepto no es obvio, prueba al menos tres. Escríbelas en un archivo aparte, con las mismas funciones del programa, y míralas a 8× y a tamaño real junto a sus parientes del juego.
    - Pregúntate: ¿se lee a 20 px?, ¿se confunde con algún vecino?, ¿pesa lo que los demás? En la tanda 3, por ejemplo, una terminal con la tarjeta metida arriba se leía como candado, y una caja con un corazón encima se leía como una persona.
-3. **Escribe su geometría** en `Design/Icons/tools/iconos.py`, en la sección de su tanda.
-   - Es una función con el decorador `@icon(nombre, familia, tanda)` que devuelve `stroke` y, si hace falta, `fills_solid` y `fill`.
-   - Agrega el nombre a `ORDEN`, junto a su pareja si la tiene.
+3. **Escribe su geometría** en `Design/Icons/tools/iconos.py`.
+   - Va en la sección de su tanda. La primera vez que se dibuja en una tanda nueva, abre su sección como la de la tanda 3 (un encabezado `# Tanda 4 (…)`, con sus subsecciones por familia), después de la tanda 3 y antes de «Salida: SVG».
+   - Es una función con el decorador `@icon(nombre, familia, tanda)`, por ejemplo `@icon("pantalla-completa", "senales", 3)`, que devuelve `stroke` y, si hace falta, `fills_solid` y `fill`.
    - Usa las funciones de `geo.py`, que se listan abajo.
-4. **Genéralo** con `python3 Design/Icons/tools/iconos.py --solo nombre`. Escribe solo sus archivos en `Design/Icons/`.
+   - **Agrega el nombre a `ORDEN`**, dentro del bloque de su familia: los bloques van en el orden de `FAMILIAS` (áreas, señales, estado, objetos) y cada uno lleva su comentario. Dentro del bloque, junto a su pareja si la tiene (`mas` y `menos`, `salir` y `entrar`). Ese orden es el de `--lista`, de la tabla de `--comprobar` y de las hojas.
+   - Si el nombre queda en el bloque de otra familia, `--check` se detiene con un `AssertionError` sin mensaje (en `orden()`); si la familia está mal escrita, con `ValueError: '…' is not in list`; si falta en `ORDEN`, con «ORDEN debe nombrar cada icono una vez». Con `--solo` ninguno de los tres se nota: no des el paso por bueno hasta que pase `--check` (paso 9).
+4. **Genéralo** con `python3 Design/Icons/tools/iconos.py --solo nombre`. Escribe solo sus archivos en `Design/Icons/` (sin `--solo`, vuelve a escribir todos).
 5. **Revísalo a 8× y a tamaño real junto a sus vecinos** con `node Design/Icons/tools/revisar.js hojas Design/Icons/tools/revision nombre pariente1 pariente2…`.
+   - `revisar.js` necesita Node 18 o más nuevo y Playwright con Chromium (ver «Requisitos»); no se instala con el repositorio y la compilación automática no lo corre. Sin él no hay hojas ni pruebas por píxel (este paso y la segunda mitad del siguiente): hazlo donde lo tengas, porque un icono se juzga a tamaño real y ninguna otra comprobación lo sustituye.
    - Míralo sobre claro y sobre oscuro.
    - Míralo a 16, 20, 24 y 32 px, y en píxeles reales ampliados.
    - Corrige y vuelve a generar. Haz al menos tres pasadas completas: un icono se juzga a tamaño real, junto a sus vecinos, no solo a 8×.
-6. **Pasa las comprobaciones:** `python3 Design/Icons/tools/iconos.py --comprobar --solo nombre` y `node Design/Icons/tools/revisar.js pixeles`. Revisa en especial el aire con 2.25 si es señal o estado, la topología a tamaño chico y los parecidos a 20 px.
-7. **Agrégalo a la tabla** `Design/Icons/icons.json`, con todos sus campos (los explica la llave `fields` de la propia tabla): `name`, `code` (su caso en el código), `family`, `batch`, `meaning`, `fill` y, si lo lleva, `fillWhen`, `uses`, `replaces` (los símbolos del sistema que reemplaza o reemplazaría), `replacesDrawings` y una `note` si hace falta.
-8. **Corre, en la raíz del repositorio:**
+6. **Pasa las comprobaciones.**
+   - `python3 Design/Icons/tools/iconos.py --comprobar --solo nombre vecino1 vecino2…`: su caja, su centro, su aire con 1.75 y 2.25 y su tinta junto a la de sus vecinos. Revisa en especial el aire con 2.25 si es señal o estado, y que su tinta no se aleje de la de ellos (ver el ejemplo de `guardar`, abajo).
+   - Con Chromium, `node Design/Icons/tools/revisar.js pixeles`: la topología a tamaño chico y los parecidos a 20 px.
+7. **Agrégalo a la tabla** `Design/Icons/icons.json`.
+   - **Dónde:** al final de la lista `icons`. Su lugar decide el de su caso en `AmistadIcon` y el de su renglón en la tabla del README; no reordenes las filas que ya están, para que el tipo generado solo crezca.
+   - **Con todos sus campos** (los explica la llave `fields` de la propia tabla): `name`, `code` (su caso en el código), `family` y `batch` (los mismos de `@icon`), `meaning`, `fill` y, si lo lleva, `fillWhen`, `uses`, `replacesDrawings` y una `note` si hace falta.
+   - **El símbolo del sistema.** `replaces` lleva solo los que una pantalla de iPhone usaba y el icono reemplazó (`check_icons.py` no deja que vuelvan a escribirse). Si todavía ninguna pantalla lo usa, `replaces` queda vacío y la equivalencia que propones va en `wouldReplace`: es una propuesta para cuando se use, no un reemplazo hecho. Cuando una pantalla lo empiece a usar en lugar de un símbolo, ese símbolo pasa de `wouldReplace` a `replaces` en el mismo cambio. Los dos a la vez no se aceptan.
+8. **Actualiza los números escritos a mano.** Ninguna revisión los lee, salvo la prueba; quedan viejos sin aviso:
+   - `Packages/AmistadKit/Tests/AmistadCoreTests/IconTests.swift`: `theSetHasNinetyOneIconsAndThirtyFills` cuenta los iconos, los rellenos y los SVG (91, 30 y 121). Cambia los tres números y el nombre de la prueba (con un icono más sin relleno, `theSetHasNinetyTwoIconsAndThirtyFills`).
+   - `Design/Icons/README.md`: el primer párrafo (iconos, rellenos y lo que trae cada tanda) y el de los iconos que todavía no usa ninguna pantalla.
+   - Este documento: el bloque del principio (los SVG), la sección 1 (los totales y cada familia), las tandas de la sección 2 (y sus decisiones, en la sección 6), el párrafo de la tanda 3 al final de la sección 7 y el comentario de `--lista` en «Requisitos».
+   - `docs/ARQUITECTURA.md`, sección «Iconos»: el primer párrafo (iconos, rellenos, SVG y tandas) y el punto de `--check` (los SVG que compara).
+9. **Corre, en la raíz del repositorio:**
 
    ```sh
-   python3 Design/Icons/tools/iconos.py --check   # los SVG, idénticos a su geometría; la tabla; las reglas: dice OK
+   python3 Design/Icons/tools/iconos.py --check   # los SVG, idénticos a su geometría; ORDEN; la tabla; las reglas: dice OK
    python3 scripts/generate_icons.py              # el catálogo de las apps, el tipo AmistadIcon y la tabla del README
    python3 scripts/check_icons.py                 # nada se aparta de Design/Icons/
-   swift test --package-path Packages/AmistadKit  # entre ellas IconTests, que cuenta los iconos: súbele el número
+   swift test --package-path Packages/AmistadKit  # entre ellas IconTests, con los números del paso 8
    ```
 
-   Commitea los SVG, la tabla, el programa y lo que escribió `generate_icons.py`. La compilación automática corre lo mismo.
-9. **Úsalo** en las pantallas con su caso (`IconImage(.fullScreen)`), y **actualiza las copias**, como dice la sección 7.
+   Commitea los SVG, la tabla, el programa, lo que escribió `generate_icons.py` y los números del paso 8. La compilación automática corre lo mismo (salvo `revisar.js`).
+10. **Úsalo** en las pantallas con su caso (`IconImage(.fullScreen)`) y pasa su símbolo a `replaces` (paso 7), y **actualiza las copias**, como dice la sección 7.
 
 ### Las funciones de geo.py que más se usan
 
@@ -304,7 +321,7 @@ def guardar():
 - **`dict(stroke=[m], ...)`** dice qué se traza con 1.75.
 - **`fill=[solid(m)]`** es el relleno: la silueta exterior del mismo contorno, desplazada medio trazo hacia afuera, sin recortes. El listón lleno dice «guardado».
 - **`@icon("guardar", "objetos", 3)`** registra el icono con su nombre, su familia y su tanda.
-- **Después:** se agregó `"guardar"` a `ORDEN`, junto a `libro`. Se generó con `--solo guardar` y se miró junto a `protegido`, `compartir` y `series` (sus vecinos en la pantalla del mensaje). Se corrieron las comprobaciones: área viva 5.125–18.875 × 3.125–20.6, tinta de 92 px² contra 105–109 de sus vecinos, relleno sin píxeles fuera e igual con las dos reglas. Al final se agregó su renglón a `Design/Icons/icons.json` (caso `save`) y se corrieron `generate_icons.py` y `check_icons.py`.
+- **Después:** se agregó `"guardar"` a `ORDEN`, en el bloque de objetos, junto a `libro`. Se generó con `--solo guardar` y se miró junto a `protegido`, `compartir` y `series` (sus vecinos en la pantalla del mensaje). Se corrieron las comprobaciones (`--comprobar --solo guardar protegido compartir series`): área viva 5.125–18.875 × 3.125–20.6; tinta de 92 px² contra 109 de `protegido` y 105 de `compartir` (`series`, una tarjeta con dos orillas, pesa 136); relleno sin píxeles fuera e igual con las dos reglas. Al final se agregó su renglón a `Design/Icons/icons.json` (caso `save`, tanda 3; ninguna pantalla lo usa todavía, así que `bookmark` y `bookmark.fill` van en `wouldReplace`) y se corrieron `generate_icons.py` y `check_icons.py`.
 
 ## 6. Decisiones que conviene recordar
 
@@ -375,8 +392,8 @@ def guardar():
 
 **Cuando el juego cambia:**
 
-1. Cambia la geometría en `Design/Icons/tools/iconos.py`, vuelve a generar y actualiza `Design/Icons/icons.json` (sección 5).
-2. Corre `iconos.py --check`, `scripts/generate_icons.py` y `scripts/check_icons.py`, y commitea. Después cambia en las pantallas lo que use el icono nuevo.
+1. Cambia la geometría en `Design/Icons/tools/iconos.py`, vuelve a generar y actualiza `Design/Icons/icons.json` y los números escritos a mano (sección 5, pasos 7 y 8).
+2. Corre `iconos.py --check`, `scripts/generate_icons.py`, `scripts/check_icons.py` y `swift test`, y commitea. Después cambia en las pantallas lo que use el icono nuevo.
 3. Copia los SVG nuevos o cambiados a `assets/Icons/` del sistema de diseño y actualiza su ficha: el número de iconos, la tabla de significados y la lista de lo que todavía no tiene icono.
 4. En el panel, pega el SVG en línea donde se use, sin `width` ni `height`, porque el tamaño lo pone la hoja de estilo.
 5. Si cambia una regla (el trazo, un radio, la insignia), cámbiala aquí y en las fichas del sistema de diseño y de las apps.
@@ -385,12 +402,14 @@ def guardar():
 
 ## Requisitos
 
-- **Para dibujar y comprobar:** Python 3.9 o más nuevo, solo con la biblioteca estándar. La compilación automática del repositorio corre `--check` con 3.9; también se probó con 3.11, 3.12 y 3.13.
+- **Para dibujar y comprobar:** Python 3.9 o más nuevo, solo con la biblioteca estándar. La compilación automática del repositorio corre `--self-test` y `--check` con 3.9; también se probó con 3.11, 3.12 y 3.13.
 - **Para las hojas y las pruebas por píxel:** Node 18 o más nuevo y Playwright con Chromium, con la letra Inter instalada para los textos de las hojas.
 
 ```sh
 python3 Design/Icons/tools/iconos.py            # vuelve a escribir los SVG de Design/Icons/
 python3 Design/Icons/tools/iconos.py --check    # compara byte por byte y comprueba; debe decir OK
+python3 Design/Icons/tools/iconos.py --self-test  # que --check detecte lo que debe, en una carpeta temporal
+python3 Design/Icons/tools/iconos.py --help     # las opciones; una que no conoce es un error (sale con 2, no escribe)
 python3 Design/Icons/tools/iconos.py --lista    # los 91, con su familia, su tanda y si tienen relleno
 node Design/Icons/tools/revisar.js hojas        # tools/revision/rejilla-8x.png y tools/revision/tamano-real.png
 node Design/Icons/tools/revisar.js pixeles      # pruebas con el suavizado de Chromium

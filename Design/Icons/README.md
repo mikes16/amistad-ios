@@ -3,7 +3,7 @@
 El juego propio de iconos de Amistad SLW: 91 iconos, 30 con relleno (los 75 de las tandas 1 y 2, aprobados por el dueño, y los 16 de la tanda 3, que faltaban), el mismo para el panel, las apps de iPhone y Android. **Esta carpeta es la fuente:**
 
 - un SVG por icono (`<nombre>.svg`, el contorno; `<nombre>-relleno.svg`, el relleno, en los que lo tienen);
-- `icons.json`, la tabla del juego, la única: por icono, su caso en el código, su familia y su tanda, qué significa, si tiene relleno y cuándo va, dónde se usa y qué reemplaza (la llave `fields` explica cada campo);
+- `icons.json`, la tabla del juego, la única: por icono, su caso en el código, su familia y su tanda, qué significa, si tiene relleno y cuándo va, dónde se usa y qué símbolo del sistema reemplazó (o, si todavía no lo usa ninguna pantalla, la equivalencia propuesta) (la llave `fields` explica cada campo);
 - `tools/`, el programa que dibuja los SVG desde su geometría, y **[`tools/README.md`](tools/README.md): cómo se hizo el juego, sus reglas con números y cómo se hace un icono nuevo, paso a paso.**
 
 Los SVG no se editan a mano: los escribe `tools/iconos.py`. Después de cambiar algo, en la raíz del repositorio:
@@ -16,7 +16,7 @@ python3 scripts/check_icons.py
 
 `generate_icons.py` escribe el catálogo de imágenes de `AmistadDesign` (`Resources/Icons.xcassets`: un conjunto por SVG, vector conservado, como plantilla), el tipo `AmistadIcon` (`AmistadCore/Icons/AmistadIcon.generated.swift`: un caso por icono) y la tabla de abajo. `scripts/check_icons.py` revisa que nada de eso se aparte de esta carpeta y que ninguna pantalla use un símbolo del sistema fuera de la lista de los que se quedan. La compilación automática corre los tres.
 
-**Los 16 de la tanda 3** (`menos`, `cancelar`, `abrir-fuera`, `copiar`, `pantalla-completa`, `entrar`, `lista`, `celular`, `vibrar`, `tarjeta`, `terminal`, `caja`, `libro`, `guardar`, `idioma`, `grafica`) ya tienen su caso y su conjunto, pero todavía no los usa ninguna pantalla de iPhone. Su columna de SF Symbols dice qué símbolo reemplazarían.
+**Los 16 de la tanda 3** (`menos`, `cancelar`, `abrir-fuera`, `copiar`, `pantalla-completa`, `entrar`, `lista`, `celular`, `vibrar`, `tarjeta`, `terminal`, `caja`, `libro`, `guardar`, `idioma`, `grafica`) ya tienen su caso y su conjunto, pero todavía no los usa ninguna pantalla de iPhone, así que no reemplazan ningún símbolo. En la tabla de abajo su última columna dice, entre paréntesis, la equivalencia que se propone para cuando una pantalla los use (`wouldReplace`): una propuesta, no un reemplazo hecho.
 
 ## Las reglas del juego
 
@@ -49,7 +49,9 @@ En corto; con sus números, sus excepciones y por qué, en [`tools/README.md`](t
 
 **91 iconos, 30 con relleno (121 archivos).** Por familia: áreas 16, señales 27, estado 14, objetos 34. Por tanda: 16 en la 1, 59 en la 2, 16 en la 3.
 
-| Icono | En el código | Familia | Qué significa | Relleno | Dónde | SF Symbols que reemplaza (o reemplazaría) |
+La última columna dice los símbolos del sistema que el icono reemplazó en las pantallas de iPhone. Un icono que ninguna pantalla usa todavía no reemplaza nada: entre paréntesis va la equivalencia propuesta (`wouldReplace`), para cuando se use.
+
+| Icono | En el código | Familia | Qué significa | Relleno | Dónde | SF Symbols que reemplaza |
 |---|---|---|---|---|---|---|
 | `inicio` | `.home` | Áreas | La pantalla de Inicio; pestaña Inicio. También la casa dentro del marcador del mapa de un grupo (domicilio): no hay icono aparte de casa. | elegido: el destino actual en la barra inferior o en el menú del panel | panel, Amistad | `house` |
 | `eventos` | `.events` | Áreas | Eventos, fechas y campos de fecha; pestaña Eventos. | elegido: el destino actual en la barra inferior o en el menú del panel | panel, Amistad, Servidores, sitio | `calendar` |
@@ -126,22 +128,22 @@ En corto; con sus números, sus excepciones y por qué, en [`tools/README.md`](t
 | `persona-mas` | `.addPerson` | Objetos | Gente nueva; invitar a alguien. | — | panel, Amistad | — |
 | `eventos-hecho` | `.eventsDone` | Objetos | Evento que ya terminó. Insignia de palomita sobre el calendario. | — | Servidores | `calendar.badge.checkmark` |
 | `interruptor` | `.toggle` | Objetos | Funciones encendidas. | — | panel | — |
-| `menos` | `.subtract` | Señales | Quitar uno (contador de la taquilla). | — | Servidores | `minus` |
-| `cancelar` | `.cancel` | Señales | Cancelar un registro («No puedo ir: cancelar registro»). | — | Amistad | `xmark.circle` |
-| `abrir-fuera` | `.openExternal` | Señales | Abre otra app o el navegador (al final de un botón o enlace). | — | Amistad, Servidores | `arrow.up.right` |
-| `copiar` | `.copyToClipboard` | Señales | Copiar un enlace o un número. | — | Amistad | `doc.on.doc` |
-| `pantalla-completa` | `.fullScreen` | Señales | Ver en pantalla completa (el mapa de un grupo). | — | Amistad | `arrow.up.left.and.arrow.down.right` |
+| `menos` | `.subtract` | Señales | Quitar uno (contador de la taquilla). | — | Servidores | — (sin usar; propuesta: `minus`) |
+| `cancelar` | `.cancel` | Señales | Cancelar un registro («No puedo ir: cancelar registro»). | — | Amistad | — (sin usar; propuesta: `xmark.circle`) |
+| `abrir-fuera` | `.openExternal` | Señales | Abre otra app o el navegador (al final de un botón o enlace). | — | Amistad, Servidores | — (sin usar; propuesta: `arrow.up.right`) |
+| `copiar` | `.copyToClipboard` | Señales | Copiar un enlace o un número. | — | Amistad | — (sin usar; propuesta: `doc.on.doc`) |
+| `pantalla-completa` | `.fullScreen` | Señales | Ver en pantalla completa (el mapa de un grupo). | — | Amistad | — (sin usar; propuesta: `arrow.up.left.and.arrow.down.right`) |
 | `entrar` | `.enter` | Señales | Entrar a un lugar, acceso (pareja de salir). | — | Servidores | — |
-| `lista` | `.list` | Objetos | Lista: ver la agenda, inscritos. | — | Amistad, Servidores | `list.bullet` |
-| `celular` | `.smartphone` | Objetos | El teléfono como aparato: «este teléfono», «¿tienes la app?» (llamar es telefono). El mismo cuerpo que vibrar. | — | Servidores, sitio | `iphone` |
-| `vibrar` | `.vibrate` | Objetos | Vibrar y sonar al escanear. | — | Servidores | `iphone.radiowaves.left.and.right` |
-| `tarjeta` | `.creditCard` | Objetos | Pagar con tarjeta de crédito o débito. | — | Amistad, sitio | `creditcard` |
+| `lista` | `.list` | Objetos | Lista: ver la agenda, inscritos. | — | Amistad, Servidores | — (sin usar; propuesta: `list.bullet`) |
+| `celular` | `.smartphone` | Objetos | El teléfono como aparato: «este teléfono», «¿tienes la app?» (llamar es telefono). El mismo cuerpo que vibrar. | — | Servidores, sitio | — (sin usar; propuesta: `iphone`) |
+| `vibrar` | `.vibrate` | Objetos | Vibrar y sonar al escanear. | — | Servidores | — (sin usar; propuesta: `iphone.radiowaves.left.and.right`) |
+| `tarjeta` | `.creditCard` | Objetos | Pagar con tarjeta de crédito o débito. | — | Amistad, sitio | — (sin usar; propuesta: `creditcard`) |
 | `terminal` | `.cardTerminal` | Objetos | Cobro con terminal (taquilla). | — | Servidores | — |
 | `caja` | `.offeringBox` | Objetos | Dar en persona, en las cajas de la iglesia. La caja de ofrendas con el corazón de dar. | — | Amistad | — |
-| `libro` | `.book` | Objetos | Libro («El libro del pastor»). Abierto, para no confundirse con mensajes (la Biblia cerrada con el triángulo). | — | Amistad | `book` |
-| `guardar` | `.save` | Objetos | Guardar un mensaje; con relleno, guardado. | ya guardado | Amistad | `bookmark`, `bookmark.fill` |
-| `idioma` | `.language` | Objetos | Elegir idioma. | — | Amistad | `globe` |
-| `grafica` | `.chart` | Objetos | Totales: asistencia y pagos. | — | Servidores | `chart.bar` |
+| `libro` | `.book` | Objetos | Libro («El libro del pastor»). Abierto, para no confundirse con mensajes (la Biblia cerrada con el triángulo). | — | Amistad | — (sin usar; propuesta: `book`) |
+| `guardar` | `.save` | Objetos | Guardar un mensaje; con relleno, guardado. | ya guardado | Amistad | — (sin usar; propuesta: `bookmark`, `bookmark.fill`) |
+| `idioma` | `.language` | Objetos | Elegir idioma. | — | Amistad | — (sin usar; propuesta: `globe`) |
+| `grafica` | `.chart` | Objetos | Totales: asistencia y pagos. | — | Servidores | — (sin usar; propuesta: `chart.bar`) |
 
 ### Símbolos del sistema que se quedan
 
