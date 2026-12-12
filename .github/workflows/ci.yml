@@ -49,8 +49,13 @@ jobs:
         run: |
           python3 scripts/generate_tokens.py
           git diff --exit-code -- Packages/AmistadKit/Sources/AmistadDesign/Tokens.generated.swift
-      # Los iconos propios (Design/Icons/): el catálogo de AmistadDesign, el tipo AmistadIcon y la tabla del README
-      # salen de los SVG. Con `git status` y no `git diff`: un conjunto nuevo sin commitear también cuenta.
+      # Los iconos propios (Design/Icons/). Los SVG los dibuja tools/iconos.py desde su geometría: --check los vuelve a
+      # dibujar y los compara byte por byte, revisa la tabla icons.json y las reglas del juego (Python 3.9, sin
+      # dependencias). Nadie cambia un SVG sin su geometría ni al revés.
+      - name: Los SVG de los iconos son lo que dibuja su geometría
+        run: python3 Design/Icons/tools/iconos.py --check
+      # El catálogo de AmistadDesign, el tipo AmistadIcon y la tabla del README salen de los SVG. Con `git status` y
+      # no `git diff`: un conjunto nuevo sin commitear también cuenta.
       - name: El generador de iconos se prueba a sí mismo
         run: python3 scripts/generate_icons.py --self-test
       - name: Los iconos generados están al día

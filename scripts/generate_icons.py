@@ -11,15 +11,20 @@ Escribe:
   icono, sin SwiftUI (lo guardan el dominio y los view models; lo dibuja `IconImage`, en `AmistadDesign`).
 - La tabla de `Design/Icons/README.md`, entre sus dos marcas.
 
+`icons.json` es la única tabla del juego: la lee también el programa que dibuja los SVG (`Design/Icons/tools/iconos.py`,
+que revisa su familia, tanda, relleno, significado y usos contra la geometría). Aquí se revisa lo demás.
+
 No escribe nada y falla si `icons.json` no tiene la forma que se espera (también una llave desconocida o mal
-escrita, como `replace` por `replaces`), si un SVG no tiene su fila o una fila no
+escrita, como `replace` por `replaces`; una familia, una tanda o un uso que no existe; un `fill` que no coincide con su
+`-relleno.svg`, o `fillWhen` sin relleno o al revés), si un SVG no tiene su fila o una fila no
 tiene su SVG, si un relleno no tiene su contorno, si dos iconos repiten nombre en el código o el nombre no sirve en
 Swift, o si un SVG no es como lo pide el juego: 24 × 24, comillas dobles, solo `svg` y figuras simples (`path`,
 `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`), solo sus atributos de geometría y de pintura, color
 `currentColor` o `none`, trazo de 1.75 con remates y uniones redondos; sin `transform`, `style`, `opacity`, `id`,
 `class`, grupos, imágenes ni enlaces, DOCTYPE, entidades o comentarios.
 
-Avisa (sin fallar) de lo que hay en `Design/Icons/` y no usa: otro tipo de archivo, `.SVG` en mayúsculas, subcarpetas.
+Avisa (sin fallar) de lo que hay en `Design/Icons/` y no usa: otro tipo de archivo, `.SVG` en mayúsculas, subcarpetas
+(salvo `tools/`, el programa que dibuja el juego).
 Los archivos ocultos del sistema (`.DS_Store`…) no cuentan, ni ahí ni en el catálogo: no se avisan ni se borran.
 
 Volver a correrlo no cambia nada: la compilación automática lo revisa.
@@ -73,12 +78,18 @@ PAINT_VALUES = {
     "stroke-linejoin": {"round"},
     "fill-rule": {"evenodd", "nonzero"},
 }
-# Lo que el generador usa de Design/Icons/, además de los SVG.
+# Lo que el generador usa de Design/Icons/, además de los SVG. `tools/` es el programa que dibuja el juego (con su
+# README): no es del generador, y no se avisa.
 KNOWN_FILES = {"icons.json", "README.md"}
+KNOWN_FOLDERS = {"tools"}
 # Las llaves de icons.json: una mal escrita (`replace` por `replaces`) no se ignora, es un error.
-MANIFEST_KEYS = ("about", "icons", "kept")
-ICON_KEYS = ("name", "code", "meaning", "replaces")
+MANIFEST_KEYS = ("about", "fields", "icons", "kept")
+ICON_KEYS = ("name", "code", "family", "batch", "meaning", "fill", "fillWhen", "uses", "replaces", "replacesDrawings",
+             "note")
 KEPT_KEYS = ("what", "symbols", "why", "path")
+# Las familias del juego (las mismas claves que usa tools/iconos.py) y dónde puede usarse un icono.
+FAMILIES = {"areas": "Áreas", "senales": "Señales", "estado": "Estado", "objetos": "Objetos"}
+USES = ("panel", "Amistad", "Servidores", "sitio")
 NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 IDENTIFIER = re.compile(r"^[a-z][A-Za-z0-9]*$")
 # Palabras de Swift que no sirven como caso sin comillas invertidas.
@@ -109,6 +120,11 @@ class Icon:
     meaning: str
     replaces: tuple
     has_fill: bool
+    family: str = "objetos"
+    batch: int = 1
+    fill_when: str = ""
+    uses: tuple = ()
+    note: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -178,8 +194,10 @@ def ignored_files(root: pathlib.Path) -> list[str]:
             continue
         if len(relative.parts) == 1 and (path.suffix == ".svg" or path.name in KNOWN_FILES):
             continue
-        found.append(f"{DESIGN}/{relative.as_posix()}: el generador no lo usa (solo <nombre>.svg, icons.json y "
-                     "README.md, sin subcarpetas)")
+        if len(relative.parts) > 1 and relative.parts[0] in KNOWN_FOLDERS:
+            continue
+        found.append(f"{DESIGN}/{relative.as_posix()}: el generador no lo usa (solo <nombre>.svg, icons.json, "
+                     "README.md y tools/)")
     return found
 
 
@@ -240,7 +258,33 @@ def load(root: pathlib.Path) -> Spec:
         code = text_field(entry, "code", where, problems)
         meaning = text_field(entry, "meaning", where, problems)
         replaces = symbol_list(entry, "replaces", where, problems)
+        family = entry.get("family")
+        batch = entry.get("batch")
+        fill = entry.get("fill")
+        fill_when = entry.get("fillWhen", "")
+        uses = entry.get("uses")
+        note = entry.get("note", "")
+        drawings = entry.get("replacesDrawings", [])
         where = f"{MANIFEST}: «{name}»"
+        if family not in FAMILIES:
+            problems.append(f"{where}: «family» es una de {', '.join(FAMILIES)}")
+        if not isinstance(batch, int) or isinstance(batch, bool) or batch < 1:
+            problems.append(f"{where}: «batch» es el número de la tanda (1, 2, 3…)")
+        if not isinstance(fill, bool):
+            problems.append(f"{where}: «fill» es true o false")
+        elif fill != (name + FILL_SUFFIX + ".svg" in svgs):
+            state = "existe" if not fill else "no existe"
+            problems.append(f"{where}: «fill» dice {str(fill).lower()} y {DESIGN}/{name}{FILL_SUFFIX}.svg {state}")
+        if not isinstance(fill_when, str) or (fill is True and not fill_when.strip()) or (fill is False and fill_when):
+            problems.append(f"{where}: «fillWhen» dice cuándo va el relleno: texto si lo tiene, y nada si no")
+        if not isinstance(uses, list) or any(item not in USES for item in uses):
+            problems.append(f"{where}: «uses» es una lista de {', '.join(USES)}")
+            uses = []
+        if not isinstance(note, str):
+            problems.append(f"{where}: «note» tiene que ser texto")
+            note = ""
+        if not isinstance(drawings, list) or not all(isinstance(item, str) and item for item in drawings):
+            problems.append(f"{where}: «replacesDrawings» es una lista de dibujos (puede ir vacía)")
         if not NAME.match(name) or name.endswith(FILL_SUFFIX):
             problems.append(f"{where}: el nombre va en minúsculas con guiones y sin «{FILL_SUFFIX}»")
             continue
@@ -257,7 +301,9 @@ def load(root: pathlib.Path) -> Spec:
             problems.append(f"{where}: falta qué significa")
         if name + ".svg" not in svgs:
             problems.append(f"{where}: no tiene su SVG ({DESIGN}/{name}.svg)")
-        icons.append(Icon(name, code, " ".join(meaning.split()), replaces, name + FILL_SUFFIX + ".svg" in svgs))
+        icons.append(Icon(name, code, " ".join(meaning.split()), replaces, name + FILL_SUFFIX + ".svg" in svgs,
+                          family if family in FAMILIES else "objetos", batch if isinstance(batch, int) else 0,
+                          " ".join(str(fill_when).split()), tuple(uses), " ".join(note.split())))
     for file in svgs:
         base = file[: -len(".svg")]
         outline = base[: -len(FILL_SUFFIX)] if base.endswith(FILL_SUFFIX) else base
@@ -339,6 +385,12 @@ def symbols(names: tuple) -> str:
     return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " y " + quoted[-1]
 
 
+def sentence(text: str) -> str:
+    """El texto con su punto final."""
+    text = text.strip()
+    return text if text.endswith((".", "?", "!", "»")) else text + "."
+
+
 def swift(spec: Spec) -> str:
     out = [
         "// Generado por scripts/generate_icons.py a partir de Design/Icons/ (los SVG e icons.json).",
@@ -352,9 +404,13 @@ def swift(spec: Spec) -> str:
         "public enum AmistadIcon: String, CaseIterable, Sendable {",
     ]
     for icon in spec.icons:
-        note = icon.meaning
+        note = sentence(icon.meaning)
+        if icon.note:
+            note += " " + sentence(icon.note)
+        if icon.fill_when:
+            note += " Relleno — " + sentence(icon.fill_when)
         if icon.replaces:
-            note += f" Reemplaza a {symbols(icon.replaces)}."
+            note += f" Equivale a {symbols(icon.replaces)} de SF Symbols."
         out.append(f"    /// {note}")
         out.append(f'    case {icon.code} = "{icon.name}"')
     filled = [icon.code for icon in spec.icons if icon.has_fill]
@@ -387,17 +443,25 @@ def swift(spec: Spec) -> str:
 
 def table(spec: Spec) -> str:
     filled = sum(1 for icon in spec.icons if icon.has_fill)
+    by_family = ", ".join(f"{title.lower()} {sum(1 for icon in spec.icons if icon.family == key)}"
+                          for key, title in FAMILIES.items())
+    batches = sorted({icon.batch for icon in spec.icons})
+    by_batch = ", ".join(f"{sum(1 for icon in spec.icons if icon.batch == batch)} en la {batch}" for batch in batches)
     out = [
         TABLE_START,
         "",
-        f"**{len(spec.icons)} iconos, {filled} con relleno ({len(spec.svgs)} archivos).**",
+        f"**{len(spec.icons)} iconos, {filled} con relleno ({len(spec.svgs)} archivos).** Por familia: {by_family}. "
+        f"Por tanda: {by_batch}.",
         "",
-        "| Icono | En el código | Relleno | Qué significa | Reemplaza en iPhone |",
-        "|---|---|---|---|---|",
+        "| Icono | En el código | Familia | Qué significa | Relleno | Dónde | SF Symbols que reemplaza (o reemplazaría) |",
+        "|---|---|---|---|---|---|---|",
     ]
     for icon in spec.icons:
         replaces = ", ".join(f"`{name}`" for name in icon.replaces) or "—"
-        out.append(f"| `{icon.name}` | `.{icon.code}` | {'sí' if icon.has_fill else '—'} | {icon.meaning} | {replaces} |")
+        meaning = sentence(icon.meaning) + (" " + sentence(icon.note) if icon.note else "")
+        fill = icon.fill_when if icon.has_fill else "—"
+        uses = ", ".join(icon.uses) or "—"
+        out.append(f"| `{icon.name}` | `.{icon.code}` | {FAMILIES[icon.family]} | {meaning} | {fill} | {uses} | {replaces} |")
     out += [
         "",
         "### Símbolos del sistema que se quedan",
@@ -532,8 +596,11 @@ def manifest(icons: list[dict], kept: list[dict] | None = None) -> str:
 
 
 BASE_ICONS = [
-    {"name": "inicio", "code": "home", "meaning": "Inicio.", "replaces": ["house"]},
-    {"name": "mas", "code": "add", "meaning": "Agregar.", "replaces": ["plus.circle", "plus"]},
+    {"name": "inicio", "code": "home", "family": "areas", "batch": 1, "meaning": "Inicio.", "fill": True,
+     "fillWhen": "elegido", "uses": ["panel", "Amistad"], "replaces": ["house"], "replacesDrawings": ["panel 32"],
+     "note": "La pestaña."},
+    {"name": "mas", "code": "add", "family": "senales", "batch": 2, "meaning": "Agregar.", "fill": False,
+     "uses": ["Amistad"], "replaces": ["plus.circle", "plus"]},
 ]
 
 
@@ -608,10 +675,24 @@ ERROR_CASES = [
     ("icons.json con «replaces» nulo", with_icons(BASE_ICONS[:1] + [dict(BASE_ICONS[1], replaces=None)]),
      "«replaces» es una lista de símbolos"),
     ("icons.json con una llave mal escrita en un icono", with_icons(BASE_ICONS[:1] + [
-        {"name": "mas", "code": "add", "meaning": "Agregar.", "replace": ["plus"]}]),
-     "el icono 2: la llave «replace» no se conoce (son name, code, meaning, replaces)"),
+        dict(BASE_ICONS[1], replace=["plus"])]), "el icono 2: la llave «replace» no se conoce (son name, code, family"),
+    ("una familia que no existe", with_icons(BASE_ICONS[:1] + [dict(BASE_ICONS[1], family="señales")]),
+     "«family» es una de areas, senales, estado, objetos"),
+    ("una tanda que no es número", with_icons(BASE_ICONS[:1] + [dict(BASE_ICONS[1], batch="2")]), "«batch» es el número"),
+    ("«fill» sin su relleno", with_icons(BASE_ICONS[:1] + [dict(BASE_ICONS[1], fill=True, fillWhen="elegido")]),
+     "«fill» dice true y Design/Icons/mas-relleno.svg no existe"),
+    ("un relleno que «fill» no declara", with_icons([dict(BASE_ICONS[0], fill=False, fillWhen="")] + BASE_ICONS[1:]),
+     "«fill» dice false y Design/Icons/inicio-relleno.svg existe"),
+    ("un relleno sin «fillWhen»", with_icons([dict(BASE_ICONS[0], fillWhen=" ")] + BASE_ICONS[1:]),
+     "«fillWhen» dice cuándo va el relleno"),
+    ("«fillWhen» sin relleno", with_icons(BASE_ICONS[:1] + [dict(BASE_ICONS[1], fillWhen="elegido")]),
+     "«fillWhen» dice cuándo va el relleno"),
+    ("un uso que no existe", with_icons(BASE_ICONS[:1] + [dict(BASE_ICONS[1], uses=["Android"])]),
+     "«uses» es una lista de panel, Amistad, Servidores, sitio"),
+    ("dibujos que no son lista", with_icons(BASE_ICONS[:1] + [dict(BASE_ICONS[1], replacesDrawings="panel 1")]),
+     "«replacesDrawings» es una lista de dibujos"),
     ("icons.json con una llave desconocida arriba", setting(MANIFEST, json.dumps({"icons": BASE_ICONS, "kep": []})),
-     "la llave «kep» no se conoce (son about, icons, kept)"),
+     "la llave «kep» no se conoce (son about, fields, icons, kept)"),
     ("icons.json con una llave mal escrita en lo que se queda", setting(MANIFEST, manifest(BASE_ICONS, [
         {"what": "X", "symbol": ["x"], "why": "Y."}])), "el símbolo que se queda 1: la llave «symbol» no se conoce"),
     ("un SVG con texto dentro de una figura", setting(f"{DESIGN}/mas.svg", OUTLINE.replace('<path d="M12 5L12 19"/>',
@@ -675,14 +756,16 @@ def self_test() -> None:
         expect('case home = "inicio"' in code and 'case add = "mas"' in code, "un caso por icono, con su nombre", code)
         expect(re.search(r"case \.home:\s*return true", code) is not None, "un icono con relleno dice que lo tiene", code)
         expect(re.search(r"case \.add:\s*return false", code) is not None, "uno sin relleno dice que no", code)
-        expect("Reemplaza a `plus.circle` y `plus`." in code, "el comentario dice qué símbolos reemplaza", code)
+        expect("Equivale a `plus.circle` y `plus` de SF Symbols." in code, "el comentario dice qué símbolos reemplaza", code)
+        expect("/// Inicio. La pestaña. Relleno — elegido. Equivale a `house` de SF Symbols." in code,
+               "el comentario lleva la nota y cuándo va el relleno", code)
         expect("import" not in code, "el tipo no importa nada (ni SwiftUI)", code)
 
         text = (root / README).read_text(encoding="utf-8")
         expect(text.startswith("# Iconos\n\nLas reglas, a mano.") and text.endswith("Al final, a mano.\n"),
                "la tabla no toca lo escrito a mano", text)
-        expect("| `inicio` | `.home` | sí | Inicio. | `house` |" in text and "viejo" not in text,
-               "la tabla dice nombre, caso, relleno y lo que reemplaza", text)
+        expect("| `inicio` | `.home` | Áreas | Inicio. La pestaña. | elegido | panel, Amistad | `house` |" in text
+               and "viejo" not in text, "la tabla dice nombre, caso, familia, significado, relleno, usos y lo que reemplaza", text)
         expect("| El regreso | `chevron.backward` | Lo dibuja el sistema. |" in text,
                "la tabla trae los símbolos que se quedan", text)
 
@@ -706,11 +789,16 @@ def self_test() -> None:
         (root / DESIGN / "sub" / "otro.svg").write_text(OUTLINE, encoding="utf-8")
         (root / DESIGN / "notas.txt").write_text("x", encoding="utf-8")
         (root / DESIGN / ".DS_Store").write_bytes(b"\x00")
+        (root / DESIGN / "tools").mkdir()
+        (root / DESIGN / "tools" / "iconos.py").write_text("# el programa que dibuja\n", encoding="utf-8")
+        (root / DESIGN / "tools" / "README.md").write_text("# Cómo se hizo\n", encoding="utf-8")
         warnings = ignored_files(root)
         expect(len(warnings) == 3 and all(any(name in item for item in warnings)
                                           for name in ("Extra.SVG", "sub/otro.svg", "notas.txt")),
                "se avisa de lo que el generador no usa en Design/Icons/", "; ".join(warnings))
         expect(not any(".DS_Store" in item for item in warnings), "los archivos ocultos de Design/Icons/ no se avisan")
+        expect(not any(item.startswith(f"{DESIGN}/tools/") for item in warnings),
+               "tools/ (el programa que dibuja el juego) no se avisa", "; ".join(warnings))
         expect(differences(root) == [], "lo que no se usa no cambia lo generado", "; ".join(differences(root)))
 
         (root / DESIGN / "mas.svg").write_text(OUTLINE.replace("M12 5", "M12 6"), encoding="utf-8")

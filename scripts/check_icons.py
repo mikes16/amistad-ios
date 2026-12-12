@@ -270,7 +270,8 @@ OTHER = "Apps/Amistad/Sources/Brand.swift"
 DESIGN_FILE = "Packages/AmistadKit/Sources/AmistadDesign/Components/Lists.swift"
 
 ICONS = generator.BASE_ICONS + [
-    {"name": "hecho", "code": "done", "meaning": "Hecho.", "replaces": ["checkmark.circle.fill", "checkmark.circle"]},
+    {"name": "hecho", "code": "done", "family": "estado", "batch": 2, "meaning": "Hecho.", "fill": True,
+     "fillWhen": "lo confirmado", "uses": ["Amistad", "Servidores"], "replaces": ["checkmark.circle.fill", "checkmark.circle"]},
 ]
 
 

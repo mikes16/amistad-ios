@@ -13,7 +13,7 @@ Desde el paso 1 de su plan todo el código sigue esa estructura; lo que quedó d
 - Dependencias por inicializador, como protocolos, armadas en `AppContainer`. Sin singletons y sin librería de inyección.
 - Primero lo de Apple. Una librería externa nueva se propone antes de agregarla y se importa en un solo archivo envoltorio.
 - Colores, tamaños y componentes salen de `AmistadDesign`; ninguna pantalla los escribe a mano.
-- Los iconos son los propios de Amistad (`Design/Icons/`): `IconImage(.events)` o `Label("…", icon: .share)`. Ningún símbolo del sistema ni nombre de imagen escrito a mano; lo que dibuja iOS solo está en la lista de los que se quedan (`Design/Icons/README.md`). Después de tocar `Design/Icons/`, corre `python3 scripts/generate_icons.py`.
+- Los iconos son los propios de Amistad (`Design/Icons/`): `IconImage(.events)` o `Label("…", icon: .share)`. Ningún símbolo del sistema ni nombre de imagen escrito a mano; lo que dibuja iOS solo está en la lista de los que se quedan (`Design/Icons/README.md`). Un icono nuevo o cambiado se dibuja con el programa de `Design/Icons/tools/` (cómo, paso a paso, en `Design/Icons/tools/README.md`), nunca editando el SVG; después, `iconos.py --check` y `python3 scripts/generate_icons.py`.
 - Cada operación de GraphQL es un archivo `.graphql`; después de tocar una, corre `python3 scripts/trusted_documents.py`.
 
 ## Idioma
@@ -26,6 +26,7 @@ Código, tipos y nombres de archivo en inglés. Textos de la app, comentarios, c
 python3 scripts/check_architecture.py --self-test && python3 scripts/check_architecture.py
 python3 scripts/trusted_documents.py --check
 python3 scripts/generate_tokens.py && git diff --exit-code -- Packages/AmistadKit/Sources/AmistadDesign/Tokens.generated.swift
+python3 Design/Icons/tools/iconos.py --check                                        # los SVG, idénticos a su geometría
 python3 scripts/generate_icons.py --self-test && python3 scripts/generate_icons.py
 git status --porcelain -- Design/Icons Packages/AmistadKit/Sources/AmistadDesign/Resources Packages/AmistadKit/Sources/AmistadCore/Icons   # sin salida
 python3 scripts/check_icons.py --self-test && python3 scripts/check_icons.py
