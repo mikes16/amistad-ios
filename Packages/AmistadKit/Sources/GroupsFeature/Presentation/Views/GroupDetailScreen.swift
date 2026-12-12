@@ -40,15 +40,15 @@ public struct GroupDetailScreen: View {
 
                 VStack(alignment: .leading, spacing: Space.s12) {
                     if let schedule = model.schedule {
-                        fact(symbol: "calendar", title: schedule, subtitle: nil)
+                        fact(icon: .events, title: schedule, subtitle: nil)
                     }
                     if let leader = model.leader {
-                        fact(symbol: "person.2", title: leader, subtitle: "Lo dirige")
+                        fact(icon: .person, title: leader, subtitle: "Lo dirige")
                     }
                     if let place = model.place {
-                        fact(symbol: "mappin.and.ellipse", title: place, subtitle: model.zone)
+                        fact(icon: .place, title: place, subtitle: model.zone)
                     } else if let zone = model.zone {
-                        fact(symbol: "mappin.and.ellipse", title: zone, subtitle: "Al pedir unirte, quien dirige el grupo se pone en contacto contigo")
+                        fact(icon: .place, title: zone, subtitle: "Al pedir unirte, quien dirige el grupo se pone en contacto contigo")
                     }
                 }
 
@@ -76,7 +76,7 @@ public struct GroupDetailScreen: View {
     @ViewBuilder
     private var joinBar: some View {
         if model.isRequested {
-            Label("Solicitud enviada", systemImage: "checkmark.circle.fill")
+            Label("Solicitud enviada", icon: .done, filled: true)
                 .textStyle(.label)
                 .foregroundStyle(palette.ink)
                 .frame(maxWidth: .infinity, minHeight: Size.touchMin)
@@ -89,7 +89,7 @@ public struct GroupDetailScreen: View {
             } label: {
                 HStack(spacing: Space.s8) {
                     Text("Quiero unirme")
-                    Image(systemName: "arrow.right")
+                    IconImage(.arrowRight)
                         .accessibilityHidden(true)
                 }
             }
@@ -100,9 +100,9 @@ public struct GroupDetailScreen: View {
         }
     }
 
-    private func fact(symbol: String, title: String, subtitle: String?) -> some View {
+    private func fact(icon: AmistadIcon, title: String, subtitle: String?) -> some View {
         HStack(spacing: Space.s12) {
-            IconCircle(systemName: symbol)
+            IconCircle(icon)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)

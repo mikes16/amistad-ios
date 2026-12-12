@@ -28,7 +28,7 @@ public struct StaffEventsScreen: View {
                                 open(row.id)
                             } label: {
                                 ListRow(title: row.title, subtitle: "\(row.dates)\n\(row.permissions)") {
-                                    Image(systemName: row.hasEnded ? "calendar.badge.checkmark" : "calendar")
+                                    IconImage(row.hasEnded ? .eventsDone : .events)
                                         .foregroundStyle(palette.inkMuted)
                                         .frame(width: Size.avatar)
                                 } trailing: {

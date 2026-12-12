@@ -43,7 +43,7 @@ struct BirthDateField: View {
                     Text(date.map(Fmt.shortDate) ?? "Elegir fecha")
                         .foregroundStyle(date == nil ? palette.inkMuted : palette.ink)
                     Spacer(minLength: 0)
-                    Image(systemName: "calendar")
+                    IconImage(.events)
                         .foregroundStyle(palette.inkMuted)
                         .accessibilityHidden(true)
                 }

@@ -84,6 +84,9 @@ struct RootView: View {
 
     // MARK: - Pestañas
 
+    // Cada pestaña dibuja su icono según la elegida (contorno o relleno, `Image.tab`), así que `body` lee `tab` y la
+    // raíz se vuelve a evaluar al cambiar de pestaña. No se pierde nada: las fábricas del contenedor no tienen efectos,
+    // cada pantalla guarda su modelo en su `@State` y las imágenes de las pestañas se dibujan una sola vez.
     private var tabs: some View {
         TabView(selection: $tab) {
             todayTab
@@ -100,7 +103,7 @@ struct RootView: View {
         StaffStack(path: $todayPath) {
             TodayScreen(model: container.makeToday(), open: { (eventId: String) in todayPath.append(.event(id: eventId)) })
         }
-        .tabItem { Label("Hoy", systemImage: "sun.max") }
+        .tabItem { Label { Text("Hoy") } icon: { Image.tab(.sun, selected: tab == .today) } }
         .tag(StaffTab.today)
     }
 
@@ -108,7 +111,7 @@ struct RootView: View {
         StaffStack(path: $eventsPath) {
             StaffEventsScreen(model: container.makeEvents(), open: { (eventId: String) in eventsPath.append(.event(id: eventId)) })
         }
-        .tabItem { Label("Eventos", systemImage: "calendar") }
+        .tabItem { Label { Text("Eventos") } icon: { Image.tab(.events, selected: tab == .events) } }
         .tag(StaffTab.events)
     }
 
@@ -120,7 +123,7 @@ struct RootView: View {
                 todayPath.append(.event(id: eventId))
             })
         }
-        .tabItem { Label("Yo", systemImage: "person.crop.circle") }
+        .tabItem { Label { Text("Yo") } icon: { Image.tab(.person, selected: tab == .me) } }
         .tag(StaffTab.me)
     }
 

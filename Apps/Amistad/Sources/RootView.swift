@@ -37,6 +37,9 @@ struct RootView: View {
 
     // MARK: - Pestañas
 
+    // Cada pestaña dibuja su icono según la elegida (contorno o relleno, `Image.tab`), así que `body` lee `tab` y la
+    // raíz se vuelve a evaluar al cambiar de pestaña. No se pierde nada: las fábricas del contenedor no tienen efectos,
+    // cada pantalla guarda su modelo en su `@State` y las imágenes de las pestañas se dibujan una sola vez.
     private var tabs: some View {
         TabView(selection: $tab) {
             homeTab
@@ -58,7 +61,7 @@ struct RootView: View {
                 })
             }
         }
-        .tabItem { Label("Inicio", systemImage: "house") }
+        .tabItem { Label { Text("Inicio") } icon: { Image.tab(.home, selected: tab == .home) } }
         .tag(AppTab.home)
     }
 
@@ -66,7 +69,7 @@ struct RootView: View {
         RouteStack(path: $eventsPath) {
             EventsScreen(model: container.makeEvents(), open: { (event: EventCard) in eventsPath.append(.event(event)) })
         }
-        .tabItem { Label("Eventos", systemImage: "calendar") }
+        .tabItem { Label { Text("Eventos") } icon: { Image.tab(.events, selected: tab == .events) } }
         .tag(AppTab.events)
     }
 
@@ -78,7 +81,7 @@ struct RootView: View {
                 open: { (destination: MessagesDestination) in messagesPath.append(AppRoute(destination)) }
             )
         }
-        .tabItem { Label("Mensajes", systemImage: "play.rectangle") }
+        .tabItem { Label { Text("Mensajes") } icon: { Image.tab(.messages, selected: tab == .messages) } }
         .tag(AppTab.messages)
     }
 
@@ -86,7 +89,7 @@ struct RootView: View {
         RouteStack(path: $groupsPath) {
             GroupsScreen(model: container.makeGroups(), open: { (group: GroupSummary) in groupsPath.append(.group(group)) })
         }
-        .tabItem { Label("Grupos", systemImage: "person.2") }
+        .tabItem { Label { Text("Grupos") } icon: { Image.tab(.groups, selected: tab == .groups) } }
         .tag(AppTab.groups)
     }
 
@@ -103,7 +106,7 @@ struct RootView: View {
                 makeSignIn: { container.makeSignIn() }
             )
         }
-        .tabItem { Label("Más", systemImage: "line.3.horizontal") }
+        .tabItem { Label { Text("Más") } icon: { Image.tab(.menu, selected: tab == .more) } }
         .tag(AppTab.more)
     }
 

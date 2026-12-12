@@ -26,9 +26,9 @@ public struct AnnouncementsScreen: View {
                         isLoading: model.state.isLoading,
                         errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
-                        errorSymbol: model.state.error?.symbol,
+                        errorIcon: model.state.error?.icon,
                         emptyTitle: "Todavía no hay avisos",
-                        emptySymbol: "bell",
+                        emptyIcon: .announcements,
                         retry: { Task { await model.load() } }
                     )
                 } else {
@@ -67,7 +67,7 @@ public struct AnnouncementsScreen: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(action: openSettings) {
-                    Image(systemName: "bell.badge")
+                    IconImage(.bellBadge, size: .toolbar)
                 }
                 .accessibilityLabel("Notificaciones")
             }

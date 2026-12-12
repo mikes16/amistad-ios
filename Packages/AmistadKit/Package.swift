@@ -64,7 +64,14 @@ var targets: [Target] = [
 
 if withUI {
     products.append(.library(name: "AmistadDesign", targets: ["AmistadDesign"]))
-    targets.append(.target(name: "AmistadDesign", swiftSettings: swiftSettings))
+    // Depende de AmistadCore por el tipo de los iconos (`AmistadIcon`, que guardan también los view models); el
+    // catálogo de los iconos (`Resources/Icons.xcassets`) lo genera scripts/generate_icons.py.
+    targets.append(.target(
+        name: "AmistadDesign",
+        dependencies: ["AmistadCore"],
+        resources: [.process("Resources")],
+        swiftSettings: swiftSettings
+    ))
 }
 
 for feature in features {

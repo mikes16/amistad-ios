@@ -132,7 +132,7 @@ public struct BoxOfficeScreen: View {
             Button {
                 model.addPerson()
             } label: {
-                Label("Agregar otra persona", systemImage: "plus")
+                Label("Agregar otra persona", icon: .add)
             }
             .buttonStyle(.amistad(.outline, height: .medium, fullWidth: true))
             if let prices = model.pricesNote {
@@ -217,7 +217,7 @@ public struct BoxOfficeScreen: View {
             Button {
                 editingBirthDate = BirthDateEdit(id: person.id, initial: BirthDateEdit.defaultDate)
             } label: {
-                Label("Agregar fecha de nacimiento (precio de niño)", systemImage: "calendar")
+                Label("Agregar fecha de nacimiento (precio de niño)", icon: .events)
                     .textStyle(.callout)
             }
             .buttonStyle(.plain)

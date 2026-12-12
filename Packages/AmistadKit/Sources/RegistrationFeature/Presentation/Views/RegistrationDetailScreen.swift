@@ -70,7 +70,7 @@ public struct RegistrationDetailScreen: View {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let error):
-            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorSymbol: error.symbol, emptyTitle: "", emptySymbol: "ticket") {
+            ListStatus(isLoading: false, errorTitle: error.title, errorMessage: error.message, errorIcon: error.icon, emptyTitle: "", emptyIcon: .tickets) {
                 Task { await model.load() }
             }
         case .loaded(let registration):
@@ -178,7 +178,7 @@ public struct RegistrationDetailScreen: View {
                             }
                             .buttonStyle(.amistad(.primary, fullWidth: true))
                             .disabled(model.isPaying)
-                            Label("Amistad no guarda los datos de tu tarjeta.", systemImage: "lock")
+                            Label("Amistad no guarda los datos de tu tarjeta.", icon: .lock)
                                 .textStyle(.caption)
                                 .foregroundStyle(palette.inkMuted)
                         }

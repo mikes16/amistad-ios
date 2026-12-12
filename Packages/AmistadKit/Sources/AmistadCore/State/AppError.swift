@@ -121,22 +121,23 @@ public struct AppError: Error, Hashable, Sendable {
         }
     }
 
-    /// El icono (SF Symbols) de una pantalla de error. Sale del tipo de error: el de la red, solo sin conexión.
-    public var symbol: String {
+    /// El icono de una pantalla de error (del juego propio, `AmistadIcon`). Sale del tipo de error: el de la red, solo
+    /// sin conexión.
+    public var icon: AmistadIcon {
         switch reason {
         case .offline:
-            return "wifi.exclamationmark"
+            return .offline
         case .unauthenticated, .sessionUnverified:
-            return "person.crop.circle.badge.exclamationmark"
+            return .signOut
         case .maintenance:
-            return "wrench.and.screwdriver"
+            return .maintenance
         case .updateRequired:
-            return "arrow.down.app"
+            return .download
         case .failed:
             switch code {
-            case "rate_limited": return "hourglass"
-            case "feature_disabled", "not_configured": return "nosign"
-            default: return "exclamationmark.triangle"
+            case "rate_limited": return .hourglass
+            case "feature_disabled", "not_configured": return .unavailable
+            default: return .warning
             }
         }
     }

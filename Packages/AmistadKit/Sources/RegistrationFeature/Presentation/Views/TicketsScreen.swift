@@ -39,7 +39,7 @@ public struct TicketsScreen: View {
                                     open(row.ticket)
                                 } label: {
                                     ListRow(title: row.title, subtitle: row.detail) {
-                                        Image(systemName: row.ticket.kind == .pass ? "person.text.rectangle" : "ticket")
+                                        IconImage(row.ticket.kind == .pass ? .credential : .tickets)
                                             .foregroundStyle(palette.brandText)
                                             .frame(width: 32)
                                     } trailing: {
@@ -57,9 +57,9 @@ public struct TicketsScreen: View {
                         isLoading: model.state.isLoading,
                         errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
-                        errorSymbol: model.state.error?.symbol,
+                        errorIcon: model.state.error?.icon,
                         emptyTitle: "No tienes boletos de eventos próximos",
-                        emptySymbol: "ticket"
+                        emptyIcon: .tickets
                     ) {
                         Task { await model.load() }
                     }

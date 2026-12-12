@@ -56,7 +56,7 @@ public struct StaffEntryScreen<SignIn: View, Account: View>: View {
                     Button {
                         isShowingAccount = true
                     } label: {
-                        Image(systemName: "person.crop.circle")
+                        IconImage(.person, size: .toolbar)
                     }
                     .accessibilityLabel("Mi cuenta")
                 }
@@ -95,8 +95,7 @@ public struct StaffEntryScreen<SignIn: View, Account: View>: View {
 
     @ViewBuilder
     private var noAccess: some View {
-        Image(systemName: "lock")
-            .font(.system(size: 28, weight: .semibold))
+        IconImage(.lock, size: .system(size: 28))
             .foregroundStyle(palette.ink)
             .frame(width: 72, height: 72)
             .background(palette.surfaceTile, in: Circle())
@@ -156,7 +155,7 @@ public struct StaffEntryScreen<SignIn: View, Account: View>: View {
                 VStack(spacing: 0) {
                     ForEach(model.requests) { request in
                         ListRow(title: request.title, subtitle: request.detail) {
-                            Image(systemName: request.isPending ? "hourglass" : "doc.text")
+                            IconImage(request.isPending ? .hourglass : .document)
                                 .foregroundStyle(palette.inkMuted)
                                 .frame(width: Size.avatar)
                         } trailing: {

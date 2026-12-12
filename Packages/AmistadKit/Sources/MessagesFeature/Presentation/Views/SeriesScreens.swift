@@ -52,9 +52,9 @@ public struct SeriesListScreen: View {
                         isLoading: model.state.isLoading,
                         errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
-                        errorSymbol: model.state.error?.symbol,
+                        errorIcon: model.state.error?.icon,
                         emptyTitle: "Todavía no hay series",
-                        emptySymbol: "rectangle.stack",
+                        emptyIcon: .series,
                         retry: { Task { await model.load() } }
                     )
                 }
@@ -100,7 +100,7 @@ public struct SeriesScreen: View {
                             open(.message(episode.message, seriesId: series.id))
                         } label: {
                             ListRow(title: episode.message.title, subtitle: "Episodio \(episode.number)") {
-                                Image(systemName: episode.watched ? "checkmark.circle.fill" : "play.circle")
+                                IconImage(episode.watched ? .done : .playCircle, filled: episode.watched)
                                     .foregroundStyle(episode.watched ? palette.inkMuted : palette.brandText)
                             } trailing: {
                                 if episode.isNext {
@@ -119,9 +119,9 @@ public struct SeriesScreen: View {
                         isLoading: model.state.isLoading,
                         errorTitle: model.state.error?.title,
                         errorMessage: model.state.error?.message,
-                        errorSymbol: model.state.error?.symbol,
+                        errorIcon: model.state.error?.icon,
                         emptyTitle: "",
-                        emptySymbol: "rectangle.stack",
+                        emptyIcon: .series,
                         retry: { Task { await model.load() } }
                     )
                 }

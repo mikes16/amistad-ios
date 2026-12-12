@@ -2,7 +2,7 @@
 
 Cómo se construyen Amistad y Servidores para iPhone. Este documento manda sobre el código: si el código y el documento no coinciden, se corrige uno de los dos en el mismo cambio.
 
-Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso N» de cada paso (del 1 al 8b). Lo que guarda el teléfono, la privacidad, lo que le falta a la API y lo que queda antes de publicar tienen cada uno su sección, al final.
+Estado: **vigente**. Desde el paso 1 del plan el código sigue esta estructura. Lo que se hizo distinto a lo escrito, o que el documento no decía, está en «Cómo quedó el paso N» de cada paso (del 1 al 8b). Lo que guarda el teléfono, la privacidad, los iconos, lo que le falta a la API y lo que queda antes de publicar tienen cada uno su sección, al final.
 
 ## En una página
 
@@ -57,14 +57,16 @@ Todo vive en el paquete local `Packages/AmistadKit`. Las apps son delgadas: arma
 ```
 Packages/AmistadKit/Sources/
   AmistadDesign/            Design system: tokens, componentes (imágenes con AsyncImage), el QR
-                            de un boleto
+                            de un boleto y los iconos propios (IconImage y su catálogo, generado
+                            de Design/Icons/)
   AmistadCore/              Dominio compartido: Event, Message, Group, Announcement, Person,
                             FamilyMember, PagedList (las cargas de una lista por páginas),
                             RegistrationChanges y FamilyChanges (quién cambió qué),
                             LocalizedText, CalendarDay, Page, AppError, ViewState,
                             RetryKey (una llave por acción), Money (pesos a centavos),
                             LinkTarget y SiteLink (a dónde lleva un enlace), NotificationInbox,
-                            Hex y ProtectedFiles (los archivos de los almacenes)
+                            Hex, ProtectedFiles (los archivos de los almacenes) y AmistadIcon
+                            (el tipo de los iconos, generado)
   AmistadAPI/               Transporte de GraphQL: cliente, encabezados, errores,
                             operaciones registradas. Sin modelos de negocio
   HomeFeature/
@@ -98,6 +100,7 @@ Config/                     Las llaves de compilación (*.xcconfig; Local.xcconf
 Reglas entre módulos:
 
 - Una funcionalidad depende de `AmistadCore`, `AmistadDesign` y `AmistadAPI`, nunca de otra funcionalidad.
+- `AmistadDesign` depende de `AmistadCore` por el tipo de los iconos (`AmistadIcon`), que también guardan los view models: ver «Iconos».
 - Una entidad que usan dos funcionalidades vive en `AmistadCore`. Si solo la usa una, vive en esa.
 - Una librería externa se importa en **un solo archivo** que la envuelve. El resto de la app usa el envoltorio, no la librería.
 
@@ -352,6 +355,7 @@ Límite a saber: YouTube no permite seguir reproduciendo el audio con la app en 
 | Operaciones GraphQL | Validadas contra el schema de la API (`node scripts/operations/check_operations.mjs --schema <ruta>`) | Donde esté el schema |
 | Pantallas y las dos apps | Compilan para el simulador, y en Release para iPhone | macOS (compilación automática) |
 | Privacidad y Release | `check_privacy.py` (el manifiesto contra el código) y `check_release.py` (lo que Release necesita), con su autoprueba | Linux |
+| Iconos | `IconTests` (la tabla de `AmistadIcon` contra los SVG y el catálogo); `generate_icons.py` y `check_icons.py`, con su autoprueba | Linux (y el simulador, `IconTests`) |
 
 Cada funcionalidad nueva llega con las pruebas de su view model, de su mapeo y de su repositorio real.
 
@@ -406,7 +410,7 @@ Y tres más:
 - ningún archivo de producción (el paquete y las apps, fuera de una carpeta `Preview/`) nombra un tipo declarado al principio de un archivo de `Preview/`, ni un miembro estático que `Preview/` le agrega a un tipo (`AppContainer.preview`, `RemoteConfig.sample`, y sin el tipo `.preview`, `.sample…`), salvo dentro de un `#Preview { … }`: los falsos y los ejemplos son solo para vistas previas y pruebas (8b);
 - los nombres de archivo (del 8a): dentro de un mismo módulo (cada carpeta de `Sources/` y de `Tests/`, y cada app junto con `Apps/Shared/Sources`) no hay dos archivos `.swift` con el mismo nombre, estén en la carpeta que estén, sin importar mayúsculas. Xcode no compila ese módulo («Filename used twice») y en Linux no se ve, porque ahí las vistas no se compilan.
 
-Aparte, `scripts/check_privacy.py` revisa el manifiesto de privacidad de cada app contra su código y contra las listas de Apple (ver «Privacidad») y `scripts/check_release.py` decide si una app se puede compilar en Release (antes de compilar y, al final, lo que quedó dentro de la app); los dos con su autoprueba, que en `check_release.py` también lo corre como proceso. Los tres scripts corren con Python 3.9 (el `python3` de una Mac), y la compilación automática los corre con esa versión.
+Aparte, `scripts/check_icons.py` revisa los iconos (ver «Iconos»), `scripts/check_privacy.py` revisa el manifiesto de privacidad de cada app contra su código y contra las listas de Apple (ver «Privacidad») y `scripts/check_release.py` decide si una app se puede compilar en Release (antes de compilar y, al final, lo que quedó dentro de la app); todos con su autoprueba, que en `check_release.py` también lo corre como proceso. Los scripts corren con Python 3.9 (el `python3` de una Mac), y la compilación automática los corre con esa versión.
 
 El script trae su propia autoprueba (`python3 scripts/check_architecture.py --self-test`), que la compilación automática corre antes: arma un árbol de ejemplo en una carpeta temporal y revisa que cada forma de romper una regla se detecte y que lo permitido pase.
 
@@ -457,6 +461,24 @@ Cada app lleva su manifiesto (`Apps/<App>/Resources/PrivacyInfo.xcprivacy`, paso
 - **Decisión del dueño:** si se declara **«Sensitive Info» (creencias religiosas)**. La app es de una iglesia y saber que alguien se registra a sus eventos puede leerse como afiliación religiosa; no se decidió aquí.
 - Lo que solo vive en el teléfono (tabla de arriba: «Seguir viendo», lo guardado sin señal) no se declara: no sale del teléfono.
 - Diagnósticos y analítica: la app no manda ninguno propio.
+
+## Iconos
+
+Las dos apps usan el juego propio de iconos de Amistad (75 iconos, 29 con relleno), aprobado por el dueño, en lugar de los símbolos del sistema (SF Symbols).
+
+- **La fuente es `Design/Icons/`**, como `Design/tokens.json`: los SVG del juego tal cual (`<nombre>.svg`, el contorno; `<nombre>-relleno.svg`, el relleno), `icons.json` (por icono: su caso en el código, qué significa y qué símbolo del sistema reemplaza; y la lista de los símbolos que se quedan) y su README (las reglas del juego y la tabla, que escribe el generador).
+- **`scripts/generate_icons.py`** escribe tres cosas, y volver a correrlo no cambia nada (el CI lo revisa, como los tokens): el catálogo `AmistadDesign/Resources/Icons.xcassets` (un conjunto por SVG, con el vector conservado y como plantilla; en la copia `currentColor` pasa a negro: como plantilla el color no cuenta, y así no depende de que el lector de SVG de iOS lo entienda), el tipo `AmistadIcon` y la tabla del README. Antes revisa cada SVG contra las reglas del juego (comillas dobles, solo figuras simples con sus atributos, el trazo de 1.75, sin estilos, opacidad, imágenes ni enlaces) y la forma de `icons.json`, y si algo falla no escribe nada. Avisa de lo que hay en `Design/Icons/` y no usa; los archivos ocultos del sistema no cuentan, ni ahí ni en el catálogo.
+- **Un solo tipo, `AmistadIcon`, en `AmistadCore`**, un caso por icono (`.home`, `.events`, `.done`…) con `hasFill`, `assetName` y `filledAssetName`. Vive en `AmistadCore` y no en `AmistadDesign` porque lo guardan el dominio y los view models (`AppError.icon`; antes `AppError.symbol`, el nombre de un símbolo) y porque así se prueba en Linux; no importa nada. Por eso `AmistadDesign` depende ahora de `AmistadCore` (el script de reglas lo permite).
+- **Lo dibuja `AmistadDesign`** (`Components/Icons.swift`, el único archivo que nombra el catálogo): `IconImage(_:filled:size:label:)`, `Label(_:icon:)` y, en la barra de pestañas, `Image.tab(_:selected:)`; `IconCircle` (en `Components/Buttons.swift`) pone un icono en un círculo, con `IconImage`. Las pantallas piden el icono por su caso; ninguna nombra un archivo ni un símbolo.
+  - **Tamaño.** Por omisión sigue al texto de al lado, como un símbolo del sistema sigue a su fuente: 1.4 veces la letra del estilo de texto que lo rodea (`textStyle(_:)` la deja en el entorno), o la del cuerpo si no hay, y crece con el tamaño de letra del teléfono. El 1.4 sale de que un símbolo del sistema dibuja su círculo a unas 1.18 veces su letra y el círculo guía del juego mide 20 de 24: ocupa aproximadamente lo mismo que el símbolo (el icono es un cuadro; el símbolo era tan ancho como su dibujo). Donde el símbolo tenía una fuente propia, el icono la traduce (`.system(size: 56)`, `.system(.title2)`); la barra superior (26), el estado vacío o de error (58), el galón de las filas (20) y la barra de pestañas (30, con el círculo guía de 25 que pide Apple) tienen su tamaño. `.tabItem` no respeta `.frame`: la imagen de la pestaña va dibujada a su tamaño, como plantilla, una sola vez por conjunto (se guarda). Como cada pestaña elige su dibujo según la elegida, `body` de la raíz lee la pestaña y se vuelve a evaluar al cambiarla; no se pierde nada (las fábricas del contenedor no tienen efectos y cada pantalla guarda su modelo en `@State`). En una fila alineada por la línea base, el centro del icono cae a media altura de las mayúsculas.
+  - **Contorno sin elegir; relleno elegido o estado.** En las barras de pestañas, contorno y la elegida en relleno («Más» no tiene relleno: la distingue el tinte). Antes SwiftUI mostraba todos los símbolos de la barra rellenos; ahora el relleno dice cuál está elegida. Los selectores (`hecho` relleno y `elegir`), lo hecho y la lista de espera (en espera, ofrecido y vencido, los tres en relleno porque comparten renglón) también.
+  - **Accesibilidad.** Decorativo por omisión (VoiceOver ya no lee el nombre del símbolo); con etiqueta cuando va solo y su botón no la tiene (la linterna del escáner).
+  - **El círculo de `plus.circle`** («Agregar a alguien», «Agregar a otra persona») no es del icono: el inventario lo pone en la fila. Lo dibuja `IconCircle(.add, style: .ring)`: un aro del tamaño del que tenía el símbolo, del mismo trazo que el icono.
+  - **Lo que sí se ve distinto:** las pestañas en contorno con la elegida en relleno; `tres-puntos` sin círculo (antes `ellipsis.circle`); el trazo fijo, más ligero que el símbolo junto a una letra seminegrita; VoiceOver sin el nombre del símbolo.
+- **Lo que se queda con símbolos del sistema** lo dibuja iOS solo y la app no le pasa un nombre: el regreso de la navegación, la lupa y el borrar de `.searchable`, la flecha de las filas de «Más» (la fila nativa, desde el paso 1), el selector «Alcance» del equipo de Servidores (un `Picker` sin estilo, que iOS dibuja como menú), las flechas del calendario de `DatePicker` y el más y menos de `Stepper`, el reproductor de YouTube y su pantalla completa, y las hojas y botones de Apple, de Google y de Stripe. La lista, con el motivo de cada uno, está en `icons.json` y en el README de `Design/Icons/`. Un control del sistema nuevo se revisa a mano contra ella: la revisión automática no ve lo que iOS dibuja por su cuenta.
+- **`scripts/check_icons.py`** (con su autoprueba, en el CI) falla si el código nombra un símbolo del sistema fuera de esa lista (`systemName:`, `systemImage:` y parecidos, aunque vayan partidos en dos renglones), si usa un atajo que lo dibuja sin nombrarlo (`UIImage.checkmark` y sus parecidos, los botones del sistema de UIKit, un `Button` con `role: .close`, `ContentUnavailableView.search`, `ShareLink` sin etiqueta) o un modificador que solo sirve con ellos, si un texto es uno de los símbolos reemplazados con punto, si un archivo nombra a mano un conjunto del catálogo de iconos (otras imágenes no son de esta regla), si un caso de `AmistadIcon` no tiene su conjunto (o su relleno) o un conjunto no tiene caso, o si el catálogo, el tipo o la tabla no son lo que genera el script (o hay en `Design/Icons/` algo que no usa). `IconTests` (Linux y simulador) revisa la tabla contra los archivos.
+- **Nombres.** El icono guarda su nombre del juego (`inicio`, `reloj-de-arena`), en español, igual que en el panel y en Android: es el de su SVG y el de su conjunto del catálogo. Su caso en el código va en inglés, como todo el código.
+- **Lo que no se probó aquí:** en Linux no compila SwiftUI; las pantallas y el catálogo solo los compila el CI de macOS, y cómo se ven solo se comprueba en un teléfono o un simulador (ver «Antes de publicar»).
 
 ## Cómo quedó el paso 1
 
@@ -1876,6 +1898,7 @@ Una lista que se puede seguir sin leer el resto. Nada de esto va al repositorio 
 - **Servidores, lo del 9c**: cortar la red a mitad de un cobro, quitar la Taquilla desde el panel y «Revisar» (sale «Cobrado» sin boletos); «Revisar» un cobro que no llegó (espera unos 30 s y dice que no se registró); dos ventas iguales seguidas (el aviso de la parecida); un evento sin terminal en puerta; aprobar y rechazar solicitudes de acceso desde la app, también una que otra persona ya decidió; cancelar un registro y moverlo de función desde el panel y escanear su boleto sin red después de sincronizar (dice por qué no pasa); ampliar la Entrada desde el panel y ver que la lista se baja completa una sola vez.
 - **El cierre (8a)**: la pantalla de mantenimiento y la de «Actualiza la app» (con una regla del panel y sin `storeUrl`: el texto de dónde buscarla), que vuelva a preguntar sola cada minuto, «Ya actualicé»; «Ver mis boletos guardados» en Amistad con el aviso arriba; que en Servidores, con lo guardado, la compuerta sea un aviso arriba (abrir la app durante un mantenimiento y empezar turno; arranque en frío con versión obligatoria) y que al terminar se suba lo marcado; los veredictos del escáner a un brazo de distancia con la cámara apuntando a algo claro; los interruptores de Servidores; el aviso de versión recomendada y «Ahora no»; tocar una notificación con la app cerrada; los botones, el mosaico de fecha y los iconos con la letra más grande; los colores de Servidores en el tema oscuro; «Descartar lo de otra cuenta» pasados 30 días.
 - **Cuenta y lo que estrenó la API (9c, Amistad)**: la hoja real de Apple al borrar la cuenta (confirmar, cancelar, sin red) y que la app desaparezca de Ajustes → [tu nombre] → Inicio de sesión y seguridad → «Iniciar sesión con Apple», en las dos apps; confirmar con un Apple ID que no es el de la cuenta; «Borrar de todos modos» con Apple fallando; que «Entrar» reemplace a la hoja de «Quiero unirme» cuando la sesión terminó y que vuelva sola a la confirmación; el detalle, «Mis eventos», Inicio y el boleto de una función que la iglesia acaba de cancelar.
+- **Iconos propios**: las filas «Agregar a alguien» y «Agregar a otra persona» con su aro; las barras de pestañas de las dos apps (contorno y la elegida en relleno, del tamaño de antes; «Más» con el mismo dibujo), los iconos junto al texto con la letra más grande y más chica (que crezcan con ella y queden centrados en el renglón), los estados vacíos y de error, los botones de la barra superior, la lista de espera, los selectores del registro y del escáner, la linterna, el galón de las filas, y en Servidores sobre el fondo oscuro. Que el catálogo de SVG se vea nítido y no salga vacío.
 - **El proyecto (8b)**: una compilación de Release con las llaves reales en un teléfono (entrar con Apple y Google, recibir una notificación, cobrar con tarjeta); que el aviso de privacidad y los términos abran desde la entrada, «Más» y «Mi cuenta»; el permiso de la cámara al tocar «Escanear tarjeta» en la hoja de pago; el icono de cada app; y que App Store Connect acepte el manifiesto de privacidad al subir.
 
 ## Decisiones abiertas

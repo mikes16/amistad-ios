@@ -45,7 +45,7 @@ public struct MessageScreen<Player: View>: View {
                         open(model.destination(for: next))
                     } label: {
                         ListRow(title: next.title, subtitle: "Ver el siguiente episodio") {
-                            Image(systemName: "play.circle.fill")
+                            IconImage(.playCircle, filled: true)
                                 .foregroundStyle(palette.brandText)
                         } trailing: {
                             RowChevron()
@@ -64,7 +64,7 @@ public struct MessageScreen<Player: View>: View {
                 }
                 if let url = model.shareURL, !model.isLive {
                     ShareLink(item: url) {
-                        Label("Compartir", systemImage: "square.and.arrow.up")
+                        Label("Compartir", icon: .share)
                     }
                     .buttonStyle(.amistad(.tonal, height: .medium))
                 }

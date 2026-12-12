@@ -140,7 +140,7 @@ public struct MemberFormSheet: View {
                         openPlace(place.target)
                     } label: {
                         ListRow(title: place.title, subtitle: place.target == .myEvents ? "Ver en Mis eventos" : "Ver el registro") {
-                            Image(systemName: place.target == .myEvents ? "hourglass" : "ticket")
+                            IconImage(place.target == .myEvents ? .hourglass : .tickets)
                                 .foregroundStyle(palette.inkMuted)
                                 .frame(width: Size.avatar)
                         } trailing: {

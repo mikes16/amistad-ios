@@ -82,6 +82,8 @@ private struct TextStyleModifier: ViewModifier {
             .font(style.font(size: size))
             .tracking(style.tracking * size)
             .lineSpacing(max(0, (style.lineHeight - 1.2) * size))
+            // Un icono dentro sigue a esta letra, como un símbolo del sistema seguía a la fuente (`IconImage`).
+            .environment(\.iconTextSize, size)
     }
 }
 

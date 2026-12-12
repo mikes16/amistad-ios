@@ -1,3 +1,4 @@
+import AmistadCore
 import SwiftUI
 
 /// Botón de píldora del design system. Ver la ficha `Button`.
@@ -129,26 +130,62 @@ public struct LinkLabel: View {
     }
 }
 
-/// Círculo de 44 pt con un icono del sistema. Ver la ficha `IconButton`.
+/// Un icono del juego en un círculo. Ver la ficha `IconButton`.
+///
+/// - `.tile`: el círculo lleno de 44 pt (`surface-tile`) con el icono en `ink`, para los datos de un grupo. Crece con
+///   la letra.
+/// - `.ring`: un aro alrededor del icono, del color de quien lo usa y del tamaño de un icono junto al texto: lo que
+///   dibujaba `plus.circle` en las filas «Agregar…». El inventario del juego pone ese círculo en la fila y no en el
+///   icono (`mas` no lo lleva).
 public struct IconCircle: View {
+    public enum Style: Sendable {
+        case tile, ring
+    }
+
     @Environment(\.palette) private var palette
-    /// El icono y el círculo crecen con el tamaño de letra.
-    @ScaledMetric(relativeTo: .body) private var iconSize: CGFloat = 17
+    @Environment(\.iconTextSize) private var textSize
+    /// El círculo crece con el tamaño de letra, y el icono con él.
     @ScaledMetric(relativeTo: .body) private var diameter: CGFloat = Size.touchMin
-    private let systemName: String
+    /// La letra del cuerpo, cuando no hay un estilo de texto alrededor (como `IconImage`).
+    @ScaledMetric(relativeTo: .body) private var bodySize: CGFloat = 17
+    private let icon: AmistadIcon
+    private let style: Style
     private let floating: Bool
 
-    public init(systemName: String, floating: Bool = false) {
-        self.systemName = systemName
+    public init(_ icon: AmistadIcon, style: Style = .tile, floating: Bool = false) {
+        self.icon = icon
+        self.style = style
         self.floating = floating
     }
 
     public var body: some View {
-        Image(systemName: systemName)
-            .font(.system(size: iconSize, weight: .medium))
-            .foregroundStyle(palette.ink)
-            .frame(width: diameter, height: diameter)
-            .background(floating ? palette.surface : palette.surfaceTile, in: Circle())
-            .shadow(color: .black.opacity(floating ? 0.2 : 0), radius: 2, y: 1)
+        switch style {
+        case .tile:
+            // 24: lo que ocupaba el símbolo del sistema de 17 pt (1.4 veces la letra), y crece igual que él.
+            IconImage(icon, size: .system(.body))
+                .foregroundStyle(palette.ink)
+                .frame(width: diameter, height: diameter)
+                .background(floating ? palette.surface : palette.surfaceTile, in: Circle())
+                .shadow(color: .black.opacity(floating ? 0.2 : 0), radius: 2, y: 1)
+        case .ring:
+            ring
+        }
+    }
+
+    /// Ocupa lo que un icono junto al texto (`IconSize.text`). El aro mide por fuera lo que el de `elegir` en ese
+    /// cuadro (el círculo de 18 con su trazo: 19.75 de 24) y deja 1.5 de aire al icono: el más mide 15.75 con sus
+    /// remates, así que el aro, por fuera, mide 22.25 unidades del icono. El aro y el icono llevan el mismo trazo.
+    private var ring: some View {
+        let side = ((textSize ?? bodySize) * IconSize.textRatio).rounded()
+        let outer = side * 19.75 / 24
+        let unit = outer / 22.25
+        return ZStack {
+            Circle()
+                .strokeBorder(lineWidth: 1.75 * unit)
+                .frame(width: outer, height: outer)
+            IconImage(icon, size: .fixed(24 * unit))
+        }
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
     }
 }

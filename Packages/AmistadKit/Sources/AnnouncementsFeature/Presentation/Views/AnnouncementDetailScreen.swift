@@ -44,7 +44,7 @@ public struct AnnouncementDetailScreen: View {
                 .padding(Space.s20)
             } else if let error = model.state.error {
                 ContentUnavailableView {
-                    Label(error.title, systemImage: error.symbol)
+                    Label(error.title, icon: error.icon, size: .emptyState)
                 } description: {
                     Text(error.message)
                 } actions: {
@@ -65,7 +65,7 @@ public struct AnnouncementDetailScreen: View {
             if let url = model.state.value?.shareURL {
                 ToolbarItem(placement: .primaryAction) {
                     ShareLink(item: url) {
-                        Label("Compartir", systemImage: "square.and.arrow.up")
+                        Label("Compartir", icon: .share, size: .toolbar)
                     }
                 }
             }
