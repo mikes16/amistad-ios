@@ -4,6 +4,17 @@ Antes de escribir código lee `docs/ARQUITECTURA.md`. Es la referencia; si un ca
 
 Desde el paso 1 de su plan todo el código sigue esa estructura; lo que quedó distinto está en sus secciones «Cómo quedó el paso 1» y «Cómo quedó el paso 2».
 
+## Trabajo con agentes
+
+Cuando se construye con agentes (ejecutores, revisores, verificación), se sigue la skill `trabajo-eficiente-con-agentes`. Si la sesión no la tiene, se aplican estas mismas reglas:
+
+- Un ejecutor nuevo por paso, con su encargo en un archivo autocontenido. Se reanuda solo para corregir ese mismo paso.
+- Pasos chicos: un PR que se revise en una sola ronda. Una ronda de revisión independiente por PR; el modelo más caro, solo en la revisión final de una corrida.
+- Esfuerzo `high` en lo rutinario; `xhigh` solo en dinero, permisos, migraciones de datos, concurrencia y seguridad.
+- Las pruebas escriben su salida completa a un archivo y al contexto entra solo el resumen.
+- A lo más 2 o 3 frentes pesados a la vez.
+- No se recorta: la revisión independiente de cada PR, la verificación en copia limpia antes de fusionar, ni ninguna prueba (no se salta ni se debilita).
+
 ## Reglas que no se rompen
 
 - SwiftUI y MVVM: una vista y un view model `@Observable` por pantalla. La vista no llama a repositorios ni a la API.
